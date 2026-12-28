@@ -306,7 +306,7 @@ fn cover_screen(win: &Window) {
 // ---- commands -------------------------------------------------------------
 
 #[tauri::command]
-fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
+fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from_bar: Option<bool>) {
     // Only the core answers an area agreement, and a new instruction ends one. A task another agent asked for is
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
@@ -347,6 +347,16 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String) {
     }
     let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
+    #[cfg(not(target_os = "linux"))]
+    let _ = from_bar;
+    #[cfg(target_os = "linux")]
+    let line = crate::focus::linux::for_request(
+        line,
+        from_bar,
+        command.remote.is_some(),
+        || bar_focused(&app),
+        crate::focus::linux::transfer,
+    );
     let _ = core.commands.lock().unwrap().send(line);
     if let Some((task, (reply, stays))) = command.remote {
         reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
@@ -703,8 +713,25 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn bar_focused(app: &AppHandle) -> bool {
+    window(app, BAR).and_then(|bar| bar.is_focused().ok()).unwrap_or_default()
+}
+
 #[tauri::command]
-fn return_focus(core: tauri::State<'_, Core>) {
+fn return_focus(app: AppHandle, core: tauri::State<'_, Core>) {
+    #[cfg(target_os = "linux")]
+    if bar_focused(&app) {
+        restore_focus(&core);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        restore_focus(&core);
+    }
+}
+
+fn restore_focus(core: &Core) {
     if !core.focus.lock().unwrap().restore() {
         eprintln!("openSkydive: the system did not give the keyboard back to the app you were in");
     }

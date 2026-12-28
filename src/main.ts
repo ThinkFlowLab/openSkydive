@@ -102,9 +102,9 @@ async function startBar(): Promise<void> {
   const demoForced = tauri && (await tauriShell.invoke("is_forced_demo")) === true;
   const transport = tauri && params.get("fake") !== "1" ? new TauriTransport(tauriShell) : new FakeTransport();
   const keys = await PanelKeys.load(await shortcutSource());
-  const sync = tauri ? createShellSync(tauriShell) : () => {};
-  let controller: Controller | null = null;
   const platform = tauri ? ((await tauriShell.invoke("platform")) as string) : "";
+  const sync = tauri ? createShellSync(tauriShell, platform) : () => {};
+  let controller: Controller | null = null;
   document.documentElement.dataset["platform"] = platform;
   // "My language" in Settings, read again when Settings change: listening starts in the language picked then.
   let language = settings?.language;

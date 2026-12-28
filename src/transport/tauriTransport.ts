@@ -13,8 +13,8 @@ const EVENT = "agent-event";
 export class TauriTransport implements AgentTransport {
   constructor(private readonly shell: Shell) {}
 
-  send(command: AgentCommand): void {
-    void this.shell.invoke("send_command", { line: serializeCommand(command) });
+  send(command: AgentCommand, fromBar?: boolean): void {
+    void this.shell.invoke("send_command", { line: serializeCommand(command), ...(fromBar ? { fromBar } : {}) });
   }
 
   onEvent(listener: EventListener): () => void {

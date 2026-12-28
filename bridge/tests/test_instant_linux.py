@@ -11,13 +11,15 @@ import pytest
 from openskydive_bridge import instant, session as session_mod, x11
 from openskydive_bridge.driver import Driving
 from openskydive_bridge.instant import ABORT_PREFIX, MARKER_PRESSED, MARKER_SENT, MARKER_VERIFIED, NOTHING_SENT, Target, plan
+from openskydive_bridge.kept_names import KeptNames
 from openskydive_bridge.protocol import Command, Event
+from openskydive_bridge.runs_commands import Apps, CommandInput, names
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
 from tests.test_instant import FakeDesktop, RecordingPlanner, _auto_ack_keys, _wait_for
 
 HI, OTHER = 'Say "hi" - Google Chrome', "Other - Google Chrome"
-CHROME = Target("chrome", window=9, title=HI, program="Google-chrome")
+CHROME = Target("chrome", window=9, x11_pid=42, title=HI, program="Google-chrome")
 
 
 @pytest.fixture(autouse=True)
@@ -142,6 +144,9 @@ class Display:
         self._of = {"_NET_SUPPORTED": [5], "_NET_ACTIVE_WINDOW": [9], "_NET_WM_PID": [42], "WM_CLASS": ["google-chrome", "Google-chrome"],
                     "_NET_WM_NAME": [HI], **changed}
 
+    def wait_for_switch(self, window: int, seconds: float) -> bool:
+        return False
+
     def atom(self, name: str) -> int:
         return 5
 
@@ -170,6 +175,32 @@ def test_the_window_in_front_comes_with_its_class_and_title(monkeypatch):
 def test_what_the_window_does_not_say_is_unknown(monkeypatch, changed, class_and_title):
     target = in_front(monkeypatch, "chrome", **changed)
     assert (target.program, target.title) == class_and_title
+
+
+@pytest.mark.parametrize("pid, told", ((0, False), (1, True), (2 ** 31 - 1, True), (2 ** 31, False)))
+def test_a_number_that_can_be_no_process_is_no_program(monkeypatch, pid, told):
+    monkeypatch.setattr(x11, "open_display", lambda: Display(_NET_WM_PID=[pid]))
+    monkeypatch.setattr(instant, "_linux_program", lambda pid: "chrome")
+    assert (instant.desktop_target_reader("linux", None)() is not None) is told
+
+
+@pytest.mark.parametrize("pid", [42, 7, 0, None])
+@pytest.mark.parametrize("first", [21, 0])
+def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None, first: int) -> None:
+    display = Display(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[first])
+    waits = []
+
+    def switch(window: int, seconds: float) -> bool:
+        assert window == first and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        waits.append(window)
+        display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[9])
+        return pid is not None
+
+    monkeypatch.setattr(display, "wait_for_switch", switch)
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
+    assert instant.desktop_target_reader("linux", None).for_request([9, 42]) == (CHROME if pid == 42 else None)
+    assert waits == [first]
 
 
 @pytest.mark.parametrize("program, changed", (
@@ -461,3 +492,109 @@ def test_linux_refuses_a_duplicate_unicode_window_title(title: str, words: str) 
     assert step is not None
     exec(step.code, {"computer": SimpleNamespace(app=lambda name: app)})
     assert not app.sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["start", "follow_up"])
+@pytest.mark.parametrize("words", ["next tab", "paste", "undo"])
+@pytest.mark.parametrize("expected, direct", [([9, 42], True), ([10, 42], False), ([9, 43], False), (None, False), ([9], False), ([9.0, 42], False), ([9, 42.0], False)])
+async def test_typed_shortcuts_only_reach_the_window_that_received_focus(monkeypatch, kind, words, expected, direct):
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    monkeypatch.setattr(x11, "open_display", lambda: Display())
+    monkeypatch.setattr(instant, "_linux_program", {42: "chrome"}.get)
+    planner, desktop = RecordingPlanner(), FakeDesktop()
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=instant.desktop_target_reader("linux", None))
+    session._last_without_model = "t"
+    command = Command(kind, {"task": "t", "text": words, "mode": "act", "x11_target": expected})
+    try:
+        assert (await session._instant_step(command) is not None) == direct
+    finally:
+        await session.close()
+
+
+def test_reused_window_number_of_a_different_process(monkeypatch):
+    display = Display()
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {42: "chrome", 43: "chrome"}.get)
+    read = instant.desktop_target_reader("linux", None)
+    bound = read()
+    display._of.update(_NET_WM_PID=[43])
+    assert instant.target_matches(bound, read(), EveryApp()) is not None
+
+
+@pytest.mark.parametrize("words", ["next tab", "paste", "close this tab", "zoom in"])
+@pytest.mark.parametrize("program", ["Google-chrome", "Chromium", "firefox"])
+def test_linux_shortcut_names_its_browser_when_a_terminal_is_open(words: str, program: str) -> None:
+    target = replace(CHROME, program=program)
+    step = plan(words, target=target, scope=EveryApp(), platform="linux")
+    assert step is not None
+    browsers = names([program, program.replace("-", " ").title()])
+    apps = Apps(commands=names(["xterm"]), others=browsers, open=True)
+    guard = CommandInput(lambda: apps, str, lambda _: [])
+    earlier = KeptNames()
+    earlier.note(step.code)
+    guard.left_before(earlier.may_send)
+    reading = guard.reading(step.code, lambda _: None)
+    assert guard.found(reading, apps, None) is None
+    terminal = replace(apps, commands=apps.commands | browsers, others=frozenset())
+    assert guard.found(reading, terminal, None) is not None
+
+
+def test_unrequested_switch_does_not_bind_an_unrelated_window(monkeypatch):
+    display = Display(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[21])
+
+    def switch(window: int, seconds: float) -> bool:
+        display._of.update(_NET_WM_PID=[42], _NET_ACTIVE_WINDOW=[9])
+        return True
+
+    monkeypatch.setattr(display, "wait_for_switch", switch)
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome"}.get)
+    assert instant.desktop_target_reader("linux", None)() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompt", [0, 21])
+@pytest.mark.parametrize("window,pid,title,sends", [(9, 42, HI, 1), (10, 42, HI, 0), (9, 43, HI, 0), (9, 42, OTHER, 0)])
+async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, title, sends):
+    display = Display()
+
+    def returned(current, seconds):
+        assert current == prompt and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[window], _NET_WM_NAME=[title])
+        return True
+
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    monkeypatch.setattr(session_mod, "APP_INPUT_TAKES_OVER", True)
+    monkeypatch.setattr(display, "wait_for_switch", returned)
+    monkeypatch.setattr(x11, "open_display", lambda: display)
+    monkeypatch.setattr(instant, "_linux_program", {7: "openskydive", 42: "chrome", 43: "chrome"}.get)
+    planner, desktop, events = RecordingPlanner(), FakeDesktop(), []
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=instant.desktop_target_reader("linux", None))
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "close this tab", "mode": "act", "x11_target": [9, 42]}))
+        question = await _wait_for(events, "confirm")
+        assert not desktop.calls
+        display._of.update(_NET_WM_PID=[7], _NET_ACTIVE_WINDOW=[prompt])
+        await session.handle(Command("answer", {"id": question.fields["id"], "allow": True}))
+        await _wait_for(events, "done", "failed")
+        assert len(desktop.calls) == sends and not planner.queries
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("words", ["zoom in", "next tab", "paste", "close this tab"])
+@pytest.mark.parametrize("focus,flag", [("unknown", "current"), ("0", "current"), ("unknown", "current, reports input")])
+def test_unexpanded_directory_current_is_not_the_input_report(words: str, focus: str, flag: str) -> None:
+    class Selected(LinuxApp):
+        def read(self, *, view: str, full: bool) -> SimpleNamespace:
+            sibling = f'Window 0: "{OTHER}" ({flag}, not expanded); window=0'
+            return SimpleNamespace(text=f'Reported input window: {focus}\n{sibling}\nWindow 1: {json.dumps(HI)} (not expanded); window=1\nTree: unavailable\n{sibling}')
+
+    app = Selected([OTHER, HI], [OTHER, HI], 0)
+    run(words, app)
+    allow = focus == "unknown" and flag == "current" and words in {"zoom in", "next tab"}
+    assert [ref for _, ref in app.sent] == ([1] if allow else [])

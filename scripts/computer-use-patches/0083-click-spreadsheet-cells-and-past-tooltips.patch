@@ -1,0 +1,300 @@
+What: on Linux, two kinds of click were refused although their target was on screen.
+  1. A click by number on a LibreOffice Calc cell: "The current native hit identifies a different accessible object". Calc
+  makes a new accessible object each time it is asked for the same cell, so the object under the point never equalled the one
+  from the read. Two objects that the program marks as transient now count as the same cell when they have the same
+  table, the same index in it, the same role and the same bounds, and the table says it manages its cells. Everything
+  else keeps its exact identity.
+  2. A click, by number or at a point of a window's image, on a target under a tooltip: "Window manager did not expose
+  the selected pointer target". A tooltip is not a managed window, so raising the target's window does not uncover it.
+  When the topmost window over the target is a tooltip, the driver now moves the pointer to the target once, which
+  closes the tooltip, and clicks only when the target itself is under the pointer. Nothing moves for other covering
+  windows, or while a key or a mouse button is held.
+Default behaviour changed: yes, on Linux. Such cells and targets are clicked. When a tooltip covers the target, the
+  pointer moves there before the last check, also if that check then refuses the click.
+Systems: Linux only.
+Needs: 0021-find-and-place-the-controls-of-gtk4-windows.patch, which gives the kind of coordinates of a window.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit clicks such cells and such targets upstream.
+Tests: tests/regression/test_linux_reissued_cells.py, tests/regression/test_linux_click_under_a_tooltip.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
+index b0ca6a64..32cd416a 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
+@@ -167,6 +167,28 @@ class NativeElementPointer(NativePointer):
+                     regions.append((sibling, left, top, right, bottom))
+         return regions
+ 
++    def _declares(self, obj, name, ctx):
++        state = getattr(self.ax.atspi.StateType, name, None)
++        states = self._optional_fact(ctx, "Accessible", "get_state_set", obj)
++        return state is not None and states is not None and states.contains(state)
++
++    def _cell_identity(self, obj, ctx, space):
++        if not self._declares(obj, "TRANSIENT", ctx):
++            return None
++        parent = self._optional_fact(ctx, "Accessible", "get_parent", obj)
++        index = self._optional_fact(ctx, "Accessible", "get_index_in_parent", obj)
++        role = self._optional_fact(ctx, "Accessible", "get_role", obj)
++        rect = self._optional_fact(ctx, "Component", "get_extents", obj, space.kind)
++        if parent is None or not isinstance(index, int) or index < 0 or role is None or rect is None:
++            return None
++        if not self._declares(parent, "MANAGES_DESCENDANTS", ctx):
++            return None
++        return self.ax.native_key(parent), index, role, (rect.x, rect.y, rect.width, rect.height)
++
++    def _same_cell_hit(self, hit, recipient, ctx, space):
++        found = self._cell_identity(hit, ctx, space)
++        return recipient if found is not None and found == self._cell_identity(recipient, ctx, space) else hit
++
+     def _covers(self, sibling, point, ctx, space):
+         if not space.screen:
+             return True
+@@ -295,6 +317,8 @@ class NativeElementPointer(NativePointer):
+                 continue
+             try:
+                 hit = self._hit(root, point, ctx, space)
++                if hit is not None and recipient is not None and self.ax.native_key(hit) != recipient_key:
++                    hit = self._same_cell_hit(hit, recipient, ctx, space)
+                 if hit is not None and recipient is not None and self.ax.native_key(hit) != recipient_key:
+                     hit = self._selected_branch_hit(hit, recipient, point, frame, ctx, space)
+                 if hit is not None and step != (0, 0):
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index 4f38a704..8a616a3a 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -266,6 +266,17 @@ class X11:
+             ctx.pause()
+         raise Failure("Window manager did not grant the target input focus.", "input_unavailable", effect=ctx.effect)
+ 
++    def tooltip_at(self, point):
++        child = self.root.translate_coords(self.root, *point).child
++        if not child or not hasattr(child, "id"):
++            return False
++        try:
++            return bool(child.get_attributes().override_redirect) and self.atom("_NET_WM_WINDOW_TYPE_TOOLTIP") in list(
++                self.prop(child, "_NET_WM_WINDOW_TYPE", [])
++            )
++        except self.bad_window_error:
++            return False
++
+     def expose(self, instance, point, ctx, *, is_reachable=None):
+         """Request the selected window's exposure for pointer input, not keys.
+ 
+@@ -277,6 +288,9 @@ class X11:
+         """
+         window = self.validate(instance)
+         self._request_activation(window, ctx)
++        if self.tooltip_at(point):
++            self.require_idle_input()
++            self._event(self.xlib.MotionNotify, x=round(point[0]), y=round(point[1]))
+         until = min(ctx.deadline, time.monotonic() + 1)
+         while time.monotonic() < until:
+             ctx.check()
+diff --git a/tests/regression/test_linux_click_under_a_tooltip.py b/tests/regression/test_linux_click_under_a_tooltip.py
+new file mode 100644
+index 00000000..752fab65
+--- /dev/null
++++ b/tests/regression/test_linux_click_under_a_tooltip.py
+@@ -0,0 +1,96 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++
++def load(name):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return importlib.import_module(name)
++
++
++@pytest.fixture
++def scene():
++    module = load("computer_use_linux.system.x11")
++    failure = load("computer_use_linux.contracts.protocol").Failure
++    s = SimpleNamespace(cover=None, kind="TIP", popup=True, moves=[], held=False, closes=True, failure=failure)
++    desktop = module.X11.__new__(module.X11)
++    tip = SimpleNamespace(id=8, get_attributes=lambda: SimpleNamespace(override_redirect=s.popup))
++    desktop.root = SimpleNamespace(translate_coords=lambda *_: SimpleNamespace(child=tip if s.cover else 0))
++    desktop.xlib = SimpleNamespace(MotionNotify=6)
++    desktop.bad_window_error = KeyError
++    desktop.atom = lambda name: "TIP" if name.endswith("TOOLTIP") else name
++    desktop.prop = lambda *_: [s.kind]
++    desktop.validate = lambda instance: instance
++    desktop._request_activation = lambda *_: None
++
++    def idle():
++        if s.held:
++            raise failure("A mouse button is already held; input was not started.", "input_unavailable")
++
++    def event(kind, detail=0, x=0, y=0):
++        s.moves.append((kind, x, y))
++        s.cover = None if s.closes else s.cover
++
++    def hit(*_):
++        if s.cover:
++            raise failure("Target point is covered.", "input_unavailable")
++
++    desktop.require_idle_input, desktop._event, desktop.require_hit = idle, event, hit
++    ctx = SimpleNamespace(deadline=1e12, check=lambda: None, effect="none", pause=lambda *_: None)
++
++    def expose():
++        clock = iter(range(0, 1000))
++        with patch.object(module, "time", SimpleNamespace(monotonic=lambda: next(clock) / 10)):
++            desktop.expose("window", (461.0, 147.0), ctx)
++
++    s.expose, s.tip = expose, tip
++    return s
++
++
++def test_a_tooltip_over_the_target_is_closed_by_moving_the_pointer(scene):
++    scene.cover = True
++    scene.expose()
++    assert scene.moves == [(6, 461, 147)]
++
++
++def test_the_pointer_stays_when_nothing_covers_the_target(scene):
++    scene.expose()
++    assert scene.moves == []
++
++
++@pytest.mark.parametrize("change", [{"kind": "MENU"}, {"popup": False}])
++def test_other_covering_windows_are_left_alone(scene, change):
++    scene.cover = True
++    vars(scene).update(change)
++    with pytest.raises(scene.failure):
++        scene.expose()
++    assert scene.moves == []
++
++
++def test_a_tooltip_that_stays_still_refuses_the_click(scene):
++    scene.cover, scene.closes = True, False
++    with pytest.raises(scene.failure):
++        scene.expose()
++    assert len(scene.moves) == 1
++
++
++def test_a_tooltip_that_ends_during_the_check_moves_nothing(scene):
++    scene.cover = True
++    scene.tip.get_attributes = Mock(side_effect=KeyError)
++    with pytest.raises(scene.failure):
++        scene.expose()
++    assert scene.moves == []
++
++
++def test_a_held_button_keeps_the_pointer_still(scene):
++    scene.cover = scene.held = True
++    with pytest.raises(scene.failure):
++        scene.expose()
++    assert scene.moves == []
+diff --git a/tests/regression/test_linux_reissued_cells.py b/tests/regression/test_linux_reissued_cells.py
+new file mode 100644
+index 00000000..c5f7f44b
+--- /dev/null
++++ b/tests/regression/test_linux_reissued_cells.py
+@@ -0,0 +1,97 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++def load(name):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return importlib.import_module(name)
++
++
++class Node:
++    def __init__(self, key, parent=None, index=0, states=(), role="table cell", rect=(275, 306, 82, 17)):
++        self.key, self.parent, self.index, self.states, self.role = key, parent, index, set(states), role
++        self.rect = SimpleNamespace(x=rect[0], y=rect[1], width=rect[2], height=rect[3])
++
++
++@pytest.fixture(params=["screen", "window"])
++def same(request):
++    kind = request.param
++    module = load("computer_use_linux.control.native_element_pointer")
++    calls = {
++        "get_state_set": lambda obj: SimpleNamespace(contains=lambda state: state in obj.states),
++        "get_parent": lambda obj: obj.parent,
++        "get_index_in_parent": lambda obj: obj.index,
++        "get_role": lambda obj: obj.role,
++        "get_extents": lambda obj, asked: obj.rect if asked == kind else None,
++    }
++    pointer = module.NativeElementPointer.__new__(module.NativeElementPointer)
++    pointer.target = SimpleNamespace(call=lambda _, method, obj, *args: calls[method](obj, *args))
++    pointer.ax = SimpleNamespace(
++        native_key=lambda obj: obj.key,
++        glib=SimpleNamespace(Error=OSError),
++        space=lambda *_: SimpleNamespace(kind=kind, x=0, y=0, screen=True),
++        atspi=SimpleNamespace(
++            StateType=SimpleNamespace(
++                TRANSIENT="transient", MANAGES_DESCENDANTS="manages", VISIBLE="visible", SHOWING="showing"
++            ),
++        ),
++    )
++    pointer.desktop = SimpleNamespace(can_input=True, pointer_preflight=lambda *_args, **_options: None)
++    pointer._route = lambda *_: True
++    pointer._sibling_regions = lambda *_: []
++    pointer._selected_branch_hit = lambda hit, *_: hit
++    ctx = SimpleNamespace(check=lambda: None)
++
++    def reaches(hit, asked):
++        pointer._hit = lambda *_: hit
++        states = SimpleNamespace(contains=lambda _: True)
++        native = SimpleNamespace(mapped=True, rect=(0, 0, 1920, 1080), accessible="root")
++        read = asked, states, ["Component"], None, True, "window", native
++        _, _, found = pointer.query_geometry(read, ctx, kind="click", options={}, recipient=asked)
++        return found is asked
++
++    return reaches
++
++
++TABLE = Node("table", states=("manages",), role="table")
++
++
++def cell(key, **change):
++    return Node(key, **{"parent": TABLE, "index": 2, "states": ("transient",), **change})
++
++
++def test_a_new_object_for_the_same_cell_is_the_same_cell(same):
++    assert same(cell("first"), cell("second"))
++
++
++@pytest.mark.parametrize(
++    "change",
++    [
++        {"index": 3},
++        {"index": -1},
++        {"role": "push button"},
++        {"rect": (357, 306, 82, 17)},
++        {"parent": None},
++        {"parent": Node("other table", states=("manages",), role="table")},
++        {"states": ()},
++    ],
++)
++def test_another_object_is_not_the_cell(same, change):
++    assert not same(cell("first", **change), cell("second"))
++
++
++def test_two_objects_without_a_place_in_the_table_are_not_the_same_cell(same):
++    assert not same(cell("first", index=-1), cell("second", index=-1))
++
++
++def test_children_of_an_ordinary_container_keep_their_exact_identity(same):
++    parent = Node("panel", role="panel")
++    assert not same(cell("first", parent=parent), cell("second", parent=parent))

@@ -448,14 +448,13 @@ class Session:
         def answer() -> Message | None:
             return instant_mod.answer(command.text, language, datetime.now, after_the_model=after_model)
 
-        if answer() is None:
+        first = answer()
+        if first is None:
             return False
 
         async def deliver() -> Message:
             await self._arbiter.admit()
-            result = answer()
-            assert result is not None
-            return result
+            return answer() or instant_mod.unavailable_answer(first, command.text, language)
 
         self._last_without_model = self._last_answered = command.task
         await self._run_local(command, LocalAgent(deliver))
@@ -553,13 +552,21 @@ class Session:
     def _clear_instant_cache(self) -> None:
         self._instant_cache = None
 
+    def _requested_window(self, command: Command) -> Target | None:
+        read = self._instant_target
+        if "x11_target" not in command.fields:
+            return read() if read is not None else None
+        if not isinstance(read, instant_mod.X11Reader):
+            return None
+        return read.for_request(command.x11_target)
+
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
         try:
-            target = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
+            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
         except (TimeoutError, Exception):
             target = None
         target = instant_mod.target_of(intent.command, target)
@@ -639,7 +646,7 @@ class Session:
             if self._instant_target is None:
                 return Message("done.windowUnread")
             try:
-                current = await asyncio.wait_for(asyncio.to_thread(self._instant_target), TARGET_READ_TIMEOUT_S)
+                current = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
             except TimeoutError:
                 return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed

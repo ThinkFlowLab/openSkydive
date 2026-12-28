@@ -204,6 +204,23 @@ Each patch's note says what it does in full. In short:
   Model requests and reads with missing descendants retain the general warning.
 - `0078-do-not-bring-back-the-old-clipboard-after-an-untaken-paste-on-linux.patch`: on Linux, when a program did not take
   a pasted text in time, what was copied before does not return to the clipboard, where the program could paste it late.
+- `0079-apply-a-number-typed-into-a-number-field.patch`: on Linux a plain number that replaces the text of a number field
+  by element number becomes its value, or the answer says that it did not.
+- `0080-choose-a-list-item-by-its-number.patch`: on Linux a click by number on an item of a list of a web page in a
+  Chromium program chooses it by its own action.
+- `0081-close-the-shell-overview-before-input-to-a-program.patch`: on Linux input to a window of a program closes the
+  overview of GNOME Shell first, if it is open.
+- `0082-keep-the-number-of-a-spreadsheet-cell.patch`: on Linux a LibreOffice Calc cell keeps its element number from one
+  read to the next and after a pause, so it can still be clicked, and unchanged cells are not sent again.
+- `0083-click-spreadsheet-cells-and-past-tooltips.patch`: on Linux a LibreOffice Calc cell can be clicked by number, and
+  so can a target that a tooltip covers. Needs 0021.
+- `0084-leave-closed-menus-out-of-a-window-read.patch`: on Linux a window read lists a closed menu without its items, and
+  at most 32 cells of a spreadsheet: the first selected ones, then the first on screen. In LibreOffice Calc this
+  halves the text.
+- `0085-act-on-controls-under-a-windows-second-root.patch`: on Linux LibreOffice's toolbar buttons can be clicked by
+  number.
+- `0086-aim-again-when-a-control-moves-before-the-click.patch`: on Linux a click by number reaches a control whose bounds
+  the program corrects only when the pointer moves in its window, as LibreOffice Calc does after its start.
 
 ## Adding a patch
 

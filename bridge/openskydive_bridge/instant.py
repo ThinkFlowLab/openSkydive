@@ -161,6 +161,7 @@ class Target:
     program: str | None = None
     small_window: int | None = None
     mac_rows: tuple[bool, ...] = ()  # Normal windows in the driver’s front-to-back listing.
+    x11_pid: int | None = None
 
     @property
     def clean_title(self) -> str | None:
@@ -405,6 +406,16 @@ def answer(text: str, language: str | None, now: Callable[[], datetime], *, afte
     return None if reply is None else reply.spoken(_speaks_chinese(language, bool(_CJK.search(text))))
 
 
+def unavailable_answer(first: Message, text: str, language: str | None) -> Message:
+    """The clock or zone changed after the question was accepted."""
+    if first.code in {"done.dayUntil", "done.daysUntil"}:
+        day = first.values["date"]
+        message, chinese = Message("done.datePassed", date=day), f"{day} 已经过了。"
+    else:
+        message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
+    return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
 def sound_change(text: str, language: str | None) -> tuple[Change, re.Match[str], bool] | None:
     """The change of the sound that a request is, what was heard in it, and whether to answer in Chinese."""
     if not (said := _numeric_command(text)) or (asked := commands.change(said.casefold())) is None:
@@ -416,7 +427,9 @@ def target_matches(bound: Target, current: Target | None, scope: Scope) -> Messa
     """Verify ``current`` still names the exact ``bound`` window, title, and scope; else return refusal note."""
     if current is None:
         return Message("done.windowUnread")
-    if (current.app.casefold(), current.window, current.program) != (bound.app.casefold(), bound.window, bound.program):
+    if (current.app.casefold(), current.window, current.program, current.x11_pid) != (
+        bound.app.casefold(), bound.window, bound.program, bound.x11_pid
+    ):
         return Message("done.windowChanged")
     if bound.title is not None and current.title != bound.title:
         return Message("done.titleChanged")
@@ -441,13 +454,14 @@ def _retry_press(press: str, recheck: list[str]) -> list[str]:
         "for last in (False, True):",
         "    try:",
         f"        {press}",
-        "        break",
         "    except Exception as error:",
         f"        if last or {json.dumps(NOTHING_SENT)} not in map(str.strip, str(error).splitlines()):",
         "            raise",
         f"        time.sleep({RETRY_AFTER_S})",
         *_indented(recheck, "        "),
-        f"print({json.dumps(MARKER_PRESSED)})",
+        "    else:",
+        f"        print({json.dumps(MARKER_PRESSED)})",
+        "        break",
     ]
 
 
@@ -740,11 +754,16 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
     accessible = target.program.replace("-", " ").title()
     name = _linux_title(title)
     root = rf'^[0-9]+ (?:standard |browser )?(?:window|frame|dialog) (?:\(reports focus\) )?{name}(?:, (?:Document|Actions): |, Value: \ufffc, Secondary Actions: |$)'
+    # The input guard treats function parameters as possible app selectors.
+    def matching(rows: str) -> str:
+        return f"[ref for ref, same in ({rows} or {{}}).items() if same]"
+
     recheck = [
         "current, reported = windows()",
-        "if matching(current) != found or reported.difference(found):",
+        f"if {matching('current')} != found or reported.difference(found):",
         f"    print({json.dumps(ABORT_PREFIX + 'ambiguous')})",
-        "    return",
+        "    found = []",
+        "    break",
     ]
     return "\n".join([
         "import re",
@@ -798,27 +817,30 @@ def _build_linux_code(target: Target, title: str | None, chord: str, command: Sh
         "    active = {ref for ref, text in flags.items() if 'current' in text or 'reports input' in text}",
         # Current identifies the expanded accessibility tree. Only a separate report identifies input focus.
         *([] if _is_risky(chord) else ["    active.discard(expanded)"]),
+        *([] if _is_risky(chord) or command in commands.text.COMMANDS else [
+            "    if reports == ['unknown'] and 'Tree: unavailable' in lines and len(active) == 1:",
+            "        selected = next(iter(active))",
+            "        if flags[selected] == ' (current, not expanded); window=' + str(selected):",
+            "            active.discard(selected)",
+        ]),
         "    active.update(int(ref) for ref in reports if ref.isdecimal())",
         "    return matched, active",
         "t0 = time.perf_counter()",
         "before, active = windows()",
         *(["if before == {}:", f"    app = computer.app({json.dumps(accessible, ensure_ascii=False)})", "    before, active = windows()"]
           if accessible != target.program else []),
-        "def matching(rows):",
-        "    return [ref for ref, same in (rows or {}).items() if same]",
-        "found = matching(before)",
+        f"found = {matching('before')}",
         "lookup_ms = (time.perf_counter() - t0) * 1000.0",
-        "def try_shortcut():",
-        "    if len(found) != 1 or active.difference(found):",
-        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
-        f"        print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
-        "        return",
+        "if len(found) != 1 or active.difference(found):",
+        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)))",
+        f"    print({json.dumps(ABORT_PREFIX)} + ('incomplete' if before is None else 'ambiguous' if found else 'missing'))",
+        "else:",
         "    t1 = time.perf_counter()",
         *_indented(_retry_press(f"app.press_key({json.dumps(chord)}, window=found[0])", recheck), "    "),
-        "    input_ms = (time.perf_counter() - t1) * 1000.0",
-        f"    print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
-        f"    print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"    print({sent})",
-        "try_shortcut()",
+        "    if found:",
+        "        input_ms = (time.perf_counter() - t1) * 1000.0",
+        f"        print({json.dumps(TIMING_PREFIX)} + 'lookup=' + str(round(lookup_ms, 1)) + ' input=' + str(round(input_ms, 1)))",
+        f"        print({json.dumps(MARKER_VERIFIED)} if (windows()[0] or {{}}).get(found[0]) is False else {sent})" if command.retitles else f"        print({sent})",
     ])
 
 
@@ -1061,6 +1083,7 @@ def build_step(
         visible_count=target.visible_count,
         mac_rows=target.mac_rows,
         program=target.program,
+        x11_pid=target.x11_pid,
     )
     step = InstantStep(
         action=intent.action,
@@ -1457,6 +1480,23 @@ def _linux_program(pid: int) -> str | None:
         return None
 
 
+def _active_x11_window(display: x11.Display, local_host: str, active: list[int] | None) -> Target | None:
+    if not active or not active[0]:
+        return None
+    win_id = int(active[0])
+    machine = display.text(win_id, "WM_CLIENT_MACHINE")
+    if machine is not None and _short_host(machine) != local_host:
+        return None
+    pids = display.cardinals(win_id, "_NET_WM_PID")
+    if not pids or not (0 < pids[0] < 2 ** 31):
+        return None
+    name = _linux_program(int(pids[0]))
+    if name is None:
+        return None
+    return Target(app=name, window=win_id, x11_pid=int(pids[0]), title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
+                  program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
+
+
 def _linux_target_reader() -> TargetReader | None:
     display = x11.open_display()
     if display is None:
@@ -1468,29 +1508,41 @@ def _linux_target_reader() -> TargetReader | None:
     if not display.atom("_NET_ACTIVE_WINDOW") or display.atom("_NET_ACTIVE_WINDOW") not in supported:
         display.close()
         return None
-    local_host = _short_host(socket.gethostname())
+    return X11Reader(display, _short_host(socket.gethostname()))
 
-    def read() -> Target | None:
+
+def _leaving_bar(active: list[int], target: Target | None) -> bool:
+    return active == [0] or target is not None and target.app.casefold() == OWN_PROGRAM
+
+
+@dataclass(frozen=True)
+class X11Reader:
+    display: x11.Display
+    local_host: str
+
+    def __call__(self) -> Target | None:
+        return self._read(False)
+
+    def for_request(self, expected: object) -> Target | None:
+        match expected:
+            case [window, pid] if type(window) is int and type(pid) is int:
+                target = self._read(True)
+                if target and (target.window, target.x11_pid) == (window, pid):
+                    return target
+        return None
+
+    def _read(self, wait: bool) -> Target | None:
         try:
-            active = display.cardinals(display.root, "_NET_ACTIVE_WINDOW")
-            if not active or not active[0]:
-                return None
-            win_id = int(active[0])
-            machine = display.text(win_id, "WM_CLIENT_MACHINE")
-            if machine is not None and _short_host(machine) != local_host:
-                return None
-            pids = display.cardinals(win_id, "_NET_WM_PID")
-            if not pids or not (0 < pids[0] < 2 ** 31):
-                return None
-            name = _linux_program(int(pids[0]))
-            if name is None or name.casefold() == OWN_PROGRAM:
-                return None
-            return Target(app=name, window=win_id, title="".join(display.texts(win_id, "_NET_WM_NAME")).strip() or None,
-                          program=next(reversed(display.texts(win_id, "WM_CLASS")), None))
+            active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")
+            target = _active_x11_window(self.display, self.local_host, active)
+            if wait and active and _leaving_bar(active, target):
+                if not self.display.wait_for_switch(active[0], 0.2):
+                    return None
+                active = self.display.cardinals(self.display.root, "_NET_ACTIVE_WINDOW")
+                target = _active_x11_window(self.display, self.local_host, active)
+            return target if target and target.app.casefold() != OWN_PROGRAM else None
         except (OSError, ValueError):
             return None
-
-    return read
 
 
 def desktop_target_reader(

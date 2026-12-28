@@ -1,3 +1,4 @@
+import { submittedFromBar } from "../core/windowEffects";
 import {
   adoptedRequest,
   askedAgain,
@@ -646,6 +647,7 @@ export class Controller {
               ...more,
             }
           : { type: "start", task, text: request, ...agentMode(mode), ui: [...OVERLAY_UI], ...asked, ...more },
+      submittedFromBar(before, this.state),
     );
   }
 

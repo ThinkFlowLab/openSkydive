@@ -1,0 +1,835 @@
+What: a click by number on an item of an open list of a web page in Chrome was refused with "hit_mismatch: The current
+  native hit identifies a different accessible object". The item belongs to the tree of the page, but the list is
+  drawn by a window of its own, so a check of the point finds the page below. The place of the item is no help either:
+  when the list is scrolled, Chrome goes on reporting the places of before, and a click there would choose another
+  item. A left click by number on such an item now uses its own action "select". The driver first closes the list with
+  the action of its field, waits until it is closed, and then chooses the item; the page gets its change event. The
+  list need not be open. No pointer or key is sent. Closing the list can change the title of the window, so the driver
+  waits up to a second for the field to answer, up to a second for the list to close and up to another for the window
+  to settle. If one of these does not happen, the field is disabled, or the item has another name after that, the item
+  is not chosen. The call says so and, once the list was asked to close, what the field shows, or that another item
+  may have been chosen. The action "select" of Chrome 130 is a switch: sent to the item that is already chosen, it
+  empties the field. So the state of the item is read again when the list is closed, and an item that is chosen by
+  then is left alone; the call says that it is already chosen. It applies in programs built on Chromium, to a control
+  with the role "menu item" and the action "select", inside a "menu" of a "combo box", when it has no other action for
+  a click. Other programs keep their way: Firefox accepts "select" and chooses nothing. An item that a page draws
+  itself, with an ARIA role, keeps its way, and so do menus of programs. The action "select" asked for by name is
+  unchanged. When keys moved the highlight in the open list first, Chrome chooses the highlighted item as the list
+  closes, so the page sees that change first. If it submits or moves on then, the item that was asked for may not be
+  chosen. The wait for the program's answer (0032) starts when the choice is sent, not when the list is closed.
+  Checked with Chrome 130 on Ubuntu 22.04: an open list, a closed list, an item that was already chosen in
+  either, and a list of 60 items scrolled to its end.
+Default behaviour changed: yes, on Linux. A click that was refused now chooses the item.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Needs: 0032, which waits for the program's answer. If the closing takes longer than about a second, a clock on the page can end
+  that wait early.
+Remove when: the pinned commit chooses list items by number upstream.
+Test: tests/regression/test_linux_choose_a_list_item.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py b/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
+new file mode 100644
+index 00000000..c40cea9f
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
+@@ -0,0 +1,145 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import time
++
++from computer_use_linux.contracts.protocol import Failure, require
++
++CHOOSE = "select"
++
++
++def list_field(item, target):
++    current, in_list = item, False
++    for _ in range(4):
++        current = target.call("Accessible", "get_parent", current)
++        if current is None:
++            return None
++        role = target.call("Accessible", "get_role_name", current)
++        if role == "combo box":
++            return current if in_list else None
++        in_list = in_list or role == "menu"
++    return None
++
++
++def is_list_item(item, target):
++    try:
++        if list_field(item, target) is None or target.call("Accessible", "get_toolkit_name", item) != "Chromium":
++            return False
++        return "xml-roles" not in (target.call("Accessible", "get_attributes", item) or ())
++    except target.ax.glib.Error:
++        return False
++
++
++class ListChoice:
++    def __init__(self, item, target, ctx, scope, evidence):
++        self.item, self.target, self.ctx = item, target, ctx
++        self.scope, self.evidence = scope, evidence
++        self.field, self.asked, self.sent = None, False, False
++
++    def name(self):
++        return self.target.call("Accessible", "get_name", self.item)
++
++    def chosen(self):
++        return self.target.state(self.item).contains(self.target.ax.atspi.StateType.SELECTED)
++
++    def find(self):
++        target = self.target
++        field = list_field(self.item, target)
++        require(field is not None, "The original item left its list.", "input_unavailable")
++        states, kind = target.state(field), target.ax.atspi.StateType
++        require(
++            states.contains(kind.ENABLED) or states.contains(kind.SENSITIVE),
++            "The field of the list is disabled.",
++            "input_unavailable",
++        )
++        if not states.contains(kind.EXPANDED):
++            return field, None, self.name(), self.chosen()
++        count = target.call("Action", "get_n_actions", field)
++        names = [target.call("Action", "get_action_name", field, index) for index in range(min(count or 0, 16))]
++        toggles = [names.index(name) for name in ("close", "open") if name in names]
++        require(toggles, "The open list has no action that closes it.", "input_unavailable")
++        return field, toggles[0], self.name(), False
++
++    def close(self, check):
++        target, ctx = self.target, self.ctx
++        self.field, toggle, name, chosen = settled(self.find, target, ctx, "The item was not chosen.")
++        if toggle is None:
++            return unchosen(self.item, chosen)
++        row = {
++            "kind": "pointerPreparation",
++            "scope": dict(self.scope),
++            "dispatch": "unknown",
++            "effect": "contentPossible",
++            "continuation": "observe",
++            "observations": ["Requested the action of the field that closes its open list."],
++            "wait": "unavailable",
++        }
++        self.evidence.append(row)
++        self.asked = True
++        try:
++            target.call("Action", "do_action", self.field, toggle)
++            row["dispatch"] = "dispatched"
++        except (Failure, target.ax.glib.Error):
++            ctx.check()
++        row["wait"] = "exhausted"
++
++        def closed():
++            opened = target.state(self.field).contains(target.ax.atspi.StateType.EXPANDED)
++            require(not opened, "The list is still open.", "input_unavailable")
++
++        failure = "The open list was asked to close and was not seen closed. The item was not chosen."
++        settled(closed, target, ctx, failure)
++        row["wait"] = "satisfied"
++
++        def same():
++            item = check()
++            require(self.name() == name, "The item has another name now.", "input_unavailable")
++            return item, self.chosen()
++
++        item, chosen = settled(same, target, ctx, "The list is closed, but the item was not chosen.")
++        return unchosen(item, chosen)
++
++    def outcome(self, error):
++        detail = str(error)
++        if not self.asked:
++            return detail
++        detail += "" if detail.endswith(".") else "."
++        shown = None if getattr(error, "code", None) == "cancelled" else self.shown()
++        if self.sent:
++            now = "Read the field." if shown is None else f'The field now shows "{shown}".'
++            return f"{detail} The choice of the item was sent and may have worked. {now}"
++        if shown is None:
++            return detail + " Closing the list may have chosen the item that was highlighted in it; read the field."
++        return f'{detail} The field now shows "{shown}"; closing the list may have chosen that.'
++
++    def shown(self):
++        call = self.target.call
++        try:
++            count = call("Accessible", "get_child_count", self.field) or 0
++            for index in range(min(count, 4)):
++                options = call("Accessible", "get_child_at_index", self.field, index)
++                if options is None or "Selection" not in (call("Accessible", "get_interfaces", options) or ()):
++                    continue
++                if call("Selection", "get_n_selected_children", options) == 1:
++                    selected = call("Selection", "get_selected_child", options, 0)
++                    return call("Accessible", "get_name", selected) or None
++        except (Failure, self.target.ax.glib.Error):
++            pass
++        return None
++
++
++def unchosen(item, chosen):
++    require(not chosen, "The item is already chosen, so nothing was sent to it.", "input_unavailable")
++    return item
++
++
++def settled(check, target, ctx, failure):
++    until = time.monotonic() + 1
++    while True:
++        try:
++            return check()
++        except (Failure, target.ax.glib.Error) as error:
++            ctx.check()
++            if time.monotonic() >= until:
++                raise Failure(failure + " " + str(error), getattr(error, "code", "observation_incomplete")) from error
++        ctx.pause(0.02)
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py b/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py
+index 58b2706f..8a0e9478 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py
+@@ -21,7 +21,9 @@ def collect_action_index(contract, selected, target, within, ctx, target_service
+     )
+     match_by = contract.get("matchBy", "name")
+     catalogue = facts.action_catalogue(obj, ctx, descriptions=role_required)
+-    if contract.get("menu") or contract.get("click", {}).get("equivalence") == "elementClick":
++    if not contract.get("choice") and (
++        contract.get("menu") or contract.get("click", {}).get("equivalence") == "elementClick"
++    ):
+         kind = "openMenu" if contract.get("menu") else "click"
+         require(
+             equivalent_action(kind, role, [item["name"] for item in catalogue["items"]]) == selected["name"],
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+index b2e0c9e3..453a6b08 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+@@ -8,6 +8,7 @@ from contextlib import nullcontext
+ 
+ from computer_use_linux.contracts.protocol import Failure
+ 
++from .list_choice import ListChoice
+ from .passes.build_dispatch_receipt import build_dispatch_receipt
+ from .passes.check_dispatch_conditions import check_dispatch_conditions
+ from .passes.collect_action_index import collect_action_index
+@@ -24,7 +25,7 @@ class NativeActionPipeline:
+         measure = diagnostics.stage if diagnostics is not None else lambda _: nullcontext()
+         with measure("resolveActionTarget"):
+             contract, selected, target, within = resolve_native_target(operation, command)
+-        dispatch, error_code, answered = "notDispatched", None, None
++        dispatch, error_code, answered, choice = "notDispatched", None, None, None
+         detail = "Native action was not dispatched."
+         try:
+             self.ax.begin(ctx)
+@@ -36,13 +37,22 @@ class NativeActionPipeline:
+             with measure("dispatchNativeAction"):
+                 mark_dispatch_in_flight(operation, ctx)
+                 dispatch, sent = "unknown", time.monotonic()
++                if contract.get("choice"):
++                    evidence = click_ledger.preparation if click_ledger is not None else []
++                    choice = ListChoice(obj, self.target, ctx, target, evidence)
++                    obj = choice.close(
++                        lambda: check_dispatch_conditions(
++                            contract, selected, target, within, index, ctx, self.target, self.facts
++                        )
++                    )
++                    choice.sent, sent = True, time.monotonic()
+                 send_native_unit(obj, index, self.target, click_ledger)
+                 dispatch = "dispatched"
+                 detail = "Native action " + selected["name"] + " accepted; read to verify its effect."
+                 answered = self.ax.wait_for_answer(obj, sent, ctx)
+                 ctx.check()
+         except (Failure, self.ax.glib.Error) as error:
+-            detail = str(error)
++            detail = choice.outcome(error) if choice is not None else str(error)
+             error_code = (
+                 error.code
+                 if isinstance(error, Failure)
+diff --git a/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py b/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py
+index d342db6d..20f41c7d 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py
++++ b/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py
+@@ -14,7 +14,10 @@ def project_click_offers(operation, result):
+     has_action_catalogue = (
+         operation.action_intent_offers and result["actionsComplete"] and (result["binding"]["node"] is not None)
+     )
+-    if has_action_catalogue and parameters.get("button", "left") == "left" and (parameters.get("count", 1) == 1):
++    accepts_action = (
++        has_action_catalogue and parameters.get("button", "left") == "left" and (parameters.get("count", 1) == 1)
++    )
++    if accepts_action:
+         names = [p["action"]["name"] for p in result["primitives"] if p["unit"] == "native_action"]
+         primary = equivalent_action("click", result["nativeRole"], names)
+     for primitive in result["primitives"]:
+@@ -22,7 +25,10 @@ def project_click_offers(operation, result):
+         action = primitive["unit"] == "native_action"
+         pending = primitive["pending"]
+         options = []
+-        equivalent = action and primitive["action"]["name"] == primary
++        equivalent = action and (
++            primitive["action"]["name"] == primary
++            or (accepts_action and primary is None and contract.get("choice", False))
++        )
+         if operation.action_intent_offers and action and not equivalent:
+             admission, reason = "unavailable", "This AT-SPI action does not implement the requested primary click."
+         elif primitive["supported"] != "yes":
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_action.py b/os_adapter/linux/src/computer_use_linux/control/native_action.py
+index 126cc6f4..a2e68c4b 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_action.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_action.py
+@@ -10,6 +10,7 @@ persistent action identities. Resolve the exact declared name again at dispatch.
+ from copy import deepcopy
+ 
+ from computer_use_linux.contracts.protocol import Failure, fields, integer, require, string
++from computer_use_linux.control.action.list_choice import CHOOSE, is_list_item
+ from computer_use_linux.control.action.support import action_matches, equivalent_action
+ from computer_use_linux.control.native_target import NativeTarget
+ 
+@@ -63,6 +64,12 @@ class NativeAction:
+                 catalogue = self.facts.action_descriptions(obj, catalogue)
+         complete = catalogue["state"] == "complete"
+         primitives = []
++        choice = (
++            operation.intent["kind"] == "click"
++            and role == "menu item"
++            and any(action["name"] == CHOOSE for action in catalogue["items"])
++            and is_list_item(obj, self.target)
++        )
+         if complete:
+             menu = operation.action_intent_offers and operation.intent["kind"] == "openMenu"
+             menu_name = equivalent_action("openMenu", role, [a["name"] for a in catalogue["items"]]) if menu else None
+@@ -96,6 +103,7 @@ class NativeAction:
+                     matchBy=match_by,
+                     roleRequired=not explicit,
+                     menu=menu,
++                    choice=choice and action["name"] == CHOOSE,
+                 )
+                 # Preserve ambiguous declarations as unsupported facts. Dropping
+                 # them would falsely tell Python that a primary action is absent.
+diff --git a/tests/regression/test_linux_choose_a_list_item.py b/tests/regression/test_linux_choose_a_list_item.py
+new file mode 100644
+index 00000000..4a644b17
+--- /dev/null
++++ b/tests/regression/test_linux_choose_a_list_item.py
+@@ -0,0 +1,526 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++class BusError(Exception):
++    pass
++
++
++@pytest.fixture
++def linux():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        load = importlib.import_module
++        return SimpleNamespace(
++            choice=load("computer_use_linux.control.action.list_choice"),
++            pipeline=load("computer_use_linux.control.click.pipeline").NativeClickPipeline,
++            named=load("computer_use_linux.control.action.pipeline").NativeActionPipeline,
++            action=load("computer_use_linux.control.native_action").NativeAction,
++            offers=load("computer_use_linux.control.click.passes.project_click_offers").project_click_offers,
++            Failure=load("computer_use_linux.contracts.protocol").Failure,
++        )
++
++
++class Desk:
++    def __init__(self, linux, roles=("menu item", "menu", "combo box", "document web"), opened=True, toggles=("open",)):
++        self.linux, self.roles, self.toggles = linux, roles, toggles
++        self.expanded, self.log, self.unsettled, self.now = opened, [], 0, 0.0
++        self.stuck, self.silent, self.cancel_at = False, 0, None
++        self.states, self.name, self.shown, self.lost_reply = {"ENABLED"}, "Berlin", "Paris", False
++        self.interfaces, self.rename, self.chosen = ["Selection"], None, 1
++        self.attributes, self.toolkit = {"tag": "option"}, "Chromium"
++        self.selected, self.highlighted = False, False
++        self.actions = {roles[0]: ["select", "showContextMenu"], "combo box": list(toggles)}
++        self.ax = SimpleNamespace(
++            glib=SimpleNamespace(Error=BusError),
++            atspi=SimpleNamespace(
++                StateType=SimpleNamespace(
++                    EXPANDED="EXPANDED", ENABLED="ENABLED", SENSITIVE="SENSITIVE", SELECTED="SELECTED"
++                )
++            ),
++            begin=lambda _: None,
++            listen=lambda: None,
++            wait_for_answer=self.wait_for_answer,
++            outside_web_page=lambda *_: False,
++        )
++        self.waits = []
++
++    def wait_for_answer(self, obj, sent, _):
++        self.waits.append((obj, sent, list(self.log)))
++        return True
++
++    def call(self, interface, method, obj, *args):
++        if method == "get_parent":
++            return obj + 1 if obj + 1 < len(self.roles) else None
++        if method == "get_role_name":
++            return self.roles[obj]
++        if method == "do_action":
++            return self.press(obj, *args)
++        if method == "get_attributes":
++            return self.attributes
++        if method == "get_toolkit_name":
++            return self.toolkit
++        if method == "get_name":
++            return self.shown if obj == "shown" else self.name
++        if method == "get_interfaces":
++            return self.interfaces if obj == "options" else ["Action"]
++        if method == "get_child_count":
++            return 2 if self.roles[obj] == "combo box" else 0
++        if method == "get_child_at_index":
++            return ("label", "options")[args[0]]
++        if interface == "Selection":
++            if self.shown is None:
++                raise BusError
++            return {"get_n_selected_children": self.chosen, "get_selected_child": "shown"}[method]
++        names = self.actions[self.roles[obj]]
++        return {"get_n_actions": lambda: len(names), "get_action_name": lambda: names[args[0]]}[method]()
++
++    def state(self, obj):
++        if self.silent and self.log:
++            self.silent -= 1
++            raise BusError
++        if self.roles[obj] == "menu item":
++            return SimpleNamespace(contains=lambda flag: flag == "SELECTED" and self.selected)
++        field = self.roles[obj] == "combo box"
++        return SimpleNamespace(
++            contains=lambda flag: field and (self.expanded if flag == "EXPANDED" else flag in self.states)
++        )
++
++    def read(self, target, within, ctx, include_role=True):
++        if self.silent and self.log:
++            self.silent -= 1
++            raise BusError
++        if self.unsettled and self.log:
++            self.unsettled -= 1
++            raise self.linux.Failure("No unique root.", "input_unavailable")
++        return 0, None, ["Action"], self.roles[0], True
++
++    def prepare_press(self, obj):
++        pass
++
++    def validate_scope(self, *_):
++        pass
++
++    def press(self, obj, index):
++        self.log.append((self.roles[obj], self.actions[self.roles[obj]][index]))
++        if self.roles[obj] == "combo box" and not self.stuck:
++            self.expanded = False
++            self.name = self.rename or self.name
++            self.selected = self.selected or self.highlighted
++        if self.roles[obj] == "combo box" and self.lost_reply:
++            raise BusError("Timeout was reached")
++        return True
++
++    def context(self, target, within, primitives, enabled, role, actions_complete):
++        return dict(primitives=primitives, nativeRole=role, actionsComplete=actions_complete, binding=dict(node="n"))
++
++    def catalogue(self, *_, **__):
++        return dict(state="complete", items=[dict(name=name) for name in self.actions[self.roles[0]]])
++
++    def ctx(self):
++        def pause(seconds):
++            self.now += seconds
++
++        def check():
++            if self.cancel_at is not None and self.now >= self.cancel_at:
++                raise self.linux.Failure("Cancelled.", "cancelled")
++
++        return SimpleNamespace(check=check, sent=lambda: None, pause=pause)
++
++    def click(self, kind="click", **parameters):
++        contracts = {}
++
++        def contract(unit, target, within, **facts):
++            contracts[str(len(contracts))] = dict(facts, unit=unit, target=target, within=within)
++            return str(len(contracts) - 1)
++
++        operation = SimpleNamespace(
++            intent={"kind": kind, "parameters": parameters},
++            action_intent_offers=True,
++            click_contract=1,
++            cleanup="complete",
++            bind=lambda *_: None,
++            contract=contract,
++            contracts=contracts,
++            dispatched=False,
++        )
++        unit = self.linux.action.__new__(self.linux.action)
++        unit.ax, unit.store, unit.target = self.ax, None, self
++        unit.facts = SimpleNamespace(action_catalogue=self.catalogue)
++        result = unit.inspect(operation, {"surface": "s", "node": "n"}, (), self.ctx())
++        if kind == "click":
++            result = self.linux.offers(operation, result)
++        self.operation, self.result = operation, result
++        return [p for p in result["primitives"] if p.get("click", {}).get("admission") == "ready"]
++
++    def run(self, primitive):
++        command = dict(
++            primitiveId=primitive["id"], kind="native_action", target={"surface": "s", "node": "n"}, foreground=False
++        )
++        facts = SimpleNamespace(action_catalogue=self.catalogue, check_name=lambda _: None)
++        with patch.object(self.linux.choice.time, "monotonic", lambda: self.now):
++            if self.operation.intent["kind"] != "click":
++                return self.linux.named(self.ax, self, facts).run(self.operation, command, self.ctx())
++            action = SimpleNamespace(ax=self.ax, target=self, facts=facts)
++            return self.linux.pipeline(action, None, None).run(self.operation, command, self.ctx())
++
++
++def test_a_click_on_an_item_of_an_open_list_closes_the_list_and_then_chooses_the_item(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    assert offer["action"]["name"] == "select" and offer["click"]["equivalence"] == "elementClick"
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "dispatched" and receipt["errorCode"] is None
++    assert desk.log == [("combo box", "open"), ("menu item", "select")]
++    (row,) = receipt["click"]["preparationEvidence"]
++    assert row["dispatch"] == "dispatched" and row["wait"] == "satisfied"
++
++
++@pytest.mark.parametrize("attributes, chosen", [({"xml-roles": "menuitem"}, False), ({}, True), (None, True)])
++def test_an_item_the_page_draws_itself_is_clicked_as_before(linux, attributes, chosen):
++    desk = Desk(linux)
++    desk.attributes = attributes
++    assert bool(desk.click()) is chosen
++
++
++@pytest.mark.parametrize("toolkit", ["Gecko", "gtk", "", None])
++def test_an_item_of_a_program_that_is_not_chromium_is_clicked_as_before(linux, toolkit):
++    desk = Desk(linux)
++    desk.toolkit = toolkit
++    assert not desk.click()
++
++
++def test_the_answer_to_the_choice_is_waited_for_and_not_the_one_to_the_closing(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.unsettled = 3
++    assert desk.run(offer)["dispatch"] == "dispatched"
++    ((obj, sent, log),) = desk.waits
++    assert obj == 0 and log == [("combo box", "open"), ("menu item", "select")]
++    assert sent == pytest.approx(0.06)
++
++
++def test_an_item_of_a_closed_list_is_chosen_without_opening_it(linux):
++    desk = Desk(linux, opened=False)
++    assert not desk.run(desk.click()[0])["click"]["preparationEvidence"]
++    assert desk.log == [("menu item", "select")]
++
++
++def test_a_field_that_offers_to_close_its_list_is_closed_that_way(linux):
++    desk = Desk(linux, toggles=("open", "close"))
++    desk.run(desk.click()[0])
++    assert desk.log == [("combo box", "close"), ("menu item", "select")]
++
++
++def test_an_item_that_left_its_list_is_not_chosen(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.roles = ("menu item", "menu", "panel", "document web")
++    receipt = desk.run(offer)
++    assert receipt["errorCode"] == "input_unavailable" and "left its list" in receipt["detail"]
++    assert not desk.log and receipt["dispatch"] == "notDispatched"
++
++
++@pytest.mark.parametrize("times, chosen", [(3, True), (1000, False)])
++def test_a_list_that_does_not_answer_before_it_is_closed_is_asked_again(linux, times, chosen):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    answer, desk.silent = desk.state, times
++
++    def state(obj):
++        if desk.silent:
++            desk.silent -= 1
++            raise BusError
++        return answer(obj)
++
++    desk.state = state
++    receipt = desk.run(offer)
++    assert (receipt["dispatch"] == "dispatched") is chosen and bool(desk.log) is chosen
++    if not chosen:
++        assert receipt["errorCode"] == "observation_incomplete" and "not chosen" in receipt["detail"]
++        assert not receipt["click"]["preparationEvidence"]
++
++
++def test_a_list_that_cannot_be_closed_is_left_as_it_is(linux):
++    desk = Desk(linux, toggles=("showContextMenu",))
++    receipt = desk.run(desk.click()[0])
++    assert receipt["errorCode"] == "input_unavailable" and receipt["dispatch"] == "notDispatched"
++    assert "has no action that closes it" in receipt["detail"] and receipt["retryReason"] is None
++    assert not desk.log and not receipt["click"]["preparationEvidence"]
++
++
++@pytest.mark.parametrize("opened", [True, False])
++def test_an_item_that_is_already_chosen_is_left_chosen(linux, opened):
++    desk = Desk(linux, opened=opened)
++    (offer,) = desk.click()
++    desk.selected, desk.shown = True, "Berlin"
++    receipt = desk.run(offer)
++    assert desk.log == ([("combo box", "open")] if opened else [])
++    assert receipt["dispatch"] == "notDispatched" and receipt["errorCode"] == "input_unavailable"
++    assert receipt["detail"].startswith("The item is already chosen, so nothing was sent to it.")
++    assert ('The field now shows "Berlin"' in receipt["detail"]) is opened
++    assert receipt["retryReason"] is None and desk.now < 0.1
++
++
++def test_an_item_that_the_closing_of_the_list_chose_is_left_chosen(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.highlighted, desk.shown = True, "Berlin"
++    receipt = desk.run(offer)
++    assert desk.log == [("combo box", "open")] and receipt["dispatch"] == "notDispatched"
++    assert receipt["detail"] == (
++        "The item is already chosen, so nothing was sent to it. "
++        'The field now shows "Berlin"; closing the list may have chosen that.'
++    )
++
++
++@pytest.mark.parametrize("times, detail", [(3, "The item is already chosen"), (1000, "The item was not chosen.")])
++def test_nothing_is_sent_while_it_is_not_known_whether_the_item_is_chosen(linux, times, detail):
++    desk = Desk(linux, opened=False)
++    (offer,) = desk.click()
++    desk.selected, answer, left = True, desk.state, [times]
++
++    def state(obj):
++        if desk.roles[obj] == "menu item" and left[0]:
++            left[0] -= 1
++            raise BusError
++        return answer(obj)
++
++    desk.state = state
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "notDispatched" and receipt["detail"].startswith(detail) and not desk.log
++
++
++def test_an_item_of_a_program_that_does_not_name_its_toolkit_is_clicked_as_before(linux):
++    desk = Desk(linux)
++    answer = desk.call
++
++    def call(interface, method, obj, *args):
++        if method == "get_toolkit_name":
++            raise BusError
++        return answer(interface, method, obj, *args)
++
++    desk.call = call
++    assert not desk.click()
++
++
++def test_an_item_is_chosen_again_when_the_closing_chose_another(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.selected, press = True, desk.press
++
++    def turn(obj, index):
++        desk.selected = False
++        return press(obj, index)
++
++    desk.press = turn
++    assert desk.run(offer)["dispatch"] == "dispatched" and desk.log[-1] == ("menu item", "select")
++
++
++@pytest.mark.parametrize("states, chosen", [({"SENSITIVE"}, True), ({"ENABLED"}, True), (set(), False)])
++def test_a_field_takes_a_choice_when_it_is_enabled_or_sensitive(linux, states, chosen):
++    desk = Desk(linux, opened=False)
++    (offer,) = desk.click()
++    desk.states = states
++    assert (desk.run(offer)["dispatch"] == "dispatched") is chosen
++
++
++@pytest.mark.parametrize(
++    "trouble, code, text, wait",
++    [
++        ({"stuck": True}, "input_unavailable", "was not seen closed", "exhausted"),
++        ({"unsettled": 1000}, "input_unavailable", "The list is closed, but the item was not chosen", "satisfied"),
++        ({"silent": 1000}, "observation_incomplete", "was not seen closed", "exhausted"),
++        ({"stuck": True, "cancel_at": 0.1}, "cancelled", "Cancelled", "exhausted"),
++        ({"unsettled": 1000, "cancel_at": 0.1}, "cancelled", "Cancelled", "satisfied"),
++    ],
++)
++def test_a_click_that_ends_after_the_list_was_closed_tells_what_was_done(linux, trouble, code, text, wait):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    vars(desk).update(trouble)
++    receipt = desk.run(offer)
++    assert receipt["errorCode"] == code and text in receipt["detail"]
++    assert desk.log == [("combo box", "open")] and receipt["dispatch"] == "notDispatched"
++    (row,) = receipt["click"]["preparationEvidence"]
++    assert row["dispatch"] == "dispatched" and row["effect"] == "contentPossible" and row["wait"] == wait
++    assert row["continuation"] == "observe"
++    assert receipt["click"]["continuation"]["kind"] == "observe" and receipt["retryReason"] is None
++    if code == "cancelled":
++        assert receipt["detail"].endswith("the item that was highlighted in it; read the field.")
++    else:
++        assert receipt["detail"].endswith('The field now shows "Paris"; closing the list may have chosen that.')
++
++
++@pytest.mark.parametrize(
++    "change", [{"shown": None}, {"interfaces": ["Action"]}, {"shown": ""}, {"chosen": 2}, {"chosen": 0}]
++)
++def test_a_field_whose_choice_cannot_be_read_is_said_to_have_possibly_changed(linux, change):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    vars(desk).update(change, stuck=True)
++    detail = desk.run(offer)["detail"]
++    assert "The field now shows" not in detail
++    assert "Closing the list may have chosen the item that was highlighted in it" in detail
++
++
++def test_an_item_that_got_another_name_while_the_list_closed_is_not_chosen(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.rename = "Rome"
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "notDispatched" and "another name now" in receipt["detail"]
++    assert desk.log == [("combo box", "open")]
++
++
++@pytest.mark.parametrize("stuck", [False, True])
++def test_a_list_whose_closing_was_not_answered_is_looked_at_again(linux, stuck):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.lost_reply, desk.stuck = True, stuck
++    receipt = desk.run(offer)
++    (row,) = receipt["click"]["preparationEvidence"]
++    assert row["dispatch"] == "unknown"
++    assert (receipt["dispatch"] == "dispatched") is not stuck
++    assert ("was not seen closed" in receipt["detail"]) is stuck
++
++
++def test_a_list_that_stays_open_is_waited_for_about_a_second(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    desk.stuck = True
++    desk.run(offer)
++    assert 0.9 < desk.now < 1.2
++
++
++@pytest.mark.parametrize("opened", [True, False])
++def test_an_item_of_a_disabled_field_is_not_chosen(linux, opened):
++    desk = Desk(linux, opened=opened)
++    (offer,) = desk.click()
++    desk.states = set()
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "notDispatched" and "disabled" in receipt["detail"] and not desk.log
++    assert receipt["errorCode"] == "input_unavailable" and receipt["retryReason"] is None
++
++
++def test_a_failed_choice_after_the_list_was_closed_names_what_the_field_shows(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    press = desk.press
++
++    def fail(obj, index):
++        if desk.roles[obj] == "menu item":
++            raise BusError("Timeout was reached")
++        return press(obj, index)
++
++    desk.press = fail
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "unknown"
++    assert receipt["detail"] == (
++        'Timeout was reached. The choice of the item was sent and may have worked. The field now shows "Paris".'
++    )
++
++
++def test_a_call_cancelled_after_the_choice_does_not_say_that_closing_chose_it(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    press = desk.press
++
++    def cancel(obj, index):
++        if desk.roles[obj] == "menu item":
++            desk.cancel_at = desk.now
++        return press(obj, index)
++
++    desk.press = cancel
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "dispatched" and receipt["errorCode"] == "cancelled"
++    assert receipt["detail"].endswith("was sent and may have worked. Read the field.")
++
++
++def test_an_item_that_became_something_else_while_the_list_closed_is_not_chosen(linux):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    press = desk.press
++
++    def turn(obj, index):
++        press(obj, index)
++        desk.roles = ("separator", *desk.roles[1:])
++        return True
++
++    desk.press = turn
++    receipt = desk.run(offer)
++    assert receipt["dispatch"] == "notDispatched" and desk.log == [("combo box", "open")]
++
++
++def test_a_failure_before_the_list_was_asked_to_close_does_not_speak_of_another_item(linux):
++    desk = Desk(linux, toggles=("showContextMenu",))
++    assert "highlighted" not in desk.run(desk.click()[0])["detail"]
++
++
++@pytest.mark.parametrize("trouble", ["unsettled", "silent"])
++def test_a_window_that_changes_while_the_list_closes_gets_time_to_settle(linux, trouble):
++    desk = Desk(linux)
++    (offer,) = desk.click()
++    setattr(desk, trouble, 3)
++    assert desk.run(offer)["dispatch"] == "dispatched"
++    assert desk.log == [("combo box", "open"), ("menu item", "select")]
++
++
++@pytest.mark.parametrize(
++    "roles, expected",
++    [
++        (("menu item", "menu", "combo box"), True),
++        (("menu item", "panel", "menu", "combo box"), True),
++        (("menu item", "panel", "panel", "menu", "combo box"), True),
++        (("menu item", "menu", "menu bar", "frame"), False),
++        (("menu item", "combo box"), False),
++        (("menu item", "menu"), False),
++        (("menu item", "menu", "panel", "panel", "panel", "combo box"), False),
++        (("list item", "menu", "combo box"), False),
++    ],
++)
++def test_only_an_item_of_the_list_of_a_field_is_chosen_by_its_action(linux, roles, expected):
++    assert bool(Desk(linux, roles=roles).click()) is expected
++
++
++@pytest.mark.parametrize("parameters", [{"button": "right"}, {"count": 2}])
++def test_another_click_is_not_replaced_by_the_choice(linux, parameters):
++    desk = Desk(linux)
++    assert not desk.click(**parameters)
++    assert not any("equivalence" in primitive["click"] for primitive in desk.result["primitives"])
++
++
++def test_an_item_with_an_action_of_its_own_for_a_click_keeps_it(linux):
++    desk = Desk(linux)
++    desk.actions["menu item"] = ["select", "click"]
++    (offer,) = desk.click()
++    assert offer["action"]["name"] == "click"
++    desk.run(offer)
++    assert desk.log == [("menu item", "click")]
++
++
++def test_the_action_asked_for_by_name_does_not_close_the_list(linux):
++    desk = Desk(linux)
++    desk.click(kind="action", action="select")
++    desk.run(desk.result["primitives"][0])
++    assert desk.log == [("menu item", "select")]
++
++
++def test_a_list_that_does_not_answer_is_not_a_choice(linux):
++    desk = Desk(linux)
++    answer = desk.call
++
++    def call(interface, method, obj, *args):
++        if method == "get_parent":
++            raise BusError
++        return answer(interface, method, obj, *args)
++
++    desk.call = call
++    assert not desk.click()

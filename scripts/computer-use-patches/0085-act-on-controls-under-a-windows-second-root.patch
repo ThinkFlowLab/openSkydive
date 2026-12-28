@@ -1,0 +1,184 @@
+What: on Linux, a click by number on a LibreOffice toolbar button (Bold, Italic) was always refused: "The native control no
+  longer belongs to the selected working window". LibreOffice lists one accessible frame for the window, but the parents
+  of those buttons lead to a second frame object for the same window. The driver now accepts that second frame when it
+  has the same process, role and title, the same left edge and width, lies within the first frame and has more than half
+  its height, and when the process has exactly one window with that title. Anything else is refused as before, and so is a
+  control outside a requested ancestor.
+Default behaviour changed: yes, on Linux, only for controls that were always refused.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit accepts such controls upstream.
+Test: tests/regression/test_linux_split_window_scope.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_target.py b/os_adapter/linux/src/computer_use_linux/control/native_target.py
+index de75b26c..6df65715 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_target.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_target.py
+@@ -64,6 +64,29 @@ class NativeTarget:
+             raise Failure("A modal window blocks the requested control: " + ", ".join(blocked), "blocked_by_modal")
+         return selected, native
+ 
++    def same_window(self, native, root, top, ctx):
++        title = getattr(native, "title", None)
++        if top is None or not title:
++            return False
++        facts = [
++            (
++                self.call("Accessible", "get_process_id", item),
++                self.call("Accessible", "get_role", item),
++                self.call("Accessible", "get_name", item),
++            )
++            for item in (root, top)
++        ]
++        inner, outer = self.ax.rect(top), self.ax.rect(root)
++        if facts[0] != facts[1] or facts[1][0] != native.pid or facts[1][2] != title or not inner or not outer:
++            return False
++        beside = abs(inner[0] - outer[0]) > 3 or abs(inner[2] - outer[2]) > 3
++        above, below = outer[1] - inner[1], inner[1] + inner[3] - outer[1] - outer[3]
++        if beside or above > 3 or below > 3 or inner[3] <= outer[3] / 2:
++            return False
++        notes = []
++        twins = [w for w in self.b.desktop.windows(ctx=ctx, notes=notes) if (w.pid, w.title) == (native.pid, title)]
++        return not notes and len(twins) == 1
++
+     def validate_scope(self, target, within, ctx):
+         """Recheck the bound object's window and ancestor boundary.
+ 
+@@ -81,7 +104,7 @@ class NativeTarget:
+         obj = self.store.get(target["node"], target["surface"]).obj
+         require(target["node"] not in within, "An ancestor scope cannot contain the target itself.", "invalid_request")
+         required = {self.ax.native_key(self.store.get(ref, target["surface"]).obj) for ref in within}
+-        current, seen = obj, set()
++        current, seen, last = obj, set(), None
+         for _ in range(128):
+             if current is None or self.ax.native_key(current) in seen:
+                 break
+@@ -92,10 +115,11 @@ class NativeTarget:
+                 if not required <= seen:
+                     raise Failure("The selected control left its observed ancestor scope.", "stale_target")
+                 break
++            last = current
+             current = self.call("Accessible", "get_parent", current)
+         else:
+             raise Failure("The native parent path exceeded its verification budget.", "input_unavailable")
+-        if self.ax.native_key(root) not in seen:
++        if self.ax.native_key(root) not in seen and not (required <= seen and self.same_window(native, root, last, ctx)):
+             raise Failure("The native control no longer belongs to the selected working window.", "stale_target")
+         return obj
+ 
+diff --git a/tests/regression/test_linux_split_window_scope.py b/tests/regression/test_linux_split_window_scope.py
+new file mode 100644
+index 00000000..d7f1d2ec
+--- /dev/null
++++ b/tests/regression/test_linux_split_window_scope.py
+@@ -0,0 +1,108 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++TITLE = "Untitled 1 - Sheets"
++
++
++class Node:
++    def __init__(self, key, parent=None, *, name="", role="panel", pid=7, rect=None):
++        self.key, self.parent, self.name, self.role, self.pid, self.rect = key, parent, name, role, pid, rect
++
++
++@pytest.fixture
++def scene():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        module = importlib.import_module("computer_use_linux.control.native_target")
++        protocol = importlib.import_module("computer_use_linux.contracts.protocol")
++    root = Node("root", name=TITLE, role="frame", rect=(70, 27, 1850, 1053))
++    twin = Node("twin", name=TITLE, role="frame", rect=(70, 27, 1850, 1028))
++    bar = Node("bar", twin)
++    button = Node("button", bar)
++    window = SimpleNamespace(key="x", pid=7, title=TITLE, accessible=root)
++    windows = [window]
++    api = SimpleNamespace(
++        get_parent=lambda obj: obj.parent,
++        get_process_id=lambda obj: obj.pid,
++        get_role=lambda obj: obj.role,
++        get_name=lambda obj: obj.name,
++    )
++    ax = SimpleNamespace(
++        atspi=SimpleNamespace(Accessible=api),
++        call=lambda method, *args: method(*args),
++        native_key=lambda obj: obj.key,
++        live=Mock(),
++        rect=lambda obj: obj.rect,
++    )
++    store = SimpleNamespace(get=lambda ref, _: SimpleNamespace(obj={"button": button, "bar": bar, "root": root}[ref]))
++    desktop = SimpleNamespace(windows=lambda ctx, notes: windows)
++    target = module.NativeTarget(SimpleNamespace(ax=ax, desktop=desktop), store, None)
++    target.window = lambda *_: (None, window)
++
++    def check(within=()):
++        return target.validate_scope({"node": "button", "surface": "s"}, within, None)
++
++    return SimpleNamespace(**locals(), failure=protocol.Failure)
++
++
++def test_a_control_under_the_second_root_of_the_same_window_is_accepted(scene):
++    assert scene.check() is scene.button
++    assert scene.check(("bar",)) is scene.button
++
++
++def test_the_second_root_may_start_below_the_menu_bar(scene):
++    scene.twin.rect = (70, 52, 1850, 1028)
++    assert scene.check() is scene.button
++
++
++@pytest.mark.parametrize(
++    "change",
++    (
++        {"pid": 8},
++        {"name": "Untitled 2 - Sheets"},
++        {"role": "dialog"},
++        {"rect": (90, 27, 1850, 1028)},
++        {"rect": (70, 27, 1800, 1028)},
++        {"rect": (70, 27, 1850, 300)},
++        {"rect": (70, 0, 1850, 1028)},
++        {"rect": (70, 152, 1850, 1028)},
++        {"rect": None},
++    ),
++)
++def test_a_root_that_differs_from_the_window_is_refused(scene, change):
++    vars(scene.twin).update(change)
++    with pytest.raises(scene.failure):
++        scene.check()
++
++
++@pytest.mark.parametrize("change", ({"pid": 8}, {"title": "Untitled 2 - Sheets"}, {"title": ""}, {"title": None}))
++def test_two_roots_that_agree_with_each_other_but_not_with_the_window_are_refused(scene, change):
++    vars(scene.window).update(change)
++    if change.get("title") == "":
++        scene.root.name = scene.twin.name = ""
++    with pytest.raises(scene.failure):
++        scene.check()
++
++
++def test_two_windows_with_one_title_are_never_told_apart_by_guess(scene):
++    scene.windows.append(SimpleNamespace(key="y", pid=7, title=TITLE))
++    with pytest.raises(scene.failure):
++        scene.check()
++
++
++def test_a_window_that_could_not_be_read_may_have_the_same_title(scene):
++    scene.desktop.windows = lambda ctx, notes: notes.append("unread") or scene.windows
++    with pytest.raises(scene.failure):
++        scene.check()
++
++
++def test_a_control_outside_the_requested_ancestor_is_refused(scene):
++    with pytest.raises(scene.failure):
++        scene.check(("root",))

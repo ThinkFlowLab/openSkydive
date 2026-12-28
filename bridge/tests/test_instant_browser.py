@@ -2,6 +2,7 @@
 
 import sys
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -222,3 +223,28 @@ def test_edge_uses_the_same_checks_for_the_other_commands() -> None:
     assert [step.words for step, original in zip(edge, chrome) if step != original] == [
         "show the downloads page", "open the history",
     ]
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+@pytest.mark.parametrize("words,reply", [
+    ("what time is it in Tokyo?", "Tokyo, 2026-07-01 01:30."), ("伦敦现在几点", "伦敦，2026-06-30 17:30。"),
+    ("how many days until 24 December?", "177 days until 2026-12-24."), ("到12月24日还有几天", "距离 2026-12-24 还有 177 天。"),
+])
+def test_calendar_answers_are_checked_without_model_calls(platform: str, words: str, reply: str) -> None:
+    observed = (datetime(2026, 6, 30, 16, 30, tzinfo=timezone.utc),)
+    step = next(s for s in steps_for(platform) if s.words == words)
+    assert not step.asks_model
+    assert faults(step, START, START, seen(START, moments=observed, model_calls=1, said=reply))
+    assert not faults(step, START, START, seen(START, moments=observed, said=reply))
+    for wrong in ("", step.says + "oops", reply.replace("2026", "2027"), reply.replace("2026", "2025")):
+        assert faults(step, START, START, seen(START, moments=observed, said=wrong))
+
+
+@pytest.mark.parametrize("day,reply", [
+    (23, "1 day until 2026-12-24."), (24, "0 days until 2026-12-24."), (25, "364 days until 2027-12-24."),
+])
+def test_calendar_trial_counts_the_next_december(day: int, reply: str) -> None:
+    step = next(s for s in STEPS if s.words == "how many days until 24 December?")
+    now = seen(START, moments=(datetime(2026, 12, day),), said=reply)
+    assert not faults(step, START, START, now)
+    assert faults(step, START, START, replace(now, said="1 day until 2028-12-24."))

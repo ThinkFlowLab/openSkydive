@@ -1,0 +1,383 @@
+What: on GNOME, Super, Super+A or Super+S opens the overview of the desktop shell over every window. The driver did not
+  notice: the window still counted as active, its picture showed it without the overview, and keys and clicks for it went
+  to the overview or were refused with "Window manager did not grant the target input focus", Escape too. So a program
+  could not be used again until the overview was closed by other means.
+  Before keys, text, a paste, a click, a scroll or a drag on a picture for a window of a program, the driver now asks GNOME
+  Shell whether its overview is open (OverviewActive on the session bus, about 2 ms). If it is, it closes it, waits until
+  the shell says that it is gone, and then goes on as before. If the shell does not say so within a second, the input is
+  refused; the reason names the overview and advises a key for the whole desktop, such as Escape. A shell that is there
+  but does not answer is asked again for a second, and then the input is refused too; the reason then only advises to wait
+  and try again, as the overview may not be open and Escape could close a dialog. It asks once the window is found and the
+  desktop is reserved for the operation, so an operation on a lost window leaves the overview open. A click or a text can
+  still turn out to need no real pointer or key; the overview is closed for it too.
+  Reading, actions of a control, giving it the focus, opening its menu, keys and clicks for the whole desktop, and a drag
+  held step by step do not close it, so the overview can still be used on purpose. Without permission for real keys and
+  pointer, without a way to send them, as on Wayland, and without GNOME Shell, nothing changes.
+  Checked with GNOME 42 on Ubuntu 22.04.
+Default behaviour changed: yes, on Linux with GNOME. Input to a program closes an open overview first.
+Systems: Linux only.
+Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Upstream: TODO
+Remove when: the pinned commit handles the overview upstream.
+Test: tests/regression/test_linux_shell_overview.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+index 7ed8bcc0..11377973 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+@@ -33,6 +33,7 @@ from computer_use_linux.objects.native_store import NativeStore
+ from computer_use_linux.read.native_facts import FOLLOW_RELATIONS, NativeFacts
+ from computer_use_linux.read.pipeline import NativeQueryPipeline
+ from computer_use_linux.runtime.resource_scope.pipeline import NativeResourceScope
++from computer_use_linux.system.shell_overview import ShellOverview
+ from computer_use_linux.windowing.native_directory import NativeDirectory
+ 
+ CAPABILITIES = [
+@@ -204,6 +205,7 @@ class NativeExecution:
+         self.paste = NativePaste(backend, self.store, self.directory, recipients=self.keyboard_recipients)
+         self.pointer = NativePointer(backend, self.store, self.directory, self.captures)
+         self.launch = NativeLaunch(backend, self.directory)
++        self.overview = ShellOverview(backend.ax, backend.desktop)
+         self.global_input = NativeGlobalInput(backend)
+         self.drags = self.global_input.drags
+         self.app_drag = NativeAppDrag(backend, self.store, self.directory, self.captures, self.drags)
+@@ -344,9 +346,17 @@ class NativeExecution:
+                 self.b.ax.begin(ctx)
+             self.directory.validate(target, ctx)
+         ctx.check()
+-        return self.resources.acquire(
++        opened = self.resources.acquire(
+             target, intent, writable, ctx, click_contract, action_intent_offers=action_intent_offers
+         )
++        if writable and target.get("surface") is not None and self.overview.receives(intent["kind"]):
++            try:
++                self.overview.close(ctx)
++                opened["remainingMs"] = ctx.remaining_ms
++            except BaseException:
++                self.finish(self.current.token)
++                raise
++        return opened
+ 
+     def perform(self, method, params, ctx):
+         # Validate the entire frame before touching a provider or taking a
+diff --git a/os_adapter/linux/src/computer_use_linux/system/shell_overview.py b/os_adapter/linux/src/computer_use_linux/system/shell_overview.py
+new file mode 100644
+index 00000000..090f5f59
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/system/shell_overview.py
+@@ -0,0 +1,63 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import time
++
++from computer_use_linux.contracts.protocol import Failure
++
++NAME, PATH, PROPERTY = "org.gnome.Shell", "/org/gnome/Shell", "OverviewActive"
++NO_ANSWER = ("NoReply", "Timeout", "TimedOut")
++INPUT = ("click", "drag", "insert", "key", "paste", "replace", "scroll")
++
++
++class ShellOverview:
++    def __init__(self, ax, desktop):
++        self.gio, self.glib = getattr(ax, "gio", None), getattr(ax, "glib", None)
++        self.desktop = desktop
++
++    def receives(self, kind):
++        allowed = [getattr(self.desktop, name, False) is True for name in ("can_input", "allow_global_input")]
++        return kind in INPUT and self.gio is not None and all(allowed)
++
++    def _properties(self, bus, ctx, method, signature, *values):
++        limit = min(300, ctx.remaining_ms)
++        parameters = self.glib.Variant(signature, (NAME, PROPERTY, *values))
++        flags = self.gio.DBusCallFlags.NO_AUTO_START
++        reply = bus.call_sync(
++            NAME, PATH, "org.freedesktop.DBus.Properties", method, parameters, None, flags, limit, None
++        )
++        return reply.unpack()
++
++    def shown(self, bus, ctx):
++        try:
++            return self._properties(bus, ctx, "Get", "(ss)")[0] is True
++        except self.glib.Error as error:
++            name = self.gio.DBusError.get_remote_error(error)
++            return None if name is None or name.endswith(NO_ANSWER) else False
++
++    def close(self, ctx):
++        try:
++            bus = self.gio.bus_get_sync(self.gio.BusType.SESSION, None)
++        except self.glib.Error:
++            return
++        until, asked = time.monotonic() + 1, False
++        while (shown := self.shown(bus, ctx)) is not False:
++            if time.monotonic() >= until:
++                raise Failure(
++                    "The desktop shell's overview covers the program and did not close; no input was sent. "
++                    "Send a key for the whole desktop, such as Escape, then try again."
++                    if asked
++                    else "The desktop shell did not answer whether its overview covers the program; no input was "
++                    "sent. Wait a moment, then try again.",
++                    "input_unavailable",
++                )
++            if shown and not asked:
++                until, asked = time.monotonic() + 1, True
++                try:
++                    self._properties(bus, ctx, "Set", "(ssv)", self.glib.Variant("b", False))
++                except self.glib.Error:
++                    pass
++            else:
++                ctx.pause()
++        if asked:
++            ctx.pause(0.3)
+diff --git a/tests/regression/test_linux_shell_overview.py b/tests/regression/test_linux_shell_overview.py
+new file mode 100644
+index 00000000..3c5b3957
+--- /dev/null
++++ b/tests/regression/test_linux_shell_overview.py
+@@ -0,0 +1,245 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import MagicMock, patch
++
++import pytest
++
++
++class BusError(Exception):
++    pass
++
++
++SILENT = (BusError(None), BusError("org.freedesktop.DBus.Error.NoReply"))
++UNKNOWN = BusError("org.freedesktop.DBus.Error.ServiceUnknown")
++
++
++@pytest.fixture
++def linux():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return SimpleNamespace(
++            shell=importlib.import_module("computer_use_linux.system.shell_overview"),
++            native=importlib.import_module("computer_use_linux.runtime.native"),
++            Failure=importlib.import_module("computer_use_linux.contracts.protocol").Failure,
++        )
++
++
++def overview(linux, *states, refuse=(), **desktop):
++    states, calls, limits = list(states), [], []
++
++    def call_sync(name, path, interface, method, parameters, reply, flags, limit, stop):
++        calls.append((method, parameters))
++        limits.append((flags, limit))
++        state = (states.pop(0) if len(states) > 1 else states[0]) if method == "Get" else None
++        if method in refuse:
++            raise UNKNOWN
++        if isinstance(state, BusError):
++            raise state
++        return SimpleNamespace(unpack=lambda: (state,))
++
++    gio = SimpleNamespace(
++        BusType=SimpleNamespace(SESSION=1),
++        DBusCallFlags=SimpleNamespace(NO_AUTO_START="no start"),
++        DBusError=SimpleNamespace(get_remote_error=lambda error: error.args[0]),
++        bus_get_sync=lambda *_: SimpleNamespace(call_sync=call_sync),
++    )
++    glib = SimpleNamespace(Error=BusError, Variant=lambda signature, value: value)
++    screen = SimpleNamespace(**{"can_input": True, "allow_global_input": True, **desktop})
++    shell = linux.shell.ShellOverview(SimpleNamespace(gio=gio, glib=glib), screen)
++    shell.limits = limits
++    return shell, calls
++
++
++def context(remaining=5000):
++    waits = []
++    return SimpleNamespace(
++        check=lambda: None, pause=lambda seconds=0.02: waits.append(seconds), waits=waits, remaining_ms=remaining
++    )
++
++
++def test_a_closed_overview_costs_one_question(linux):
++    shell, calls = overview(linux, False)
++    ctx = context()
++    shell.close(ctx)
++    assert [method for method, _ in calls] == ["Get"] and not ctx.waits
++
++
++def test_an_open_overview_is_closed_and_waited_for(linux):
++    shell, calls = overview(linux, True, True, False)
++    ctx = context()
++    shell.close(ctx)
++    assert [method for method, _ in calls] == ["Get", "Set", "Get", "Get"]
++    assert calls[1][1] == ("org.gnome.Shell", "OverviewActive", False)
++    assert ctx.waits == [0.02, 0.3]
++
++
++def test_a_desktop_without_the_shell_is_left_alone(linux):
++    shell, calls = overview(linux, True, refuse=("Get",))
++    shell.close(context())
++    assert [method for method, _ in calls] == ["Get"]
++
++
++def test_a_desktop_without_a_session_bus_is_left_alone(linux):
++    shell, calls = overview(linux, True)
++    shell.gio.bus_get_sync = MagicMock(side_effect=BusError)
++    shell.close(context())
++    assert not calls
++
++
++def test_a_shell_that_answers_late_is_asked_again(linux):
++    shell, calls = overview(linux, *SILENT, True, False)
++    shell.close(context())
++    assert [method for method, _ in calls] == ["Get", "Get", "Get", "Set", "Get"]
++    shell, calls = overview(linux, SILENT[0], False)
++    ctx = context()
++    shell.close(ctx)
++    assert [method for method, _ in calls] == ["Get", "Get"] and ctx.waits == [0.02]
++
++
++@pytest.mark.parametrize("states", [(SILENT[0],), (SILENT[1],), (True,), (True, SILENT[0])])
++def test_the_input_is_refused_after_about_a_second_with_advice(linux, states):
++    shell, calls = overview(linux, *states)
++    ctx, now = context(), [0.0]
++    ctx.pause = lambda seconds=0.02: now.__setitem__(0, now[0] + seconds)
++    with patch.object(linux.shell.time, "monotonic", lambda: now[0]), pytest.raises(linux.Failure) as caught:
++        shell.close(ctx)
++    assert 1 <= now[0] < 1.1 and caught.value.code == "input_unavailable"
++    assert "no input was sent" in str(caught.value) and "try again" in str(caught.value)
++    assert ("Escape" in str(caught.value)) is ("Wait a moment" not in str(caught.value)) is (states[0] is True)
++    assert ("did not close" in str(caught.value)) is (states[0] is True)
++    assert ("Set" in [method for method, _ in calls]) is (states[0] is True)
++
++
++def test_an_answer_that_fails_while_the_overview_closes_is_not_taken_for_closed(linux):
++    shell, calls = overview(linux, True, *SILENT, False)
++    ctx = context()
++    shell.close(ctx)
++    assert [method for method, _ in calls] == ["Get", "Set", "Get", "Get", "Get"]
++    assert ctx.waits == [0.02, 0.02, 0.3]
++
++
++def test_a_shell_that_stops_answering_while_it_closes_stops_the_input(linux):
++    shell, _ = overview(linux, True, SILENT[0])
++    clock = iter(range(100))
++    with patch.object(linux.shell.time, "monotonic", lambda: next(clock)), pytest.raises(linux.Failure):
++        shell.close(context())
++
++
++@pytest.mark.parametrize("remaining, limit", [(5000, 300), (40, 40)])
++def test_the_question_does_not_start_the_shell_and_keeps_the_time_of_the_request(linux, remaining, limit):
++    shell, _ = overview(linux, True, False)
++    shell.close(context(remaining))
++    assert shell.limits == [("no start", limit)] * 3
++
++
++@pytest.mark.parametrize(
++    "kind, desktop, expected",
++    [
++        ("key", {}, True),
++        ("click", {}, True),
++        ("drag", {}, True),
++        ("insert", {}, True),
++        ("paste", {}, True),
++        ("replace", {}, True),
++        ("scroll", {}, True),
++        ("action", {}, False),
++        ("focus", {}, False),
++        ("openMenu", {}, False),
++        ("drag_begin", {}, False),
++        ("drag_move", {}, False),
++        ("key", {"can_input": False}, False),
++        ("key", {"allow_global_input": False}, False),
++    ],
++)
++def test_only_an_operation_that_can_send_input_asks_the_shell(linux, kind, desktop, expected):
++    assert overview(linux, True, **desktop)[0].receives(kind) is expected
++
++
++def test_a_backend_without_a_session_bus_is_not_asked(linux):
++    screen = SimpleNamespace(can_input=True, allow_global_input=True)
++    assert not linux.shell.ShellOverview(SimpleNamespace(), screen).receives("key")
++
++
++@pytest.mark.parametrize("refuse", [(), ("Set",)])
++def test_an_overview_that_stays_open_stops_the_input(linux, refuse):
++    shell, calls = overview(linux, True, refuse=refuse)
++    ctx, now = context(), [0.0]
++    ctx.pause = lambda seconds=0.02: now.__setitem__(0, now[0] + seconds)
++    with patch.object(linux.shell.time, "monotonic", lambda: now[0]), pytest.raises(linux.Failure) as caught:
++        shell.close(ctx)
++    assert [method for method, _ in calls].count("Set") == 1 and 1 <= now[0] < 1.1
++    assert caught.value.code == "input_unavailable" and "did not close" in str(caught.value)
++
++
++def test_the_driver_asks_the_shell_of_its_own_desktop(linux):
++    backend = MagicMock()
++    shell = linux.native.NativeExecution(backend, "session").overview
++    assert isinstance(shell, linux.shell.ShellOverview)
++    assert shell.gio is backend.ax.gio and shell.desktop is backend.desktop
++
++
++def execution(linux, order, close=None, valid=None):
++    def step(name, error):
++        def run(*_args, **_options):
++            order.append(name)
++            if error:
++                raise error
++
++        return run
++
++    def acquire(*_args, **_options):
++        order.append("acquire")
++        item.resources.current = SimpleNamespace(token="token")
++        return {"remainingMs": 9000}
++
++    item = linux.native.NativeExecution.__new__(linux.native.NativeExecution)
++    vars(item).update(
++        expire=lambda: None,
++        drags=SimpleNamespace(admit=lambda *_, **__: None),
++        b=SimpleNamespace(ax=SimpleNamespace(begin=lambda _: None)),
++        overview=SimpleNamespace(receives=lambda kind: kind != "action", close=step("overview", close)),
++        directory=SimpleNamespace(validate=step("validate", valid)),
++        resources=SimpleNamespace(
++            current=None, acquire=acquire, release_native_resources=lambda token: order.append("release " + token)
++        ),
++    )
++    return item
++
++
++@pytest.mark.parametrize(
++    "target, kind, writable, expected",
++    [
++        ({"surface": "s", "capture": None}, "key", True, ["validate", "acquire", "overview"]),
++        ({"surface": "s", "capture": "c"}, "click", True, ["validate", "acquire", "overview"]),
++        ({"surface": "s", "capture": None}, "action", True, ["validate", "acquire"]),
++        ({"surface": "s", "capture": None}, "read", False, ["validate", "acquire"]),
++        ({"surface": None, "capture": "c"}, "click", True, ["acquire"]),
++        ({"global": True}, "key", True, ["acquire"]),
++    ],
++)
++def test_only_input_to_a_program_closes_the_overview(linux, target, kind, writable, expected):
++    order = []
++    item = execution(linux, order)
++    opened = item.begin_operation(target, {"kind": kind, "parameters": {}}, writable, context())
++    assert opened["remainingMs"] == (5000 if "overview" in expected else 9000)
++    assert order == expected
++
++
++def test_an_operation_on_a_lost_window_leaves_the_overview_open(linux):
++    order = []
++    item = execution(linux, order, valid=linux.Failure("Gone.", "stale_target"))
++    with pytest.raises(linux.Failure):
++        item.begin_operation({"surface": "s", "capture": None}, {"kind": "key", "parameters": {}}, True, context())
++    assert order == ["validate"]
++
++
++def test_an_overview_that_does_not_close_ends_the_operation(linux):
++    order = []
++    item = execution(linux, order, close=linux.Failure("Open.", "input_unavailable"))
++    with pytest.raises(linux.Failure):
++        item.begin_operation({"surface": "s", "capture": None}, {"kind": "key", "parameters": {}}, True, context())
++    assert order == ["validate", "acquire", "overview", "release token"]

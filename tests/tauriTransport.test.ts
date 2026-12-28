@@ -50,3 +50,9 @@ describe("TauriTransport", () => {
     expect(shell.unlistened).toEqual(["agent-event"]);
   });
 });
+
+it("requests focus transfer with a typed task in a single shell call", () => {
+  const shell = new FakeShell();
+  new TauriTransport(shell).send({ type: "start", task: "t", mode: "act", text: "next tab", ui: [] }, true);
+  expect(shell.invoked).toEqual([{ command: "send_command", args: { fromBar: true, line: expect.any(String) } }]);
+});
