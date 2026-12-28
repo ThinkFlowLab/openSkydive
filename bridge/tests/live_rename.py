@@ -9,6 +9,7 @@ import pytest
 from openskydive_bridge.computer_folders import download_revealer
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.selected_rename import for_platform
+from openskydive_bridge.selected_zip import for_platform as zip_for
 from tests.live_folders import _check_selection, _require_hosted, request_selection, selection_sample
 from tests.test_local_answers import Told
 
@@ -45,3 +46,21 @@ async def test_selected_download() -> None:
         await rename(target, f"把选中的文件重命名为“{item.stem}”")
         verify(target, item, original)
         print("Verified Explorer rename and reversal with the same file identity, extension and bytes")
+
+
+async def verify_handoff(platform: str, words: str) -> None:
+    app = Told()
+    app.session.use_rename(for_platform(platform))
+    app.session.use_zip(zip_for(platform))
+    await app.says(words)
+    assert len(app.planner.queries) == 1 and not app.desktop.calls
+    assert app.planner.queries[0].endswith(words)
+
+
+@pytest.mark.asyncio
+async def test_file_handoff() -> None:
+    _require_hosted()
+    assert sys.platform in {"darwin", "linux"}
+    for words in ("zip the selected file", "压缩选中的文件", "rename the selected file to Plans", "把选中的文件重命名为“计划”"):
+        await verify_handoff(sys.platform, words)
+        print("Verified one planner handoff for", words)

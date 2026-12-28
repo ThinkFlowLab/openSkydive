@@ -77,7 +77,9 @@ jobs:
       - if: runner.os != 'Windows'
         run: mkdir -p "$HOME/Downloads" "$HOME/Documents"
       - if: runner.os == 'Windows'
-        run: python -m pytest -q -s tests/test_selected_rename.py tests/live_rename.py
+        run: python -m pytest -q -s tests/test_selected_rename.py tests/live_rename.py::test_selected_download
+      - if: runner.os != 'Windows'
+        run: python -m pytest -q -s tests/live_rename.py::test_file_handoff
       - if: runner.os == 'macOS'
         run: python -m pytest -q -s tests/live_folders.py
       - if: runner.os == 'Linux'

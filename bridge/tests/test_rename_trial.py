@@ -26,3 +26,10 @@ def test_verify_the_same_download_moved(tmp_path: Path, case: str) -> None:
             return
     with pytest.raises(AssertionError):
         live_rename.verify(item, target, original)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("words", ["zip the selected file", "压缩选中的文件", "rename the selected file to Plans", "把选中的文件重命名为“计划”"])
+async def test_selected_file_handoff(platform: str, words: str) -> None:
+    await live_rename.verify_handoff(platform, words)
