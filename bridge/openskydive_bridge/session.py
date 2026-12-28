@@ -359,7 +359,7 @@ class Session:
         self._player: Media | None = None
         self._hide: app_switch.Resolver | None = None
         self._size_window: app_switch.Resolver | None = None
-        self._window_kind: str | None = None  # the last window command that ran here
+        self._window_kind: str | None = None  # what last sized a window: a command here, or perhaps the model
         self._switch: app_switch.Resolver | None = None
         self._pair_windows: window_pair.Resolver | None = None
         self._rename: FolderOpener | None = None
@@ -772,7 +772,7 @@ class Session:
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         for page in window_size.pages(kind, chinese):
             if await self._run_app_command(command, page, self._size_window):
-                self._window_kind = kind
+                self._window_kind = self._window_kind if kind == "next" else kind
                 return True
         return False
 
@@ -1003,6 +1003,7 @@ class Session:
     async def _ask(self, command: Command, text: str) -> None:
         """Runs a request; ``text``: its words, with what came before them when the agent has no memory of it."""
         self._clear_instant_cache()
+        self._window_kind = window_size.BY_THE_MODEL
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
         await self._begin(command.task, self._request(command, text), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
@@ -1130,6 +1131,7 @@ class Session:
         if self._mode == "act" and not self._background:
             authorize.bring_forward_with(self._show)
         self._say_model()
+        self._window_kind = window_size.BY_THE_MODEL
         if authorize.ask_first is not None:
             authorize.ask_first.begin()
         authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request

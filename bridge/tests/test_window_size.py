@@ -226,6 +226,30 @@ async def test_restore_after_minimize_is_not_for_the_maximized_window_behind(sti
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("before", ["minimize Chrome", "shrink all of them"])
+async def test_restore_after_the_model_acted_can_mean_a_window_it_minimized(still: Mock, before: str) -> None:
+    trial = Told()
+    asked: list[str] = []
+    trial.session.use_window_size(lambda key: asked.append(key) or (lambda allowed: True))
+    session = trial.session
+    for task, words in (("a", before), ("b", "restore the window")):
+        trial._events.clear()
+        await session.handle(Command("start", {"task": task, "text": words, "mode": "act"}))
+        await _wait_for(trial._events, "done", "failed")
+    await session.close()
+    assert not asked and len(trial.planner.queries) == 2
+
+
+@pytest.mark.asyncio
+async def test_restore_after_the_next_window_can_mean_the_minimized_one(still: Mock) -> None:
+    trial = Told()
+    asked: list[str] = []
+    trial.session.use_window_size(lambda key: asked.append(key) or (lambda allowed: True))
+    await trial.says("minimize", "next window", "restore the window")
+    assert asked == ["minimize", "next"] and len(trial.planner.queries) == 1
+
+
+@pytest.mark.asyncio
 async def test_restore_after_another_window_command_is_for_the_window_in_front(still: Mock) -> None:
     trial = Told()
     asked: list[str] = []
