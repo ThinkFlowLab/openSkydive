@@ -397,6 +397,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   Replay uses a local server and does not call a model service.
 - **The manual Brave test** runs on GitHub's Linux machines. They download a package signing key and Brave
   from `brave-browser-apt-release.s3.brave.com`. The app never starts this test.
+- **The manual Opera test** runs on GitHub's Windows and Mac machines. winget downloads the installer from
+  `get.geo.opera.com`, and Homebrew from the address in its Opera cask. The app never starts this test.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
   GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,

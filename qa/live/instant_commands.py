@@ -122,12 +122,12 @@ def scrolls_a_page(way: Literal["down", "up"]) -> Change:
 
 def loads_again(first: Window, before: Window, now: Window) -> str:
     return _said(now.front.loaded != before.front.loaded, "the page was not loaded again") or _same(
-        now.front, before.front, but=("loaded", "scroll", "text"))
+        now.front, before.front, but=("loaded", "scroll", "text", "bottom", "view"))  # a bar of Opera's own moves by 2 px
 
 
 def leaves_the_page(first: Window, before: Window, now: Window) -> str:
     """The keys now go to a field of the browser: its address bar, or its search on the page."""
-    return _said(not now.front.focused, "the page still has the keys") or _same(now.front, before.front, but=("focused",))
+    return _said(not now.front.focused, "the page still has the keys") or _same(now.front, before.front, but=("focused", "bottom", "view"))
 
 
 def text(value: str) -> Change:
@@ -297,6 +297,33 @@ def steps_for(platform: str) -> tuple[Step, ...]:
 
 def brave_steps(steps: tuple[Step, ...]) -> tuple[Step, ...]:
     return tuple(replace(step, change=tabs(+1, "Downloads")) if step.words == "show the downloads page" else step for step in steps)
+
+
+@dataclass(frozen=True)
+class Differs:
+    """How a browser differs from Chrome: its new tab, and what the model gets because its keys are not known."""
+
+    new_tab: str
+    to_the_model: frozenset[str]
+    on_a_mac: frozenset[str] = frozenset()  # and there these too
+
+
+_NOT_KNOWN = frozenset({"bookmark this page", "show the downloads page", "open the history"})
+OTHERS = {
+    "opera": Differs("Speed Dial", _NOT_KNOWN | {"go to the last tab"}, on_a_mac=frozenset({"find on this page"})),
+}
+
+
+def other_steps(steps: tuple[Step, ...], browser: str, platform: str) -> tuple[Step, ...]:
+    differs = OTHERS[browser]
+    to_the_model = differs.to_the_model | (differs.on_a_mac if platform == "darwin" else frozenset())
+
+    def adapted(step: Step) -> Step:
+        if step.words in to_the_model:
+            return replace(step, change=nothing, asks_model=True, opens_a_bubble=False, bookmarks=False)
+        return replace(step, change=tabs(+1, differs.new_tab)) if step.words == "open a new tab" else step
+
+    return tuple(map(adapted, steps))
 
 
 def edge_steps(steps: tuple[Step, ...], panel_visible: Callable[[str, str], bool]) -> tuple[Step, ...]:

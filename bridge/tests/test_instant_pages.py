@@ -88,7 +88,7 @@ def port():
         if request.path != "/json/list":
             return None
         at = f"ws://127.0.0.1:{server.socket.getsockname()[1]}"
-        body = json.dumps([{"type": kind, "id": kind[0] + path, "title": path, "webSocketDebuggerUrl": f"{at}/{path}"}
+        body = json.dumps([{"type": kind, "id": kind[0] + path, "title": path, "url": f"http://127.0.0.1/{path}", "webSocketDebuggerUrl": f"{at}/{path}"}
                            for kind, path in (("page", "one"), ("page", "gone"), ("page", "closing"), ("worker", "w"))]).encode()
         return Response(http.HTTPStatus.OK, "OK", Headers({"Content-Length": str(len(body))}), body)
 
@@ -103,6 +103,15 @@ def test_chrome_is_asked_over_its_port(port):
     assert [target["title"] for target in chrome.targets()] == ["one", "gone", "closing"]
     assert chrome.ask(chrome.targets()[0], "Page.navigate", {"url": "x"}) == {"got": {"url": "x"}}
     assert chrome.looks() == [{**LOOK, "id": "pone", "window": 7}]
+
+
+@pytest.mark.parametrize("shown", (True, False))
+def test_a_start_page_that_opera_keeps_hidden_is_no_tab(monkeypatch, shown):
+    opera = DevTools(4711)
+    monkeypatch.setattr(opera, "targets", lambda: [{"id": "s", "url": "chrome://startpage/"}, {"id": "one", "url": "http://127.0.0.1/One"}])
+    answers = {"Runtime.evaluate": {"result": {"value": json.dumps({**LOOK, "shown": shown})}}, "Browser.getWindowForTarget": {"windowId": 7}}
+    monkeypatch.setattr(opera, "ask", lambda target, method, params: answers[method])
+    assert [each["id"] for each in opera.looks()] == (["s", "one"] if shown else ["one"])
 
 
 class FakeChrome:
@@ -398,32 +407,41 @@ def test_mac_popup_closes_while_the_capture_indicator_remains(monkeypatch: pytes
         browser.close()
 
 
-@pytest.mark.parametrize("name", ["edge", "brave"])
-def test_selected_browser_uses_the_same_isolated_profile_in_both_windows(monkeypatch, tmp_path, name):
-    edge = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-    brave = tmp_path / ("brave-browser.exe" if sys.platform == "win32" else "brave-browser")
-    program = edge if name == "edge" else brave
+INSTALLED = [("edge", "Microsoft/Edge/Application/msedge.exe"), ("brave", "brave-browser"), ("opera", "Programs/Opera/opera.exe"), ("opera", "Opera/opera.exe")]
+
+
+@pytest.fixture
+def own_computer(monkeypatch, tmp_path):
+    for name in ("PATH", "ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setattr(instant_pages, "PROGRAMS", {name: tuple(place for place in places if not place.startswith("/Applications"))
+                                                    for name, places in instant_pages.PROGRAMS.items()})
+    return tmp_path
+
+
+@pytest.mark.parametrize(("name", "place"), INSTALLED)
+def test_selected_browser_is_the_one_that_opens(monkeypatch, own_computer, name, place):
+    program = own_computer / (f"{place}.exe" if sys.platform == "win32" and "." not in place else place)
     program.parent.mkdir(parents=True, exist_ok=True)
     program.touch(mode=0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
     monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", name)
+    assert Path(instant_pages._test_browser()) == program
+
+
+def test_both_windows_use_the_same_isolated_profile(monkeypatch):
     chrome = FakeChrome()
     browser, _ = opened(monkeypatch, chrome)
     try:
-        assert [command[0] for command in chrome.starts] == [str(program)] * 2
-        assert all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
+        assert len(chrome.starts) == 2 and all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
     finally:
         browser.close()
 
 
-@pytest.mark.parametrize(("name", "program"), [("edge", "msedge.exe"), ("brave", "brave-browser")])
-def test_missing_browser_stops_before_opening_a_different_browser(monkeypatch, tmp_path, name, program):
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+@pytest.mark.parametrize(("name", "place"), INSTALLED)
+def test_missing_browser_stops_before_opening_a_different_browser(monkeypatch, own_computer, name, place):
     monkeypatch.setenv("OPENSKYDIVE_TEST_BROWSER", name)
     chrome = FakeChrome()
-    with pytest.raises(FileNotFoundError, match=program):
+    with pytest.raises(FileNotFoundError, match=Path(place).name):
         opened(monkeypatch, chrome)
     assert not chrome.starts
 

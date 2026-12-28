@@ -89,11 +89,18 @@ LOOK = """JSON.stringify({shown: document.visibilityState === 'visible', title: 
  pressed: window.pressed || [], ticked: [...document.querySelectorAll('label input:checked')].map(el => el.parentElement.textContent),
  text: (document.querySelector('textarea') || {value: ''}).value})"""
 Found = TypeVar("Found")
+OPERAS_START_PAGE = "chrome://startpage"  # Opera keeps hidden ones that are no tabs
 OPENS_WITHIN_S = 25.0
 ANSWERS_WITHIN_S = 5.0
 QUITS_WITHIN_S = 60.0
 FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-search-engine-choice-screen", "--remote-debugging-port=0",
          "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding")
+
+PROGRAMS = {
+    "brave": ("brave-browser",),
+    "edge": ("${ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe",),
+    "opera": ("${LOCALAPPDATA}/Programs/Opera/opera.exe", "${ProgramFiles}/Opera/opera.exe", "/Applications/Opera.app/Contents/MacOS/Opera"),
+}
 
 
 def page(name: str) -> str:
@@ -148,7 +155,8 @@ class DevTools:
         for target in self.targets():
             try:
                 look = json.loads(self.ask(target, "Runtime.evaluate", {"expression": LOOK})["result"]["value"])
-                found.append({**look, "id": target["id"], "window": self.ask(target, "Browser.getWindowForTarget", {})["windowId"]})
+                if look["shown"] or not target["url"].startswith(OPERAS_START_PAGE):
+                    found.append({**look, "id": target["id"], "window": self.ask(target, "Browser.getWindowForTarget", {})["windowId"]})
             except (OSError, KeyError, ValueError, WebSocketException):
                 continue
         return found
@@ -184,18 +192,14 @@ def port_in(profile: Path) -> int | None:
 
 
 def _test_browser() -> str:
-    name = os.environ.get("OPENSKYDIVE_TEST_BROWSER")
-    if name == "brave":
-        brave = shutil.which("brave-browser")
-        if not brave:
-            raise FileNotFoundError("brave-browser")
-        return brave
-    if name != "edge":
+    name = os.environ.get("OPENSKYDIVE_TEST_BROWSER", "chrome")
+    if name == "chrome":
         return _find_chrome()
-    edge = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
-    if not edge.is_file():
-        raise FileNotFoundError(edge)
-    return str(edge)
+    places = [os.path.expandvars(place) for place in PROGRAMS[name]]
+    for place in places:
+        if program := shutil.which(place):
+            return program
+    raise FileNotFoundError(f"{name}: {places}")
 
 
 class Browser:

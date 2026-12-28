@@ -12,7 +12,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "bridge")]
 from PIL import ImageGrab  # noqa: E402
 
 from bridge_task import Bridge  # noqa: E402
-from instant_commands import brave_steps, edge_steps, lost_bookmarks, named_steps, steps_for  # noqa: E402
+from instant_commands import OTHERS, brave_steps, edge_steps, lost_bookmarks, named_steps, other_steps, steps_for  # noqa: E402
 from instant_live import FILM_EVERY_S, TASK, Clock, Film, Session, say_all, warm_up  # noqa: E402
 from instant_pages import Browser  # noqa: E402
 from openskydive_bridge.instant import _linux_target_reader  # noqa: E402
@@ -52,6 +52,8 @@ def run(out: Path, chrome_flags: tuple[str, ...]) -> int:
                 steps = brave_steps(steps)
             elif os.environ.get("OPENSKYDIVE_TEST_BROWSER") == "edge":
                 steps = edge_steps(steps, browser.panel_visible)
+            elif os.environ.get("OPENSKYDIVE_TEST_BROWSER") in OTHERS:
+                steps = other_steps(steps, os.environ["OPENSKYDIVE_TEST_BROWSER"], sys.platform)
             failed = say_all(session, steps, film, ImageGrab.grab, out)
         kept = browser.quit()
     finally:
