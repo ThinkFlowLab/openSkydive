@@ -117,7 +117,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts\setup-agent.ps1 -CuDir "$env:RUNNER_TEMP\computer-use"
         id: setup
-      - run: bridge\.venv\Scripts\python.exe -u qa\live\instant_browser.py --out "$env:RUNNER_TEMP\instant"
+      - run: .venv\Scripts\python.exe -m tests.probe_find
+        working-directory: bridge
       - name: Measure Instant commands
         if: ${{ !cancelled() && inputs.candidate != '' && steps.setup.outcome == 'success' }}
         timeout-minutes: 5
