@@ -76,8 +76,8 @@ def test_linux_requires_x11(env: dict[str, str], monkeypatch) -> None:
     assert capture_for("linux", env) is None
 
 
-def test_mac_needs_a_separate_permission_path() -> None:
-    assert capture_for("darwin", {}) is None
+def test_mac_uses_the_screen_stream() -> None:
+    assert capture_for("darwin", {}) is computer_capture.save_mac_screen
 
 
 def test_windows_resolves_the_users_screenshots_folder(tmp_path: Path, monkeypatch) -> None:

@@ -184,7 +184,7 @@ The local lock command asks Windows or Linux to lock the current session. It rea
 
 ## Screenshots by request
 
-A local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.
+On macOS, the screen helper uses existing Screen Recording permission to save the main display to your Desktop. If access or the helper is missing, the request goes to the model. On Windows and Linux with X11, a local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.
 
 ## Desktop appearance
 

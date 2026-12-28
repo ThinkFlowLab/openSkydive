@@ -405,7 +405,7 @@ The whole request must match a command. openSkydive sends ambiguous requests suc
 
 On Windows or a Linux desktop with loginctl, say `lock the screen`. The bridge waits for the current session to report a lock. If the bridge cannot confirm the lock, check the screen before you leave. Background, Private mode, sharing one app and requiring confirmation for every step each disable this local command.
 
-On Windows or Linux with X11, say `take a screenshot` to save a PNG of all displays. The local command requires Pillow and a folder that allows hard links. On X11, Pillow needs XCB. A second capture with the same name fails. Guide and Dry run leave the screen unread. Private mode, sharing one app or requiring confirmation for every step blocks local capture.
+Say `take a screenshot` or `截个屏` to save a PNG. Windows and Linux with X11 capture all displays. On macOS, the screen helper saves the main display to your Desktop. If the helper or Screen Recording permission is missing, the model receives the request. The local command requires Pillow and a folder that allows hard links. On X11, Pillow needs XCB. A second capture with the same name fails. Guide and Dry run leave the screen unread. Private mode, sharing one app or requiring confirmation for every step blocks local capture.
 
 On macOS, Windows or GNOME, use `dark mode on` or `dark mode off` to change the desktop theme. Windows changes both the system and app settings. On GNOME, turning dark mode off restores the default preference. Apps can ignore that preference.
 

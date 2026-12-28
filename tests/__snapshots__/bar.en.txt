@@ -6540,10 +6540,17 @@ data-chip: Expand · K1
 + title: Take a screenshot of all displays
 + Take a screenshot of all displays
 
-## step.scheduleTimer
+## step.macScreenshot
 (as before, but)
 - title: Take a screenshot of all displays
 - Take a screenshot of all displays
++ title: Take a screenshot of the main display
++ Take a screenshot of the main display
+
+## step.scheduleTimer
+(as before, but)
+- title: Take a screenshot of the main display
+- Take a screenshot of the main display
 + title: Set a timer for E1 seconds
 + Set a timer for E1 seconds
 
@@ -7301,9 +7308,14 @@ data-chip: Collapse · K1
 - The alarm will ring again in nine minutes.
 + System Events is unavailable. Check System Settings → Privacy & Security → Automation.
 
-## done.darkOn
+## done.noCaptureAccess
 (as before, but)
 - System Events is unavailable. Check System Settings → Privacy & Security → Automation.
++ The screen helper is unavailable. Check Screen Recording in System Settings.
+
+## done.darkOn
+(as before, but)
+- The screen helper is unavailable. Check Screen Recording in System Settings.
 + Dark mode is on.
 
 ## done.darkOff

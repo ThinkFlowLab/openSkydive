@@ -577,7 +577,7 @@ class Session:
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         self._last_without_model, self._last_answered = command.task, None
-        await self._run_local(command, CaptureAgent(self._capture, self._desktop_epoch, self._preview(), chinese))
+        await self._run_local(command, CaptureAgent(self._capture, self._local_access(command), self._preview(), chinese))
         return True
 
     def use_appearance(self, change: Appearance | None) -> None:

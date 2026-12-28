@@ -14,7 +14,8 @@ from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .commands.websites import Page
 from .computer_appearance import Appearance
-from .computer_capture import Capture
+from .computer_capture import Capture, save_mac_screen
+from .screen_stream import ScreenRecordingPermission, ScreenStreamError, ScreenStreamUnavailable
 from .computer_lock import LockScreen
 from .driver import plain_failure
 from .messages import Message
@@ -300,31 +301,42 @@ class ThemeAgent(PermissionAgent):
         return status, await self._after_dialog(epoch)
 
 
-class CaptureAgent(PreviewAgent):
-    def __init__(self, save: Capture, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
-        self._save, self._epoch, self._preview, self._chinese = save, epoch, preview, chinese
+class CaptureAgent(PermissionAgent):
+    def __init__(self, save: Capture, access: LocalAccess, preview: CommandPreview, chinese: bool) -> None:
+        super().__init__(access, preview)
+        self._save, self._chinese = save, chinese
+
+    def _title(self) -> Message:
+        main = self._save is save_mac_screen
+        title = Message("step.macScreenshot" if main else "step.screenshot")
+        if self._chinese:
+            return title.worded("截取主屏幕" if main else "截取所有屏幕")
+        return title
 
     async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
-        title = Message("step.screenshot")
-        if self._chinese:
-            title = title.worded("截取所有屏幕")
+        title = self._title()
         if (preview := await self._preview.before(title, self._chinese)) is not None:
             return preview
-        return await self._save_picture(title, on_event, authorize)
-
-    async def _save_picture(self, title: Message, on_event: OnEvent, authorize: Authorize) -> str:
         if (note := await authorize(str(title), "")) is not None:
             return note
-        epoch = self._epoch()
-        if epoch is None:
+        epoch = self._initial
+        if epoch is None or self._epoch() != epoch:
             return Message("done.interrupted")
+        try:
+            return await self._save_picture(title, on_event, epoch)
+        except (ScreenRecordingPermission, ScreenStreamUnavailable):
+            return await self._denied(epoch, conversation_id, on_event, authorize, Message("done.noCaptureAccess"))
+
+    async def _save_picture(self, title: Message, on_event: OnEvent, epoch: int) -> str:
         on_event("acted", {})
         expired = Event()
         try:
             saved = await _in_time(self._save, lambda: self._epoch() == epoch and not expired.is_set())
         except TimeoutError as error:
             raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
-        except (OSError, subprocess.SubprocessError) as error:
+        except (ScreenRecordingPermission, ScreenStreamUnavailable):
+            raise
+        except (OSError, subprocess.SubprocessError, ScreenStreamError) as error:
             raise AgentFailed(Message("failed.instantFailed", title=title)) from error
         finally:
             expired.set()

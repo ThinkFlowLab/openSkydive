@@ -87,6 +87,8 @@ def _linux_folder() -> Path:
 def capture_for(platform: str, env: Mapping[str, str]) -> Capture | None:
     if not importlib.util.find_spec("PIL"):
         return None
+    if platform == "darwin":
+        return save_mac_screen
     if platform == "win32":
         folder, display = _windows_folder, None
     elif platform == "linux" and env.get("DISPLAY") and not env.get("WAYLAND_DISPLAY") and env.get("XDG_SESSION_TYPE") != "wayland":
