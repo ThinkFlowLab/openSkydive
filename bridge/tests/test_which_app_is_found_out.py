@@ -12,12 +12,14 @@ import pytest
 
 from openskydive_bridge import authorizer
 from openskydive_bridge.arbiter import pause_button, stop
+from openskydive_bridge.closed_last import CLOSED_LAST
 from openskydive_bridge.first_look import look_code
 from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.real_agent import RealAgent
 from openskydive_bridge.runs_commands import MAY_HAVE_MOVED, Apps
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
 
+from .test_closed_last import CLOSED, OPENED, WRITE, _raw
 from .test_harmless_asks import Run
 from .test_ordered_tasks_ask_nothing import (
     CALCULATOR, EVERY, FOLDER, LIST, SHELL, SUM, TASKS, TERMINAL, Desktop, app_answers, go)  # noqa: F401
@@ -195,6 +197,18 @@ async def test_a_closed_terminal_under_any_name_is_asked_about(computer, kind, w
     run.computer._system._kinds["warp.exe"] = kind  # noqa: SLF001
     looks_with(run, opened(run, Process(95, 10, "warp.exe"), Window(950, 95, window_class, "~"), "Warp Preview"))
     assert await run.asked('computer.app("Warp Preview").type_text("dir")') == 1
+
+
+async def test_an_app_that_the_check_reads_is_not_looked_at_by_the_brain(computer):
+    """The brain closed its window last. It is still told so when only the check of a step, which did not run, read an app."""
+    run = computer(stuck=False)
+    run.computer._system._kinds["warp.exe"] = CONSOLE  # noqa: SLF001
+    looks = looks_with(run, opened(run, Process(95, 10, "warp.exe"), Window(950, 95, "Own", "~"), "Warp Preview"))
+    run.step.asked_for = WRITE
+    run.step.saw(_raw(OPENED))
+    run.step.saw(_raw(CLOSED))
+    assert await run.asked('computer.app("Warp Preview").type_text("dir")') == 1 and len(looks) == 1
+    assert run.step.closed_last() == CLOSED_LAST
 
 
 PLACES = {  # by the name it opens with: its window, and the app the driver shows for it

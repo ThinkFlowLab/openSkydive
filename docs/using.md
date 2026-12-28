@@ -350,7 +350,7 @@ Guide and Dry run preview the command without opening a folder.
 
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
-- **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first), `reopen the closed tab`,
+- **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first in Safe mode), `reopen the closed tab`,
   `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`.
 - **Page**: `go back`, `go forward`, `refresh the page`, `go to the address bar`, `find on this page`, `bookmark this page`, `后退`, `前进`, `刷新`,
   `地址栏`, `页内查找`, `收藏这个网页`. In Chrome, Edge, Brave and Chromium also `the browser's home page`, `the downloads page` with `open` or `show`
@@ -369,6 +369,12 @@ openSkydive answers these questions on your computer in all modes, including whe
 - Unit conversions include `5 miles in km`, `20 celsius in fahrenheit` and `5公里是多少英里`.
 
 The whole request must match a command. openSkydive sends ambiguous requests such as `next page`, `1,500 + 200`, `3 - 5`, `24/7` and `1920x1080` to the model. To ask for subtraction, say `what is 3 - 5` or `3 - 5 =`.
+
+On Windows or a Linux desktop with loginctl, say `lock the screen`. The bridge waits for the current session to report a lock. If the bridge cannot confirm the lock, check the screen before you leave. Background, Private mode, sharing one app and requiring confirmation for every step each disable this local command.
+
+On Windows or Linux with X11, say `take a screenshot` to save a PNG of all displays. The local command requires Pillow and a folder that allows hard links. On X11, Pillow needs XCB. A second capture with the same name fails. Guide and Dry run leave the screen unread. Private mode, sharing one app or requiring confirmation for every step blocks local capture.
+
+On Windows or GNOME, use `dark mode on` or `dark mode off` to change the desktop theme. Windows changes both the system and app settings. On GNOME, turning dark mode off restores the default preference. Apps can ignore that preference.
 
 To enable [weather forecasts](privacy.md#optional-weather-forecasts), launch the app with `OPENSKYDIVE_WEATHER=met.no`.
 Ask `weather in Tokyo` or `东京天气怎么样`. In Act mode, the app sends the city's approximate coordinates to MET Norway

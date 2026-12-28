@@ -29,7 +29,7 @@ from typing import Any, Callable, Mapping
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
 from .commands.aimed import Aimed
-from .commands.shortcut import Shortcut, Way, Wheel, chord_of, shown_keys
+from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
 from .commands.media import Request, request
 from .commands.websites import Page, destination
 from .commands.sound import Change
@@ -432,6 +432,52 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     else:
         message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
+_LOCK_SCREEN = sentence(r"lock (?:the |my )?(?:screen|computer|pc|laptop)", r"锁屏|锁定(?:屏幕|电脑)|(?:把)?(?:屏幕|电脑)锁(?:上|定|起来)")
+
+
+def lock_request(text: str, language: str | None) -> bool | None:
+    said = whole_command(text)
+    if not said or not _LOCK_SCREEN.fullmatch(said.casefold()):
+        return None
+    return answer_in_chinese(text, language)
+
+
+_SCREENSHOT = sentence(r"(?:(?:take|make|grab) a )?screen ?shot(?: of (?:the|my) (?:whole |entire )?screen)?",
+                       r"截(?:个|一?张)?(?:屏|图)|截取屏幕|屏幕截图")
+
+
+def wants_screenshot(text: str) -> bool:
+    said = whole_command(text)
+    return bool(said and _SCREENSHOT.fullmatch(said.casefold()))
+
+
+_DARK = r"(?:深色|暗黑|暗色|黑暗)模式"
+_ON = r"(?:打开|开启|切换到|切到|换成|使用)"
+
+
+_USE_DARK = sentence(r"(?:turn on|enable|switch to|use) (?:the )?dark mode|(?:turn |switch )?(?:the )?dark mode(?: on)?", rf"{_ON}?{_DARK}")
+_USE_LIGHT = sentence(r"(?:turn off|disable) (?:the )?dark mode|(?:turn |switch )?(?:the )?dark mode off|(?:turn on|enable|switch to|use) (?:the )?light mode|light mode(?: on)?",
+                            rf"(?:关闭|关掉|退出){_DARK}|{_ON}?(?:浅色|亮色|明亮)模式")
+
+
+def appearance(text: str) -> bool | None:
+    said = whole_command(text)
+    if not said:
+        return None
+    if _USE_DARK.fullmatch(said.casefold()):
+        return True
+    if _USE_LIGHT.fullmatch(said.casefold()):
+        return False
+    return None
+
+
+def theme_request(text: str, language: str | None) -> tuple[bool, bool] | None:
+    dark = appearance(text)
+    if dark is None:
+        return None
+    return dark, _speaks_chinese(language, bool(_CJK.search(text)))
 
 
 def media_request(text: str, language: str | None) -> Request | None:
@@ -1077,12 +1123,12 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
-def _excluded(target: Target) -> bool:
-    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None
+def _excluded(target: Target, command: Aimed) -> bool:
+    return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target):
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)

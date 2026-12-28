@@ -120,6 +120,12 @@ def _risky(words: str) -> bool:
     return verdict
 
 
+def labels_at_capacity(labels: list[str]) -> bool:
+    """A full list may omit another description of this element."""
+    risky = sum(map(_risky, labels))
+    return risky == RISKY_PER_ELEMENT or len(labels) - risky == PER_ELEMENT
+
+
 class _Line:
     """What one line of a tree says by itself, whatever stands above it."""
 

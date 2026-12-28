@@ -173,6 +173,19 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   with every request, and no other notes are sent. **Settings → Notes for one app → Never send notes**
   stops all of them.
 
+## Screen lock
+
+The local lock command asks Windows or Linux to lock the current session. It reads the session's lock status. The command sends no session information to a model.
+
+## Screenshots by request
+
+A local screenshot includes all displays. Windows saves the PNG in your Screenshots folder. Linux uses Screenshots inside your Pictures folder. Your folder settings may sync the image to another device or service. The command reports the filename and the last folder name. It sends no image to a model.
+
+## Desktop appearance
+
+A local appearance command changes the current user’s theme. Windows saves the system and app preferences in the
+Personalize registry key. GNOME saves the color scheme in its desktop settings. These settings persist after the app closes.
+
 ## Media players
 
 Windows uses the current system media session through Windows PowerShell. Linux lists media players on the local
@@ -347,6 +360,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
   `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
   Replay uses a local server and does not call a model service.
+- **The manual Brave test** runs on GitHub's Linux machines. They download a package signing key and Brave
+  from `brave-browser-apt-release.s3.brave.com`. The app never starts this test.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
   GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,

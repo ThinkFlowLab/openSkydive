@@ -50,11 +50,10 @@ class Seen:
     asked: int  # requests that reached the model
 
 class Desk:
-    def __init__(self, app: int, browser: Browser, model: ScriptedModel, terminal: str, endpoint: Path) -> None:
+    def __init__(self, app: int, browser: Browser, model: ScriptedModel, windows: dict[str, str], endpoint: Path) -> None:
         self.endpoint = endpoint
         self._app, self._browser, self.model = app, browser, model
-        self.terminal = terminal
-        self.other, self.browser = window_of("^Other - "), window_of("^One - ")
+        self.terminal, self.other, self.browser = windows["terminal"], windows["other"], windows["browser"]
 
     def seen(self) -> Seen:
         window = self._browser.window()
@@ -176,7 +175,10 @@ CASES = (
          went_to_the_model, changes=False),
     Case("another workspace was opened meanwhile", typed("next tab", "browser", Desk.to_another_workspace),
          went_to_the_model, changes=False),
-    Case("a command that asks first", lambda desk: asyncio.run(approved_close(desk)), closed_front),
+    Case("a command that closes a tab, in Normal mode", typed("close this tab", "browser"), closed_front),
+)
+IN_SAFE_MODE = (
+    Case("a command that asks first, in Safe mode", lambda desk: asyncio.run(approved_close(desk)), closed_front),
 )
 
 def judge(case: Case, desk: Desk, picture: Path) -> tuple[bool, Seen, Seen]:
@@ -194,16 +196,16 @@ def judge(case: Case, desk: Desk, picture: Path) -> tuple[bool, Seen, Seen]:
     now = desk.seen()
     return timely and case.right(before, now), before, now
 
-def start_app(app: str, model: ScriptedModel, out: Path, home: Path) -> subprocess.Popen[bytes]:
+def start_app(app: str, model: ScriptedModel, out: Path, home: Path, safe: bool) -> subprocess.Popen[bytes]:
     address = model.env["OPENSKYDIVE_API_BASE"]
     (home / "settings.json").write_text(json.dumps({
         "model": {"provider": "custom", "model": "m"}, "customAddress": address, "micOn": False, "mcpEnabled": True, "setupSeen": True, "checkUpdates": False,
-        "lastVersion": "999.0.0"}))  # later than any version, so no notice of an update opens
+        "lastVersion": "999.0.0", "confirmRisky": safe}))  # later than any version, so no notice of an update opens
     env = {name: value for name, value in os.environ.items() if not name.endswith("_API_KEY")}
     env |= model.env | {"OPENSKYDIVE_HOME": str(home), "OPENSKYDIVE_MCP_FILE": str(home / "mcp.json"),
                         "OPENSKYDIVE_BRIDGE_DIR": str(ROOT / "bridge"), "OPENSKYDIVE_RUN_LOGS": str(out / "runs"),
                         "OPENSKYDIVE_API_KEY": "a-stand-in"}
-    return subprocess.Popen([app], stdout=(out / "app.log").open("wb"), stderr=subprocess.STDOUT, env=env)
+    return subprocess.Popen([app], stdout=(out / ("app-safe.log" if safe else "app.log")).open("wb"), stderr=subprocess.STDOUT, env=env)
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Types browser commands into the bar on Linux.")
@@ -216,12 +218,27 @@ def main() -> int:
     model, failed = ScriptedModel([]), 0
     terminal = subprocess.Popen(["xterm", "-T", "a terminal", "-geometry", "60x15+300+200", "-e", "sleep", "3600"])
     browser = Browser(("--no-sandbox",), Clock(time.monotonic, time.sleep))
-    home = Path(tempfile.mkdtemp(prefix="openskydive-home-"))
-    app = start_app(chosen.app, model, out, home)
+    try:
+        # Looked up once: a browser window's title is the page in front, which the cases change.
+        windows = {"terminal": window_of("^a terminal$"), "other": window_of("^Other - "), "browser": window_of("^One - ")}
+        for safe, cases, first in ((False, CASES, 1), (True, IN_SAFE_MODE, len(CASES) + 1)):
+            failed += run(cases, first, chosen.app, browser, model, windows, out, safe)
+    finally:
+        browser.close()
+        terminal.kill()
+        model.close()
+    count = len(CASES) + len(IN_SAFE_MODE)
+    print(f"{count - failed} of {count} went where they should")
+    return min(failed, 1)
+
+def run(cases: tuple[Case, ...], first: int, path: str, browser: Browser, model: ScriptedModel, windows: dict[str, str], out: Path, safe: bool) -> int:
+    """How many of these failed, in an app of their own that has Safe mode on or off."""
+    home, failed = Path(tempfile.mkdtemp(prefix="openskydive-home-")), 0
+    app = start_app(path, model, out, home, safe)
     try:
         time.sleep(15)  # the app, its bridge and its shortcut
-        desk = Desk(app.pid, browser, model, window_of("^a terminal$"), home / "mcp.json")
-        for number, case in enumerate(CASES, 1):
+        desk = Desk(app.pid, browser, model, windows, home / "mcp.json")
+        for number, case in enumerate(cases, first):
             try:
                 right, before, now = judge(case, desk, out / f"{number}.png")
             except SystemExit as error:
@@ -233,11 +250,8 @@ def main() -> int:
             print("FAIL  the app ended")
     finally:
         app.terminate()
-        browser.close()
-        terminal.kill()
-        model.close()
-    print(f"{len(CASES) - failed} of {len(CASES)} went where they should")
-    return min(failed, 1)
+        app.wait(timeout=20)
+    return failed
 
 if __name__ == "__main__":
     sys.exit(main())

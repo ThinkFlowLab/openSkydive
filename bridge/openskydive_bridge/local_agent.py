@@ -2,14 +2,19 @@
 
 import asyncio
 import re
+import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from threading import Event
 from typing import ParamSpec, TypeVar
 
 from .agent_port import Authorize, OnEvent
 from .commands.media import Media, MediaError, Request
 from .commands.sound import NEAR, Change, Level, NoSound, Sound, stayed
 from .commands.websites import Page
+from .computer_appearance import Appearance
+from .computer_capture import Capture
+from .computer_lock import LockScreen
 from .driver import plain_failure
 from .messages import Message
 from .openjiuwen_shapes import AgentFailed
@@ -184,3 +189,97 @@ class MediaAgent(PreviewAgent):
         if not confirmed:
             raise AgentFailed(Message("failed.instantFailed", title=self._request.title))
         return self._request.result
+
+
+class ThemeAgent(PreviewAgent):
+    def __init__(self, dark: bool, chinese: bool, change: Appearance, epoch: Callable[[], int | None], preview: CommandPreview) -> None:
+        self._dark, self._chinese, self._change, self._epoch, self._preview = dark, chinese, change, epoch, preview
+
+    def _label(self, kind: str, on: str, off: str) -> Message:
+        action = "darkOn" if self._dark else "darkOff"
+        message = Message(f"{kind}.{action}")
+        return message.worded(on if self._dark else off) if self._chinese else message
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = self._label("step", "打开深色模式", "关闭深色模式")
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._epoch()
+        if epoch is None:
+            return Message("done.interrupted")
+        on_event("acted", {})
+        expired = Event()
+        try:
+            if await _in_time(self._change, self._dark, lambda: self._epoch() == epoch and not expired.is_set()):
+                return self._label("done", "深色模式已打开。", "深色模式已关闭。")
+        except (OSError, subprocess.SubprocessError) as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
+        finally:
+            expired.set()
+        raise AgentFailed(Message("failed.instantFailed", title=title))
+
+
+class CaptureAgent(PreviewAgent):
+    def __init__(self, save: Capture, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
+        self._save, self._epoch, self._preview, self._chinese = save, epoch, preview, chinese
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = Message("step.screenshot")
+        if self._chinese:
+            title = title.worded("截取所有屏幕")
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
+        return await self._save_picture(title, on_event, authorize)
+
+    async def _save_picture(self, title: Message, on_event: OnEvent, authorize: Authorize) -> str:
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._epoch()
+        if epoch is None:
+            return Message("done.interrupted")
+        on_event("acted", {})
+        expired = Event()
+        try:
+            saved = await _in_time(self._save, lambda: self._epoch() == epoch and not expired.is_set())
+        except TimeoutError as error:
+            raise AgentFailed(Message("failed.instantUnsure", title=title)) from error
+        except (OSError, subprocess.SubprocessError) as error:
+            raise AgentFailed(Message("failed.instantFailed", title=title)) from error
+        finally:
+            expired.set()
+        result = Message("done.screenshot", file=saved.name, folder=saved.parent.name)
+        return result.worded(f"已将 {saved.name} 保存到 {saved.parent.name}。") if self._chinese else result
+
+
+class LockAgent(PreviewAgent):
+    def __init__(self, lock: LockScreen, epoch: Callable[[], int | None], preview: CommandPreview, chinese: bool) -> None:
+        self._lock, self._epoch, self._preview, self._chinese = lock, epoch, preview, chinese
+
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+        title = Message("step.lock")
+        if self._chinese:
+            title = title.worded("锁定屏幕")
+        if (preview := await self._preview.before(title, self._chinese)) is not None:
+            return preview
+        if (note := await authorize(str(title), "")) is not None:
+            return note
+        epoch = self._epoch()
+        if epoch is None:
+            return Message("done.interrupted")
+        on_event("acted", {})
+        await self._confirmed(epoch, title)
+        result = Message("done.lock")
+        return result.worded("屏幕已锁定。") if self._chinese else result
+
+    async def _confirmed(self, epoch: int, title: Message) -> None:
+        expired = Event()
+        unsure = Message("failed.instantUnsure", title=title)
+        try:
+            if not await _in_time(self._lock, lambda: self._epoch() == epoch and not expired.is_set()):
+                raise AgentFailed(unsure)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise AgentFailed(unsure) from error
+        finally:
+            expired.set()

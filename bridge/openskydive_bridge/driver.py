@@ -166,11 +166,13 @@ async def run_step(
     on_error: Callable[[], None] | None = None,
     timings: dict[str, float] | None = None,
     bridge_owned: bool = False,
+    as_said: bool = False,
     bindings: Bindings | None = None,
     failed: Message | None = None,
 ) -> StepExecution:
     """Shared single-step desktop execution for Driver, InstantAgent and UndoAgent.
 
+    ``bridge_owned`` and ``as_said``: see ``Authorizer.__call__``; told only to an ``authorize`` that knows them.
     ``bindings``: the names earlier steps left in the worker, told to ``authorize`` and kept up to date here.
     ``failed``: what the person is told in place of the driver's words when the call raises.
     """
@@ -179,11 +181,10 @@ async def run_step(
         note = check(code, known=known)
         if note is None:
             auth_kwargs = _set(risky=risky, always_ask=always_ask)
-            if bridge_owned:
+            if own := _set(bridge_owned=bridge_owned, as_said=as_said):
                 try:
-                    sig = inspect.signature(authorize)
-                    if "bridge_owned" in sig.parameters:
-                        auth_kwargs["bridge_owned"] = True
+                    taken = inspect.signature(authorize).parameters
+                    auth_kwargs |= {name: True for name in own if name in taken}
                 except (TypeError, ValueError):
                     pass
             if bindings is not None and (names := bindings.names(None)):

@@ -36,6 +36,7 @@ from .gate import (
     takes_over_input,
     used_global_input,
 )
+from .closed_last import ClosedLast
 from .code_apps import App, Reading
 from .element_labels import ElementLabels, did_nothing, result_text
 from .element_numbers import Numbers, element_numbers
@@ -650,6 +651,7 @@ class Authorizer:
         self._menu_before: set | None = None
         self._menu_closing = ""
         self._closed_at = -1
+        self._closed_last = ClosedLast()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
         self._kept = KeptNames()
@@ -703,6 +705,7 @@ class Authorizer:
         target: str | None = None,
         quick: bool = False,
         bridge_owned: bool = False,
+        as_said: bool = False,
         names: dict | None = None,
     ) -> str | None:
         """Why this call may not run, told to the model, or None once it may.
@@ -726,6 +729,9 @@ class Authorizer:
         ``quick`` is run_plan's word that it wrote this click or key itself, whose picture nobody looks at: only
         ``quick_element_click`` or ``quick_window_key`` may then use the corresponding bridge-only option.
         The step is judged, asked about and noted as any other.
+
+        ``as_said``: the user said this very command and openSkydive wrote the step for it, so no model is asked what the step
+        may do (``ask_first``). Every other check and question stays.
 
         ``preview`` (with ``screen_text``, the text read from the window, and ``target``, the
         assistant's own words for what it clicks) is shown with the question, apart from it. A question
@@ -861,10 +867,10 @@ class Authorizer:
                 title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
-        if decision is Decision.ALLOW and not agreed and not own_step and not continuing and self.counts_as_input(code):
+        if decision is Decision.ALLOW and not agreed and not continuing and self.counts_as_input(code):
             try:
                 # What the task was judged to do tells nothing of a password.
-                asks = field is not None or private and self._gate.safe_mode or await self._asks_first(
+                asks = field is not None or private and self._gate.safe_mode or not as_said and await self._asks_first(
                     described(title, code, reading, apps, sorted(numbers.possible), kept, secret=private, once=repeat is None))
             except TimeoutError:  # paused or stopped meanwhile
                 asks = True
@@ -943,7 +949,7 @@ class Authorizer:
                 return await self.__call__(title, code, risky=risky, harmless=harmless,
                                            always_ask=always_ask or begins, repeat=repeat, preview=preview,
                                            screen_text=screen_text, target=target, quick=quick,
-                                           names=names)
+                                           as_said=as_said, names=names)
         if not await self._keys_ready(code, bridge_owned, shortcut):
             return SHORTCUT_REFUSED
         await self._make_way(code, taking_over or continuing, repeat)
@@ -1139,7 +1145,7 @@ class Authorizer:
                 # A picture: the driver writes the model only what is new in a tree since the last one read, also by us.
                 if (shown := await self._looked(f"computer.app({app!r}).read(view=\"image\")")) is None:
                     return reading, NOT_READ.format(app=app)
-                self.saw(shown)
+                self.saw(shown, asked=app.casefold())
                 self._commands.saw(shown, asked=app)
                 opened = None if self._commands.was_open(app, apps) else app
                 apps, keys_app = await self._step_apps(reading)
@@ -1291,6 +1297,7 @@ class Authorizer:
 
     def code_ran(self, code: str, whole: bool) -> None:
         """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
+        self._closed_last.ran(code)
         if self._commands is not None:
             self._commands.ran(code, whole)
 
@@ -1490,6 +1497,8 @@ class Authorizer:
         self._secrets.saw(result_text(result))
         if self.ask_first is not None:
             self.ask_first.saw(result_text(result), asked, of_step=of_step)
+        if asked is None:  # the brain is not given the bridge's own reads
+            self._closed_last.saw(result)
         if self.app_request:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:
@@ -1499,6 +1508,11 @@ class Authorizer:
             self.outcome.saw(result, added=added)
         if self.save is not None:
             self.save.saw(result)
+
+    def closed_last(self) -> str | None:
+        """What to tell the brain that ends the task now, when its last action closed the window and nothing was looked at
+        since (closed_last.py). Nothing for a run that failed."""
+        return None if self._run.ended else self._closed_last.note(self.app_request or self.asked_for)
 
     def _list(self, result: Any, session: int) -> None:
         """Note the apps the app list in this result shows, by number, unless the driver began anew since ``session``. The first line for a number counts: text
