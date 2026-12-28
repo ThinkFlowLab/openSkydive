@@ -405,6 +405,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
   GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,
   validity flags, elapsed seconds and model call counts. Anyone who can read the cache can read these measurements.
+- The Windows TerpPilot release job downloads pinned copies of TerpPilot and Nullius from GitHub. The bridge
+  sends observations of practice windows to OpenRouter through a local Nullius relay. Only the relay uses the
+  release key. The adapter approves desktop takeover and command-window prompts on the disposable runner.
+  Raw records and model logs stay on the runner. GitHub keeps the score, model, missed job names and verdicts,
+  timing, call count and reported cost in a downloadable artifact for 14 days.
 - `release-installed` installs the tagged build on GitHub runners. It sends Calculator and a local test form to
   OpenRouter through the installed app. It uses a temporary settings folder with the microphone and task history off.
   The Mac runner grants the installed helper Accessibility and Screen Recording for the test. The app log and local

@@ -13,23 +13,29 @@ on:
         description: The commit to check. It must be on main. Empty is the newest one.
         type: string
       system:
-        description: Desktop for the six-task comparison. Instant always checks Windows and macOS.
+        description: Desktop for the six-task comparison.
         type: choice
         options: [linux, macos, windows, all]
         default: linux
       items:
         description: Tasks, separated by commas. Empty is all six.
         type: string
+      mode:
+        description: Choose the usual comparison, the free Windows control or the paid TerpPilot run on main.
+        type: choice
+        options: [comparison, terppilot-control, terppilot]
+        default: comparison
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-check-${{ github.event.workflow_run.id || 'manual' }}
+  group: release-check-${{ github.event.workflow_run.id || inputs.mode || 'manual' }}
 
 jobs:
   versions:
     if: >-
+      inputs.mode != 'terppilot-control' &&
       github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
@@ -61,12 +67,14 @@ jobs:
           printf 'last=%s\nnew=%s\n' "$last" "$new" >>"$GITHUB_OUTPUT"
 
   instant:
+    if: inputs.mode != 'terppilot'
     needs: versions
     uses: ./.github/workflows/instant-browser.yml
     with:
       candidate: ${{ needs.versions.outputs.new }}
 
   compare:
+    if: inputs.mode != 'terppilot'
     needs: versions
     strategy:
       fail-fast: false
@@ -149,3 +157,70 @@ jobs:
         with:
           path: .release-baseline/warm.json
           key: warm-v1-${{ matrix.system }}-${{ env.NEW }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  terppilot-control:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'terppilot-control'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/terppilot
+      - name: Check that doing nothing misses all 48 jobs
+        working-directory: build/terppilot
+        env:
+          PYTHONUTF8: "1"
+          CUA_TELEMETRY_ENABLED: "false"
+          CUA_DRIVER_RS_TELEMETRY_ENABLED: "false"
+        run: .\.venv\Scripts\python.exe lab/bench.py nobody here
+
+  terppilot:
+    needs: versions
+    if: github.event_name == 'workflow_run' || inputs.mode == 'terppilot'
+    runs-on: windows-latest
+    environment: release-check
+    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      CUA_TELEMETRY_ENABLED: "false"
+      CUA_DRIVER_RS_TELEMETRY_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the verified release candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.versions.outputs.new }}
+          path: candidate
+          persist-credentials: false
+      - uses: ./.github/actions/terppilot
+      - name: Fetch the Nullius key relay
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ThinkFlowLab/nullius
+          ref: 8e699a004dced654710c1a3f4114a6fb60752fbd
+          path: build/nullius
+          persist-credentials: false
+      - name: Install the release bridge and driver
+        run: .\candidate\scripts\setup-agent.ps1
+      - name: Check scoring and open native and browser windows before paid calls
+        shell: bash
+        run: |
+          candidate/bridge/.venv/Scripts/python.exe -m pytest -c bridge/pyproject.toml -q qa/release/tests/test_terppilot.py
+          cd build/terppilot
+          .venv/Scripts/python.exe lab/bench.py nobody here "only=switch on;switches"
+      - name: Grade all 48 jobs once (advisory)
+        timeout-minutes: 65
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: .\candidate\bridge\.venv\Scripts\python.exe qa/release/terppilot_release.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terppilot-windows
+          path: ${{ runner.temp }}/terppilot.json
+          if-no-files-found: error
+          retention-days: 14

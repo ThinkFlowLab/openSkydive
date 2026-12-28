@@ -140,6 +140,16 @@ A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both I
 For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
 commit or `-f items=calc` for one task.
 
+Each verified release tag also starts a separate Windows job. TerpPilot grades the candidate bridge on 48 jobs
+once. Its checker verifies the record before GitHub displays the score, median time to the last action on correct
+single-turn jobs, model call count and reported cost. The `terppilot-windows` artifact lists missed jobs and their
+verdicts. A missing score means the run needs investigation. The result is advisory.
+
+Run `gh workflow run release-check.yml --ref main -f mode=terppilot` for that paid job alone.
+The Nullius relay limits the run to 480 answered model calls. The key's spending limit still applies.
+For a free check of all 48 practice windows, use `-f mode=terppilot-control`. TerpPilot verifies that an idle
+assistant misses every job. The control checks the grader and reports no openSkydive score.
+
 On macOS the hosted shell starts the candidate driver with its desktop permissions. This mode uses the debug
 build. Installed apps use the packaged release driver.
 
