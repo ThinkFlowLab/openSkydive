@@ -3,16 +3,9 @@ on:
   pull_request:
     paths:
       - .github/workflows/instant-output.yml
-      - bridge/openskydive_bridge/weather.py
-      - bridge/tests/test_weather.py
-      - bridge/openskydive_bridge/commands/answers.py
-      - bridge/openskydive_bridge/session.py
-      - bridge/openskydive_bridge/commands/sound.py
       - bridge/openskydive_bridge/computer_sound.py
       - bridge/openskydive_bridge/native_output.py
-      - bridge/openskydive_bridge/local_agent.py
       - bridge/tests/live_output.py
-      - bridge/openskydive_bridge/commands/settings.py
       - bridge/openskydive_bridge/computer_output.py
       - bridge/openskydive_bridge/computer_radios.py
       - bridge/tests/test_computer_radios.py
@@ -25,15 +18,9 @@ on:
       - bridge/openskydive_bridge/computer_brightness.py
       - bridge/tests/test_brightness.py
       - bridge/tests/live_settings.py
-      - bridge/tests/test_settings_commands.py
-      - bridge/tests/test_computer_output.py
       - bridge/tests/live_timers.py
-      - bridge/openskydive_bridge/commands/timers.py
-      - bridge/openskydive_bridge/timer_file.py
-      - bridge/openskydive_bridge/timer_agent.py
-      - bridge/tests/test_output_fixture.py
-      - bridge/tests/test_sound.py
-      - bridge/tests/test_native_output.py
+  schedule:
+    - cron: "51 2 * * *"  # main, once a night
   workflow_dispatch:
     inputs:
       open_apps:
