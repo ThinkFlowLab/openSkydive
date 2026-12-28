@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 from openskydive_bridge.ask_first import DELETES, PAYS, task_question
 
@@ -34,6 +35,13 @@ def _completion(message: dict, finish: str, tokens: int = 1) -> dict:
     return {"id": "scripted", "object": "chat.completion", "created": 0, "model": "m",
             "choices": [{"index": 0, "message": message, "finish_reason": finish}],
             "usage": {"prompt_tokens": tokens, "completion_tokens": 1, "total_tokens": tokens + 1}}
+
+
+class _Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        """Without HTTPServer's look for the computer's full name, for which macOS asks about the local network."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class ScriptedModel:
@@ -91,7 +99,7 @@ class ScriptedModel:
                 except OSError:
                     return  # the client hung up: a stopped run
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server = _Server(("127.0.0.1", 0), Handler)
         self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
