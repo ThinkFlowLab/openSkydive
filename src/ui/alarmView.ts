@@ -28,9 +28,18 @@ export interface AlarmDeps {
 }
 
 function clock(ring: Ring, { locale, now }: AlarmDeps): string {
-  const when = new Date(ring.due === undefined ? (ring.at as string) : ring.due * 1000);
-  const today = when.toDateString() === now().toDateString();
-  return new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", ...(today ? {} : { weekday: "short", day: "numeric", month: "short" }) }).format(when);
+  const current = now();
+  // Local Date construction moves a skipped wall minute into the next hour.
+  const wall = ring.due === undefined;
+  const when = wall ? new Date(ring.at + ":00Z") : new Date(ring.due! * 1000);
+  const today = wall
+    ? when.getUTCFullYear() === current.getFullYear() && when.getUTCMonth() === current.getMonth() && when.getUTCDate() === current.getDate()
+    : when.toDateString() === current.toDateString();
+  return new Intl.DateTimeFormat(locale(), {
+    hour: "2-digit", minute: "2-digit",
+    ...(wall ? { timeZone: "UTC" } : {}),
+    ...(today ? {} : { weekday: "short", day: "numeric", month: "short" }),
+  }).format(when);
 }
 
 function row(name: string, detail: string): HTMLElement {
@@ -47,7 +56,7 @@ export function createAlarmView(root: HTMLElement, deps: AlarmDeps): (ringing: R
   const sound = alarmSound(deps);
 
   return ({ revision, rings, unread }) => {
-    if (revision < latest) return;
+    if (revision <= latest) return;
     latest = revision;
     const text = textIn(deps.locale()).alarm;
     const note = el("div", { class: "alarm-note", role: "alert" });

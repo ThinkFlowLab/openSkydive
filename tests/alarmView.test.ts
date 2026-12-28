@@ -33,6 +33,29 @@ describe("the window that rings", () => {
     expect(details()[1]).toMatch(/^Was due at .*24.*0?6:30/);
   });
 
+  it("uses the local date for wall minutes on the same day", () => {
+    const { show, details } = setUp();
+    const { due: _, ...alarm } = due({ kind: "alarm", at: "2026-12-26T00:01" });
+    show(ringing(alarm));
+    expect(details()[0]).toMatch(/^12:01/);
+  });
+
+  it("keeps the original wall minute even in a skipped hour", () => {
+    const { show, details } = setUp();
+    const { due: _, ...alarm } = due({ kind: "alarm", at: "2027-03-28T02:30", late: true });
+    show(ringing(alarm));
+    expect(details()[0]).toMatch(/02:30/);
+  });
+
+  it("keeps both buttons disabled when the same snapshot arrives during Stop", () => {
+    const { show, press, answer } = setUp();
+    show(ringing(due()));
+    press("stop");
+    show(ringing(due()));
+    press("snooze");
+    expect(answer.mock.calls).toEqual([["stop", 1]]);
+  });
+
   it("speaks the language of the app", () => {
     const { show, names, root } = setUp("zh-CN");
     show(ringing(due()));
@@ -45,11 +68,11 @@ describe("the window that rings", () => {
     show(ringing(due({ late: true })));
     show(ringing(due({ late: true })));
     expect(tone.play.mock.calls).toEqual([[false]]);
-    show(ringing(due({ late: true }), due({ id: "b" })));
+    show({ ...ringing(due({ late: true }), due({ id: "b" })), revision: 2 });
     expect(tone.play.mock.calls).toEqual([[false], [true]]);
-    show(ringing(due({ id: "b" })));
+    show({ ...ringing(due({ id: "b" })), revision: 3 });
     expect([tone.play.mock.calls.length, tone.stop.mock.calls.length]).toEqual([2, 0]);
-    show(ringing());
+    show({ ...ringing(), revision: 4 });
     expect(tone.stop).toHaveBeenCalledTimes(1);
   });
 
@@ -89,8 +112,8 @@ describe("the window that rings", () => {
   it("chirps for two separate late reminders and stops after the last one", () => {
     const { show, tone } = setUp();
     show(ringing(due({ late: true })));
-    show(ringing(due({ late: true, id: "b" })));
-    show(ringing());
+    show({ ...ringing(due({ late: true, id: "b" })), revision: 2 });
+    show({ ...ringing(), revision: 4 });
     expect(tone.play.mock.calls).toEqual([[false], [false]]);
     expect(tone.stop).toHaveBeenCalledTimes(1);
   });
