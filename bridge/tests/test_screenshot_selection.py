@@ -68,7 +68,8 @@ def view_for(image: Path) -> MagicMock:
 
 
 @pytest.mark.parametrize("case", ["ok", "missing", "ambiguous", "wrong", "gone", "denied", "empty", "extra", "another"])
-def test_verify_the_exact_item_in_a_unique_folder_view(case: str) -> None:
+def test_verify_the_exact_item_in_a_unique_folder_view(case: str, monkeypatch) -> None:
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 2])))
     view = view_for(IMAGE)
     explorer = MagicMock(FullName=str(Path("System") / "explorer.exe"), Document=view)
     app = MagicMock()
@@ -115,3 +116,15 @@ def test_child_flushes_each_permission_request_before_waiting(monkeypatch, reply
     assert explorer_selection._permit("select") is yes
     output.flush.assert_called_once()
     assert "".join(c.args[0] for c in output.write.call_args_list) == "select\n"
+
+
+def test_wait_for_explorer_to_replace_the_previous_selection(monkeypatch) -> None:
+    view = view_for(IMAGE)
+    app = MagicMock()
+    app.Windows.return_value = [MagicMock(FullName="explorer.exe", Document=view)]
+    stale = view_for(Path("Screenshot previous.png")).SelectedItems()
+    current = view.SelectedItems()
+    view.SelectedItems.side_effect = [stale, current]
+    monkeypatch.setattr(explorer_selection, "time", Mock(monotonic=Mock(side_effect=[0, 0.1, 0.2])))
+    assert explorer_selection.show(app, IMAGE, lambda _: True)
+    view.SelectItem.assert_called_once()
