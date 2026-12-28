@@ -87,6 +87,20 @@ describe("the window that rings", () => {
     expect(answer).toHaveBeenCalledTimes(2);
   });
 
+  it("updates the sound warning when the language changes with a timer still visible", () => {
+    const root = document.createElement("div");
+    let locale: UiLocale = "en";
+    const { tone } = setUp();
+    tone.play.mockImplementation(() => { throw new Error("no audio"); });
+    const show = createAlarmView(root, { answer: async () => {}, tone, locale: () => locale, now: () => NOON });
+    show(ringing(due(), due({ id: "b" })));
+    expect(root.textContent).toContain("Alarm sound unavailable");
+    locale = "zh-CN";
+    show({ ...ringing(due()), revision: 2 });
+    expect(root.querySelector(".alarm-note")?.textContent).toBe("无法播放闹铃");
+    expect(tone.play).toHaveBeenCalledTimes(1);
+  });
+
   it("separates a failed Stop from the sound warning", async () => {
     const { show, press, tone, root } = setUp("en", () => Promise.reject(new Error("timed out")));
     tone.play.mockImplementation(() => { throw new Error("no audio"); });

@@ -71,6 +71,7 @@ export function createAlarmView(root: HTMLElement, deps: AlarmDeps): (ringing: R
     if (revision <= latest) return;
     latest = revision;
     const text = textIn(deps.locale()).alarm;
+    if (audio.data) audio.data = text.silent;
     const answer = document.createTextNode("");
     const note = el("div", { class: "alarm-note", role: "alert" }, [answer, audio]);
     const rows = rings.map((ring) => ringRow(ring, text));
