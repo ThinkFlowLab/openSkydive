@@ -41,7 +41,7 @@ class Desktop:
         return self.hosts.get(window)
 
     def texts(self, window: int, name: str) -> list[str]:
-        return [self.classes[window]] if name == "WM_CLASS" else ["Documents"]
+        return ["instance", self.classes[window]] if name == "WM_CLASS" else ["Documents"]
 
     def close(self) -> None:
         self.closed += 1
@@ -72,7 +72,7 @@ async def test_switch_changes_the_active_window_once(words: str, desktop: Deskto
     await trial.says(words)
     assert not trial.planner.queries and not trial.desktop.calls
     assert desktop.active == 20 and trial.kinds[-1] == "done"
-    assert activate.call_args.args[0] == ["/usr/bin/xdotool", "windowactivate", "20"]
+    activate.assert_called_once_with(["/usr/bin/xdotool", "windowactivate", "20"], check=True, timeout=1, capture_output=True)
     assert activate.call_count == 1 and desktop.closed >= 2
 
 
@@ -172,3 +172,26 @@ def test_refuse_new_request_if_the_display_fails(desktop: Desktop, activate: Moc
     assert resolve("Thunar") is None
     assert not show(lambda: True)
     activate.assert_not_called()
+
+
+def test_activation_failure_cannot_succeed_on_a_late_focus_change(desktop: Desktop, activate: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    def delayed(check) -> bool:
+        assert not check()
+        desktop.active = 20
+        return False
+
+    monkeypatch.setattr(app_switch, "settled", delayed)
+    activate.side_effect = None
+    show = resolve("thunar")
+    assert show and not show(lambda: True)
+
+
+def test_stop_while_awaiting_focus_ends_the_wait(desktop: Desktop, activate: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    def stopped(check) -> bool:
+        assert check()
+        return True
+
+    monkeypatch.setattr(app_switch, "settled", stopped)
+    activate.side_effect = None
+    show = resolve("thunar")
+    assert show and not show(lambda: not activate.called)

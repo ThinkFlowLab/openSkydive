@@ -146,6 +146,13 @@ def _linux_window(name: str) -> LinuxTarget | None:
         display.close()
 
 
+def _ask_linux(display: x11.Display, name: str, target: LinuxTarget, allowed: Callable[[], bool]) -> bool:
+    if not allowed() or _named(display, name) != target or not allowed():
+        return False
+    subprocess.run([_XDOTOOL, "windowactivate", str(target.window)], check=True, timeout=1, capture_output=True)
+    return True
+
+
 def _activate_linux(name: str, target: LinuxTarget, allowed: Callable[[], bool]) -> bool:
     display = x11.open_display()
     if display is None:
@@ -156,9 +163,8 @@ def _activate_linux(name: str, target: LinuxTarget, allowed: Callable[[], bool])
 
     try:
         if not active():
-            if not allowed() or _named(display, name) != target or not allowed():
+            if not _ask_linux(display, name, target, allowed):
                 return False
-            subprocess.run([_XDOTOOL, "windowactivate", str(target.window)], check=True, timeout=1, capture_output=True)
             if not settled(lambda: not allowed() or active()):
                 return False
         return allowed() and _named(display, name) == target and active() and allowed()
