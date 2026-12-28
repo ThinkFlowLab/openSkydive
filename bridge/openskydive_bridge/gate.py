@@ -41,6 +41,7 @@ _RISKY = re.compile(
 # Ukrainian "переказати" and "переказ" are not here: they also mean "retell" ("Переказати текст своїми словами");
 # nor "перерахувати" (also "recount"), "плачу" (also "I cry": "Плачу від сміху"), "відправлення" (also a parcel in
 # tracking and a train's departure: "Статус відправлення") or "подати" (also "serve": "Подати каву").
+# "Подати заяву" and "Переказати кошти" ask as phrases of _CHECKOUT.
 # Dutch "indien" alone is not here: it also means "if" ("Indien nodig"); "indienen" is. Dutch "delen" (share/divide) and "plaatsen" (place) are
 # not here either. A Dutch compound ending in "knop" (button) counts ("Verwijderknop"), but other joined
 # words do not ("verzendkosten", shipping costs).
@@ -72,23 +73,30 @@ _RISKY_ELSEWHERE = re.compile(
     r"|verwerp(?:en)?|afrekenen|résilie[rz]|abbestellen|kündige|subskryb(?:uj|ować)|отписаться|отпиш(?:ись|итесь)"
     r"|leeren(?!\s+(?!Sie\b)(?-i:[A-ZÄÖÜ][a-zäöüß]))|abonnieren|kündigen|verwerfen|deinstallieren"
     r"|подписаться|подпиш(?:ись|итесь)|списать|спиши(?:те)?"
-    r"|надіслати|надішл(?:и|іть)|надсила(?:ти|ю|ємо|ння)|відправ(?:ити|те|ляти|ляю|ляємо|к[ау])?"
-    r"|видал(?:ити|и|іть|ення)|видаля(?:ти|ю|ємо)|стерти|зітр(?:и|іть)|вилуч(?:ити|и|іть)|прибрати|прибер(?:и|іть)"
+    r"|надіслати|надішл(?:и|іть)|надсила(?:ти|ю|ємо|ння|й|йте)|відправ(?:ити|те|ляти|ляю|ляємо|ляй|ляйте|к[ау])?"
+    r"|видал(?:ити|и|іть|ення)|видаля(?:ти|ю|ємо|й|йте)|стерти|зітр(?:и|іть)|вилуч(?:ити|и|іть)"
+    r"|прибрати|прибер(?:и|іть)"
     r"|очист(?:ити|іть)|очищення|спорожн(?:ити|и|іть)"
-    r"|оплат(?:ити|іть)|оплачу(?:вати|ю|ємо)|сплат(?:ити|и|іть|а|у)|сплачу(?:вати|ю|ємо)|заплат(?:ити|іть)"
-    r"|куп(?:ити|іть|івл[яю])|купу(?:вати|ю|ємо)|придба(?:ти|й|йте)|замов(?:ити|те)?"
-    r"|о?публікувати|опублікуй(?:те)?|публіку(?:ю|ємо)|публікаці[яю]"
-    r"|підписатися|підпиш(?:ись|іться)|відписатися|відпиш(?:ись|іться)|списати|спишіть"
+    r"|оплат(?:ити|іть)|оплачу(?:вати|ю|ємо|й|йте)|сплат(?:ити|и|іть|а|у)|сплачу(?:вати|ю|ємо|й|йте)|заплат(?:ити|іть)"
+    r"|куп(?:ити|іть|івл[яю])|купу(?:вати|ю|ємо|й|йте)|придба(?:ти|й|йте)|замов(?:ити|те)?"
+    r"|о?публікувати|опублікуй(?:те)?|публіку(?:ю|ємо|й|йте)|публікаці[яю]"
+    r"|підписат(?:ися|ись)|підпиш(?:ись|ися|іться)|відписат(?:ися|ись)|відпиш(?:ись|ися|іться)|списати|спишіть"
     r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
     r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować))\b",
     re.IGNORECASE,
 )
 # Phrases of words that are harmless alone, read in the title, the code and at the start of a label or after a
 # comma in it ("Yes, place order"): a shop's checkout button ("place the order"), emptying the bin, throwing
-# something away and ending a subscription. "Оформить" alone is not risky ("Оформить документ"), nor is "Commander" (a name in English), Italian "ordina" (also "sort"), Dutch "legen"
-# (German for "put"), or "vide", "vacía" and "leeg" ("empty") without what is emptied after them.
+# something away, ending a subscription, submitting a form to an office ("Подати заяву") and a money transfer
+# ("Переказати кошти"). "Оформить" alone is not risky ("Оформить документ"), nor are Ukrainian "Оформити" and
+# "Скасувати" alone ("Оформити документ", "Скасувати дію"), "Commander" (a name in English), Italian "ordina"
+# (also "sort"), Dutch "legen" (German for "put"), or "vide", "vacía" and "leeg" ("empty") without what is emptied
+# after them. Ukrainian "подати" counts only with the document submitted right after it ("Подати каву" does not),
+# and "переказати" and "перерахувати" only with "кошти" or "гроші" right after them ("Переказати текст").
 _CHECKOUT = re.compile(
     r"\b(?:оформи(?:ть|те)?\s+заказ|оформ(?:ити|и|іть)\s+замовлення|скасу(?:вати|й|йте)\s+підписку"
+    r"|пода(?:ти|й|йте)\s+(?:заяву|заявку|декларацію|скаргу|звернення)"
+    r"|(?:переказати|перекаж(?:и|іть)|перераху(?:вати|й|йте))\s+(?:кошти|гроші)"
     r"|plac(?:e|es|ing)\s+(?:(?:an|the|my|your)\s+)?order"
     r"|(?:reali[zc](?:ar|a|e)|hacer|haz|tramitar?|finaliz(?:ar|a|e)|fazer|faça|concluir)"
     r"\s+(?:(?:un|el|mi|tu|su|um|o|meu|seu)\s+)?pedido|(?:złóż|złożyć)\s+zamówienie"
@@ -111,6 +119,8 @@ _CHECKOUT = re.compile(
 # The first word of one of these phrases, for _may_be_risky.
 _CHECKOUT_STARTS = frozenset((
     "оформи", "оформить", "оформите", "оформити", "оформіть", "скасувати", "скасуй", "скасуйте",
+    "подати", "подай", "подайте", "переказати", "перекажи", "перекажіть", "перерахувати", "перерахуй",
+    "перерахуйте",
     "place", "places", "placing", "złóż", "złożyć",
     "realizar", "realiza", "realice", "realize", "hacer", "haz", "tramitar", "tramita", "finalizar", "finaliza",
     "finalize", "fazer", "faça", "concluir", "passer", "passez", "commander", "commandez", "effettua", "effettuare",

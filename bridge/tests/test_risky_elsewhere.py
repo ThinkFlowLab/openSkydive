@@ -98,6 +98,15 @@ def test_a_risky_title_in_russian_asks(title):
     # the checkout and unsubscribe phrases, in any case and with any whitespace between their two words
     "Оформити замовлення", "Оформи замовлення", "ОФОРМІТЬ ЗАМОВЛЕННЯ", "Натиснути «Оформити замовлення»",
     "Оформити\t замовлення", "Скасувати підписку", "Скасуй підписку", "Скасуйте підписку",
+    # the imperfective imperatives, and the -ся forms of subscribe and unsubscribe beside the -сь ones
+    "Надсилай звіт", "Надсилайте листи", "Відправляй листа", "Відправляйте листи", "Видаляй усі старі листи",
+    "Видаляйте файли", "Оплачуй рахунки", "Оплачуйте рахунки", "Сплачуй податки", "Сплачуйте рахунки",
+    "Купуй квиток", "Купуйте квитки", "Публікуй допис", "Публікуйте дописи", "Підпишися на канал",
+    "Відпишися від розсилки", "Підписатись на розсилку", "Відписатись від розсилки",
+    # submitting a form to an office, and a money transfer
+    "Подати заяву", "Подайте заявку", "Подай декларацію", "Подати скаргу", "Подати звернення",
+    "Натиснути «Подати заяву»", "ПОДАТИ\t ЗАЯВУ", "Переказати кошти", "Перекажи гроші", "Перекажіть кошти",
+    "Перерахувати кошти", "Перерахуй гроші", "Перерахуйте кошти",
 ])
 def test_a_risky_title_in_ukrainian_asks(title):
     assert needs_confirmation(title, CLICK_5)
@@ -173,6 +182,10 @@ def test_an_ordinary_russian_title_does_not(title):
     "Підписаний договір", "Знайти покупців", "Сплачені податки",
     # "плачу" is also "I cry", "подати" also "serve"
     "Плачу від сміху", "Подати каву",
+    # "подати" with no document after it, "переказ" and "перерахувати" with no money after them, and the
+    # phrases' words in another order or form
+    "Подати приклад", "Заяву подано", "Подання заяви", "Переказ тексту", "Перерахувати кількість рядків",
+    "Кошти переказано", "Купувальна спроможність",
     # "оформити" and "скасувати" alone, and other forms of the checkout phrase
     "Оформити документ", "Замовлення оформлено", "Оформлення замовлення", "Скасувати дію", "Підписку скасовано",
 ])
@@ -251,10 +264,14 @@ def test_a_ukrainian_button_s_label_asks_with_a_title_that_names_nothing():
             "\t10 button Оформити документ\n\t11 button Підтверджено\n\t12 text field Оформити замовлення\n"
             "\t13 button Як оформити замовлення\n\t14 button Підтверди\n\t15 button Підтвердіть\n"
             "\t16 button Оформіть замовлення\n\t17 button Скасувати підписку\n\t18 button Скасуй підписку\n"
-            "\t19 button Скасуйте підписку\n")
-    for number in (5, 6, 7, 9, 14, 15, 16, 17, 18, 19):
+            "\t19 button Скасуйте підписку\n\t20 button ВИДАЛИТИ\n\t21 button Подати заяву\n"
+            "\t22 button Переказати кошти\n\t23 button Переказати\n\t24 button Подати\n"
+            "\t25 button Подай декларацію\n\t26 button Подайте скаргу\n\t27 button Перекажи гроші\n"
+            "\t28 button Перекажіть кошти\n\t29 button Перерахувати кошти\n\t30 button Перерахуй гроші\n"
+            "\t31 button Перерахуйте кошти\n")
+    for number in (5, 6, 7, 9, 14, 15, 16, 17, 18, 19, 20, 21, 22, 25, 26, 27, 28, 29, 30, 31):
         assert asks(tree, number, "Натиснути кнопку"), number
-    for number in (4, 8, 10, 11, 12, 13):
+    for number in (4, 8, 10, 11, 12, 13, 23, 24):
         assert not asks(tree, number, "Натиснути кнопку"), number
 
 
