@@ -411,20 +411,23 @@ def _helper_command(target: int, front: int) -> list[str] | None:
     return [python, "-I", "-S", str(Path(__file__).with_name("windows_activation.py")), str(target), str(front)]
 
 
-
-def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
+def ask_a_new_process(target: int, front: int, wanted: Wanted) -> bool:
     """Let a process that has just started ask Windows, as the driver does. It is ended after ``_HELPER_SECONDS``, and
-    as soon as the window is not wanted, so that it cannot bring the window forward later."""
+    as soon as the window is not wanted, so that it cannot bring the window forward later.
+
+    Whether one was started. What Windows answered is not said: only the window in front tells."""
+    started = False
     try:
         command = _helper_command(target, front)
         if command is None:
             log.info("The driver cannot bring a window forward for the bridge (patch 0075 is not there)")
-            return
+            return False
         if not wanted():
-            return
+            return False
         until = time.monotonic() + _HELPER_SECONDS
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+            started = True
             try:
                 while (still := wanted()) and time.monotonic() < until:
                     try:
@@ -432,13 +435,14 @@ def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
                     except subprocess.TimeoutExpired:
                         continue
                     log.info("A new process asked for the window: %s", said.decode("ascii", "replace").strip()[:40])
-                    return
+                    return True
                 log.info("A new process was ended before it had asked for the window: %s",
                          "it took too long" if still else "the window is no longer wanted")
             finally:
                 process.kill()  # nothing for one that has ended
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as error:
         log.info("A new process could not ask for the window: %s", type(error).__name__)
+    return started
 
 
 _HELPER_SECONDS = 1.0
@@ -449,16 +453,19 @@ _SETTLE_SECONDS = 0.3  # Windows may show a granted window in front a moment aft
 class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
-    Windows lets a process that has not had the last input take the foreground only in some cases. When
-    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, with the same
-    foreground check as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
-    do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
-    asked when another window came forward since, as the person may have gone there, or once ``wanted`` says no.
+    Windows lets a process that has not had the last input take the foreground only in some cases, so ``ask`` has a
+    process that has just started call ``SetForegroundWindow``, with the same foreground check as the driver. The bridge
+    does not try first: a call that Windows refuses can tell other programs that the window is in front before it is, and
+    they are not told again once it is, so that the window's own app may go on as if it were covered. The bridge calls
+    only where no process could be started; after one that was, what it did is not known, and nothing more is tried.
+    Joining the input of the window in front (``AttachThreadInput``) does not do: Windows denies it for a Store app such
+    as Settings or Calculator. No key or click is sent, and nothing is asked when another window came forward since, as
+    the person may have gone there, or once ``wanted`` says no.
     ``windows`` lists the top-level windows, front-most first (given for tests, as the others are).
     """
 
     def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None,
-                 ask: Callable[[int, int, Wanted], None] = ask_a_new_process,
+                 ask: Callable[[int, int, Wanted], bool] = ask_a_new_process,
                  names_of: Callable[[int], tuple[str, ...]] = names_of_window):
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
@@ -547,17 +554,17 @@ class WindowsShow:
             before = u.GetForegroundWindow() or 0
             if not self._restore(window, wanted):
                 return False
-            granted = u.SetForegroundWindow(window)
-            front = self._settled(window, before, wanted) if granted else u.GetForegroundWindow() or 0
+            front = u.GetForegroundWindow() or 0
             if front == window:
                 return True
             if before and front and front != before:
                 log.info("Another window came forward, so the task's window stays behind")
                 return False
-            if not wanted():
-                log.info("The task's window is no longer wanted in front, so it is not asked for again")
-                return False
-            self._ask(window, front, wanted)
+            if not self._ask(window, front, wanted):
+                if (u.GetForegroundWindow() or 0) not in (0, front) or not wanted():
+                    log.info("The task's window is no longer wanted in front, or another one came: it is not asked for")
+                    return False
+                u.SetForegroundWindow(window)
             return self._settled(window, front, wanted) == window
         except (OSError, AttributeError, ValueError, TypeError):
             return False
