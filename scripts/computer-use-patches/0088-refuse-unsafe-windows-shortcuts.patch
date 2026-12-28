@@ -3,14 +3,38 @@ What: While the driver marked Ctrl as down, a test window received Ctrl+X in thr
   The driver could also open the closed menus of the window in front, find the command with that shortcut and run it
   (KeyboardPreparation.PrepareCommand). A host that asks before a shortcut was not told, so Ctrl+S could save a file with no
   question. That route is switched off for shortcuts. The driver's direct lookup also finds no command in an open menu's popup.
+  A key for an app is refused when Windows does not report which window has the focus, also when the app has one window.
 Default behaviour changed: the driver refuses a shortcut that would require posting a key with temporary
   modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths.
 Systems: Windows.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the driver delivers modifiers and their key together or refuses the shortcut, and a host can refuse the menu route.
-Test: windows_keyboard_handoff.py --shortcuts, windows_background_matrix.py wpf-lazy-menu, IntentTests (CheckNoMenuForAShortcut)
+Test: windows_keyboard_handoff.py --shortcuts, windows_background_matrix.py wpf-lazy-menu, IntentTests (CheckNoMenuForAShortcut),
+  test_compat_d34_read_contracts.py (test_windows_document_without_focus_report_gets_no_app_key)
 
+diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
+index e5329db..666963f 100644
+--- a/computer_use_engine/interaction/read/views/windows_content.py
++++ b/computer_use_engine/interaction/read/views/windows_content.py
+@@ -121,17 +121,6 @@ class WindowsWindowSource(WindowSource):
+         # tree here would collect owned popups twice and confuse their pixel maps.
+         return False
+ 
+-    @staticmethod
+-    def input_member(directory, item):
+-        # The caller already proved that the tree or window image belongs
+-        # to this exact member. Its HWND does not depend on UIA availability.
+-        if directory.get("focusedWindow") is not None:
+-            return WindowSource.input_member(directory, item)
+-        return (
+-            item["nativeWindow"] and directory.get("rootDiscoveryComplete") is True and not directory["stopReasons"]
+-            and len(directory["surfaces"]) == 1
+-        )
+-
+     @staticmethod
+     def covers_member(controller, first, directory, item, view):
+         """Whether opening the application already read this exact window, in the scope a member read would use."""
 diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
 index c661df4..0bf6e10 100644
 --- a/computer_use_engine/session/real_keys.py
@@ -527,6 +551,40 @@ index aec4488..06265b1 100644
              CheckElementWheel(true, true);
              CheckElementWheel(true, false);
              CheckElementWheel(true, true, failMessage: 1);
+diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
+index 34fe4aa..28f3931 100644
+--- a/tests/regression/test_compat_d34_read_contracts.py
++++ b/tests/regression/test_compat_d34_read_contracts.py
+@@ -278,9 +278,7 @@ def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypat
+ 
+ @pytest.mark.parametrize("view", ["tree", "image", "both"])
+ @pytest.mark.parametrize("catalogue", ["one", "partial", "multiple"])
+-def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue, view, native_read, monkeypatch):
+-    from dataclasses import replace
+-
++def test_windows_document_without_focus_report_gets_no_app_key(catalogue, view, native_read, monkeypatch):
+     from computer_use.pipeline.core import Control
+ 
+     from regression.test_compat_dynamic_observation import pixels
+@@ -317,15 +315,10 @@ def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue,
+         assert state.input_context is None
+         observation_delivered(result)
+         key = controller.interfaces.keyboard(app, "press_key", {"key": "ctrl+shift+k"}, Control())
+-        if catalogue == "one":
++        # A host that asks before a shortcut relies on the refusal when Windows reports no focus.
++        with pytest.raises(ComputerUseError, match="no delivered input context"):
+             asyncio.run(key)
+-            dispatch.assert_awaited_once()
+-            assert dispatch.await_args.args[0].target == replace(member_target(state, doc), node=None)
+-            assert "Current window: unknown" not in result.text
+-        else:
+-            with pytest.raises(ComputerUseError, match="no delivered input context"):
+-                asyncio.run(key)
+-            dispatch.assert_not_awaited()
++        dispatch.assert_not_awaited()
+     finally:
+         set_observation_handler(None)
+ 
 diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
 index f89a71a..5f153c7 100644
 --- a/tests/unit_tests/test_real_keys.py

@@ -15,19 +15,22 @@ Right after a release, so that the new driver has the longest time on `main` bef
 2. In a scratch checkout of the driver, commit each patch in name order on the old pin, then
    `git rebase --onto <new commit> <old pin>`. Resolve each conflict by reading what upstream changed.
 3. Find the patches that are no longer needed. For each one, check out the commit before it, take only its test files
-   from the commit after it, and run them.
+   from the commit after it, and run them, with `-o asyncio_mode=auto` and the driver's Rust reader built:
+   `git checkout <patch commit>^ && git checkout <patch commit> -- <its test files> && python -m pytest -o addopts= <them>`.
    - They fail: the patch is still needed.
    - They pass: upstream may have fixed it. Read the upstream change, then delete the patch or write a test that shows the
      need.
    - They fail to import or to compile: upstream has not added the same code. That does not prove that the problem is
      still there, so read the upstream change too.
    - Tests in C# need a Windows machine.
-4. Write each patch out again with its note. Set its `Driver commit:` line to the new commit.
+4. Write each patch out again below its note: `git diff <patch commit>^ <patch commit>`. Keep the text of a patch that still
+   applies. Set the `Driver commit:` line to the new commit. Then apply all patches in name order to a clean checkout and
+   compare the tree with the rebased branch.
 5. Change `ref` in `scripts/computer-use.ref` and raise `SETUP_VERSION` in `scripts/start.sh`.
 6. Update the table below, and the commit above it.
 7. Read what upstream added for keys, clicks and menus, and check that nothing acts without the bridge's question. On
-   2026-12-28 `develop` had two routes that ran a shortcut's command from a closed or an open menu; patch 0088 switches
-   both off.
+   2026-12-28 `develop` had two routes that ran a shortcut's command from a closed or an open menu, and it accepted
+   a key for an app with one window when Windows reported no focus. Patch 0088 switches all three off.
 8. Check what openSkydive reads from the driver's output: the bridge parses read results and captions as text
    (`point_check.parse`, `window_frames`, `app_selector`, `tree_lines`).
 9. Replay the [desktop demos](../../qa/demo/README.md). They compare the model's input word for word, so a new tool
