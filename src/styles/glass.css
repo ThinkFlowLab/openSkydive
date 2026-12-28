@@ -583,6 +583,28 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   font-weight: 500;
 }
 
+/* The numbers on the controls of the window in front: dark on yellow, with a dark and a light edge for either ground. */
+.control-numbers { position: fixed; inset: 0; overflow: hidden; pointer-events: none; }
+.control-number {
+  position: absolute;
+  translate: -45% -45%;
+  padding: 0 4px;
+  border: 1px solid #14161d;
+  border-radius: 5px;
+  background: #ffd60a;
+  color: #14161d;
+  font: 700 11px/14px ui-monospace, "SF Mono", Consolas, monospace;
+  box-shadow: 0 0 0 1px #fff;
+}
+.control-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 3px solid #ffd60a;
+  border-radius: 6px;
+  outline: 1px solid #14161d;
+  box-shadow: inset 0 0 0 1px #14161d;
+}
+
 /* ---- the mascot window ----------------------------------------------------- */
 [data-view="mascot"] #root {
   position: fixed;

@@ -112,7 +112,7 @@ request. The guides are in English only.
 
 | Area | Start here |
 | --- | --- |
-| The bar, screen ink, the mascot, voice | `src/ui/`: `view.ts`, `inkView.ts`, `mascotView.ts`, `voice.ts` |
+| The bar, screen ink, the mascot, voice | `src/ui/`: `view.ts`, `inkView.ts`, `numbersView.ts`, `mascotView.ts`, `voice.ts` |
 | Overlay state, shortcuts, the protocol in TypeScript | `src/core/` |
 | The Settings and welcome windows | `src/settings/`, `src/welcome/` |
 | Windows, tray, hotkeys, keychain, the bridge process, the MCP socket | `src-tauri/src/` |

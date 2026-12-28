@@ -18,6 +18,7 @@ import { Controller, type LiveTask, type VoiceKeeper } from "./ui/controller";
 import { alarmRetry, createAlarmView, type Ringing } from "./ui/alarmView";
 import { Tone } from "./ui/tone";
 import { createInkView } from "./ui/inkView";
+import { createNumbersView, type Numbers } from "./ui/numbersView";
 import { createMascotView } from "./ui/mascotView";
 import { changed } from "./settings/modelPicker";
 import { createWelcomeView, type WelcomeApi } from "./welcome/welcomeView";
@@ -260,6 +261,7 @@ async function startBar(): Promise<void> {
 function startInk(): void {
   const show = createInkView(root);
   listenJson<OverlayState>("overlay-state", show);
+  listenJson<Numbers | null>("numbers", createNumbersView(document.body, (id) => void tauriShell.invoke("numbers_drawn", { id })));
 }
 
 function startChip(): void {
