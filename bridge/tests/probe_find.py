@@ -36,7 +36,23 @@ foreach ($doc in $docs) {
     if ($null -eq $first) { Write-Output 'Missing'; continue }
     Write-Output "Same $($first.Compare($last)) bounds $($first.GetBoundingRectangles().Count)"
     $first.ScrollIntoView($true)
-    Write-Output "Visible $($first.GetBoundingRectangles().Count)"
+    $clock.Restart()
+    do {
+        $visible = $first.GetBoundingRectangles().Count
+    } while ($visible -eq 0 -and $clock.ElapsedMilliseconds -lt 1000)
+    Write-Output "Visible $visible after $($clock.ElapsedMilliseconds)"
+    if ($visible -eq 0) {
+        $name = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'OSDtextMarker')
+        $marker = $doc.FindFirst([Windows.Automation.TreeScope]::Descendants, $name)
+        if ($null -eq $marker) { Write-Output 'No marker'; continue }
+        Write-Output "Marker $($marker.Current.ControlType.ProgrammaticName) offscreen $($marker.Current.IsOffscreen)"
+        $marker.GetSupportedPatterns() | ForEach-Object { Write-Output "Pattern $($_.ProgrammaticName)" }
+        $scroll = $null
+        if ($marker.TryGetCurrentPattern([Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+            $scroll.ScrollIntoView()
+            Write-Output "Item requested"
+        }
+    }
 }
 """
 
@@ -52,6 +68,7 @@ def run() -> None:
         ps = SCRIPT.replace("HANDLE", str(handle))
         subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], check=True, timeout=20)
         print("Offset", browser.media_probe("scrollY"))
+        browser._until(lambda: browser.media_probe("scrollY > 0"), "No movement")
         assert browser.media_probe("document.querySelector('p').getBoundingClientRect().top < innerHeight && scrollY > 0")
     finally:
         browser.close()
