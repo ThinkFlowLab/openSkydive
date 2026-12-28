@@ -7,6 +7,8 @@ from .shortcut import Shortcut, Wheel, sentence
 
 _PAGE = {"darwin": 0.65, "win32": 0.9}  # Mac page height includes the browser bars.
 _LITTLE = {"darwin": 0.25, "win32": 0.3}
+# Fractional Windows UI Automation scrolls can reset the other axis in Chromium.
+_SIDEWAYS = {"darwin": _LITTLE["darwin"], "win32": 1}
 _FARTHER_THAN_ANY_PAGE = 10_000  # the driver counts in 32 bits: a window of 2000 px could turn a million
 
 CONTINUOUS = (
@@ -81,12 +83,12 @@ COMMANDS = (
     *CONTINUOUS,
     Shortcut(
         "scroll_right", sentence(r"scroll right", r"(?:向|往)右滚动?"),
-        {system: Wheel("right", pages) for system, pages in _LITTLE.items()},
+        {system: Wheel("right", pages) for system, pages in _SIDEWAYS.items()},
         step="scrollRight", step_zh="向右滚动", done="scrollRight", done_zh="已向右滚动。",
     ),
     Shortcut(
         "scroll_left", sentence(r"scroll left", r"(?:向|往)左滚动?"),
-        {system: Wheel("left", pages) for system, pages in _LITTLE.items()},
+        {system: Wheel("left", pages) for system, pages in _SIDEWAYS.items()},
         step="scrollLeft", step_zh="向左滚动", done="scrollLeft", done_zh="已向左滚动。",
     ),
     Shortcut(

@@ -539,7 +539,7 @@ async def test_a_number_focused_during_approval_stops_the_second_turn(monkeypatc
 
 
 @pytest.mark.parametrize("words, direction", [("scroll left", "left"), ("向左滚动", "left"), ("scroll right", "right"), ("往右滚", "right")])
-@pytest.mark.parametrize("platform, pages", [("darwin", 0.25), ("win32", 0.3)])
+@pytest.mark.parametrize("platform, pages", [("darwin", 0.25), ("win32", 1)])
 @pytest.mark.parametrize("moves", [True, False])
 async def test_horizontal_wheel_turns_once_even_at_boundary(monkeypatch, words, direction, platform, pages, moves):
     browser = Browser(tree=IN_THE_PAGE if platform == "darwin" else None, moves_at=(EDGE,) if moves else (MIDDLE,))
