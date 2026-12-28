@@ -368,6 +368,7 @@ If several apps match, the request goes to the model. Guide and Dry run leave th
 
 On Windows, say `minimize this window` or `最小化当前窗口`. Say `maximize` or `最大化` to fill the work area.
 Use `restore this window` or `还原窗口` to return a maximized window to its previous size.
+After `minimize`, or after a request that the model answered, `restore this window` goes to the model, because it can mean a minimized window.
 The command checks the foreground window and its process again before sending the request.
 An app can finish a resize after you press Stop.
 

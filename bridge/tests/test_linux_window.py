@@ -113,12 +113,23 @@ async def test_the_window_manager_sizes_the_window(manager: Manager, words: str,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("app", ("Google Chrome", "Firefox", None))
+@pytest.mark.parametrize("app", ("Google Chrome", "chrome", "chromium-browse", "Firefox", "firefox-esr", "firefox.real", "vivaldi-bin", "opera", "brave", "msedge",
+                                 "zen-bin", "librewolf", "epiphany", None))
 @pytest.mark.parametrize("words", ("exit full screen", "退出全屏"))
 async def test_the_model_leaves_full_screen_where_a_video_can_be_what_is_full_screen(manager: Manager, words: str, app: str | None) -> None:
     manager.states[EDITOR] = {FULL}
     trial = await asks(words, app=app)
     assert len(trial.planner.queries) == 1 and not manager.asked and manager.states[EDITOR] == {FULL}
+
+
+@pytest.mark.asyncio
+async def test_the_window_class_tells_a_browser_too(manager: Manager) -> None:
+    manager.states[EDITOR] = {FULL}
+    trial = Told()
+    trial.session.use_window_size(window_size.for_platform("linux"))
+    trial.session._instant_target = lambda: instant.Target("wrapper", EDITOR, "Notes", x11_pid=501, program="Navigator")
+    await trial.says("exit full screen")
+    assert len(trial.planner.queries) == 1 and not manager.asked
 
 
 @pytest.mark.asyncio

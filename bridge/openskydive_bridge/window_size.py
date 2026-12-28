@@ -50,6 +50,12 @@ def requested(text: str) -> str | None:
 
 
 BY_THE_MODEL = "by the model"
+_WEB = re.compile(r"chrom|firefox|navigator|vivaldi|opera|brave|edge|librewolf|waterfox|epiphany|falkon|konqueror|browser|\bzen\b", re.IGNORECASE)
+
+
+def shows_web_pages(*names: str | None) -> bool:
+    """Whether one of a program's names can be a browser's. Broad on purpose: a program taken for one only goes to the model."""
+    return any(_WEB.search(name) for name in names if name)
 
 
 def asked(text: str, last: str | None) -> str | None:

@@ -769,7 +769,7 @@ class Session:
             target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
         except Exception:  # noqa: BLE001 - an unread window may be a browser
             return True
-        return target is None or instant_mod.is_browser(target.app)
+        return target is None or window_size.shows_web_pages(target.app, target.program)
 
     async def _window_size(self, command: Command) -> bool:
         if not self._size_window or not self._remote_request_allowed(command):
