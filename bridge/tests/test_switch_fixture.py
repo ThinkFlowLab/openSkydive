@@ -40,3 +40,16 @@ def test_editor_waits_for_finder_activation(tmp_path, monkeypatch) -> None:
     with pytest.raises(AssertionError, match="Finder"):
         live_switch.prepare_apps(tmp_path, Mock(front=Mock(return_value=4)))
     launch.assert_called_once_with(["/usr/bin/open", "-a", "Finder", str(tmp_path)], check=True, timeout=5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found", [True, False])
+async def test_switch_trial_requires_a_terminal_result_from_the_worker(found: bool) -> None:
+    trial = live_switch.Told()
+    trial.session.use_switch(lambda name: lambda allowed: found and allowed())
+    if found:
+        await live_switch.request_switch(trial, "switch to Finder")
+        assert trial._events[-1].type == "done"
+    else:
+        with pytest.raises(AssertionError, match="failed"):
+            await live_switch.request_switch(trial, "switch to Finder")

@@ -11,6 +11,7 @@ import pytest
 from openskydive_bridge.app_switch import lookup, resolve
 from openskydive_bridge.computer_media import settled
 from openskydive_bridge.foreground import MacForeground
+from openskydive_bridge.protocol import Command
 from tests.live_desktop import hosted
 from tests.test_local_answers import Told
 
@@ -31,6 +32,17 @@ def prepare_apps(folder: Path, front: MacForeground) -> None:
     assert settled(lambda: prepared(front.front())), "TextEdit did not activate with Finder running"
 
 
+async def request_switch(trial: Told, words: str) -> None:
+    try:
+        await trial.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+        worker = trial.session._worker
+        if worker is not None:
+            await worker
+        assert trial._events[-1].type == "done", trial._events[-1]
+    finally:
+        await trial.session.close()
+
+
 @pytest.mark.asyncio
 async def test_switch_between_apps() -> None:
     if PLATFORM != "darwin" or not hosted(os.environ):
@@ -43,11 +55,11 @@ async def test_switch_between_apps() -> None:
             assert target is not None and front.front() != target.pid
             trial = Told()
             trial.session.use_switch(resolve)
-            await trial.says(words)
-            assert not trial.planner.queries and not trial.desktop.calls and trial.kinds[-1] == "done"
+            await request_switch(trial, words)
+            assert not trial.planner.queries and not trial.desktop.calls
             assert front.front() == target.pid
             print("Verified foreground process for", words)
         missing = Told()
         missing.session.use_switch(resolve)
-        await missing.says("switch to UnlistedExample")
+        await request_switch(missing, "switch to UnlistedExample")
         assert len(missing.planner.queries) == 1 and front.front() == target.pid
