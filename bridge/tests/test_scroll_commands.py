@@ -157,6 +157,15 @@ def test_firefox_on_windows_gets_more_turns(app, platform, words, pages):
     assert step.turn.wheel.pages == pytest.approx(pages)
 
 
+@pytest.mark.parametrize("app", ("Firefox", "Firefox Developer Edition", "Zen", "Tor Browser"))
+@pytest.mark.parametrize("words", ("scroll to the top", "滚动到底部"))
+def test_one_turn_of_the_wheel_does_not_reach_the_end_of_a_page_in_firefox_on_a_mac(app, words):
+    """It moves by a page at most for one turn, however long the turn is."""
+    assert plan(words, target=replace(CHROME, app=app), scope=EveryApp(), platform="darwin") is None
+    assert plan(words, target=replace(CHROME, app=app), scope=EveryApp(), platform="win32").real_keys in ("home", "end")
+    assert plan("scroll down", target=replace(CHROME, app=app), scope=EveryApp(), platform="darwin") is not None
+
+
 @pytest.mark.parametrize("words, keys", (("scroll to the bottom", "end"), ("tab 2", "ctrl+2")))
 def test_the_keys_in_firefox_are_the_same(words, keys):
     assert plan(words, target=replace(CHROME, app="Firefox"), scope=EveryApp(), platform="win32").real_keys == keys

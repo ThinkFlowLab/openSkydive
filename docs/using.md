@@ -480,6 +480,8 @@ Use `scroll left`, `scroll right`, `向左滚动` or `向右滚动` on a wide pa
 For a single scroll on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. For a vertical scroll, openSkydive tries the middle once if the page stays still. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
 
+On macOS, `scroll to the top` and `scroll to the bottom` go to the model in Firefox and browsers built from it.
+
 On Windows and macOS, use `keep scrolling`, `keep scrolling up`, `继续向下滚动` or `继续向上滚动`.
 The wheel turns at the right edge for up to 30 seconds. It stops when the picture stays still.
 During the task, say `faster`, `slower` or `stop` (`快点`, `慢点`, `停止`). You can also use Stop or press Esc twice.

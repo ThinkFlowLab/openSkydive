@@ -49,6 +49,8 @@ class Shortcut:
 
 
 OPERA = ("opera", "opera gx")
+GECKO = ("firefox", "mozilla firefox", "firefox developer edition", "firefox nightly", "firefox beta", "zen", "zen browser", "librewolf",
+         "tor browser", "mullvad browser", "waterfox", "floorp")  # Firefox and the browsers built from it
 CHROMIUM = frozenset({
     "chrome", "google chrome", "google chrome beta", "google chrome canary", "google chrome dev", "chromium",
     "msedge", "edge", "microsoft edge", "microsoft edge beta", "microsoft edge dev", "microsoft edge canary",

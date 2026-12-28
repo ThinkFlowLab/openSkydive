@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import replace
 from time import monotonic
 
-from .shortcut import Shortcut, Way, Wheel, sentence
+from .shortcut import GECKO, Shortcut, Way, Wheel, sentence
 
 _PAGE = {"darwin": 0.65, "win32": 0.9}  # Mac page height includes the browser bars.
 _LITTLE = {"darwin": 0.25, "win32": 0.3}
@@ -128,12 +128,14 @@ COMMANDS = (
         "scroll_top",
         sentence(r"(?:scroll|go|jump)(?: back)?(?: up)?(?: all the way)? to the (?:very )?top(?: of the page)?|scroll all the way up|back to top", r"(?:滚动?|回|翻)?到(?:页面)?(?:最顶部|顶部|最上面|最上方|开头)|回到?顶部"),
         {"darwin": Wheel("up", _FARTHER_THAN_ANY_PAGE), "win32": "home"},
+        keys_in=dict.fromkeys(GECKO, {"win32": "home"}),  # one turn of the wheel moves by a page at most there
         step="scrollTop", step_zh="滚动到顶部", done="scrollTop", done_zh="已滚动到顶部。",
     ),
     Shortcut(
         "scroll_bottom",
         sentence(r"(?:scroll|go|jump)(?: down)?(?: all the way)? to the (?:very )?(?:bottom|end)(?: of the page)?|scroll all the way down", r"(?:滚动?|翻)?到(?:页面)?(?:最底部|底部|最下面|最下方|末尾)"),
         {"darwin": Wheel("down", _FARTHER_THAN_ANY_PAGE), "win32": "end"},
+        keys_in=dict.fromkeys(GECKO, {"win32": "end"}),
         step="scrollBottom", step_zh="滚动到底部", done="scrollBottom", done_zh="已滚动到底部。",
     ),
 )
