@@ -124,6 +124,14 @@ def _shows_pictures(command: Command) -> bool:
     return isinstance(ui, list) and UI_PICTURES in ui
 
 
+def _rename_page(name: str, chinese: bool) -> Page:
+    title = Message("step.renameSelected", name=name)
+    result = Message("done.renameSelected", name=name)
+    if chinese:
+        title, result = title.worded(f"将下载文件夹里选中的文件重命名为“{name}”"), result.worded(f"已重命名为“{name}”，保留原扩展名。")
+    return Page(name, title, result, chinese)
+
+
 def _recent_page(key: str, chinese: bool) -> Page:
     if key == "downloads":
         title, result = Message("step.showDownload"), Message("done.showDownload")
@@ -747,11 +755,7 @@ class Session:
         if not name or not portable_name(name):
             return False
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
-        title = Message("step.renameSelected", name=name)
-        result = Message("done.renameSelected", name=name)
-        if chinese:
-            title, result = title.worded(f"将下载文件夹里选中的文件重命名为“{name}”"), result.worded(f"已重命名为“{name}”，保留原扩展名。")
-        return await self._send_destination(command, Page(name, title, result, chinese), self._rename)
+        return await self._send_destination(command, _rename_page(name, chinese), self._rename)
 
     async def _zip_selected(self, command: Command) -> bool:
         if self._zip is None or not self._remote_request_allowed(command) or not open_first.zip_selected(command.text):

@@ -64,10 +64,14 @@ async def test_preview_reads_no_selection(mode: str) -> None:
     assert app.kinds[-1] == "done" and not command.called and not app.planner.queries
 
 
-@pytest.mark.parametrize("case", ["missing", "focus", "selection", "changed", "stop", "outside", "link", "same", "taken", "unsafe"])
+@pytest.mark.parametrize("case", ["missing", "focus", "selection", "changed", "stop", "outside", "link", "same", "taken", "unsafe", "unfinished", "redirected"])
 def test_invalid_or_changed_selection(item: Path, case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     destination = "Notes" if case == "same" else "Plans"
     other = item.with_stem(destination)
+    if case == "unfinished":
+        item = item.rename(item.with_suffix(".part"))
+    if case == "redirected":
+        monkeypatch.setattr(Path, "home", lambda: item.parent.parent / "other")
     if case == "taken":
         other.write_bytes(b"prior")
     if case == "link":
