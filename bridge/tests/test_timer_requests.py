@@ -59,3 +59,19 @@ def test_explicit_timer_operations(words: str, kind: str) -> None:
 ])
 def test_bare_stop_compounds_and_invalid_times_are_not_commands(words: str) -> None:
     assert parse(words) is None
+
+
+def test_alarm_clock_boundaries() -> None:
+    first = parse("set an alarm for 1:59 am")
+    assert first is not None and first.at == time(1, 59)
+    assert parse("set an alarm for 1:60 am") is None
+    assert parse("设置下午十十点的闹钟") is None
+    assert parse("设置上午0点的闹钟") is None
+
+
+def test_reminder_length_limit_preserves_the_whole_text() -> None:
+    prefix = "remind me in one minute to "
+    reminder = prefix.ljust(160, "x")
+    result = parse(reminder)
+    assert result is not None and result.text == reminder[len(prefix):]
+    assert parse(reminder + "x") is None
