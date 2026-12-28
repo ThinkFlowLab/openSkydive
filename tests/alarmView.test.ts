@@ -198,6 +198,43 @@ describe("the tone", () => {
     }
   });
 
+  it("reports silence if the webview never accepts autoplay and discards late permission", async () => {
+    vi.useFakeTimers();
+    try {
+      let permit!: () => void;
+      const resume = () => new Promise<void>((resolve) => { permit = resolve; });
+      const pending = { ...audio, state: "suspended", resume } as unknown as AudioContext;
+      const tone = new Tone(() => pending);
+      const rejected = vi.fn();
+      const playing = tone.play(true).catch(rejected);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(rejected).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rejected).toHaveBeenCalledTimes(1);
+      expect(close).toHaveBeenCalledTimes(1);
+      permit();
+      await playing;
+      expect(started).toEqual([]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the permission deadline when the webview starts audio", async () => {
+    vi.useFakeTimers();
+    try {
+      const allowed = { ...audio, state: "suspended", resume: async () => {} } as unknown as AudioContext;
+      const tone = new Tone(() => allowed);
+      await tone.play(false);
+      expect(started).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+      tone.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reports blocked playback and releases the audio device", async () => {
     const blocked = { ...audio, state: "suspended", resume: () => Promise.reject(new Error("blocked")) } as unknown as AudioContext;
     const tone = new Tone(() => blocked);

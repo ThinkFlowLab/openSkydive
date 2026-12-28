@@ -1,6 +1,19 @@
 const CHIRPS = 30; // two seconds apart: one minute
 const BEEPS = [0, 0.25]; // when each beep of a chirp begins, in seconds
 
+// A webview can leave resume pending until a user gesture that the alarm window never receives.
+async function resume(audio: AudioContext): Promise<void> {
+  let timer: number | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error("Alarm playback did not start")), 2000);
+  });
+  try {
+    await Promise.race([audio.resume(), deadline]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export class Tone {
   private audio: AudioContext | null = null;
 
@@ -18,7 +31,7 @@ export class Tone {
     const audio = this.open();
     this.audio = audio;
     try {
-      if (audio.state === "suspended") await audio.resume();
+      if (audio.state === "suspended") await resume(audio);
       if (audio !== this.audio) return;
       const begin = audio.currentTime + 0.05;
       for (let chirp = 0; chirp < (repeats ? CHIRPS : 1); chirp++) {
