@@ -470,6 +470,8 @@ class InstantAgent:
             return step.shown_summary(self._mode)
         if self._on_invalidate_binding is not None:
             self._on_invalidate_binding()
+        if self._scroll and self._seen:
+            return self._seen
         return _not_sent(step, why)
 
     async def _dispatch(self, step: InstantStep, on_event: OnEvent, authorize: Authorize,

@@ -258,12 +258,47 @@ async def test_controls_during_lookup_and_dispatch(monkeypatch: pytest.MonkeyPat
             await session.handle(Command("follow_up", {"task": "t", "text": signal, "steer": True}))
             assert (await _wait_for(said.events, "steer")).fields["state"] == "taken"
         release.set()
-        await _wait_for(said.events, "done", "stopped", "failed")
+        done = await _wait_for(said.events, "done", "stopped", "failed")
         assert not said.planner.queries
+        assert done.fields["summary"].code == "done.keptDown"
         if speed:
             assert len(page.scrolled) > 1
         else:
             assert len(page.scrolled) == 1
+    finally:
+        release.set()
+        await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turns", [0, 1])
+async def test_private_request_cancels_the_wheel_before_the_handler_runs(monkeypatch: pytest.MonkeyPatch, turns: int) -> None:
+    monkeypatch.setattr(scroll, "INTERVALS", (0.001, 0.002, 0.003))
+    page = Browser()
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    session = said.session
+    worker = session._driving.worker
+    original = worker.running
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def blocked(start: Callable[[], Awaitable[object]]) -> object:
+        if page.delivered and len(page.scrolled) == turns:
+            entered.set()
+            await release.wait()
+        return await original(start)
+
+    monkeypatch.setattr(worker, "running", blocked)
+    try:
+        await session.handle(Command("start", {"task": "t", "text": "keep scrolling", "mode": "act"}))
+        await asyncio.wait_for(entered.wait(), 3)
+        switch = Command("private_mode", {"on": True})
+        session.arrived(switch)
+        release.set()
+        result = await _wait_for(said.events, "done", "stopped", "failed")
+        assert not said.planner.queries and len(page.scrolled) == turns
+        if turns:
+            assert result.fields["summary"].code == "done.keptDown"
+        await session.handle(switch)
     finally:
         release.set()
         await session.close()
