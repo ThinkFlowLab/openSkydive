@@ -68,6 +68,7 @@ PASTE = "zz"
 ACTS = {"ctrl+a": lambda app, window: app.press_key("ctrl+a", window=window), "a": lambda app, window: app.press_key("a", window=window),
         "text": lambda app, window: app.type_text("xy", window=window), "paste": lambda app, window: app.paste(PASTE, window=window)}
 PLAIN = ("a", "text")  # a held key is no reason to refuse these
+ALLOWED = ("ctrl+a", "paste")  # the bridge names the window in front for these
 
 
 @dataclass(frozen=True)
@@ -147,24 +148,25 @@ def after_paste(field: str) -> str:
 
 
 @contextmanager
-def approve_selection() -> Iterator[None]:
+def allow(name: str) -> Iterator[None]:
+    """What the bridge allows for such a step: one Ctrl+A after the person's yes, or a paste into the window in front."""
     window = shortcut_window()
     if not window:
         raise RuntimeError("The test could not identify the foreground window")
     keys = import_module("computer_use.session.real_keys")
-    keys.run_started({"chord": "ctrl+a", "window": window[1]})
+    keys.run_started(*({"chord": "ctrl+a", "window": window[1]},) if name == "ctrl+a" else (None, {"keys": False, "paste": window[1]}))
     try:
         yield
     finally:
         keys.run_ended()
 
 
-def try_unapproved(desk: Desk, place: Place) -> list[str]:
+def try_unapproved(desk: Desk, place: Place, name: str) -> list[str]:
     with desk.at(place):
         before = desk.fields()
-        answer = desk.ask(ACTS["ctrl+a"])
+        answer = desk.ask(ACTS[name])
     desk.clock.sleep(SETTLES_IN_S)
-    return [] if nothing_sent(answer) and desk.fields() == before else [f"unapproved Ctrl+A: {answer[:300]}"]
+    return [] if nothing_sent(answer) and desk.fields() == before else [f"{name} without permission: {answer[:300]}"]
 
 
 def expects_input(place: Place, name: str) -> bool:
@@ -189,7 +191,7 @@ def try_act(desk: Desk, place: Place, name: str, initial: dict[str, bytes]) -> l
     desk.clipboard.put(initial)
     with desk.at(place):
         before = desk.fields()
-        with desk.approve() if name == "ctrl+a" else nullcontext():
+        with desk.approve(name) if name in ALLOWED else nullcontext():
             answer = desk.ask(ACTS[name])
     desk.clock.sleep(SETTLES_IN_S)
     now, found = desk.fields(), lost(desk.clipboard, initial)
@@ -224,7 +226,8 @@ def during_a_paste(desk: Desk, place: Place, act: Callable[[], None]) -> None:
     with desk.at(place):
         acting = threading.Thread(target=another_program)
         acting.start()
-        desk.ask(ACTS["paste"])
+        with desk.approve("paste"):
+            desk.ask(ACTS["paste"])
     over.set()
     acting.join()
     desk.clock.sleep(SETTLES_IN_S)
@@ -253,7 +256,8 @@ def trials(browser: str) -> Iterator[tuple[str, int, Callable[[Desk], list[str]]
         if not place.arrives:
             yield f"replacing A's text, {place.name}", 1, lambda desk, place=place: try_replace(desk, place)
     front = places(browser)[0]
-    yield "Ctrl+A without permission", 1, partial(try_unapproved, place=front)
+    for name in ALLOWED:
+        yield f"{name} without permission", 1, partial(try_unapproved, place=front, name=name)
     yield "paste with an empty clipboard", FEW, partial(try_act, place=front, name="paste", initial={})
     yield "a copy of the person's during a paste", MANY, lambda desk: try_copy_meanwhile(desk, front)
     yield "the mark that keeps the driver's text out of the history", FEW, lambda desk: try_mark(desk, front)
@@ -289,7 +293,7 @@ def run(browser: str) -> int:
     try:
         opened.append(subprocess.Popen(["notepad.exe"]))
         opened.append(subprocess.Popen(first))
-        desk = Desk(browser, computer, of_windows(), WindowsShow(), held_key, Clock(time.monotonic, time.sleep), approve_selection)
+        desk = Desk(browser, computer, of_windows(), WindowsShow(), held_key, Clock(time.monotonic, time.sleep), allow)
         desk.until(lambda: "A" in desk.rows(), f"{browser} did not open")
         opened.append(subprocess.Popen(second))
         desk.until(lambda: len(desk.rows()) == 2, f"{browser} did not open its second window")

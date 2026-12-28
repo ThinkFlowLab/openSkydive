@@ -256,6 +256,8 @@ Each patch's note says what it does in full. In short:
   field in the window in front, where a letter typed meanwhile would join it. Needs 0097.
 - `0099-name-the-window-that-a-paste-may-go-to-on-windows.patch`: the bridge names the window in front that the pastes of one
   step may go to. The driver does nothing with it by itself. Needs 0069 and 0098.
+- `0100-paste-in-front-with-one-ctrl-v-on-windows.patch`: a paste by Ctrl+V into the window in front goes out as one batch of
+  real keys, for the window that the bridge names, or is refused. The driver borrows no Ctrl there. Needs 0099.
 
 ## Adding a patch
 

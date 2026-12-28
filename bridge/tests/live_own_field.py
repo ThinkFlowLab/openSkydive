@@ -24,10 +24,8 @@ from openskydive_bridge.foreground import WindowsShow  # noqa: E402
 from tests.live_notepad_keys import types_a_letter, until  # noqa: E402
 
 TITLE, NEW, ROUNDS = "openSkydive own field", "new", 60
-PROGRAM = r"""param($log)
-$ErrorActionPreference = 'Stop'
-Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing,Accessibility -TypeDefinition @'
-using System; using System.Diagnostics; using System.IO; using System.Drawing; using System.Windows.Forms;
+COMPILER, NAME = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe", "openskydive-field"  # Windows has this compiler
+PROGRAM = r"""using System; using System.Diagnostics; using System.IO; using System.Drawing; using System.Windows.Forms;
 public class Own : Control {
   public string Log; bool all; string text = "start";
   public Own() {
@@ -52,10 +50,13 @@ public class Own : Control {
     public override AccessibleStates State { get { return AccessibleStates.Focusable | (own.Focused ? AccessibleStates.Focused : AccessibleStates.None); } }
   }
 }
-'@
-$form = New-Object Windows.Forms.Form -Property @{ Text = 'openSkydive own field'; Width = 400; Height = 200 }
-$own = New-Object Own -Property @{ Log = $log; Left = 20; Top = 20 }
-$form.Controls.Add($own); $form.Add_Shown({ $own.Focus() | Out-Null }); [Windows.Forms.Application]::Run($form)
+static class Start {
+  [STAThread] static void Main(string[] log) {
+    var form = new Form { Text = "openSkydive own field", Width = 400, Height = 200 };
+    var own = new Own { Log = log[0], Left = 20, Top = 20 };
+    form.Controls.Add(own); form.Shown += delegate { own.Focus(); }; Application.Run(form);
+  }
+}
 """
 
 
@@ -85,18 +86,18 @@ def at_the_back(each: Round) -> str:
 class Field:
     def __init__(self) -> None:
         folder = Path(tempfile.mkdtemp(prefix="openskydive-own-"))
-        script, self._log = folder / "own.ps1", folder / "log.txt"
-        script.write_text(PROGRAM, encoding="utf-8")
+        source, program, self._log = folder / "field.cs", folder / f"{NAME}.exe", folder / "log.txt"
+        source.write_text(PROGRAM, encoding="utf-8")
+        subprocess.run([COMPILER, "/nologo", "/target:winexe", "/r:System.Windows.Forms.dll,System.Drawing.dll,Accessibility.dll", f"/out:{program}", str(source)], check=True)
         self._log.write_text("", encoding="utf-8")
-        self._program = subprocess.Popen(["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", str(script), str(self._log)],
-                                         creationflags=subprocess.CREATE_NO_WINDOW)
+        self._program = subprocess.Popen([str(program), str(self._log)])
         self.window = until(lambda: next((window for window, title, _ in WindowsShow()._listed() if title == TITLE), None), "the field did not open")
         self.computer = import_module("computer_use").Computer()
         self.find()
 
     def find(self) -> None:
         """Before each round: the driver can begin a new session after a person's key stopped it, and its numbers end with the old one."""
-        row = until(lambda: next((row for row in self.computer.list_windows(app_name="powershell").windows if row.title == TITLE), None),
+        row = until(lambda: next((row for row in self.computer.list_windows(app_name=NAME).windows if row.title == TITLE), None),
                     "the driver does not list the field")
         self.app, self.ref = self.computer.app(row.app_id), row.window_ref
 
@@ -118,6 +119,13 @@ class Field:
         lines = [line.split("|", 2) for line in self._log.read_text(encoding="utf-8-sig").splitlines()[seen:]]
         ctrl = next((float(when) - began for when, key, _ in lines if key.startswith("Ctrl+")), None)
         return Round([key for _, key, _ in lines], lines[-1][2] if lines else "", answer, ctrl)
+
+    @property
+    def pid(self) -> int:
+        return self._program.pid
+
+    def shows(self) -> str:
+        return self._log.read_text(encoding="utf-8-sig").splitlines()[-1].split("|", 2)[2]
 
     def replace(self) -> object:
         return self.app.element("Field", window=self.ref, fresh=True).type_text(NEW, replace=True)

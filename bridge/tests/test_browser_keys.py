@@ -42,16 +42,16 @@ class World:
         self.text, self.selected = {"A": "start", "B": "start"}, {"A": False, "B": False}
         self.front, self.used_last, self.key_down, self.shown, self.at = "", "", False, [], 0.0
         self.restores = self.marks = True
-        self.approved = False
+        self.approved = ""
         self.desk = Desk(browser, self, self.board, self.show, self.held, Clock(lambda: self.at, self.sleep), self.approve)
 
     @contextmanager
-    def approve(self):
-        self.approved = True
+    def approve(self, name: str):
+        self.approved = name
         try:
             yield
         finally:
-            self.approved = False
+            self.approved = ""
 
     def close(self):
         self.board.closed = True
@@ -127,7 +127,7 @@ class World:
 
 def fixed(world: World, what: str) -> str | None:
     """What the patched driver does."""
-    if what == "ctrl+a" and (not world.approved or world.front != "A"):
+    if what == "ctrl+a" and (world.approved != what or world.front != "A") or what == "zz" and world.front == "A" and world.approved != "paste":
         return None
     if world.key_down and what in ("ctrl+a", "zz") or world.front == "B":
         return None
@@ -143,7 +143,7 @@ def test_a_driver_that_keeps_to_the_window_passes_everywhere(browser, capsys):
     assert try_all(world.desk) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == f"PASS {browser}, ctrl+a for A, A in front: 1 of 1" and lines[3] == f"PASS {browser}, paste for A, A in front: 20 of 20"
-    assert len(lines) == (27 if browser == "firefox" else 26) and all(line.startswith("PASS") for line in lines)
+    assert len(lines) == (28 if browser == "firefox" else 27) and all(line.startswith("PASS") for line in lines)
 
 
 def test_paste_trials_detect_a_lost_read_only_when_the_clipboard_started_empty() -> None:
@@ -336,25 +336,27 @@ def test_a_plain_letter_fails_the_approved_shortcut_trial():
     assert not world.approved
 
 
-def test_a_shortcut_without_permission_must_be_refused():
-    world = World(lambda world, what: "A")
-    assert browser_keys.try_unapproved(world.desk, FRONT)
+@pytest.mark.parametrize("name", browser_keys.ALLOWED)
+def test_what_goes_out_without_permission_is_a_fault(name):
+    assert browser_keys.try_unapproved(World(lambda world, what: "A").desk, FRONT, name)
+    assert browser_keys.try_unapproved(World(fixed).desk, FRONT, name) == []
 
 
-def test_permission_expires_even_when_the_browser_trial_fails(monkeypatch):
+@pytest.mark.parametrize("name, words", (("ctrl+a", ({"chord": "ctrl+a", "window": "42:31"},)), ("paste", (None, {"keys": False, "paste": "42:31"}))))
+def test_permission_expires_even_when_the_browser_trial_fails(monkeypatch, name, words):
     received = []
-    calls = SimpleNamespace(run_started=received.append, run_ended=lambda: received.append("end"))
+    calls = SimpleNamespace(run_started=lambda *given: received.append(given), run_ended=lambda: received.append("end"))
     monkeypatch.setitem(sys.modules, "computer_use.session.real_keys", calls)
     monkeypatch.setattr(browser_keys, "shortcut_window", lambda: ("chrome", "42:31"))
-    with pytest.raises(RuntimeError, match="interrupted"), browser_keys.approve_selection():
+    with pytest.raises(RuntimeError, match="interrupted"), browser_keys.allow(name):
         raise RuntimeError("interrupted")
-    assert received == [{"chord": "ctrl+a", "window": "42:31"}, "end"]
+    assert received == [words, "end"]
 
 
 def test_permission_trial_requires_refusal_and_an_unchanged_field():
     world = World(fixed)
     world._key = lambda key, window: "dispatched"
-    [(count, trial)] = [(times, check) for title, times, check in trials("chrome") if title == "Ctrl+A without permission"]
+    [(count, trial)] = [(times, check) for title, times, check in trials("chrome") if title == "ctrl+a without permission"]
     assert count == 1 and trial(world.desk)
 
 

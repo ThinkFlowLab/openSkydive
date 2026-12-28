@@ -3,7 +3,8 @@
 # windows-keys: the driver's keys and pastes for two windows of Chrome, Edge and Firefox (qa/live/browser_keys.py), and an
 # approved shortcut for Notepad (bridge/tests/live_notepad_keys.py), and the command behind a published shortcut
 # (bridge/tests/live_menu_command.py), and a key that came between those of a shortcut (bridge/tests/live_key_between.py),
-# and replacing the text of a field that a program draws itself (bridge/tests/live_own_field.py).
+# and replacing the text of a field that a program draws itself (bridge/tests/live_own_field.py), and a letter typed
+# around a paste (bridge/tests/live_front_paste.py).
 # Pull requests run windows-keys. Daily and manual runs also test Instant commands.
 name: instant-browser
 
@@ -17,6 +18,7 @@ on:
       - bridge/tests/jiuwen_stand_ins.py
       - qa/live/anthropic_proxy.py
       - qa/live/browser_keys.py
+      - bridge/tests/live_front_paste.py
       - bridge/tests/live_key_between.py
       - bridge/tests/live_menu_command.py
       - bridge/tests/live_notepad_keys.py
@@ -159,6 +161,8 @@ jobs:
         run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_key_between.py
       - name: Check that no typed letter joins a replacement in front
         run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_own_field.py
+      - name: Check that no typed letter joins a paste in front
+        run: bridge\.venv\Scripts\python.exe -u bridge\tests\live_front_paste.py --plain 5 --letters 20 own chrome
       - run: bridge\.venv\Scripts\python.exe -u qa\live\browser_keys.py chrome msedge firefox
 
   macos:
