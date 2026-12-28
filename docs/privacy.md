@@ -569,10 +569,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     reply, the bridge asks OpenAI to cancel it. The connection stays open while Cloud voice is on: with nothing said,
     the bridge sends the current rules again every 120 s (no audio, nothing the model answers) and replaces the
     connection after 50 minutes (OpenAI ends one at 60).
-  - *Where:* Local ASR + Chat (`voice_provider` `asr-chat`), only when `OPENSKYDIVE_LIVE_BACKEND=asr-chat` and
-    `OPENSKYDIVE_LIVE_CHAT_API_BASE` are set: the chat server you name there, at `/chat/completions`, over HTTPS, or
-    over HTTP for a server on this computer, which is never reached through a proxy. `OPENSKYDIVE_LIVE_CHAT_API_KEY`
-    goes in the Authorization header only. The sound of your voice stays on your computer, where the local speech
+  - *Where:* Local ASR + Chat (`voice_provider` `asr-chat`) sends requests to the saved chat server at
+    `/chat/completions`. The system keychain holds a separate voice key for each address. With no saved address,
+    `OPENSKYDIVE_LIVE_BACKEND=asr-chat` uses `OPENSKYDIVE_LIVE_CHAT_API_BASE` and its
+    `OPENSKYDIVE_LIVE_CHAT_API_KEY` from the environment. The key goes in the Authorization header only.
+    Remote servers require HTTPS. A loopback server can use HTTP and is never reached through a proxy. The sound of your voice stays on your computer, where the local speech
     model writes it down. Each request has the text of what you said, the task state with the rules and tools for it,
     up to 16 earlier messages of the same connection (your sentences, the model's replies and calls, the answers to
     those calls, status lines), and, when the connection opens, the task's state and what you said earlier. With

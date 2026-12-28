@@ -1401,6 +1401,9 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · No microphone was found.
 + Check · The microphone did not start: HTTP 401.
 + Check · The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.
++ Check · Use HTTPS or a local HTTP address, without credentials, a query or a fragment.
++ Check · Enter the chat model name for this server.
++ Check · Enter a chat key for this server.
 + Check · Set this voice up first.
 + Check · The speech models are already downloading.
 + Check · Couldn't start the download: HTTP 401

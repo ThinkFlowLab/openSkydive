@@ -1103,6 +1103,9 @@
     },
     "voice": {
       "noAnswer": "The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.",
+      "chatAddress": "Use HTTPS or a local HTTP address, without credentials, a query or a fragment.",
+      "chatModel": "Enter the chat model name for this server.",
+      "chatKey": "Enter a chat key for this server.",
       "setUpFirst": "Set this voice up first.",
       "downloading": "The speech models are already downloading.",
       "notStarted": "Couldn't start the download: {error}",
