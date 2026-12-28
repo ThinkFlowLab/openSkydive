@@ -1,7 +1,8 @@
 """Browser tabs."""
 
-from .shortcut import Shortcut, ctrl_or_cmd, everywhere, sentence
+from .shortcut import OPERA, Shortcut, by_system, ctrl_or_cmd, everywhere, sentence
 
+_BY_LAST_USE = (*OPERA, "vivaldi")  # their Ctrl+Tab goes to the tab used before
 _NUMBERS = (
     ("first", "one", "一"),
     ("second", "two", "二"),
@@ -38,6 +39,7 @@ COMMANDS = (
         "next_tab",
         sentence(r"(?:(?:go|switch) to )?(?:the )?next tab", r"(?:切换?到?|切到?)?下一个?(?:标签页?|tab)"),
         everywhere("ctrl+tab"),
+        keys_in=dict.fromkeys(_BY_LAST_USE, by_system("cmd+alt+right", "ctrl+page_down")),
         step="nextTab", step_zh="切换到下一个标签页", done="nextTab", done_zh="已切换到下一个标签页。",
         retitles=True,
     ),
@@ -45,6 +47,7 @@ COMMANDS = (
         "prev_tab",
         sentence(r"(?:(?:go|switch) to )?(?:the )?(?:previous|prev) tab", r"(?:切换?到?|切到?)?上一个?(?:标签页?|tab)"),
         everywhere("ctrl+shift+tab"),
+        keys_in=dict.fromkeys(_BY_LAST_USE, by_system("cmd+alt+left", "ctrl+page_up")),
         step="previousTab", step_zh="切换到上一个标签页", done="previousTab", done_zh="已切换到上一个标签页。",
         retitles=True,
     ),
@@ -73,6 +76,7 @@ COMMANDS = (
         "last_tab",
         sentence(r"(?:(?:go|switch) to )?the last tab", r"(?:切换?到?|切到?)?最后一?个?(?:标签页?|tab)"),
         _to_tab(9),
+        keys_in=dict.fromkeys(OPERA, {}),
         step="lastTab", step_zh="切换到最后一个标签页", done="lastTab", done_zh="已切换到最后一个标签页。",
         retitles=True,
     ),

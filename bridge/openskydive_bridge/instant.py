@@ -1049,19 +1049,18 @@ def target_of(command: Shortcut | Aimed, target: Target | None) -> Target | None
     return target
 
 
-def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
-    if platform not in command.keys or not is_browser(app_name) or not command.runs_in(app_name):
-        return False
+def _way_in(app_name: str, command: Shortcut, platform: str, scope: Scope) -> Way | None:
+    """What does this in the app in front, or None where only the model can."""
+    way = command.way(app_name, platform) if is_browser(app_name) else None
     if platform == "darwin":
-        return True
-    if platform == "linux":
-        return not isinstance(scope, OneApp)
-    return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
+        return way
+    takes_keys = platform == "linux" or driver_patches.offers_real_keys() and not background_input(system=platform)
+    return way if takes_keys and not isinstance(scope, OneApp) else None
 
 
-def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
+def _window_code(command: Shortcut, chord: str | None, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
                  menu: str | None, surely: bool, skip_observe: bool) -> str | None:
-    chord, retry = chord_of(command.keys[platform]), platform != "win32"
+    retry = platform != "win32"
     if platform == "linux":
         return _build_linux_code(target, title, chord, command) if chord else None
     if shared_app is not None:
@@ -1191,10 +1190,9 @@ def build_step(
 
     if isinstance(intent.command, Aimed):
         return _look_step(intent.command, intent, target, scope, plat, language)
-    if not _takes_shortcuts(app_name, intent.command, plat, scope):
+    way = _way_in(app_name, intent.command, plat, scope)
+    if way is None:
         return None
-
-    way = intent.command.keys[plat]
     chord = chord_of(way)
     risky = _is_risky(chord)
     clean_title = target.clean_title
@@ -1203,7 +1201,7 @@ def build_step(
     window_keys = chord if plat != "linux" and shared_app is None else None
     cached = _reuse(target, plat, window_keys, menu, cached_binding) if window_keys is not None else None
     skip_observe = window_keys is not None and _leaves_out_the_read(skip_postwrite_observe)
-    code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, menu=menu, surely=risky, skip_observe=skip_observe)
+    code = _window_code(intent.command, chord, target, clean_title, plat, shared_app, cached, menu=menu, surely=risky, skip_observe=skip_observe)
 
     if code is None or not _only_to_the_app(code, scope):
         return None
