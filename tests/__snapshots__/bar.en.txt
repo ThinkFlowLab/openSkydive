@@ -6666,10 +6666,17 @@ data-chip: Expand · K1
 + title: Switch to “E1”
 + Switch to “E1”
 
-## step.hideApp
+## step.closeAppWindow
 (as before, but)
 - title: Switch to “E1”
 - Switch to “E1”
++ title: Close the window of “E1”
++ Close the window of “E1”
+
+## step.hideApp
+(as before, but)
+- title: Close the window of “E1”
+- Close the window of “E1”
 + title: Hide “E1”
 + Hide “E1”
 

@@ -21,7 +21,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, open_first
+from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -490,7 +490,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -702,6 +702,25 @@ class Session:
     def use_switch(self, resolve: app_switch.Resolver | None) -> None:
         if self._answers:
             self._switch = resolve
+
+    def _close_epoch(self) -> int | None:
+        if self._mode != "act" or self._background or self._nobody_sees_it:
+            return None
+        return self._desktop_epoch()
+
+    async def _typed_close(self, command: Command) -> bool:
+        if not self._answers or PLATFORM not in ("darwin", "win32") or self._driving is None:
+            return False
+        name = typed_close.requested(command.text)
+        if not name or not self._remote_request_allowed(command) or instant_mod.match(command.text) is not None:
+            return False
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        access = replace(self._local_access(command), epoch=self._close_epoch)
+        agent = typed_close.TypedClose(name, chinese, access, self._preview(), self._ask_driver,
+                                       self._gate_lets_close, self._confirm_local)
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
 
     async def _switch_app(self, command: Command) -> bool:
         if not self._remote_request_allowed(command):

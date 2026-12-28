@@ -1352,6 +1352,7 @@
       "musicNext": "下一首",
       "musicPrevious": "上一首",
       "switchApp": "切换到“{app}”",
+      "closeAppWindow": "关闭“{app}”的窗口",
       "hideApp": "隐藏“{app}”",
       "createFolder": "在下载文件夹里新建“{name}”",
       "openFolder": "打开{folder}",

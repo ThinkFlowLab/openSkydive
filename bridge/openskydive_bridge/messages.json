@@ -425,6 +425,7 @@
     "musicNext": "Next song",
     "musicPrevious": "Previous song",
     "switchApp": "Switch to “{app}”",
+    "closeAppWindow": "Close the window of “{app}”",
     "hideApp": "Hide “{app}”",
     "createFolder": "Create “{name}” in Downloads",
     "openFolder": "Open “{folder}”",

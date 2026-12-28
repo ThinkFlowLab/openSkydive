@@ -366,6 +366,10 @@ Use the process name or window class of one local window.
 On Windows, say `switch to Notepad` or `切换到Notepad`. Use the registered app name or the program name without `.exe`. The local command requires one matching window on the current desktop.
 If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
 
+On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
+The local command asks before closing the app's only window. It checks the app and window again
+after confirmation. If the app asks whether to save changes, answer that question yourself.
+
 On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
 Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
