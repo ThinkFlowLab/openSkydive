@@ -367,19 +367,22 @@ class RealAgent:
         left = preparing.until - time.monotonic()
         if left <= 0:
             return False
+        holds = getattr(self._authorize, "holds", 0)
+        code = open_first.foreground_code(app)
         try:
             async with asyncio.timeout(left):
-                return await self._in_foreground(app)
+                active = await self._in_foreground(app, code)
         except (OSError, TimeoutError):
+            active = False
+        if await self._may_look(code) is not None:
             return False
+        return active and holds == getattr(self._authorize, "holds", 0)
 
-    async def _in_foreground(self, app: str) -> bool:
-        code = open_first.foreground_code(app)
+    async def _in_foreground(self, app: str, code: str) -> bool:
         if sys.platform == "linux":
             if await self._may_look(code) is not None:
                 return False
-            active = await asyncio.to_thread(app_switch.linux_in_front, app)
-            return active and await self._may_look(code) is None
+            return await asyncio.to_thread(app_switch.linux_in_front, app)
         reply = await self._bridge_look(code)
         return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"
 

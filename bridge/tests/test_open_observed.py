@@ -1,9 +1,16 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from openskydive_bridge import app_switch, open_first, real_agent
+from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button
+from openskydive_bridge.authorizer import Authorizer
+from openskydive_bridge.confirmation import Confirmations
+from openskydive_bridge.gate import Gate
+from openskydive_bridge.run import Run
+from openskydive_bridge.scope import EveryApp
 from tests.test_close_window import ran
 from tests.test_open_first import Toolkit, act, agent_with, authorizing
 
@@ -117,6 +124,7 @@ async def test_exact_cutoff_for_the_foreground_check(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(real_agent, "time", SimpleNamespace(monotonic=lambda: 30.0))
     check = AsyncMock(return_value=SimpleNamespace(ok=True, text="True"))
     monkeypatch.setattr(agent, "_bridge_look", check)
+    agent._authorize = authorizing([])
     preparation = real_agent._Preparing(remaining)
     assert await agent._verified_launch("Mousepad", preparation) == (remaining > 0)
     assert check.await_count == int(remaining > 0)
@@ -179,3 +187,36 @@ async def test_only_a_typed_launch_can_request_verification(monkeypatch: pytest.
     monkeypatch.setattr(agent, "_verified_launch", verify)
     assert not await agent._opened_after_read(False, "Error", opening, hint, real_agent._Preparing(1))
     verify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("immediate", [False, True])
+async def test_pause_invalidates_an_inflight_confirmation(monkeypatch: pytest.MonkeyPatch, immediate: bool) -> None:
+    monkeypatch.setattr(real_agent.sys, "platform", "darwin")
+    run, confirmations = Run("t1", lambda event: None), Confirmations()
+    arbiter = Arbiter(lambda: confirmations.waiting)
+    arbiter.begin(run.say)
+    check = Authorizer(run, Gate("act", EveryApp()), confirmations, arbiter,
+                       on_refused=lambda title, code: None, acts_on_apps=True)
+    check.asked_for = "open Mousepad"
+    toolkit = Toolkit(read="ComputerUseError: missing window", closed="'Mousepad' 0 window(s)", ok=False)
+    sent = []
+    agent = agent_with(toolkit, sent)
+    paused = asyncio.Event()
+
+    async def verify(code: str) -> SimpleNamespace:
+        arbiter.signal(pause_button("Paused"))
+        if immediate:
+            arbiter.signal(resume_button())
+        paused.set()
+        return SimpleNamespace(ok=True, text="True")
+
+    monkeypatch.setattr(agent, "_bridge_look", verify)
+    task = asyncio.create_task(agent.run(act(check.asked_for), "c", lambda kind, data: None, check))
+    await asyncio.wait_for(paused.wait(), 2)
+    if not immediate:
+        assert not sent and not task.done()
+        arbiter.signal(resume_button())
+    answer = await asyncio.wait_for(task, 2)
+    assert len(sent) == 1 and len(toolkit.calls) == 1
+    assert "Opened Mousepad" not in answer
