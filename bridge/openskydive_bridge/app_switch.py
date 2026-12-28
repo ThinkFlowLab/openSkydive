@@ -1,4 +1,4 @@
-"""Switch to a uniquely named running app on macOS."""
+"""Switch to a uniquely named running app."""
 
 import os
 import re
@@ -209,7 +209,34 @@ def _linux(name: str) -> Switch | None:
     return lambda allowed: _activate_linux(request, allowed)
 
 
+def _windows(name: str) -> Switch | None:
+    view = foreground.app_shower("win32")
+    if not isinstance(view, foreground.WindowsShow):
+        return None
+    original = view.active()
+    target = view.named_window(name)
+    if target is None:
+        return None
+
+    return _windows_switch(view, name, original, target)
+
+
+def _windows_switch(view: foreground.WindowsShow, name: str, original: tuple[int, int] | None, target: tuple[int, int]) -> Switch:
+    def show(allowed: Callable[[], bool]) -> bool:
+        def current() -> bool:
+            return (allowed() and view.named_window(name) == target and original is not None
+                    and view.active() in (original, target) and allowed())
+
+        if view.active() != target and not view.bring(target[1], current):
+            return False
+        return current() and view.active() == target and allowed()
+
+    return show
+
+
 def for_platform(platform: str) -> Resolver | None:
     if platform == "linux" and x11.session_problem() is None and os.access(_XDOTOOL, os.X_OK):
         return _linux
+    if platform == "win32":
+        return _windows
     return resolve if platform == "darwin" else None

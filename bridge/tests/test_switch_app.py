@@ -141,9 +141,8 @@ def test_launch_requires_an_absolute_bundle_path(path: str) -> None:
     assert named_mac(LISTING.replace(NOTES.path, path), "Notes") is None
 
 
-@pytest.mark.parametrize("platform", ["win32", "other"])
-def test_unsupported_desktops_have_no_mac_resolver(platform: str) -> None:
-    assert app_switch.for_platform(platform) is None
+def test_unsupported_desktops_have_no_mac_resolver() -> None:
+    assert app_switch.for_platform("other") is None
     assert app_switch.for_platform("darwin") is app_switch.resolve
 
 
