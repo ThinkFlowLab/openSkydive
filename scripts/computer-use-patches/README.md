@@ -252,6 +252,8 @@ Each patch's note says what it does in full. In short:
   run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
 - `0097-say-when-a-key-came-between-a-shortcut-on-windows.patch`: while another program hooks the keyboard, another key
   can come between the keys of a shortcut. The driver then says that the result is unknown. Needs 0095.
+- `0098-borrow-no-ctrl-in-front-to-select-the-old-text-on-windows.patch`: to replace a text, the driver sends no Ctrl+A to a
+  field in the window in front, where a letter typed meanwhile would join it. Needs 0097.
 
 ## Adding a patch
 
