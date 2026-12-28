@@ -110,7 +110,7 @@ class LinuxTarget:
 
     @property
     def app_class(self) -> str:
-        return self.classes[-1].casefold() if self.classes else ""
+        return next(reversed(self.classes), "").casefold()
 
 
 def _candidate(display: x11.Display, front: foreground.X11Front, window: int) -> LinuxTarget | str:
@@ -118,12 +118,12 @@ def _candidate(display: x11.Display, front: foreground.X11Front, window: int) ->
     program = instant._linux_program(pid) if pid else None
     classes = tuple(display.texts(window, "WM_CLASS"))
     if not program or not pid or program.casefold() == foreground.OWN_PROGRAM:
-        return classes[-1].casefold() if classes else ""
+        return next(reversed(classes), "").casefold()
     return LinuxTarget(window, pid, program, classes)
 
 
 def _unique(entries: list[LinuxTarget | str], name: str) -> LinuxTarget | None:
-    unresolved = {item for item in entries if isinstance(item, str) and item}
+    unresolved = {item for item in entries if isinstance(item, str)}
     matches = [item for item in entries if isinstance(item, LinuxTarget) and name in (item.program.casefold(), item.app_class)]
     if len(matches) != 1 or name in unresolved or matches[0].app_class in unresolved:
         return None

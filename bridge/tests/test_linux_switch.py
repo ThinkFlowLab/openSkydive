@@ -289,3 +289,28 @@ def test_target_comes_forward_during_check(desktop: Desktop, activate: Mock, mon
     monkeypatch.setattr(desktop, "texts", read)
     assert show(lambda: True)
     activate.assert_not_called()
+
+
+@pytest.mark.parametrize("unknown", ["Thunar", "FileManager", ""])
+def test_a_single_class_value_is_still_checked(desktop: Desktop, activate: Mock, monkeypatch: pytest.MonkeyPatch, unknown: str) -> None:
+    desktop.windows.append(30)
+    desktop.pids[30] = 0
+    desktop.classes.update({20: "FileManager", 30: unknown})
+    monkeypatch.setattr(desktop, "texts", lambda window, name: [desktop.classes[window]])
+    assert bool(resolve("Thunar")) is (unknown == "")
+    activate.assert_not_called()
+
+
+def test_a_late_switch_cannot_override_a_paused_activation(desktop: Desktop, activate: Mock) -> None:
+    show = resolve("thunar")
+    assert show
+    checks = iter([True, False, True, True])
+
+    def allowed() -> bool:
+        ok = next(checks)
+        if not ok:
+            desktop.active = 20
+        return ok
+
+    assert not show(allowed)
+    activate.assert_not_called()
