@@ -60,17 +60,18 @@ impl Alarm {
             Ok(timers) => {
                 self.failures = 0;
                 self.dismissed = false;
-                self.ringing.look(&timers, now)
+                self.ringing.look(&timers, now) || warned
             }
             Err(error) => {
                 self.failures = self.failures.saturating_add(1);
-                if !warned && self.warning() {
+                let new_warning = !warned && self.warning();
+                if new_warning {
                     eprintln!("openSkydive: cannot read the timer schedule: {}", error.kind());
                 }
-                false
+                new_warning
             }
         };
-        if changed || warned != self.warning() {
+        if changed {
             self.revision += 1;
             return true;
         }
@@ -114,6 +115,19 @@ mod tests {
 
     fn now(seconds: u64) -> Now {
         Now::at(Duration::from_secs(seconds)).unwrap()
+    }
+
+    #[test]
+    fn recovery_removes_the_warning_even_when_nothing_rings() {
+        let (dir, mut alarm) = alarm("broken");
+        for _ in 0..3 {
+            alarm.look(&now(99));
+        }
+        assert!(alarm.shown().unread.is_some());
+        fs::write(dir.path().join("timers.json"), DUE).unwrap();
+        assert!(alarm.look(&now(99)));
+        assert!(alarm.shown().unread.is_none());
+        assert_eq!(alarm.shown().revision, 2);
     }
 
     #[test]
