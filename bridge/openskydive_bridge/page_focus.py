@@ -5,7 +5,7 @@ import ctypes
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from ctypes import POINTER, byref, c_int, c_long, c_ubyte, c_uint16, c_uint32, c_void_p, cast
+from ctypes import POINTER, byref, c_int, c_int16, c_long, c_ubyte, c_uint16, c_uint32, c_void_p, cast
 from dataclasses import dataclass
 
 FocusReader = Callable[[], int | None]  # the kind of the control that has the keyboard, by Windows' number for it
@@ -20,6 +20,7 @@ SCROLLS = frozenset({
     50013,  # radio button
 })
 NUMBER = 50016
+TEXT_FIELD = 50004
 ELSEWHERE = 0  # a button that is not in a page, but the browser's own
 WINDOW = 50033  # what a browser answers until it has built the page's tree, which it starts when it is first asked
 LOOKS_FOR_S = 2.0
@@ -57,10 +58,16 @@ class _Guid(ctypes.Structure):
     _fields_ = [("a", c_uint32), ("b", c_uint16), ("c", c_uint16), ("d", c_ubyte * 8)]
 
 
+class _Answer(ctypes.Structure):
+    _fields_ = [("kind", c_uint16), ("unused", c_uint16 * 3), ("truth", c_int16), ("rest", c_ubyte * 14)]
+
+
 _AUTOMATION = "{ff48dba4-60ef-4201-aa87-54103eef594e}"  # CUIAutomation
 _AUTOMATION_FACE = "{30cbe57d-d9d0-452a-ab13-7ac5ac4825ee}"  # IUIAutomation
 # Places in the interfaces' tables: of every object, the automation, a walker in the tree, and an element.
 _RELEASE, _FOCUSED_ELEMENT, _WALKER, _PARENT, _CONTROL_TYPE = 2, 8, 14, 3, 21
+_VALUE_IF_KNOWN = 11  # of an element: a property, and no made-up answer where it has none
+_IS_READ_ONLY, _TRUTH = 30046, 11
 _DEEPEST = 100  # levels of a page that are looked through
 
 
@@ -104,7 +111,9 @@ def _kind_in_the_page(automation: c_void_p) -> int | None:
         return None
     with _given_back(element):
         kind = _kind_of(element)
-        if kind == PAGE or kind not in SCROLLS:
+        if kind == PAGE:
+            return TEXT_FIELD if _is_written_in(element) else PAGE
+        if kind not in SCROLLS:
             return kind
         if _call(automation, _WALKER, byref(walker)):
             return None
@@ -115,6 +124,15 @@ def _kind_in_the_page(automation: c_void_p) -> int | None:
 def _kind_of(element: c_void_p) -> int | None:
     kind = c_int()
     return None if not element or _call(element, _CONTROL_TYPE, byref(kind)) else kind.value
+
+
+def _is_written_in(page: c_void_p) -> bool:
+    """Firefox calls an editor that fills its page a page too."""
+    answer = _Answer()
+    failed = _call(page, _VALUE_IF_KNOWN, _IS_READ_ONLY, 1, byref(answer))
+    editor = not failed and answer.kind == _TRUTH and not answer.truth
+    ctypes.OleDLL("oleaut32").VariantClear(byref(answer))
+    return editor
 
 
 def _in_a_page(walker: c_void_p, element: c_void_p) -> bool:
