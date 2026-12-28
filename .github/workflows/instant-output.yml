@@ -43,6 +43,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install --quiet -e ".[dev,live]"
       - run: python -m pytest -q -s tests/live_switch.py
+      - run: python -m pytest -q -s tests/live_hide.py
       - run: python -m pytest -q -s tests/live_mac_theme.py
       - run: ../scripts/build-screen-stream.sh
       - run: DESKTOP_LANGUAGE=en python -m pytest -q -s tests/live_mac_capture.py
