@@ -650,7 +650,7 @@ class Authorizer:
         self._menu_in: set = set()
         self._menu_before: set | None = None
         self._menu_closing = ""
-        self._closed_at = -1
+        self._close_used = False
         self._closed_last = ClosedLast()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
@@ -967,7 +967,7 @@ class Authorizer:
             self._menu_in = apps_of(code) if opens else self._menu_before
             self._menu_closing = _closes_the_menu(code) if self._menu_in & apps_of(code) else ""
         if close is not NO_CLOSE:
-            self._closed_at = withdrawn
+            self._close_used = True
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         sends = self.counts_as_input(code)
@@ -1079,6 +1079,11 @@ class Authorizer:
             return text
         return text if command and pastes[0] in command.sites and command.question and not command.unsure else None
 
+    def new_app_request(self, words: str) -> None:
+        self.app_request, self.app_blocker = words, ""
+        self._close_used = False
+        self.app_question.heard(words)
+
     async def _window_close(self, code: str) -> WindowClose:
         if self._gate.mode != "act":
             return NO_CLOSE
@@ -1089,8 +1094,7 @@ class Authorizer:
             target = await self._close_app(target)
         if not isinstance(target, str) or not target.isprintable():
             return WindowClose("", True)
-        used = self._closed_at == self._confirmations.withdrawals
-        return WindowClose(target, used or not requested_close(self.app_request, target))
+        return WindowClose(target, self._close_used or not requested_close(self.app_request, target))
 
     async def _close_app(self, number: int) -> str:
         # A model step can print a second app list beside the driver's output.

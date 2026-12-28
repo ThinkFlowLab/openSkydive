@@ -993,8 +993,7 @@ class Session:
     def _change_checks(self, words: str) -> None:
         """Check the result against the request and every change to it."""
         authorize = self._authorize
-        authorize.app_request, authorize.app_blocker = words, ""
-        authorize.app_question.heard(words)
+        authorize.new_app_request(words)
         if authorize.ask_first is not None:
             authorize.ask_first.heard(without_passwords(words, self._requests))
         if authorize.outcome is None:  # on Linux, or not in Act mode: nothing is checked
@@ -1762,8 +1761,7 @@ class Session:
             await self._end_at_start()
             return
         if self._mode == "act" and asked_for:
-            authorize.app_request = asked_for
-            authorize.app_question.heard(asked_for)
+            authorize.new_app_request(asked_for)
             authorize.outcome = self._outcome(asked_for)
             if authorize.outcome:
                 outcome = authorize.outcome
