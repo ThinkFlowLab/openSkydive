@@ -31,9 +31,11 @@ end run
 
 def requested(text: str) -> str | None:
     match = _HIDE.fullmatch(instant.whole_command(text) or "")
-    if not match or not text.strip().endswith(match[1]):
+    if not match:
         return None
     name = match[1]
+    if not text.strip().endswith(name):
+        return None
     if name in {"所有应用", "全部应用"} or re.search(r"\b(?:and|then)\b|然后|接着|标签页", name, re.I):
         return None
     return name
