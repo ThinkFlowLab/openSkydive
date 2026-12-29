@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="#quick-start">Quick start</a> ·
   <a href="#check-your-setup">Setup check</a> ·
   <a href="#what-it-can-do">Demos</a> ·
-  <a href="#openskydive-vs-traditional-computer-use-agents">vs. traditional agents</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#openskydive-vs-openai-skydive">Compare with OpenAI Skydive</a> ·
   <b><a href="#guides">Guides</a></b> ·
   <a href="#frequently-asked-questions">FAQ</a> ·
@@ -239,7 +239,18 @@ The helper's path can change with each build.
 
 [More troubleshooting](docs/setup-check.md) · [Other models](docs/models.md)
 
-## openSkydive vs. traditional computer-use agents
+## Performance
+
+Results from 28–29 December 2026 with Qwen4 35B A3B through OpenRouter. Each test scores a different task set.
+
+| Benchmark | Observed result | Scope |
+| --- | --- | --- |
+| [Desktop tasks](docs/benchmarks.md#macos-desktop-tasks) | 35/36 and 39/40 | Two macOS task sets with automatic confirmations |
+| [SkyBench](docs/benchmarks.md#skybench) | Linux 3/3, macOS 2/3, Windows ungraded | Three job applications per platform |
+| [Realtime-Bench 2.0](docs/benchmarks.md#realtime-bench) | 1/15 | One macOS pilot, web 1/10 and games 0/5 |
+| [OSWorld 2.0](#longer-workflows-scripted) | No score | Scripted demos |
+
+### openSkydive vs. traditional computer-use agents
 
 A traditional computer-use agent calls the model once for every click or keystroke: take a screenshot, ask the
 model, act, and again. openSkydive's agent can carry out several steps in one model call, and with the
@@ -393,7 +404,7 @@ much the agent may do.
 | Models | Any: OpenRouter, Anthropic, OpenAI, a ChatGPT plan, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md). With Cloud voice on, the voice provider gets your speech. | Live video of your screen and audio from your microphone in voice mode |
-| Before risky steps | In Normal mode, the default, it runs commands directly and tries to ask only before deleting for good, paying when you did not say how much and to whom, typing a password, or, on Windows, pressing a shortcut on your keyboard. In Safe mode it also tries to ask before sending, deleting, paying or running a command that is not harmless. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
+| Before risky steps | In Normal mode, the default, it runs commands directly and tries to ask only before deleting for good, paying when you did not say how much and to whom, or, on Windows, pressing a shortcut on your keyboard. In Safe mode it also tries to ask before sending, deleting, paying or running a command that is not harmless. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -411,7 +422,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Normal and Safe mode.** [Normal mode](docs/using.md#normal-and-safe-mode), the default, does what you asked without
   asking again, and that includes running commands in a terminal. It tries to ask only before deleting for good,
-  paying when you did not say how much and to whom, typing a password, or, on Windows, pressing a shortcut on your keyboard. In Safe mode the agent also tries to ask before sending, deleting,
+  paying when you did not say how much and to whom, or, on Windows, pressing a shortcut on your keyboard. In Safe mode the agent also tries to ask before sending, deleting,
   paying or running a command, and waits for you. Both miss some. For a hard guarantee, turn on *Ask before every click
   or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)

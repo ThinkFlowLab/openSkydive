@@ -34,7 +34,7 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -44,6 +44,7 @@ sys.path.insert(0, str(ROOT / "qa" / "local-model"))
 sys.path.insert(0, str(ROOT / "bridge"))
 
 import common  # noqa: E402  (qa/local-model/common.py: ChromeWindow, our_window, real_driver, percentiles)
+from local_server import LocalServer  # noqa: E402
 
 INSTRUCTION = "click the blue square"  # PR #6's instruction, given to the model as is in both modes
 SIZE, GRID, DURATION = 640, 16, 60
@@ -102,7 +103,7 @@ class Server:
                     owner.rect = json.loads(body)
                 self._send(204)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

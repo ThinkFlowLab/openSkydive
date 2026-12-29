@@ -146,6 +146,13 @@ def test_only_links_with_a_jump_action_use_it() -> None:
     assert [control.number for control in controls(shown) if control.jumps] == [2]
 
 
+@pytest.mark.parametrize("actions, jumps", (
+    ('"jump", "showContextMenu"', True), ('"open it", "jump"', True), ('"open", "jump", URL: abc', True),
+    ('"showContextMenu"', False), ('"no jump"', False), ('"open", Description: "jump"', False), ('"a, jump"', False)))
+def test_a_jump_action_counts_when_the_driver_quotes_it(actions: str, jumps: bool) -> None:
+    assert [control.number for control in controls(tree(f"2 link Open, Secondary Actions: {actions}")) if control.jumps] == [2] * jumps
+
+
 def test_malformed_quoted_labels_are_never_shortened() -> None:
     assert named(tree('1 button "C:\\q", Actions: AXPress'), r"C:\q", None) is None
 
@@ -231,7 +238,8 @@ def test_unavailable_button_with_an_inline_child(caption: str, child: str) -> No
 
 
 @pytest.mark.parametrize("field", ["Description: Order", "ID: pay", "Actions: press"])
-@pytest.mark.parametrize("child", ["3 region, Click: unavailable, Description: X", "3 link Now, Secondary Actions: jump"])
+@pytest.mark.parametrize("child", ["3 region, Click: unavailable, Description: X", "3 link Now, Secondary Actions: jump",
+                                   '3 link Now, Secondary Actions: "jump"'])
 def test_inline_fields_belong_to_the_child(field: str, child: str) -> None:
     first = f"1 link Pay, {field} [{child}]"
     link = next(c for c in controls(tree(first)) if c.number == 1)

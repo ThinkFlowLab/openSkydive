@@ -1,0 +1,125 @@
+What: on Windows the driver works as fast after the first typed text as before it. Windows 11 may slow a program that it
+  takes for a background one, and it slowed the driver from the first typed text to the end of the driver's session. The
+  driver now asks Windows, at its start, to leave its speed alone (SetProcessInformation, ProcessPowerThrottling).
+  Why the first typed text starts it is not known.
+  Measured on one Windows 11 computer (i7-1260P, Balanced), one whole read of Notepad in one driver session, median:
+  795 ms before a letter was typed; after it 1,220 ms without this patch and 780 ms with it. Turning the setting off and
+  on again from outside gave 1,330 and 810 ms. A driver session that has not typed reads the same window in 790 ms.
+Default behaviour changed: the driver may use the fast cores while it works. It uses no processor time while it waits.
+Systems: Windows (native C#). A Windows that does not know the setting (before Windows 10 version 1709) refuses
+  it and works as before.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0100)
+Upstream: TODO
+Remove when: the pinned commit sets its own power throttling.
+Test: tests/native/windows/FullSpeedTests.cs
+
+diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
+index cc3a573..43f63d3 100644
+--- a/os_adapter/windows/Sources/Runtime/Program.cs
++++ b/os_adapter/windows/Sources/Runtime/Program.cs
+@@ -46,6 +46,7 @@ namespace ComputerUse.Windows
+         {
+             Console.InputEncoding = new UTF8Encoding(false);
+             Console.OutputEncoding = new UTF8Encoding(false);
++            NativeFullSpeed.Ask();
+             if (args.Length == 1 && args[0] == "--application-name-worker")
+                 return NativeApplicationNames.RunWorker();
+             if (args.Length == 3 && args[0] == NativeForegroundActivation.Argument)
+diff --git a/os_adapter/windows/Sources/System/NativeFullSpeed.cs b/os_adapter/windows/Sources/System/NativeFullSpeed.cs
+new file mode 100644
+index 0000000..28d0863
+--- /dev/null
++++ b/os_adapter/windows/Sources/System/NativeFullSpeed.cs
+@@ -0,0 +1,33 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Runtime.InteropServices;
++
++namespace ComputerUse.Windows
++{
++    // Windows 11 may slow a program it takes for a background one. It was seen
++    // to slow the driver from the first typed text on, until the driver ended.
++    internal static class NativeFullSpeed
++    {
++        const int PowerThrottling = 4;
++        const uint ExecutionSpeed = 1;
++
++        [StructLayout(LayoutKind.Sequential)]
++        internal struct State
++        {
++            internal uint Version, Control, Throttled;
++        }
++
++        [DllImport("kernel32.dll")]
++        static extern IntPtr GetCurrentProcess();
++        [DllImport("kernel32.dll")]
++        static extern bool SetProcessInformation(IntPtr process, int kind, ref State state, int size);
++
++        // A Windows without this setting refuses it, and has nothing to turn off.
++        internal static bool Ask()
++        {
++            var state = new State { Version = 1, Control = ExecutionSpeed, Throttled = 0 };
++            return SetProcessInformation(GetCurrentProcess(), PowerThrottling, ref state, Marshal.SizeOf(state));
++        }
++    }
++}
+diff --git a/tests/native/windows/FullSpeedTests.cs b/tests/native/windows/FullSpeedTests.cs
+new file mode 100644
+index 0000000..a69405c
+--- /dev/null
++++ b/tests/native/windows/FullSpeedTests.cs
+@@ -0,0 +1,29 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Runtime.InteropServices;
++
++namespace ComputerUse.Windows
++{
++    // The driver asks Windows not to slow it down while its windows are hidden.
++    internal static class FullSpeedTests
++    {
++        [DllImport("kernel32.dll")]
++        static extern IntPtr GetCurrentProcess();
++        [DllImport("kernel32.dll")]
++        static extern bool GetProcessInformation(IntPtr process, int kind, ref NativeFullSpeed.State state, int size);
++
++        internal static void Run()
++        {
++            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
++                return;
++            if (!NativeFullSpeed.Ask())
++                throw new Exception("Windows takes the power setting of this process");
++            var state = new NativeFullSpeed.State { Version = 1 };
++            if (!GetProcessInformation(GetCurrentProcess(), 4, ref state, Marshal.SizeOf(state)))
++                throw new Exception("Windows gives the power setting of this process");
++            if (state.Control != 1 || state.Throttled != 0)
++                throw new Exception("the driver decides on its speed itself, and is not slowed down");
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 8d62597..1f912ce 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1683,6 +1683,7 @@ namespace ComputerUse.Windows
+             CheckInputSettle();
+             CaptureSourceTests.Run();
+             CaptureWorkerTests.Run();
++            FullSpeedTests.Run();
+             ObservationSizeTests.Run();
+             Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
+                     !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 0f2e8d3..b4115ba 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -19,6 +19,7 @@
+     <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
+     <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
+     <Compile Include="$(NativeSources)/System/NativeForegroundActivation.cs" />
++    <Compile Include="$(NativeSources)/System/NativeFullSpeed.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />

@@ -17,13 +17,15 @@ import sys
 import tempfile
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-sys.path.insert(0, str(ROOT / "bridge"))
+sys.path[:0] = [str(ROOT / "bridge"), str(ROOT / "qa" / "live")]
+
+from local_server import LocalServer  # noqa: E402
 
 PAGES = HERE / "pages"
 LINUX = sys.platform.startswith("linux")
@@ -174,7 +176,7 @@ class PageServer:
                             owner.shown_where[round_] = where
                 self._send(204)
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LocalServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

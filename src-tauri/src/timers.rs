@@ -327,18 +327,35 @@ mod tests {
     fn changes_at_the_same_time_all_count() {
         let (dir, _) = file();
         let path = dir.path().join("timers.json");
+        let until = Instant::now() + Duration::from_secs(60);
         let add = |who: usize| {
             let file = TimersFile::new(path.clone());
             move || {
                 (0..6).for_each(|n| {
-                    file.change(|timers| timers.push(timer(&format!("{who}-{n}"), When::Due(1))))
-                        .unwrap()
+                    // A slow disk can keep the lock busy past the limit, and then nothing was written.
+                    let id = format!("{who}-{n}");
+                    while let Err(error) = file.change(|timers| timers.push(timer(&id, When::Due(1)))) {
+                        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+                        assert!(Instant::now() < until, "the lock was never free");
+                    }
                 })
             }
         };
         let writers: Vec<_> = (0..3).map(|who| std::thread::spawn(add(who))).collect();
         writers.into_iter().for_each(|writer| writer.join().unwrap());
         assert_eq!(TimersFile::new(path).load().unwrap().len(), 18);
+    }
+
+    #[test]
+    fn a_change_goes_in_once_the_other_program_is_done() {
+        let (_dir, file) = file();
+        let held = file.lock().unwrap();
+        let other = TimersFile::new(file.path().into());
+        let waiting = std::thread::spawn(move || other.change(|timers| timers.push(timer("a", When::Due(1)))));
+        std::thread::sleep(Duration::from_millis(100));
+        drop(held);
+        waiting.join().unwrap().unwrap();
+        assert_eq!(file.load().unwrap().len(), 1);
     }
 
     #[test]

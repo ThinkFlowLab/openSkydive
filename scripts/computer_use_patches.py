@@ -4,20 +4,21 @@ The setup scripts and the runtime bundlers of all three systems run this, so the
 everywhere. It uses git apply, which every setup has (the checkout is a git checkout) and which reads and writes
 files through git's own line-ending conversion, so a Windows checkout with core.autocrlf is patched like any other.
 
-Usage: computer_use_patches.py ref                     print the driver commit for this platform
+Usage: computer_use_patches.py ref                     print the driver commit
        computer_use_patches.py apply <checkout>        patch it; a checkout already patched is left as it is
        computer_use_patches.py own-changes <checkout>  exit 0 if it has changes other than the patches, 1 if not,
                                                        2 if that cannot be told (the caller stops)
        computer_use_patches.py restore <checkout>      undo the patches (only when own-changes says there are none)
 
 Each patch is applied in name order. A patch that does not apply stops with its name and git's reason: nothing is
-skipped silently. A patch whose note says "Not for: <commit>" is left out on that commit, and apply says so. The tree the patches make is recorded in the checkout (PATCHED_REF), so that a later setup still
-knows them for the patches' edits after this folder's patches have changed.
+skipped silently. The tree the patches make is recorded in the checkout (PATCHED_REF), so that a later setup still knows
+them for the patches' edits after this folder's patches have changed.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,22 +32,16 @@ class PatchError(Exception):
     pass
 
 
-def driver_ref(platform: str = sys.platform) -> str:
-    """Use the same pin for setup, installers and the matching CI runner."""
+def driver_ref() -> str:
+    """The one pin for setup, installers and CI, on every platform."""
     path = Path(__file__).with_name("computer-use.ref")
     pins = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
                 if line and not line.startswith("#"))
-    return pins.get("linux_ref", pins["ref"]) if platform.startswith("linux") else pins["ref"]
+    return pins["ref"]
 
 
 def patches() -> list[Path]:
     return sorted(PATCHES.glob("*.patch"))
-
-
-def not_for(patch: Path) -> "set[str]":
-    """The driver commits the patch's note says to leave it out on ("Not for: <full commit> (why)")."""
-    note = patch.read_text(encoding="utf-8").split("diff --git", 1)[0]
-    return {line.split()[2] for line in note.splitlines() if line.startswith("Not for: ") and len(line.split()) > 2}
 
 
 def git(checkout: Path, *args: str, index: "str | None" = None, check: bool = True,
@@ -83,16 +78,11 @@ class Checkout:
     def __exit__(self, *exc) -> None:
         self.tmp.cleanup()
 
-    def patches(self) -> list[Path]:
-        """The patches for the commit that is checked out."""
-        head = git(self.path, "rev-parse", "HEAD").stdout.strip()
-        return [patch for patch in patches() if head not in not_for(patch)]
-
     def patched_tree(self) -> str:
-        """The tree of HEAD with every patch for it applied, made in an index of its own: the checkout is not touched."""
+        """The tree of HEAD with every patch applied, made in an index of its own: the checkout is not touched."""
         index = os.path.join(self.tmp.name, "patched")
         git(self.path, "read-tree", "HEAD", index=index)
-        for patch in self.patches():
+        for patch in patches():
             r = git(self.path, "apply", "--cached", patch=patch, index=index, check=False)
             if r.returncode:
                 raise PatchError(self.why_not(patch, index, r))
@@ -107,13 +97,12 @@ class Checkout:
                check=False).returncode == 0:
             return (f"The patch {patch.name} is already in {where}: upstream has this change. Delete the patch "
                     f"(scripts/computer-use-patches/README.md).")
-        pins = tuple(line.split(":", 1)[1].split()[0] for line in patch.read_text(encoding="utf-8").splitlines()
-                     if line.startswith(("Driver commit:", "Linux driver commit:")) and line.split(":", 1)[1].split())
+        pins = tuple(re.findall(r"^Driver commit: ([0-9a-f]+)", patch.read_text(encoding="utf-8"), re.M))
         if pins and not head.startswith(pins):
             made_for = " or ".join(pin[:7] for pin in pins)
             return (f"The patch {patch.name} was made for computer-use {made_for}, not {where}, and does not "
                     f"apply to it: {reason(r)}. If upstream fixed this another way, delete the patch; otherwise make "
-                    f"it again for {head[:7]} (scripts/computer-use-patches/README.md).")
+                    f"it again for {head[:7]} (scripts/computer-use-patches/UPGRADING.md).")
         return f"The patch {patch.name} does not apply to {where}: {reason(r)}"
 
     def recorded_tree(self) -> "str | None":
@@ -174,10 +163,10 @@ class Checkout:
     def apply(self) -> list[str]:
         """Patches the checkout; says what it did with each patch. Raises PatchError naming a patch that fails."""
         expected = self.patched_tree()
-        ours = self.patches()
-        done = [f"{p.name}: not for this commit" for p in patches() if p not in ours]
+        ours = patches()
+        done: list[str] = []
         if self.matches(expected):
-            done += [f"{p.name}: already applied" for p in ours]
+            done = [f"{p.name}: already applied" for p in ours]
         elif self.matches(self.head_tree()) or (self.recorded_tree() and self.matches(self.recorded_tree())):
             # Unpatched, or patched by an earlier setup with patches that have changed since: start from HEAD.
             self.restore()

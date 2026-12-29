@@ -260,7 +260,7 @@ Privacy and safety
 When the agent asks
 aria-label: When the agent asks
 Normal mode
-Does what you asked without asking again, and runs commands in a terminal directly. It still asks before typing a password, before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
+Does what you asked without asking again, and runs commands in a terminal directly. It still asks before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
 Safe mode
 Also asks before steps that look like sending, deleting or paying, and before commands unless the agent says they are harmless. This is best effort: it goes by how the agent describes each step.
 Ask before every click or keystroke
@@ -1401,6 +1401,9 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Check · No microphone was found.
 + Check · The microphone did not start: HTTP 401.
 + Check · The agent's runtime did not answer. Reinstall openSkydive, or run scripts/start.sh in a checkout.
++ Check · Use HTTPS or a local HTTP address, without credentials, a query or a fragment.
++ Check · Enter the chat model name for this server.
++ Check · Enter a chat key for this server.
 + Check · Set this voice up first.
 + Check · The speech models are already downloading.
 + Check · Couldn't start the download: HTTP 401
@@ -2121,7 +2124,7 @@ Privacy and safety
 When the agent asks
 aria-label: When the agent asks
 Normal mode
-Does what you asked without asking again, and runs commands in a terminal directly. It still asks before typing a password, before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
+Does what you asked without asking again, and runs commands in a terminal directly. It still asks before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
 Safe mode
 Also asks before steps that look like sending, deleting or paying, and before commands unless the agent says they are harmless. This is best effort: it goes by how the agent describes each step.
 Ask before every click or keystroke
@@ -2503,7 +2506,7 @@ Star on GitHub
 + When the agent asks
 + aria-label: When the agent asks
 + Normal mode
-+ Does what you asked without asking again, and runs commands in a terminal directly. It still asks before typing a password, before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
++ Does what you asked without asking again, and runs commands in a terminal directly. It still asks before deleting for good, and before paying when you did not say how much and to whom. The agent has to recognize these steps, so it can miss one.
 + Safe mode
 + Also asks before steps that look like sending, deleting or paying, and before commands unless the agent says they are harmless. This is best effort: it goes by how the agent describes each step.
 + Ask before every click or keystroke

@@ -55,34 +55,58 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
 
 - **Normal mode** (the default) does what you asked without asking again, also when it sends, pays, moves a file to
   the Trash or the Recycle Bin, or **runs a command in a terminal or the Run dialog**. It still asks before it deletes
-  something for good, before it pays when you did not say both how much and to whom, and before it types a password. On
-  Windows it also asks once before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the
-  app in front; Background and Private mode do not. openSkydive knows the shortcuts
-  that delete files for good, such as Shift+Delete. For the rest it asks the task's own model: once about the task, while
-  the agent plans its first step, and, unless the answer is that the task would never do either, again before each step
-  that clicks or types. A payment goes without a question only when the amount, with its currency, and the whole name of
-  the payee stand in your last words and in the window it works in, which openSkydive reads once more right before, and
-  the step does nothing but that one click or key. A name with letters or another word right beside it may be part of a
-  longer one, so it asks then too: "Pay $50 to Ben" is clear to it, "Send Ben $50" is not. Asking is what it falls back
-  on: no answer means it asks you, and so does a step whose effect cannot be seen, because its code cannot be read or
-  because it clicks a point or presses a key in an app whose text is not known or too long to send. When something was
-  clicked or typed in a window since it was read, openSkydive reads it again before it judges the next step there, and
-  asks you when that fails. The model can still miss one. With no model to ask, as with a brain that runs over a live
+  something for good, and before it pays when you did not say both how much and to whom. On Windows it also asks once
+  before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the app in front;
+  Background and Private mode do not. It presses none in a terminal, a developer tool with a terminal pane open, a
+  remote desktop, a virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify.
+  openSkydive knows the shortcuts that delete files for good, such as
+  Shift+Delete. For the rest it asks the task's own model: once about the task, while the agent plans its first step,
+  and, unless the answer is that the task would never do either, again before each step that clicks or types. A
+  payment goes without a question only when the amount, with its currency, and the whole name of the payee stand in
+  your last words and in the window it works in, which openSkydive reads once more right before, and the step does
+  nothing but that one click or key. A name with letters or another word right beside it may be part of a longer one,
+  so it asks then too: "Pay $50 to Ben" is clear to it, "Send Ben $50" is not. Asking is what it falls back on: no
+  answer means it asks you, and so does a step whose effect cannot be seen, because its code cannot be read or because
+  it clicks a point or presses a key in an app whose text is not known or too long to send. When something was clicked
+  or typed in a window since it was read, openSkydive reads it again before it judges the next step there, and asks
+  you when that fails. The model can still miss one. With no model to ask, as with a brain that runs over a live
   connection, openSkydive asks as in Safe mode.
 - **Safe mode** asks as well before a step that looks like sending, deleting or paying, before input that may run a
   command unless the agent says it is harmless, before a step that takes over the real mouse and keyboard, and each time
   repeated clicking starts.
 
-**Passwords** are treated the same in both modes. Before it types a password to sign in with, openSkydive reads the
-window, asks with the names of the app and the field but without the password, and reads the window again after your yes.
+**Passwords.** In both modes, openSkydive types a password only into a field that it recognizes as one to sign in with.
 Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a
 payment password, a new password, a password in a window of the system that openSkydive knows, and one in a window that
 cannot be read whole or that has a button for sending, deleting or paying. The agent then asks you to type it, and to say
 when to go on. A step that does more than type the password into one named field is not run. A field that is not marked as
 one, and whose name does not say so, may not be recognized.
 
-Known problem: in a web page the password may not arrive in the field, although you agreed and the step was sent. Look at
-the field before you sign in, and type the password yourself if it is empty.
+- In **Normal mode** it types a password without a question, but only one that you typed or said yourself in this
+  task, word for word ("Log in to Chat, the password is ..."), and only for the app you named or the website whose
+  address you wrote, such as `example.com`. It asks the task model two questions at once, both without the password.
+  From your words alone: which app or website is it for, and do you want it typed? From the window's buttons, texts
+  and links alone: is this an ordinary sign-in? openSkydive itself then compares the name in your words with the app's
+  whole name, or with the page's address: a password for "Chat" is not typed into "Chat Reader". Any name that the
+  computer has for the app counts, such as WeChat for 微信. It reads the window again right before it types. On Windows
+  it first puts the text cursor into that field, and reads the window once more after it. The model can misread you.
+- Where the window is not the one you named, it types nothing, asks you nothing, and tells the agent to find the right
+  one. After two wrong windows, or the same one twice, it leaves the password to you.
+- In every other case Normal mode leaves the password to you too: in Private mode; when the model does not clearly say
+  yes or cannot be asked; when the window has too much text to send whole or changes in the meantime, has another
+  password field, or shows text in something that is no text field; when the words differ, as after a word misheard;
+  when you gave more than one password, or one of digits only; and when the app or the address cannot be told. On
+  Linux openSkydive does not see the address of a web page, so a password in a browser that it recognizes is always
+  yours to type there; a rare browser may pass for an app. A password in what another agent asked is never typed; one
+  that you add yourself to its task may be.
+- In **Safe mode** it reads the window, asks with the names of the app and the field but without the password, and reads
+  the window again after your yes.
+
+On Windows openSkydive counts the dots that the field shows for the password, without reading it. When some are missing, it
+does not sign in. Some fields show no dots that it can count, and then it does not sign in either. It may clear the field and
+type the password once more. When it still cannot confirm the whole password, it stops there and says so: look at the
+password field, then tell it to go on. On macOS and Linux it does not count the dots, so there it cannot tell whether the whole
+password arrived, and it goes on when the typing gave no error.
 
 Before it first types into an app that it has not seen yet, openSkydive reads the window for such a field,
 unless the step names a field that it knows. An app that is not open yet is opened in one step and typed into in the next.
@@ -145,7 +169,8 @@ while its terminal pane is open), Script Editor and Automator on macOS, and the 
 Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
 the clipboard, a dropped file or a Run button, it says that it cannot show what would run. It does not ask again for the
 Enter right after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking
-that you agreed to.
+that you agreed to. Safe mode always asks about text whose first line is empty or invisible, because it may run what already
+stands there.
 
 Which app a step means, openSkydive finds out by itself. It lists the apps again when the step gives a number of an
 earlier list, and reads an app that is not in any list, which opens it if it is closed. On Windows it waits only for
@@ -359,9 +384,42 @@ The app deletes the schedule when you dismiss the last entry. Cloud voice still 
 provider you chose. Type a reminder to avoid transmitting it as speech.
 
 On macOS, say `switch to Notes` or `切换到备忘录`. Use the name of one running app.
+Say `hide Notes` or `隐藏备忘录` to hide its windows while the app stays open.
+Use the switch command to bring it back.
 On Linux with X11 and `/usr/bin/xdotool`, say `switch to Thunar` or `切换到Thunar`.
 Use the process name or window class of one local window.
+On Windows, say `switch to Notepad` or `切换到Notepad`. Use the registered app name or the program name without `.exe`. The local command requires one matching window on the current desktop.
 If several apps match, the request goes to the model. Guide and Dry run leave the current app in front.
+
+On Windows, say `minimize this window` or `最小化当前窗口`. Say `maximize` or `最大化` to fill the work area.
+Use `restore this window` or `还原窗口` to return a maximized window to its previous size.
+After `minimize`, or after a request that the model answered, `restore this window` goes to the model, because it can mean a minimized window.
+The command checks the foreground window and its process again before sending the request.
+An app can finish a resize after you press Stop.
+
+On Windows, say `left half` or `右半屏` to put a resizable window on one half of its screen, without the taskbar.
+The screen is the one with the middle of the window. With two screens, say `move to the other screen` or `移到另一个屏幕`.
+The window takes the same share of that screen. A maximized window is restored first and stays maximized on the other screen.
+Say `put it back` or `把窗口放回原位` to undo the last move. This works while the same window is in front at the place
+where the move left it and the screens are unchanged. Otherwise the model gets the request.
+If the app keeps a size of its own, openSkydive says that the move failed.
+
+On Windows, say `Notepad left, Explorer right` or `Notepad放左边，Explorer放右边` to put two apps side by side.
+Each name needs exactly one open window, as for `switch to`, and both windows have to be on the same screen.
+`Put it back` then undoes the move of the left window only.
+
+On Windows, say `next window` or `下一个窗口` to bring the window behind the one in front forward, as Alt+Tab does once.
+The model gets the request when that window is minimized or waits for a dialog, or when a window is kept on top of the others.
+`Full screen` also goes to the model on Windows. Each app has its own way to fill the whole screen.
+
+On Linux with X11, say `maximize`, `restore this window`, `full screen`, `exit full screen`, `minimize` or `next window`,
+or `最大化`, `还原窗口`, `全屏`, `退出全屏`, `最小化` or `下一个窗口`. The bridge asks the window manager and then reads the result.
+Halves, the other screen and `put it back` go to the model there, and on Wayland every command does.
+In a browser `exit full screen` goes to the model too, because a video on the page can be what is full screen.
+
+On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
+The local command asks before closing the app's only window. It checks the app and window again
+after confirmation. If the app asks whether to save changes, answer that question yourself.
 
 On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
 Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
@@ -371,6 +429,23 @@ Guide and Dry run preview the command without opening a folder.
 Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
 Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
 underscores and hyphens. It leaves existing files and folders untouched. Guide and Dry run show a preview.
+
+On Windows, select one file in Downloads with Explorer in front. Say `zip the selected file` or `压缩选中的文件`.
+For example, `Travel Plans.txt` produces `Travel Plans.zip` beside the original. An existing ZIP stays intact.
+The local command accepts files up to 16 MiB with a simple name and at most one extension.
+It skips links, hidden files, temporary downloads and ZIP archives. A changed selection cancels the command.
+The ZIP contains the bytes read at the start. The final check compares file identity, size and modification time.
+An edit that preserves all three can go undetected.
+
+To rename a file under the same conditions, select it in Explorer and say
+`rename the selected file to "Trip Notes"` or `把选中的文件重命名为“旅行”`. Leave out the extension.
+For example, `Plans.txt` becomes `Trip Notes.txt`. To undo the change, select the renamed file and say
+`rename the selected file to Plans`. Windows refuses a name already in use.
+
+Say `again`, `do it again`, `once more` or `再来一次` to run the last of these commands once more, for example after
+`scroll down` or `next track`. It runs as if you had said its words again, in the window that is in front now. A command that asks first
+asks each time, whatever you answered before. This works in the same task, also when the command failed or you skipped it.
+After a stop, or a request that the model carried out, `again` goes to the model. So does it when the command cannot run at that moment. It does so after `undo that` and `put it back` too, where it could mean either of two things.
 
 Say `show my latest download` or `显示我最近下载的文件` to select a file in Finder or a Linux file manager.
 The command uses the latest modification time in Downloads. A file can retain its original date after download.
@@ -386,12 +461,13 @@ your home folder. It leaves the image unopened. Custom screenshot locations and 
 These commands run on your computer without calling a model when the window in front is a web browser openSkydive knows:
 
 - **Tabs**: `next tab`, `previous tab`, `tab 3`, `the last tab`, `new tab`, `close this tab` (asks first in Safe mode), `reopen the closed tab`,
-  `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`.
+  `下一个标签页`, `切换到第三个标签页`, `新建标签页`, `关闭标签页`, `恢复标签页`. In Opera `the last tab` goes to the model, and on a Mac
+  `find on this page` too.
 - **Page**: `go back`, `go forward`, `refresh the page`, `go to the address bar`, `find on this page`, `bookmark this page`, `后退`, `前进`, `刷新`,
   `地址栏`, `页内查找`, `收藏这个网页`. In Chrome, Edge, Brave and Chromium also `the browser's home page`, `the downloads page` with `open` or `show`
   before it, and `open the history`.
 - **Scrolling**: `scroll down`, `scroll up`, `scroll down a little`, `scroll to the top`, `scroll to the bottom`, `向下滚动`, `往上一点`, `回到顶部`,
-  `滚动到底部`.
+  `滚动到底部`. On Windows and macOS also `scroll to Delivery dates` or `滚动到“运费说明”` with a text of the page.
 - **Zoom**: `zoom in`, `zoom out`, `reset zoom`, `放大`, `缩小`, `恢复默认大小`.
 - **Text**: `select all`, `copy that`, `cut that`, `paste`, `undo`, `redo`, `全选`, `复制`, `剪切`, `粘贴`, `撤销`, `重做`.
 
@@ -424,6 +500,10 @@ If MET Norway times out, the app reports that the forecast is unavailable.
 The normal model settings apply when the service is off or the city is outside the clock's list of 22 cities.
 They also apply in Background or Private mode, when sharing one app or when every step requires confirmation.
 
+On macOS, keep one player open, either Music or Spotify. Say `pause the music`, `播放音乐`, `next song` or `上一首`.
+openSkydive explains the Automation prompt for that player. Skip cancels the command.
+If both players are open or neither is running, the request goes to the model.
+
 On Windows and Linux, try `pause the music`, `play music`, `next song` or `previous song`. Windows uses the current media session. Linux checks up to four MPRIS players and gives priority to the one playing. A tie stops the command.
 Play and pause check playback status. Next and previous report that the player received the request. Use a separate task after a model reply.
 
@@ -435,20 +515,43 @@ Each command uses the output selected at the first read. The microphone stays un
 The model receives the request when you share one app, require confirmation for every step or have no readable output level. Linux needs `pactl` from `pulseaudio-utils`.
 After a model task, phrases like `turn it up` and `volume 3` can refer to that task. Use `volume to 3` to set the output directly.
 
+On macOS and Linux, use `use my headphones`, `使用耳机`, `use the speakers` or `使用扬声器` to choose the sound output. openSkydive does this when one connected output identifies itself as headphones or as speakers, and reports it after the system names that output as the default. With none, or with two, the model receives the request. On Linux this needs `pactl` 16 or later. Windows documents no way for a program to change the default output, so the model receives the request there. Private mode, Background, sharing one app or confirming every step also leaves the request to the model.
+
+On Windows and Linux, say `make the screen brighter`, `dim the screen`, `screen brightness to 40%`, `把屏幕调亮一点` or `屏幕亮度调到40` to change the built-in screen of a laptop. Name the screen: `increase the brightness` can mean a picture or a video, so the model receives it. Brighter and dimmer move ten percentage points or to the next level the screen has. The panel shows the level that the screen reports afterwards. The lowest level is 1%, because 0 can turn the light of the screen off. The model receives the request on macOS, on a computer without a built-in screen and with more than one. Private mode, Background, sharing one app or confirming every step also leaves the request to the model.
+
+On GNOME, say `turn on do not disturb`, `turn off do not disturb`, `打开勿扰模式` or `关闭勿扰模式`. The command sets the same setting as the switch in GNOME's menu and reads it back. macOS and Windows document no way for an ordinary program to turn it on. On those systems and on other Linux desktops, the model receives the request.
+
+Say `put the computer to sleep` or `让电脑进入睡眠`. openSkydive always asks first. After a yes it reports that the computer was asked to sleep, because the system can still wait for another program. The model receives the request when Linux wants a password for it or says that a program holds it back, and on a Windows computer that has only Modern Standby. Before systemd 257, Linux does not say so for a program that you started yourself, so the computer can sleep after your yes while that program runs. `go to sleep` and `休眠` also go to the model.
+
+Say `turn wifi off`, `turn wifi on`, `关闭wifi`, `打开蓝牙` or `turn bluetooth off`. Turning one of them off always asks first: Cloud voice and the model stop working without another network connection, and a Bluetooth keyboard, mouse or headset disconnects. Turning one on asks nothing. The panel shows the state that the system reports afterwards. Windows switches both when it lets openSkydive control the radio. Linux needs NetworkManager for Wi-Fi and BlueZ for Bluetooth. macOS switches Wi-Fi for an administrator of the Mac and documents no way for Bluetooth. The model receives the request when the radio is missing, when there are two, when the system wants a password, and for questions such as `is the wifi on`.
+
 After a model response, `what's the date?` can refer to that response. The model receives that question. After a local answer or model response, the model also receives `copy that`, `cut`, `paste`, `undo`, `redo` and `bookmark this page`. If openSkydive can undo its last typing step, `undo` reverses that step first.
 
-`bookmark this page` runs in Chrome, Edge, Brave, Chromium, Safari and Firefox. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
+`bookmark this page` runs in Chrome, Edge, Brave, Chromium and Firefox. In Safari it goes to the model, because Safari first asks where to put the bookmark. `refresh the page`, `go back`, `go forward` and the home page do not ask, as when you press the button yourself. A page that does not warn can lose what
 you typed in a form.
 
 On Linux, instant browser commands require X11 and a window title the driver can match. Scrolling goes to the model.
 After you type a command, the bar requests focus for the last active window on this workspace. The window must still be visible and belong to the same process.
 The model receives the request in Private mode or when openSkydive cannot identify the active window. Background mode asks before sending the keys.
 
-For scrolling on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. If the page stays still, openSkydive tries the middle once. It skips that turn when it detects a focused number field. A wheel turn could change its value.
+Use `scroll left`, `scroll right`, `向左滚动` or `向右滚动` on a wide page. Each request turns the wheel sideways once: by one page on Windows, by a quarter of a page on macOS.
+
+For a single scroll on Windows and macOS, openSkydive sends a wheel turn near the right edge of the browser. Your pointer stays in place. A panel at that edge may scroll on its own. For a vertical scroll, openSkydive tries the middle once if the page stays still. It skips that turn when it detects a focused number field. A wheel turn could change its value.
 openSkydive compares pictures of the window on your computer to check for movement. A playing video can look like scrolling.
 
-On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders and text fields, openSkydive leaves these commands to the model.
-Home and End can move playback in a media player or the cursor in a full-page editor.
+On macOS, `scroll to the top` and `scroll to the bottom` go to the model in Firefox and browsers built from it.
+
+On Windows and macOS, use `keep scrolling`, `keep scrolling up`, `继续向下滚动` or `继续向上滚动`.
+The wheel turns at the right edge for up to 30 seconds. It stops when the picture stays still.
+During the task, say `faster`, `slower` or `stop` (`快点`, `慢点`, `停止`). You can also use Stop or press Esc twice.
+A pause ends automatic scrolling. Start a new request to scroll again.
+
+On Windows and macOS, `scroll to` with a text asks the browser to bring that text into view. It clicks nothing, types nothing and leaves the focus where it is.
+Say all the words of one heading, link, button or paragraph, in quotes when they contain `and`, `&` between words, a comma, or a place such as `top` or `chapter 3`. The model receives the request when no element or several elements have exactly these words, when they are a link or button and other text on the page contains them, when openSkydive cannot read the whole window and when you ask for something else in the same sentence.
+On Windows, openSkydive then checks that the text is in view. macOS does not report this, so openSkydive says that it asked the browser. A text inside a folded part of the page can stay hidden.
+
+On Windows, `scroll to the top` and `scroll to the bottom` use Home and End when the page, a button, a link, a check box or a radio button has focus. In lists, sliders, text fields and a page that is one large editor, openSkydive leaves these commands to the model.
+Home and End can move playback in a media player.
 
 On a Mac keyboard without `[` and `]` keys, such as the German one, `go back` and `go forward`
 go to the model.
@@ -460,6 +563,8 @@ Before dispatching, openSkydive binds the exact target app and window to a live 
 On Windows, Chrome and Edge show a small window of their own after `bookmark this page`, and Edge also for `find on this page`. The next command brings the browser's window back to the front first; the bookmark stays. While such a window is in front, `select all`, `copy that`, `cut that`, `paste`, `undo` and `redo` go to the model, because they can mean its text field. While a dialog waits for an answer, such as `Leave site?`, every command goes to the model.
 
 On Windows the shortcut goes through the real keyboard, because a browser in front does not take a shortcut that is sent to its window. It is pressed once, and only while that browser window is in front: if another window comes to the front just before it is sent, nothing is pressed and the request goes to the model. openSkydive allows exactly that shortcut for that one step, outside the step's code, so a step that a model writes cannot ask for it. In Private mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` these requests go to the model.
+
+Windows keeps the keys of one shortcut together, so that a letter you type at the same moment stays a letter. This ends while another program watches the whole keyboard through a low-level hook, as some key remappers, game tools and input methods do. A letter typed within about a thousandth of a second of the shortcut can then join it: `x` becomes Ctrl+X. That holds for browsers and for every other program.
 
 A Windows app such as Calculator does not take Enter, Esc, the arrow keys or shortcuts that are sent to its window either. When a step of the agent presses one there while the app is in front, it goes through the real keyboard in the same way, in Private mode too: it is pressed once, after a last look that the app is still in front. For Enter, Esc and the arrow keys this changes nothing about what is asked first. A shortcut with Ctrl or Alt is asked about first, in [both modes](#normal-and-safe-mode). Letters and digits are still sent to the window. In Background mode and with `OPENSKYDIVE_BACKGROUND_INPUT=1` every key is, so such an app still does nothing with Enter or Esc there.
 

@@ -55,27 +55,40 @@ _BATCH = (
 _TYPE_WHOLE = (
     "When a window takes keyboard input, never click its on-screen keys one by one: type the whole entry at once, in one "
     "run_plan type step or one app.type_text, with every character of it, also the one that completes it, such as = "
-    "after a sum. Check the result it then shows: beside it an app may show only the last part of a long sum, such as "
-    "30 + 5 = after 10+20+5=, which alone is no sign of a wrong entry. "
+    "after a sum. Check the result it then shows. Beside it an app may show only the last part of a long sum: after "
+    "10+20+5= it shows 30 + 5 =, which means that every key arrived. "
+    "When the result is right, do not clear it or enter it again. "
     "If an earlier entry must go first, clear it in the step before, with "
     "expect screen_change. Click on-screen keys only for what no character types, or after a read showed that typed "
     "characters did not arrive. "
 )
 # File Explorer hides a file's ending, so a file named deme.txt there became deme.txt.txt.
 _TEXT_FILE = (
-    "Unless the request says how, create a plain text file in Notepad, not in File Explorer: press ctrl+n for a new tab. "
+    "Unless the request says how, create a plain text file in Notepad, not in File Explorer. Read its window once, then give "
+    "one run_plan with three steps, each step with its window number. First key ctrl+n for a new tab, with expect screen_change. "
     "If Notepad then asks whether to save text that was already open, choose Cancel and ask the user what to do with it. "
-    "In the new tab type the text, press ctrl+s, and in the dialog that opens type the full path with its ending, "
-    "such as D:\\notes.txt, as the file name and click Save. "
+    "In the new tab type the text, as a step with no element, then key ctrl+s, with expect screen_change. "
+    "Text of several lines keeps its line breaks in that one step, with expect screen_change. "
+    "The plan's result shows the dialog that opens. The folder it opens in does not matter: do not cancel it. Save "
+    "with the full path and its ending in one computer_use call, with the numbers of its File name edit and Save button: "
+    'path = r"D:\\notes.txt"; field = app.element(214, window=1); field.type_text(path, replace=True); '
+    'assert path.replace("\\\\", "\\\\\\\\") in field.read().text; app.element(228, window=1).click(); '
+    'app.read(view="tree", window=0). The field shows each backslash twice. '
 )
 _WINDOWS_BATCH = _TYPE_WHOLE + _BATCH + _TEXT_FILE + (
     "Include predictable type and key steps for the same target in that plan. "
     "When the target field already has focus, skip extra clicks. For predictable text and a shortcut, "
-    "use the same window number for both steps. Avoid fixed sleeps. Inspect the result immediately, "
+    "use the same window number for both steps. "
+    # The person agrees to one shortcut at a time (Authorizer._foreground_shortcut); the driver refuses any other.
+    "Press each shortcut with ctrl or alt as a run_plan step, or in a computer_use call that does nothing else: "
+    "in a call with other code Windows does not get it. "
+    "If the driver refuses it there too, use the app's menu or button. Avoid fixed sleeps. Inspect the result immediately, "
     "then wait for a specific visible change only if necessary. "
     "To check one field efficiently, use field = app.element(number) and field.read() in the same call. "
-    "For an empty focused address bar, in one call use field = app.element(number), then field.type_text(query), "
-    "then app.press_key('Return', window=w), then field.read(), substituting current IDs and text. "
+    "For a focused address bar, also one that shows about:blank, do not click it: the click would keep the old address "
+    "beside the query. In one computer_use call use field = app.element(number), then "
+    "field.type_text(query, replace=True), then app.press_key('Return', window=w), then field.read(), with no sleep between them, "
+    "substituting current IDs and text. "
     "Verify the resulting search URL. A receipt or typed query alone does not prove a search. "
     "When asked only to search, the results URL containing the submitted query is sufficient. "
     "If the URL is still changing, repeat the field read before inspecting a whole page. "
@@ -119,9 +132,17 @@ _LANGUAGE = (
 _RESTART = " " + RESTART_PROMPT
 # The driver's own guide says to import SDK types from computer_use, which code_check.py refuses, and names
 # computer.list_windows as macOS-only for Windows alone (error retries 12-23).
-_CODE = (
-    " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there. Code may import "
-    f"only {', '.join(ALLOWED_MODULES)}; put import time before time.sleep."
+_IMPORTS = f" Code may import only {', '.join(ALLOWED_MODULES)}; put import time before time.sleep."
+_CODE = " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there." + _IMPORTS
+_PRIVATE_WAIT = (
+    " Private mode blocks imports. To wait for text in the shared app, use"
+    " app.read(view='tree', until_text='Ready', timeout_ms=2000) with the text you expect."
+)
+# A page can draw its text as a picture. Code that looped until a read had the text "100%" then ran to the limit of 60 s,
+# while the download was ready after 15 s (release check of 12-28).
+_WAIT = (
+    " To wait for something, wait at most 10 seconds in one call, then look at the window's picture (view='image') and decide "
+    "what to do next. Never loop in code until a text appears: text that is drawn as a picture is in no read."
 )
 _NO_LIST_WINDOWS = " computer.list_windows does not work on this system: use computer.list_apps()."
 TEXT_INSIDE = ("A line such as `58 button Equals, Visual label: 59` is one button: act on 58. 59 is only the text inside it, "
@@ -172,7 +193,7 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = _PREAMBLES[mode]
     if mode == "act":
         text = text.removesuffix(_LANGUAGE) + _APP_QUESTION + _LANGUAGE
-    code = _CODE if sys.platform == "darwin" else _CODE + _NO_LIST_WINDOWS
+    code = _CODE + _WAIT if sys.platform == "darwin" else _CODE + _WAIT + _NO_LIST_WINDOWS
     if sys.platform == "win32":
         code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}"
     text = text.removesuffix(_LANGUAGE) + code + _LANGUAGE
@@ -193,12 +214,22 @@ def with_preamble(mode: str, text: str, request: str | None = None, *, language:
     return f"{mode_preamble(mode, language_of(text if request is None else request))}\n\n{text}"
 
 
+def private_preamble(request: str) -> str:
+    """Apply the one-app rules to the generated header, leaving the user's text intact."""
+    header, separator, task = request.partition("\n\n")
+    return header.replace(_IMPORTS, _PRIVATE_WAIT) + separator + task
+
+
 def split_request(mode: str, text: str) -> tuple[str, str | None, str] | None:
     """(what comes before this mode's preamble in ``text``, the language its rule names if any, the request after it),
     whichever language rule it ends with; None when the preamble is not there."""
     head = mode_preamble(mode).removesuffix(_LANGUAGE)
-    at = text.find(head)
-    rule = _EITHER_RULE.match(text, at + len(head)) if at >= 0 else None
+    variants = (head, private_preamble(head))
+    first = min(((pos, variant) for variant in variants if (pos := text.find(variant)) >= 0), default=None)
+    if first is None:
+        return None
+    at, head = first
+    rule = _EITHER_RULE.match(text, at + len(head))
     if rule is None or not text.startswith("\n\n", rule.end()):
         return None
     return text[:at], next((name for name in rule.groups() if name is not None), None), text[rule.end() + 2:]

@@ -221,9 +221,17 @@ def offered(env, platform: str | None = None) -> bool:
 
 
 CARRY_S = 300.0  # a follow-up after this long is a new start: the open is not carried to it
-CARRIED_NOTE = ("(Earlier in this conversation openSkydive opened {app} and read its window before the model's first "
-                "call; opening it was the whole request, and that task ended. The window may have changed since, and "
-                "the element numbers of that read are not current: read {app} again before acting on it.)")
+CARRIED_NOTE = ("(openSkydive opened {app} at the user's request. That task ended. "
+                "Read the current {app} window before acting on it.)")
+
+
+def foreground_code(app: str) -> str:
+    """Verify one running app and its unique foreground window without activating anything."""
+    return f"""name = {app!r}
+matches = [a.id for a in computer.list_apps() if a.is_running and a.display_name == name]
+catalogue = computer.list_windows(app_name=name)
+windows = catalogue.windows
+print(not catalogue.stop_reasons and len(windows) == 1 and matches == [windows[0].app_id] and windows[0].app_is_foreground is True)"""
 
 
 def carried(app: str) -> tuple[dict, dict]:
@@ -349,6 +357,19 @@ def new_folder(words: str) -> str | None:
     if chinese and not re.search("文件夹|然后|再把|并且", chinese[1]):
         return chinese[1]
     return None
+
+
+def selected_name(words: str) -> str | None:
+    match = re.fullmatch(r'(?:please )?rename the selected file to (?:"([\w -]+)"|([\w-]+))[.]?', words, re.I)
+    if match:
+        return match[1] or match[2]
+    chinese = re.fullmatch(r"请?把选中的文件重命名为“([\w -]+)”。?", words)
+    return chinese[1] if chinese else None
+
+
+def zip_selected(words: str) -> bool:
+    request = (whole_command(words) or "").casefold()
+    return request in {"zip the selected file", "compress this file into a zip", "压缩选中的文件", "把选中的文件压缩成zip"}
 
 
 def recent_item(words: str) -> str | None:

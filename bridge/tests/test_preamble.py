@@ -1,7 +1,7 @@
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
-from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, with_preamble
+from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, split_request, with_preamble
 
 
 def test_acting_asks_for_titles_that_name_risky_actions():
@@ -49,6 +49,11 @@ def test_an_unknown_mode_is_an_error():
 
 def test_the_preamble_goes_before_the_request():
     assert with_preamble("guide", "Export this report") == mode_preamble("guide", "Latin") + "\n\nExport this report"
+
+
+def test_split_request_requires_a_matching_mode_preamble() -> None:
+    assert split_request("guide", with_preamble("act", "Show the inbox")) is None
+    assert split_request("act", "Show the inbox") is None
 
 
 def test_a_request_to_act_gets_the_title_rule_first():
@@ -100,6 +105,8 @@ def test_on_windows_the_model_is_told_to_type_a_whole_entry_and_not_to_click_its
     assert ("the one that completes it" in prompt) is told
     assert ("field.read()" in prompt) is told
     assert ("only the last part of a long sum" in prompt) is told  # read as a wrong entry, it was entered again
+    assert ("which means that every key arrived" in prompt) is told
+    assert ("When the result is right, do not clear it or enter it again" in prompt) is told
     if told:  # before the rule that groups clicks, for any window: no app is named
         assert prompt.index("type the whole entry") < prompt.index("button clicks")
         assert "calculator" not in prompt.lower()
@@ -120,8 +127,23 @@ def test_on_windows_the_model_is_told_to_save_a_new_text_file_from_notepad(monke
         assert prompt.index("ctrl+n") < prompt.index("ctrl+s") < prompt.index("full path")
         # Notepad on Windows 10 has no tabs: ctrl+n there closes the open text, after a question about saving it
         assert prompt.index("ctrl+n") < prompt.index("asks whether to save") < prompt.index("type the text")
+        # one call with both shortcuts gets no permission for either (test_foreground_shortcut.py)
+        assert prompt.index("one run_plan with three steps") < prompt.index("ctrl+n")
+        assert "Text of several lines keeps its line breaks in that one step" in prompt
+        assert "each step with its window number" in prompt  # without it the plan stopped and ctrl+n was asked about twice
+        assert "shows each backslash twice" in prompt
+    assert ("Press each shortcut with ctrl or alt as a run_plan step" in prompt) is told
+    assert ("If the driver refuses it there too, use the app's menu or button" in prompt) is told  # Background, Private mode
     for mode in ("dry", "guide"):
         assert "Notepad" not in mode_preamble(mode)
+
+
+def test_on_windows_the_model_is_told_to_replace_what_a_focused_address_bar_holds(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", "win32")
+    prompt = mode_preamble("act")
+    assert "field.type_text(query, replace=True)" in prompt
+    assert "field.type_text(query)" not in prompt
+    assert "with no sleep between them" in prompt  # the model waited 2 s there of its own accord
 
 
 def test_the_plan_the_windows_prompt_describes_runs_without_a_question_about_the_focus():
@@ -168,3 +190,12 @@ def test_on_windows_the_model_is_told_to_name_the_window_its_keys_go_to(monkeypa
 def test_on_windows_the_model_is_told_which_number_of_a_button_to_act_on(monkeypatch, platform, told):
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
     assert all((TEXT_INSIDE in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))
+
+
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_a_wait_is_short_and_ends_with_a_look_at_the_picture(monkeypatch, mode, platform):
+    monkeypatch.setattr("sys.platform", platform)
+    text = mode_preamble(mode)
+    assert "wait at most 10 seconds in one call, then look at the window's picture (view='image')" in text
+    assert "Never loop in code until a text appears" in text

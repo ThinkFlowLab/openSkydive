@@ -13,13 +13,21 @@ from . import instant, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
+from .app_hide import for_platform as app_hide_for
 from .app_switch import for_platform as app_switch_for
+from .window_pair import for_platform as window_pair_for
+from .window_size import for_platform as window_size_for
 from .computer_appearance import appearance_control
+from .computer_brightness import for_platform as dimmer_for
 from .computer_browser import page_opener
 from .computer_capture import capture_for
 from .computer_folders import download_revealer, folder_creator, folder_opener
 from .computer_lock import lock_for
 from .computer_media import computer_media
+from .computer_output import for_platform as outputs_for
+from .do_not_disturb import for_platform as do_not_disturb_for
+from .computer_radios import for_platform as radios_for
+from .computer_sleep import for_platform as sleep_for
 from .computer_sound import output_for
 from .desk_input import desk_pointer, desk_presses, own_devices
 from .driver import Desktop, Driving
@@ -36,6 +44,8 @@ from .redact import Redactor, scrub_stderr
 from .runs_commands import ReadAhead, command_apps_reader
 from .scope import EveryApp, OneApp, Scope
 from .server import CLOSE_SECONDS, LET_GO_SECONDS, NOT_LET_GO, end_within, let_go_within, serve
+from .selected_rename import for_platform as rename_for
+from .selected_zip import for_platform as zip_for
 from .session import Session
 from .stdio import claim_stdout, stdin_reader
 
@@ -290,15 +300,23 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_output(output_for(sys.platform))
     _timers(session, os.environ)
     session.use_browser(page_opener(sys.platform))
+    session.use_hide(app_hide_for(sys.platform))
     session.use_switch(app_switch_for(sys.platform))
+    session.use_window_size(sizes := window_size_for(sys.platform))
+    session.use_window_pair(window_pair_for(sys.platform, sizes))
     session.use_weather(weather.configured(os.environ, lambda: datetime.now(timezone.utc)))
     session.use_media(computer_media(sys.platform))
+    session.use_mac_music(sys.platform)
     session.use_folders(folder_opener(sys.platform))
+    session.use_rename(rename_for(sys.platform))
+    session.use_zip(zip_for(sys.platform))
     session.use_create_folder(folder_creator(sys.platform))
     session.use_downloads(download_revealer(sys.platform))
     session.use_lock(lock_for(sys.platform, os.environ))
     session.use_capture(capture_for(sys.platform, os.environ))
     session.use_appearance(appearance_control(sys.platform, os.environ))
+    session.use_settings(outputs_for(sys.platform) | do_not_disturb_for(sys.platform, os.environ) | sleep_for(sys.platform) | radios_for(sys.platform))
+    session.use_dimmer(dimmer_for(sys.platform))
     if live_voice is not None:
         # A new bridge starts with cloud voice off: the overlay's switch shows what this one says, not the last one.
         write(Event("live_voice", {"on": False, "connected": False, "spent_usd": 0.0, "reason": ""}))

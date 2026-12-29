@@ -1,0 +1,313 @@
+What: on Windows, text sent straight to a window now comes with a key press for each character.
+ The driver sent the characters alone (WM_CHAR). Chromium drops every character that follows a key it handled itself,
+ until the next key press. After Down in a page that handles Down, a field took 0 of 10 characters, 3 times out of 3,
+ while the receipt said they were sent. With VK_PACKET pressed before the character and released after it, as Windows
+ itself does for Unicode input, the field took 10 of 10, 3 times out of 3 (Edge 159, on a separate desktop).
+ One rule for every program: no program is named and there is no switch. The path without a key press is removed.
+What stays: text that has to go through a window's message queue (PostMessage) is sent as before. The program makes
+ characters out of queued key presses itself, so a key press there would type the text twice.
+Default behaviour changed: yes. A page gets a keydown and a keyup (key "Unidentified", code 231) around each character.
+ Standard Windows, Windows Forms and WPF fields took the same text as before, with no extra characters.
+ Ten characters take about 4 to 12 ms instead of 1 to 3 ms to send.
+Systems: Windows only (C#).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit sends a key press with each character.
+Test: tests/native/windows/WindowKeyboardTests.cs (CharactersComeWithAKey)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 9722a0d..2381d6b 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -100,6 +100,7 @@ namespace ComputerUse.Windows
+ 
+     internal sealed class NativeWindowKey
+     {
++        internal const ushort Packet = 0xe7; // VK_PACKET: a character that no key of the layout gives.
+         internal ushort Code;
+         internal int Data, Modifiers;
+         internal string Characters, Mechanism, ModifierDelivery;
+@@ -497,14 +498,19 @@ namespace ComputerUse.Windows
+             bool queuedText = false;
+             Exception stopped = null;
+             NativeWindowKey key = null;
++            // The key that comes with a character that is not a key press.
++            // Windows itself uses this one for such a character.
++            var packet = new NativeWindowKey { Code = NativeWindowKey.Packet, Data = 1 };
+             string cleanup = null;
+             Action<uint, int, int> send = (message, value, data) => {
++                var held = key ?? packet;
++                bool stroke = key == null && (message == packet.DownMessage || message == packet.UpMessage);
+                 // DOWN may commit a cell or close a popup. KEYUP belongs
+                 // to the same native receiver even when logical focus has
+                 // advanced. Send still enforces its HWND and generation.
+                 // A character generated for that DOWN can itself edit the
+                 // document (e.g. Backspace). Only its paired UP is cleanup.
+-                bool release = down && message == key.UpMessage;
++                bool release = down && message == held.UpMessage;
+                 receiver.Send(message, value, data, () => {
+                     if (paste != null && !release) paste.Prepare();
+                     else if (!release) receiver.CheckRecipient(continuingElement ? continuationCheck : r, continuingElement);
+@@ -518,10 +524,10 @@ namespace ComputerUse.Windows
+                     attempted = pending = true;
+                     if (message == 0x0109) unicodeEntered = true;
+                     result["dispatch"] = "unknown";
+-                    if (key != null && message == key.DownMessage) down = true;
++                    if (message == held.DownMessage) down = true;
+                     if (release) { down = false; upPending = true; }
+                 });
+-                completed++;
++                if (!stroke) completed++;
+                 pending = false;
+                 upPending = false;
+                 result["dispatch"] = "dispatched";
+@@ -668,12 +674,20 @@ namespace ComputerUse.Windows
+                         bool final = scalarEnd == text.Length;
+                         if (continuation != null)
+                             progress = continuation.ObserveEdit(next, final);
++                        // A browser that handled a key itself drops characters
++                        // until the next key goes down, so each one comes
++                        // with a key, as from a keyboard. The page can move
++                        // the focus on that key: the checks run again after it.
++                        // A window's own queue makes a character of this key,
++                        // so there it would type everything twice.
++                        if (!queuedText) send(packet.DownMessage, packet.Code, packet.Data);
+                         while (i < scalarEnd)
+                         {
+                             char unit = text[i++];
+                             send(unicodeBreaks && (unit == '\r' || unit == '\n') ? 0x0109u : 0x0102u, unit, 1);
+                             continuingElement = op.VirtualKeyboard;
+                         }
++                        if (!queuedText) send(packet.UpMessage, packet.Code, packet.Data | unchecked((int)0xc0000000));
+                         if (final) finished = true;
+                         if (progress != null)
+                         {
+@@ -768,10 +782,11 @@ namespace ComputerUse.Windows
+                 if (down)
+                 {
+                     // Pair a possibly received DOWN on the same live HWND, even on cancellation.
++                    var held = key ?? packet;
+                     try
+                     {
+-                        receiver.Send(key.UpMessage, key.Code, key.Data | unchecked((int)0xc0000000),
+-                                      () => { }, () => 100, key.Queued, () => { });
++                        receiver.Send(held.UpMessage, held.Code, held.Data | unchecked((int)0xc0000000),
++                                      () => { }, () => 100, held.Queued, () => { });
+                         cleanup = "invoked";
+                     }
+                     catch { op.Cleanup = "failed"; cleanup = "possible"; }
+@@ -822,7 +837,7 @@ namespace ComputerUse.Windows
+                                                   key != null && key.CharacterOnly ? "WM_CHAR(control)" :
+                                                   unicodeEntered ? "SendMessageTimeoutW (WM_UNICHAR)" : "SendMessageTimeoutW",
+                                                   completed > 0 ? "invoked" : "possible"));
+-                if (cleanup != null) effects.Add(Effect("cleanup", "keyboard", key.UpMessage == 0x105 ? "WM_SYSKEYUP" : "WM_KEYUP", cleanup));
++                if (cleanup != null) effects.Add(Effect("cleanup", "keyboard", (key ?? packet).UpMessage == 0x105 ? "WM_SYSKEYUP" : "WM_KEYUP", cleanup));
+                 if (navigation != null && navigation.FocusReturn != null) effects.Add(navigation.FocusReturn);
+                 if (paste != null) paste.RecordRestoration(effects);
+                 if (releaseError != null) effects.Add(Effect("cleanup", "keyboard", "document input cleanup", "possible"));
+diff --git a/os_adapter/windows/Sources/Control/NativeCharacterWin32.cs b/os_adapter/windows/Sources/Control/NativeCharacterWin32.cs
+index a334a7e..7cf1815 100644
+--- a/os_adapter/windows/Sources/Control/NativeCharacterWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeCharacterWin32.cs
+@@ -71,14 +71,21 @@ namespace ComputerUse.Windows
+             UIntPtr ignored;
+             // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT. No NOTIMEOUTIFNOTHUNG:
+             // the caller's original deadline remains authoritative.
+-            SetLastError(0);
+-            IntPtr sent = SendMessageTimeout(window, 0x102, new IntPtr(unit), new IntPtr(1), 2 | 32, (uint)timeoutMs,
+-                                             out ignored);
++            // The character comes with its key, as in NativeWindowKeyboard.
++            double until = Wire.Now + timeoutMs;
++            Func<uint, int, uint, bool> send = (message, value, data) => {
++                SetLastError(0);
++                return SendMessageTimeout(window, message, new IntPtr(value), new IntPtr(unchecked((int)data)), 2 | 32,
++                                          (uint)Math.Max(1, until - Wire.Now), out ignored) != IntPtr.Zero;
++            };
++            bool sent = send(0x100, NativeWindowKey.Packet, 1) && send(0x102, unit, 1);
+             int error = Marshal.GetLastWin32Error();
++            // The key comes up whatever became of the character, and says nothing about it.
++            send(0x101, NativeWindowKey.Packet, 0xc0000001);
+             Native.NoteVisualInput();
+             return new NativeCharacterMessageResult(
+-                sent != IntPtr.Zero,
+-                sent == IntPtr.Zero ? "WM_CHAR native timeout/failure (code " + error + ")" : null);
++                sent,
++                !sent ? "WM_CHAR native timeout/failure (code " + error + ")" : null);
+         }
+     }
+ }
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index c912e32..e73811b 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -991,9 +991,20 @@ namespace ComputerUse.Windows
+                 // lifetime check last. A shared Scintilla view instead needs
+                 // the current document check AFTER the two process queries.
+                 if (!directEditor) validate();
++                bool packet = value == NativeWindowKey.Packet && (message == 0x100 || message == 0x101);
+                 // Cleanup remains bound to the original live HWND.
+-                root.Validate();
+-                recipient.Validate();
++                try
++                {
++                    root.Validate();
++                    recipient.Validate();
++                }
++                catch (Failure)
++                {
++                    // The character closed its own window. No key is held there.
++                    if (!packet || message != 0x101) throw;
++                    entering();
++                    return;
++                }
+                 if (!Native.Inside(root.Handle, recipient.Handle))
+                     throw new Failure("stale_target", "the keyboard recipient left its window");
+                 if (directEditor) validate();
+@@ -1006,7 +1017,8 @@ namespace ComputerUse.Windows
+                 bool up = message == 0x101 || message == 0x105;
+                 if (document != null && !up) pair.CheckActivation();
+                 int timeout = ready();
+-                if (down || up)
++                // This key changes no keyboard state, so it needs no reserved pair.
++                if (!packet && (down || up))
+                 {
+                     try
+                     {
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index f9adca1..d03e885 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -116,6 +116,14 @@ namespace ComputerUse.Windows
+             Check(QueuedText.PressesLabel("why", new[] { "OK", "&Yes", null }) && QueuedText.PressesLabel("N", new[] { "No(&n)" }));
+             Check(!QueuedText.PressesLabel("5+6=", new[] { "&Yes", "Salt && 5", "5", "&" }));
+         }
++        // The key around each sent character, kept apart from the characters themselves.
++        readonly List<uint> strokes = new List<uint>();
++        bool strokeHeld;
++        int typedInStroke;
++        uint failStroke;
++        // What happens in the window while it handles the key: "person", "document" or "stop".
++        string onStroke;
++        bool sendsText;
+         readonly List<uint> messages = new List<uint>();
+         readonly List<int> values = new List<int>();
+         NativeWindowKey reserved;
+@@ -270,6 +278,7 @@ namespace ComputerUse.Windows
+             lineProbe.Dispatch("insert", "\r");
+             lineProbe.Expect(0x102);
+             Check(lineProbe.unicodeQueries == 2);
++            CharactersComeWithAKey();
+             probe.Dispatch("replace", "");
+             probe.Expect(0xb1, 0x303);
+             probe.fullSelection = false;
+@@ -522,6 +531,50 @@ namespace ComputerUse.Windows
+             probe.Expect();
+         }
+ 
++        // Edge drops every character after a key its own list handled, until
++        // the next key goes down. The stand-in's Send does the same.
++        static void CharactersComeWithAKey()
++        {
++            var window = new WindowKeyboardTests { acceptsUnicode = true };
++            foreach (string kind in new[] { "insert", "replace" })
++            {
++                var result = window.Dispatch(kind, "A\r中\U0001F600");
++                AssertProgress(result, "utf16", 5, 5, false, null);
++                Check(new string(window.values.Skip(kind == "replace" ? 1 : 0).Select(v => (char)v).ToArray()) == "A\r中\U0001F600");
++                // One key for each character, the two halves of an emoji together.
++                Check(window.strokes.SequenceEqual(Enumerable.Repeat(new uint[] { 0x100, 0x101 }, 4).SelectMany(x => x)));
++            }
++            // The page can answer the key itself by moving the focus. The character stays unsent, the key comes up.
++            foreach (string cause in new[] { "person", "document", "stop" })
++                using (var stop = new CancellationTokenSource())
++                {
++                    var moved = new WindowKeyboardTests { onStroke = cause };
++                    if (cause == "stop") moved.cancel = stop;
++                    var cut = moved.Dispatch("insert", "UV");
++                    moved.Expect();
++                    Check(moved.strokes.SequenceEqual(new uint[] { 0x100, 0x101 }));
++                    AssertProgress(cut, "utf16", 2, 0, false, cause == "person" ? "userTakeover" :
++                                   cause == "stop" ? "cancelled" : "unavailable");
++                    var effects = Wire.Array(Wire.Object(cut["impact"])["effects"]).Select(Wire.Object).ToArray();
++                    Check(Equals(effects.Last()["mechanism"], "WM_KEYUP") && Equals(effects.Last()["state"], "invoked"));
++                }
++            // A key or a character that got no answer is not sent again.
++            foreach (uint lost in new uint[] { 0x100, 0x101 })
++            {
++                var silent = new WindowKeyboardTests { failStroke = lost };
++                AssertProgress(silent.Dispatch("insert", "UV"), "utf16", 2, lost == 0x100 ? 0 : 1, true, "transport");
++                silent.Expect(lost == 0x100 ? new uint[0] : new uint[] { 0x102 });
++                Check(silent.strokes.SequenceEqual(new uint[] { 0x100, 0x101 }.Take(2)));
++            }
++            var late = new WindowKeyboardTests { failOn = 0x102 };
++            AssertProgress(late.Dispatch("insert", "UV"), "utf16", 2, 0, true, "transport");
++            late.Expect(0x102);
++            // The window's own queue makes a character of this key by itself: a second one would follow.
++            var queue = new WindowKeyboardTests { queuesText = true, shownAfter = 1 };
++            queue.Dispatch("insert", "5+6=", true);
++            Check(queue.strokes.Count == 0 && queue.values.Count == 4);
++        }
++
+         static void AssertProgress(Dictionary<string, object> result, string unit, int plan, int accepted,
+                                    bool pending, string reason)
+         {
+@@ -1016,6 +1069,8 @@ namespace ComputerUse.Windows
+         {
+             messages.Clear();
+             values.Clear();
++            strokes.Clear();
++            strokeHeld = false;
+             queued.Clear();
+             inspected = false;
+             switched = changedOwner = false;
+@@ -1041,6 +1096,7 @@ namespace ComputerUse.Windows
+             var result = Wire.Obj();
+             var contract = op.Contracts[(string)unit["id"]];
+             appMessageLoopKey = contract.AppMessageLoopKey;
++            sendsText = kind != "key";
+             try { NativeWindowKeyboard.Execute(op, contract, request, result, new List<string>()); }
+             catch (Failure error)
+             {
+@@ -1048,15 +1104,18 @@ namespace ComputerUse.Windows
+                 Check(undelivered && refusal != null ||
+                       rejectReservation && error.Code == "input_unavailable" && error.Message == "reservation failed" ||
+                       cancel != null && error.Code == "cancelled" ||
++                      onStroke == "document" && error.Code == "input_unavailable" ||
+                       (changeDocumentAfter >= 0 || switched) && error.Code == "stale_target" ||
+                       probeAfter >= 0 && error is InputProbeUnavailable ||
+                       failedInvoke && op.Dispatched && error.Code == "input_unavailable" ||
+                       (revokeAfter >= 0 || changedOwner) && error is InputTakenOver ||
+                       transfer && op.Dispatched && !available && error.Code == "input_unavailable" ||
+                       activation == "reserved" && !op.Dispatched && !request.Effect && error.Code == "input_unavailable" ||
+-                      (activation == "prepare" || activation == "cleanup" || failOn != 0) && error.Code == "execution_unknown" ||
++                      (activation == "prepare" || activation == "cleanup" || failOn != 0 || failStroke != 0) && error.Code == "execution_unknown" ||
+                       !fullSelection && op.SelectionPreparationStarted && !op.Dispatched && error.Code == "input_unavailable");
+             }
++            // Whatever ended the call, no key stays down.
++            Check(!strokeHeld);
+             if (activation == "cleanup") Check(op.Cleanup == "failed" && op.WorkerRetirementReason != null);
+             if (revokeAfter >= 0) Check(op.InputTerminated);
+             if (failOn != 0) Check(op.Dispatched && request.Effect);
+@@ -1128,6 +1187,22 @@ namespace ComputerUse.Windows
+             if (undelivered && message == 0x100) QueueModifiers.RequireDelivery(reserved.Modifiers, false);
+             if (rejectQueue && queuedMessage) throw new DirectedNotSent("input_unavailable", "queue rejected DOWN");
+             entering();
++            if (value == 0xe7 && (message == 0x100 || message == 0x101))
++            {
++                Check(strokeHeld == (message == 0x101) && !queuedMessage);
++                strokes.Add(message);
++                strokeHeld = message == 0x100;
++                typedInStroke = 0;
++                if (strokeHeld && onStroke == "person") changedOwner = true;
++                if (strokeHeld && onStroke == "document") available = false;
++                if (strokeHeld && onStroke == "stop") cancel.Cancel();
++                if (message == failStroke) throw new Failure("execution_unknown", "timed out after entering the window procedure");
++                return;
++            }
++            bool typed = !queuedMessage && sendsText && (message == 0x102 || message == 0x109);
++            if (typed && !strokeHeld) throw new Exception("a character without its key: the window would drop it");
++            if (typed && typedInStroke++ != 0 && !Char.IsLowSurrogate((char)value))
++                throw new Exception("two characters shared one key");
+             messages.Add(message);
+             queued.Add(queuedMessage);
+             values.Add(value);

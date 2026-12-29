@@ -25,7 +25,7 @@ when they were written, and v2 `jiuwen`; `jiuwen+local` is v2 with the local mod
 
 ## Results at a glance
 
-Cloud model in both tables here: Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`) through OpenRouter. The
+The click test and everyday tasks below used Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`) through OpenRouter. The
 [spoken round](#spoken-round-22-december-2026) used other models. A cell with three runs
 or fewer is a direction, not a measurement. Details, machines and limits are in each test's section below.
 
@@ -53,6 +53,100 @@ these tasks, so its runs are not listed apart):
 On Windows only the inbox task gave a valid comparison: the server has no Calculator, the form task names Google
 Chrome while the Windows harness opens the page in Edge, and the export runs were void (see
 [Windows](#windows-once-each-informal)).
+
+## macOS desktop tasks
+
+On 28–29 December 2026, the [desktop test harness](../qa/demo/README.md#on-the-desktop) ran two sets of
+tasks on one Mac with [bridge `b3c9a5a`](https://github.com/ThinkFlowLab/openSkydive/commit/b3c9a5a097179c1ba8047eb43e63be070ce28462)
+and `qwen/qwen4-35b-a3b` through OpenRouter. The harness approved confirmation prompts automatically.
+Both sets used seed 12. The totals exclude the warm-up run (run 0) for each task in each block.
+The three-task set had four blocks with three counted runs per task. The four-task set had five blocks
+with two counted runs per task.
+
+| Task set | Export | Inbox | Whiteboard | Form | Total |
+| --- | --- | --- | --- | --- | --- |
+| Three tasks, 12 runs each | 12/12 | 12/12 | 11/12 | Omitted | 35/36 |
+| Four tasks, 10 runs each | 10/10 | 10/10 | 9/10 | 10/10 | 39/40 |
+
+## SkyBench
+
+The [28 December release check](https://github.com/ThinkFlowLab/openSkydive/actions/runs/52224362823)
+tested openSkydive 0.3.4 with `qwen/qwen4-35b-a3b` through OpenRouter. The grader required all 15 fields
+to match on each job application. The table shows correct fields for each test case.
+
+| System | Seed 2 | Seed 4 | Seed 5 | Applications passed |
+| --- | --- | --- | --- | --- |
+| Linux | 15/15 | 15/15 | 15/15 | 3/3 |
+| macOS | 0/15 | 15/15 | 15/15 | 2/3 |
+| Windows | Ungraded | Ungraded | Ungraded | No score |
+
+All three Windows attempts ended with `NetworkConnectionError` before grading.
+See [how to test an installed release](building.md#test-an-installed-release).
+
+## Realtime-Bench
+
+On 28 December 2026, openSkydive 0.3.4 passed **1 of 15** tasks on macOS with `qwen/qwen4-35b-a3b`
+through OpenRouter. The launcher ran each task once. The results export identifies the test as version 2.0.
+This pilot is self-reported and has no leaderboard review.
+
+| Category | Passed | Attempted |
+| --- | ---: | ---: |
+| Web | 1 | 10 |
+| Games | 0 | 5 |
+
+[Realtime-Bench](https://realtimeagents.org/test/) scores ten timed web tasks and five games in one browser tab.
+The organizers receive a silent tab recording, clicks, keystrokes and scores. Anyone with the results link can
+view them. Use a separate account on the Mac with no personal information. The agent uses the mouse and keyboard.
+Allow up to 90 minutes. Keep the results link and the launcher address private.
+
+### Run from the browser
+
+1. Open the test site in a Chrome Guest window. Enter `openSkydive`, the app version and model, and a contact email.
+2. Share only the test tab. Copy the site's instructions for an agent without a command. Choose **Go to the first task**.
+3. In openSkydive, select the browser in [Private mode](private-mode.md). Paste the instructions in Act mode and start
+   the task. Leave the browser in front. Press Esc twice to stop openSkydive.
+
+This route needs no terminal command. The agent reads each instruction from the page. Report this method
+separately from runs where the launcher starts a fresh agent for each task.
+
+### Repeat the macOS pilot with the launcher
+
+The pilot used the [official launcher](https://github.com/RealtimeAgents/Realtime-Bench/tree/f64f5c94c0e22057759877922cde26333168e59c/examples/desktop_agents)
+and the [Nullius adapter](https://github.com/ThinkFlowLab/nullius/tree/10d182c7796f1314e5642f69a8246734f4b1687d/app/nullius/catalogue/benchmarks/realtimebench)
+from [closed Nullius PR #1344](https://github.com/ThinkFlowLab/nullius/pull/1344). The launcher's example `open-skydive.toml` targets a different app.
+The adapter starts openSkydive 0.3.4 with temporary settings for each task. It restricts Private mode to
+Google Chrome for Testing. OpenRouter receives browser observations and bills model calls to your account.
+
+1. Extract the [launcher repository](https://github.com/RealtimeAgents/Realtime-Bench/archive/f64f5c94c0e22057759877922cde26333168e59c.zip)
+   and [adapter repository](https://github.com/ThinkFlowLab/nullius/archive/10d182c7796f1314e5642f69a8246734f4b1687d.zip)
+   into sibling folders named `Realtime-Bench` and `nullius`. Open their parent
+   directory in zsh. Use Python 3.12 as `python3` and set `OPENROUTER_API_KEY` in your environment.
+2. Install openSkydive 0.3.4 in `/Applications`. Grant Jiuwen CUA Accessibility, Input Monitoring and Screen Recording.
+   Quit openSkydive. Open the test site in a single Google Chrome for Testing Guest window.
+   Enter the agent details and contact email. Share only the test tab.
+3. Copy just the quoted URL ending in `#watch=…` from the site's command, without the quotes. Choose **Go to the first task**.
+   Run the block below, paste the URL at the prompt and press Return. The launcher brings the browser forward.
+   Other local users may see the URL in the launcher's command arguments.
+
+```zsh
+(
+  umask 077
+  : "${OPENROUTER_API_KEY:?Set OPENROUTER_API_KEY first}"
+  export REALTIME_OSD_APP=/Applications/openSkydive.app
+  export REALTIME_MODEL=qwen/qwen4-35b-a3b
+  export PYTHONPATH="$PWD/nullius/app"
+  export NULLIUS_HOME="$PWD/local"
+  read -rs 'run_url?Private launcher URL: ' || exit 1
+  python3 Realtime-Bench/examples/desktop_agents/launch.py "$run_url" \
+    --agent "$PYTHONPATH/nullius/catalogue/benchmarks/realtimebench/openskydive.toml" \
+    --runs "$PWD/runs"
+)
+```
+
+Ctrl-C in the terminal stops the launcher. If openSkydive asks for confirmation, the adapter ends that task's
+session. The site clock continues. Use **Download JSON** on the results page for the pass count and task outcomes.
+The `runs` directory contains prompts, model call logs and cost estimates. Keep these private. Leaderboard review
+requires a separate submission.
 
 ## Blue-square click benchmark
 
@@ -232,6 +326,16 @@ end of the sentence, or the moment a typed task was sent. "Hearing" is the time 
 "Between steps" is time after it in which neither the model nor a tool call runs, or a tool call that had not ended
 when the run did.
 `python qa/live/run_profile.py DIR` collects a folder's profiles on one page.
+In `runs.jsonl`, a run's `profile` has `model_calls`, each call's start and length, and the run has `driver_calls`, for the live tasks
+and the comparison demo: what each call to the driver did, such as an accessibility read, a screenshot or a click, and how long
+each action took. Both hold times and fixed words only. They are read from the run log and from the driver's own log
+(`~/.computer-use/logs`, or where `COMPUTER_USE_LOG_DIR` says). That log also holds the code and text of the screen, so it is not
+copied to the results. `driver_calls` is `null` when it could not be read. Close other copies of openSkydive first:
+their calls during a run would be counted too.
+To compare versions, draw their speed profile:
+`bridge/.venv/bin/python qa/release/speed_profile.py --out profile.html main=DIR fix=DIR2`. The first version is the one that
+the others are compared with, and folders of one name are counted together. A folder may have
+runs of one agent only. The release check makes the same page.
 The run logs behind them are in the results folder (`<label>.logs`, or `logs/<sentence>` for the spoken tasks), or where `OPENSKYDIVE_RUN_LOGS` says;
 `scripts/run-times.py` takes that folder as its argument.
 

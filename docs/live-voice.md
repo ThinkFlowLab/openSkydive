@@ -439,11 +439,12 @@ desktop agent still uses its own model and sharing settings.
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`, and `python-socks` for a SOCKS proxy). Gemini, Qwen and
   OpenAI Realtime connect through the proxy set on the computer, SOCKS first, then HTTPS.
-- Local ASR + Chat (`voice_provider` `asr-chat`, opt-in): requires `OPENSKYDIVE_LIVE_BACKEND=asr-chat`,
-  `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
-  `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally
-  `OPENSKYDIVE_LIVE_CHAT_MODEL` (default `deepseek-flash`) and `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames
-  (for a model that takes no pictures).
+- Local ASR + Chat (`voice_provider` `asr-chat`, opt-in) uses the saved chat address and model.
+  The system keychain keeps a separate chat key for each address. Changing servers never copies a key.
+  With no saved address, set `OPENSKYDIVE_LIVE_BACKEND=asr-chat`, `OPENSKYDIVE_LIVE_CHAT_API_BASE`,
+  `OPENSKYDIVE_LIVE_CHAT_MODEL` and, for a remote server, `OPENSKYDIVE_LIVE_CHAT_API_KEY` before launch.
+  Only `api.deepseek.com` has a default model (`deepseek-flash`). Use HTTPS for remote servers.
+  HTTP also works on loopback. Set `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames.
   Audio stays on this machine via the X-ASR model already required below; the transcript goes to
   `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked in **Settings → Voice** and turned on
   with the microphone. If you leave it on, it starts with the bar. The panel displays the latest answer as plain text under
@@ -496,16 +497,20 @@ desktop agent still uses its own model and sharing settings.
   What it does not fix: four of the five synthetic Chinese voices are heard as "嗯哼" or "嗯嗯" on GPT Realtime with
   中文 picked (as kana on Automatic), and one voice still gets "繼續" on OpenRouter. The script is right more often,
   but a word can still be wrong. Gemini and Qwen made none of these mistakes, with or without a language.
-- `OPENSKYDIVE_LIVE_MODEL` picks the model; the default is `gemini-4-live`, and the only one with known prices: another
-  model is refused, since its spend could not be held to the cap.
+- `OPENSKYDIVE_LIVE_MODEL` picks the model: `gemini-4-live`, the default, or `gemini-live-1` (tried with a real key
+  on one short made-up task, not with a voice).
+  Google lists the same prices for both, and takes 95% off input that `gemini-live-1` reads from its cache. Any other model is
+  refused, since its spend could not be held to the cap. The variable counts only when the app itself (or a bridge you run
+  on its own) is started with it.
 - `OPENSKYDIVE_GEMINI_URL` names another server that speaks the Gemini Live protocol, such as a gateway of yours:
   `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
   The app does not look this variable up in your login shell, as it does the key: it counts only when the app itself (or a
   bridge you run on its own) is started with it. **Test connection** and the connection tests in **Check setup** use it too, but do not say which server answered.
-- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 100000; a value that is no number is the default) counts only when
+- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 50000; a value that is no number is the default) counts only when
   the app is started with it, too. It is the context in tokens past which a streaming task goes
-  on in a new conversation, from a record of its steps, with earlier results only in short. Each reply is billed for the whole
-  conversation, but each new one adds a note and the record: a value too low for the windows of a task costs more, not less.
+  on in a new conversation, from a record of its steps, with earlier results only in short. One that begins long goes on for
+  15000 tokens more, up to 100000. Each reply is billed for the whole conversation, but each new one begins with the
+  record: a value too low for the windows of a task costs more, not less.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a

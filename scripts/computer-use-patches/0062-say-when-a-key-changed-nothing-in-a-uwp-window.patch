@@ -12,8 +12,7 @@ Privacy: what is read is compared in memory only, never logged or returned. A pa
 Default behaviour changed: yes, for keys to a window of the class Windows.UI.Core.CoreWindow: the receipt above, and two
   reads of the window. Text, replacements and every other kind of window are as before.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0061)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0061)
 Upstream: TODO
 Remove when: the driver sends such a window keys that it takes, or says itself that a key had no effect.
 Test: tests/native/windows/WindowKeyboardTests.cs (KeyWithoutEffect)

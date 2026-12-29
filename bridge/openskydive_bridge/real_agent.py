@@ -13,7 +13,7 @@ import sys
 import time
 from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 
-from . import code_loop, point_labels
+from . import app_switch, code_loop, point_labels
 from .agent_port import Authorize, OnEvent
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
@@ -40,6 +40,7 @@ from . import driver_patches, model_proxy
 from .messages import Message
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .plan_access import PlanAccess
+from .plan_runner import behind_note
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
@@ -342,7 +343,7 @@ class RealAgent:
                    **({"opened": True, "only": hint.only} if opening else {}),
                    **({"cut": True} if preparing.cut else {}), **seen)
         content = _content(output)
-        opened = ok and (sys.platform != "win32" or names_a_window(content))
+        opened = await self._opened_after_read(ok, content, opening, hinted, preparing)
         behind = opened and sys.platform == "win32" and kept_behind(content)
         if opening and content.strip():
             note = (open_first.BEHIND_NOTE if behind else open_first.OPENED_NOTE if opened else
@@ -353,6 +354,40 @@ class RealAgent:
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
         return exchange(call.code, call.title, content) if content.strip() else None
+
+    async def _opened_after_read(self, ok: bool, content: str, opening: str | None, hinted: str, preparing: _Preparing) -> bool:
+        if ok:
+            return sys.platform != "win32" or names_a_window(content)
+        if not opening or hinted != "typed":
+            return False
+        return await self._verified_launch(opening, preparing)
+
+    async def _verified_launch(self, app: str, preparing: _Preparing) -> bool:
+        if sys.platform not in ("darwin", "linux") or preparing.cut or open_first.is_place(app):
+            return False
+        left = preparing.until - time.monotonic()
+        if left <= 0:
+            return False
+        holds = getattr(self._authorize, "holds", 0)
+        code = open_first.foreground_code(app)
+        try:
+            async with asyncio.timeout(left):
+                active = await self._in_foreground(app, code)
+        except (OSError, TimeoutError):
+            active = False
+        if await self._may_look(code) is not None:
+            return False
+        return active and holds == getattr(self._authorize, "holds", 0)
+
+    async def _in_foreground(self, app: str, code: str) -> bool:
+        if sys.platform == "linux":
+            if await self._may_look(code) is not None:
+                return False
+            if not await asyncio.to_thread(app_switch.first_focus) or await self._may_look(code) is not None:
+                return False
+            return await asyncio.to_thread(app_switch.linux_in_front, app)
+        reply = await self._bridge_look(code)
+        return not isinstance(reply, str) and reply.ok and reply.text.strip() == "True"
 
     def took_first_look(self) -> tuple[dict, dict] | None:
         """The first look not yet given to the model, once (the agent's first-look rail gives it)."""
@@ -836,7 +871,8 @@ class RealAgent:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):
                 ran(code, outcome is not None and not isinstance(outcome, Cut)
-                    and getattr(outcome, "success", False) is True and not self._window_closed(_content(outcome)))
+                    and getattr(outcome, "success", False) is True and not self._window_closed(_content(outcome)),
+                    "" if outcome is None or isinstance(outcome, Cut) else _content(outcome))
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.
@@ -863,9 +899,11 @@ class RealAgent:
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
+            if not plan_step and isinstance(code, str):
+                self._note_refused_shortcut(code, outcome)
             not_in_front = getattr(self._authorize, "not_in_front", None)
             if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
-                _with_note(outcome, behind, after=True)
+                _with_note(outcome, behind_note(behind, _content(outcome)), after=True)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 
@@ -953,6 +991,12 @@ class RealAgent:
         if not self.ledger.stale(code):
             return PLANNED_BEFORE
         return STALE_IDS + await self._read_again(code, READ_FOR_YOU)
+
+    def _note_refused_shortcut(self, code: str, outcome: Any) -> None:
+        refused = getattr(self._authorize, "shortcut_refused", None)
+        if refused is None or _FOR_THE_BRIDGE.get() or getattr(outcome, "success", True) is not False:
+            return
+        _with_note(outcome, refused(code, _content(outcome)), after=True)
 
     async def _read_again(self, code: str, said: str) -> str:
         """After a call refused for its numbers (``STALE_IDS``) or for a window not read yet (``UNREAD``): ``said`` and

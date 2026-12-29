@@ -279,7 +279,6 @@ def test_chords_that_are_hard_to_undo_are_risky_on_every_desktop():
     ({"kind": "click"}, "exactly one of element or at"),
     ({"kind": "click", "element": 93, "label": "7", "at": [1, 2]}, "exactly one of element or at"),
     ({"kind": "type"}, "type needs text"),
-    ({"kind": "type", "text": "a\nb"}, "one line"),
     ({"kind": "type", "text": "a", "at": [1, 2]}, "not to a point"),
     ({"kind": "key", "text": "a", "at": [1, 2]}, "takes no at"),
     ({"kind": "scroll", "at": [1, 2]}, "direction"),

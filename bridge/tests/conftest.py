@@ -1,10 +1,11 @@
 """A stand-in model server for tests that run the real agent."""
 
+import asyncio
 import json
 import re
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -48,6 +49,17 @@ def model_server() -> Iterator[tuple[str, list[dict]]]:
     server.shutdown()
 
 
+@pytest.fixture
+def pass_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    """Moves the running loop's clock forward, so that a limit ends exactly when the test says."""
+    def forward(seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        monkeypatch.setattr(loop, "time", lambda: clock() + seconds)
+
+    return forward
+
+
 @pytest.fixture(autouse=True)
 def _no_earlier_imports():
     """code_check.KNOWN holds what earlier calls imported, process-wide: each test starts with none."""
@@ -56,6 +68,16 @@ def _no_earlier_imports():
     code_check.KNOWN.clear()
     yield
     code_check.KNOWN.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_earlier_passwords():
+    """redact.GIVEN holds the passwords of earlier requests, process-wide: each test starts with none."""
+    from openskydive_bridge.redact import GIVEN
+
+    GIVEN.clear()
+    yield
+    GIVEN.clear()
 
 
 @pytest.fixture(autouse=True)

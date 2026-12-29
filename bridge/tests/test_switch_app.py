@@ -105,14 +105,15 @@ async def test_unconfirmed_switch_never_asks_the_planner_again() -> None:
 
 def test_action_observes_system_focus(monkeypatch) -> None:
     shell = Mock(return_value=Mock(stdout=LISTING))
+    brought = Mock()
+    monkeypatch.setattr(app_switch.mac_activation, "bring_forward", brought)
     monkeypatch.setattr(app_switch.subprocess, "run", shell)
     front = Mock(side_effect=[99, NOTES.pid])
     monkeypatch.setattr(app_switch.foreground.MacForeground, "front", front)
     show = app_switch.resolve("Notes")
     assert show is not None and show(lambda: True)
-    assert [call.args[0] for call in shell.call_args_list] == [
-        ["/usr/bin/lsappinfo", "list"], ["/usr/bin/lsappinfo", "list"], ["/usr/bin/open", "-a", NOTES.path],
-    ]
+    assert [call.args[0] for call in shell.call_args_list] == [["/usr/bin/lsappinfo", "list"]] * 2
+    assert brought.call_args.args[0] == NOTES.path
     assert front.call_count == 2
     for call in shell.call_args_list:
         assert call.kwargs["check"] and call.kwargs["capture_output"] and call.kwargs["timeout"] == 1
@@ -141,9 +142,8 @@ def test_launch_requires_an_absolute_bundle_path(path: str) -> None:
     assert named_mac(LISTING.replace(NOTES.path, path), "Notes") is None
 
 
-@pytest.mark.parametrize("platform", ["win32", "other"])
-def test_unsupported_desktops_have_no_mac_resolver(platform: str) -> None:
-    assert app_switch.for_platform(platform) is None
+def test_unsupported_desktops_have_no_mac_resolver() -> None:
+    assert app_switch.for_platform("other") is None
     assert app_switch.for_platform("darwin") is app_switch.resolve
 
 

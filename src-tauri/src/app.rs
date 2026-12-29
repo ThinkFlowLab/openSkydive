@@ -321,6 +321,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
+    let retried = remote::take_field(line.clone(), "retry_of").1.is_some();
     let Some(line) = line_from_page(line, core.in_force.is_private(&core.store.load()), &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
@@ -357,6 +358,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
     }
     let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
+    let line = remote::with_by_user(line, command.remote.is_none() && !retried);
     #[cfg(not(target_os = "linux"))]
     let _ = from_bar;
     #[cfg(target_os = "linux")]
@@ -1492,6 +1494,7 @@ async fn recheck_keys(app: AppHandle) -> Result<(), String> {
     let changed = tauri::async_runtime::spawn_blocking(|| {
         let mut names: Vec<&str> = PROVIDERS.iter().filter_map(|provider| provider.key_variable.as_deref()).collect();
         names.push(ADDRESS_VARIABLE);
+        names.extend(crate::voice_chat::VARIABLES);
         names.extend(crate::brain::NEEDS);
         login_env::recheck(&names)
     })
@@ -1526,10 +1529,10 @@ fn store_key(app: AppHandle, core: tauri::State<'_, Core>, variable: String, key
 /// Whether cloud voice can use this provider's key. Async, so a slow login shell never holds up the main thread.
 #[tauri::command]
 async fn voice_key(app: AppHandle, source: VoiceSource, again: bool) -> voice_setup::VoiceKey {
-    if again {
-        ask_for_voice_keys(source);
-    }
     let settings = app.state::<Core>().store.load();
+    if again {
+        ask_for_voice_keys(source, &settings);
+    }
     voice_setup::key(source, &settings, &login_env::lookup, &SystemVault)
 }
 
@@ -1729,21 +1732,43 @@ fn session_line(name: &'static str, about: impl Fn(Said) -> Said, opened: Option
 }
 
 /// The person wants to talk with this voice now, so macOS may ask once more about a key that they refused.
-fn ask_for_voice_keys(source: VoiceSource) {
+fn ask_for_voice_keys(source: VoiceSource, settings: &Settings) {
+    if source == VoiceSource::AsrChat {
+        if let Some(address) = &settings.voice_chat_address {
+            KEYCHAIN.ask_again(&crate::voice_chat::entry(address));
+        }
+        return;
+    }
     voice_setup::needs(source).iter().for_each(|name| KEYCHAIN.ask_again(name));
 }
 
 /// Opens one session with the voice in use and closes it. Rejects with why none opened.
 #[tauri::command]
 async fn check_voice(app: AppHandle, source: VoiceSource) -> Result<(), Said> {
-    ask_for_voice_keys(source);
     let settings = app.state::<Core>().store.load();
+    ask_for_voice_keys(source, &settings);
     let dir = bridge_dir(app.path().resource_dir().ok());
     tauri::async_runtime::spawn_blocking(move || {
         voice_setup::check_connection(&dir, source, &settings, &login_env::lookup, &SystemVault)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Editing a server must not pick a voice or undo a stop.
+#[tauri::command]
+fn save_voice_chat(app: AppHandle, core: tauri::State<'_, Core>, address: String, model: String, key: String) -> Result<(), Said> {
+    let before = core.store.load();
+    let mut settings = before.clone();
+    crate::voice_chat::save(&mut settings, &address, &model, &key, &SystemVault)?;
+    let replace_key = !key.trim().is_empty() && settings.voice_source == Some(VoiceSource::AsrChat)
+        && !before.restarts_bridge(&settings);
+    keep_settings(app.clone(), core, settings)?;
+    if replace_key {
+        app.state::<Core>().agent.restart();
+        start_bridge(&app);
+    }
+    Ok(())
 }
 
 /// Keeps the workspace Qwen is reached in, for its voice and for tasks.
@@ -1768,8 +1793,10 @@ fn voice_busy(core: tauri::State<'_, Core>) -> bool {
 /// Keeps where the person left cloud voice's switch, for the next time they open the bar: on with `source`, or off.
 #[tauri::command]
 fn keep_voice_on(app: AppHandle, core: tauri::State<'_, Core>, source: Option<VoiceSource>) -> Result<(), Said> {
-    source.into_iter().for_each(ask_for_voice_keys);
     let settings = core.store.load().with_voice_on(source)?;
+    if let Some(source) = source {
+        ask_for_voice_keys(source, &settings);
+    }
     keep_settings(app, core, settings)
 }
 
@@ -3085,6 +3112,7 @@ pub fn run() {
             setup_gaps,
             use_demo_model,
             save_qwen_workspace,
+            save_voice_chat,
             set_voice_busy,
             voice_busy,
             voice_in_use,

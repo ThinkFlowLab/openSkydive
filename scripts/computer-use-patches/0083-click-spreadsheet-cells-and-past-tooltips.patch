@@ -13,8 +13,7 @@ Default behaviour changed: yes, on Linux. Such cells and targets are clicked. Wh
   pointer moves there before the last check, also if that check then refuses the click.
 Systems: Linux only.
 Needs: 0021-find-and-place-the-controls-of-gtk4-windows.patch, which gives the kind of coordinates of a window.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit clicks such cells and such targets upstream.
 Tests: tests/regression/test_linux_reissued_cells.py, tests/regression/test_linux_click_under_a_tooltip.py

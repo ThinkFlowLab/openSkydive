@@ -6,6 +6,7 @@ import ctypes
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -297,19 +298,14 @@ def test_an_app_with_no_window_openskydive_itself_or_one_not_running_is_not_foun
     assert running_bundle(LISTING, name) is None
 
 
-def test_on_macos_the_app_is_brought_forward_by_opening_its_bundle(monkeypatch):
+def test_on_macos_the_running_app_is_brought_forward_by_its_bundle(monkeypatch):
     monkeypatch.setattr(foreground, "_lsappinfo", lambda *args: LISTING if args == ("list",) else "")
-    opened = []
-
-    def run(command, **kwargs):
-        opened.append(command)
-        return foreground.subprocess.CompletedProcess(command, 0)
-
-    monkeypatch.setattr(foreground.subprocess, "run", run)
+    brought = []
+    monkeypatch.setattr(foreground.mac_activation, "bring_forward", lambda path, wanted, within: brought.append(path))
     assert MacShow()("Notes")
     assert not MacShow()("Calculator")  # not running: not started here
     assert not MacShow()("Notes", (), lambda: False)  # stopped while it was looked up
-    assert opened == [["/usr/bin/open", "-a", "/System/Applications/Notes.app"]]
+    assert brought == ["/System/Applications/Notes.app"]
 
 
 def test_on_macos_and_windows_something_shows_apps_and_elsewhere_nothing():
@@ -368,7 +364,7 @@ def test_the_windows_names_are_asked_for_only_when_no_program_has_the_name():
 def test_on_windows_a_browser_on_another_page_than_when_it_was_listed_is_brought_forward():
     user32 = User32()
     show = WindowsShow(user32, object(), windows=lambda: [(0x50, "New page", "msedge")],
-                       names_of=lambda window: REGISTERED[window])
+                       names_of=lambda window: REGISTERED[window], ask=NewProcess(user32))
     assert show("Microsoft Edge", ("First page",)) and user32.front == 0x50
 
 
@@ -445,19 +441,23 @@ class User32:
 
 
 class NewProcess:
-    """Stands in for the driver's short program: Windows grants it the call, unless ``refused``."""
+    """Stands in for the driver's short program: Windows grants it the call, unless ``refused``. ``starts``: whether
+    there is such a program, and it could be started."""
 
-    def __init__(self, user32, refused=False):
-        self.user32, self.refused, self.asked = user32, refused, []
+    def __init__(self, user32, refused=False, starts=True):
+        self.user32, self.refused, self.starts, self.asked = user32, refused, starts, []
 
     def __call__(self, target, front, wanted):
+        if not self.starts:
+            return False
         self.asked.append((target, front))
         if not self.refused and self.user32.front == front:
             self.user32.front = target
+        return True
 
 
-def shows(user32, windows=(), refused=False):
-    ask = NewProcess(user32, refused)
+def shows(user32, windows=(), refused=False, starts=True):
+    ask = NewProcess(user32, refused, starts)
     return WindowsShow(user32, object(), windows=lambda: list(windows), ask=ask, names_of=lambda window: ()), ask
 
 
@@ -466,32 +466,39 @@ def short_wait(monkeypatch):
     monkeypatch.setattr(foreground, "_SETTLE_SECONDS", 0.02)
 
 
-def test_on_windows_a_minimized_window_is_restored_and_made_the_foreground_window():
+def test_on_windows_a_minimized_window_is_restored_and_then_asked_for():
     user32 = User32(minimized=True)
     show, ask = shows(user32, WINDOWS)
-    assert show("Notepad") and ask.asked == []
-    assert user32.calls == [("ShowWindow", 0x20, foreground.SW_RESTORE), ("SetForegroundWindow", 0x20)]
+    assert show("Notepad") and ask.asked == [(0x20, 0x99)]
+    assert user32.calls == [("ShowWindow", 0x20, foreground.SW_RESTORE)]
 
 
-def test_on_windows_a_refused_window_is_asked_for_by_a_new_process_whatever_is_in_front():
+def test_on_windows_a_new_process_asks_for_the_window_and_the_bridge_does_not_try_first():
+    # A try that Windows refuses can already tell other programs that the window is in front, before it is.
     # The fake has no AttachThreadInput: Windows denies it when a Store app is in front, so it must not be needed.
     for name, window in (("Calculator", 0x30), ("Notepad", 0x20)):
-        user32 = User32(refuses=1)
+        user32 = User32()
         show, ask = shows(user32, WINDOWS)
         assert show(name) and user32.front == window
-        assert ask.asked == [(window, 0x99)] and user32.calls == [("SetForegroundWindow", window)]
+        assert ask.asked == [(window, 0x99)] and user32.calls == []
+
+
+def test_on_windows_a_window_that_is_in_front_is_not_asked_for():
+    user32 = User32()
+    user32.front = 0x42
+    show, ask = shows(user32)
+    assert show.bring(0x42) and ask.asked == [] and user32.calls == []
 
 
 def test_on_windows_a_window_the_person_went_to_meanwhile_stays_in_front():
-    user32 = User32(refuses=1)
+    user32 = User32(minimized=True)
 
-    def refuse(window):
-        user32.front = 0x77  # the person clicks another window while Windows refuses
-        return False
+    def restored(window, how):
+        user32.front = 0x77  # the person clicks another window while this one is restored
 
-    user32.SetForegroundWindow = refuse
+    user32.ShowWindow = restored
     show, ask = shows(user32)
-    assert not show.bring(0x42) and ask.asked == [] and user32.front == 0x77
+    assert not show.bring(0x42) and ask.asked == [] and user32.calls == [] and user32.front == 0x77
 
 
 def test_on_windows_a_granted_window_may_come_a_moment_later(monkeypatch):
@@ -503,15 +510,35 @@ def test_on_windows_a_granted_window_may_come_a_moment_later(monkeypatch):
         return 0x42 if len(looks) > 4 else 0x99
 
     user32.GetForegroundWindow = front
-    show, ask = shows(user32)
-    assert show.bring(0x42) and ask.asked == []
+    show, ask = shows(user32, refused=True)
+    assert show.bring(0x42) and ask.asked == [(0x42, 0x99)] and user32.calls == []
 
 
-def test_on_windows_a_granted_window_that_does_not_come_is_asked_for_once_more():
+def test_on_windows_a_new_process_that_was_started_is_not_followed_by_a_second_try():
+    user32 = User32()  # it was refused, or ended before it had asked: what it did is not known
+    show, ask = shows(user32, refused=True)
+    assert not show.bring(0x42) and ask.asked == [(0x42, 0x99)] and user32.calls == []
+
+
+def test_on_windows_the_bridge_asks_itself_where_no_new_process_can():
     user32 = User32()
-    user32.SetForegroundWindow = lambda window: True
-    show, ask = shows(user32)
-    assert show.bring(0x42) and ask.asked == [(0x42, 0x99)]
+    assert shows(user32, starts=False)[0].bring(0x42)
+    assert user32.front == 0x42 and user32.calls == [("SetForegroundWindow", 0x42)]
+    assert not shows(User32(refuses=1), starts=False)[0].bring(0x42)
+
+
+@pytest.mark.parametrize("front, wanted", ((0x77, True), (0x99, False)), ids=("another window came", "no longer wanted"))
+def test_on_windows_the_bridge_does_not_ask_itself_either_once_that_changed(front, wanted):
+    user32, tried = User32(), []
+
+    def not_started(target, before, still):
+        tried.append(target)
+        user32.front = front
+        return False
+
+    show = WindowsShow(user32, object(), windows=list, ask=not_started, names_of=lambda window: ())
+    assert not show.bring(0x42, lambda: wanted or not tried)
+    assert tried == [0x42] and user32.calls == [] and user32.front == front
 
 
 def test_on_windows_windows_that_cannot_be_listed_show_nothing():
@@ -524,13 +551,13 @@ def test_on_windows_windows_that_cannot_be_listed_show_nothing():
 def test_on_windows_one_window_is_brought_forward_by_its_handle():
     user32 = User32()
     assert shows(user32)[0].bring(0x42) and user32.front == 0x42
-    assert not shows(User32(refuses=1), refused=True)[0].bring(0x42)
+    assert not shows(User32(), refused=True)[0].bring(0x42)
     assert not shows(object())[0].bring(0x42)
 
 
 def test_on_windows_an_app_with_no_window_or_one_windows_keeps_back_is_not_shown():
     assert not shows(User32(), WINDOWS)[0]("Paint")
-    assert not shows(User32(refuses=1), WINDOWS, refused=True)[0]("Notepad")
+    assert not shows(User32(), WINDOWS, refused=True)[0]("Notepad")
 
 
 # A program that brings the "window" forward (writes a file) when it has started: 0.6 s, longer than a real one takes.
@@ -548,7 +575,7 @@ def late_program(monkeypatch, tmp_path):
 def test_the_new_process_asks_for_the_window(late_program, monkeypatch, caplog):
     monkeypatch.setattr(foreground, "_HELPER_SECONDS", 20)
     with caplog.at_level("INFO"):
-        foreground.ask_a_new_process(0x42, 0x99, lambda: True)
+        assert foreground.ask_a_new_process(0x42, 0x99, lambda: True)
     assert late_program.exists() and "asked for the window: accepted" in caplog.text
 
 
@@ -556,7 +583,7 @@ def test_the_new_process_asks_for_the_window(late_program, monkeypatch, caplog):
 def test_the_new_process_is_ended_in_time_and_once_the_window_is_not_wanted(late_program, monkeypatch, seconds, wanted):
     monkeypatch.setattr(foreground, "_HELPER_SECONDS", seconds)
     started = time.monotonic()
-    foreground.ask_a_new_process(0x42, 0x99, lambda: wanted or time.monotonic() < started + 0.1)
+    assert foreground.ask_a_new_process(0x42, 0x99, lambda: wanted or time.monotonic() < started + 0.1)  # started
     assert time.monotonic() - started < 0.6
     time.sleep(0.8)
     assert not late_program.exists()  # ended, not left to ask later
@@ -565,11 +592,16 @@ def test_the_new_process_is_ended_in_time_and_once_the_window_is_not_wanted(late
 def test_no_process_is_started_by_a_driver_without_the_program(monkeypatch):
     monkeypatch.setattr(foreground, "_helper_command", lambda target, front: None)
     monkeypatch.setattr(foreground.subprocess, "Popen", None)
-    foreground.ask_a_new_process(0x42, 0x99, lambda: True)
+    assert foreground.ask_a_new_process(0x42, 0x99, lambda: True) is False
+
+
+def test_a_new_process_that_could_not_be_started_is_said(monkeypatch):
+    monkeypatch.setattr(foreground, "_helper_command", lambda target, front: [str(Path(__file__).with_name("no such program"))])
+    assert foreground.ask_a_new_process(0x42, 0x99, lambda: True) is False
 
 
 class LateGrant:
-    """Windows refused; the new process asks after 0.3 s, as a real one that is still starting, unless it is ended."""
+    """The new process asks after 0.3 s, as a real one that is still starting, unless it is ended."""
 
     def __init__(self, user32):
         self.user32, self.asking, self.over = user32, threading.Event(), threading.Event()
@@ -583,6 +615,7 @@ class LateGrant:
                 break
             time.sleep(0.01)
         self.over.set()
+        return True
 
 
 def the_person_moves(authorize):
@@ -623,7 +656,7 @@ def nothing_is_said(authorize):
     (False, a_new_instruction_comes), (True, the_task_is_stopped), (True, nothing_is_said)))
 async def test_on_windows_no_window_comes_forward_once_the_task_was_interrupted(cancelled, ends):
     """The window in front did not change, so only the interruption says that the task's window is not wanted."""
-    user32 = User32(refuses=1)
+    user32 = User32()
     ask = LateGrant(user32)
     show = WindowsShow(user32, object(), windows=lambda: WINDOWS, ask=ask, names_of=lambda window: ())
     authorize = authorizer_for(show)
@@ -645,11 +678,9 @@ def test_on_windows_a_window_not_wanted_any_more_is_not_asked_for():
     user32 = User32(minimized=True)
     show, ask = shows(user32, WINDOWS)
     assert not show("Notepad", (), lambda: False) and user32.calls == [] and ask.asked == []
-    user32 = User32()
-    user32.SetForegroundWindow = lambda window: refused.append(window)
-    refused, (show, ask) = [], shows(user32)
-    assert not show.bring(0x42, lambda: not refused)  # interrupted while Windows refused
-    assert refused == [0x42] and ask.asked == []
+    looks, (show, ask) = [], shows(User32(minimized=True))
+    assert not show.bring(0x42, lambda: looks.append(1) or len(looks) < 3)  # interrupted while it was restored
+    assert ask.asked == []
 
 
 def test_a_driver_without_patch_0075_gives_no_program(monkeypatch):

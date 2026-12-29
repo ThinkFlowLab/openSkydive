@@ -55,6 +55,11 @@ _ORDER = ("super", "ctrl", "alt", "shift")
 # Terminal shortcuts such as Ctrl+C have separate checks in runs_commands.py.
 _NAVIGATION = ("left", "right", "up", "down", "home", "end", "pageup", "pagedown")
 KEY_ALIASES = frozenset((*_MODIFIERS, *_NAVIGATION, *_KEY_NAMES, *_KEY_NAMES.values()))
+# The driver's refusal (patch 0088) of a shortcut that the person did not approve. It names only the menu as another way.
+_NOT_APPROVED = "cannot receive the shortcut as one unit"
+SHORTCUT_ALONE = ("(openSkydive can ask the user to allow a shortcut only when it stands alone. Do not go through menus for it: "
+                  "give the shortcut and the predictable steps around it as steps of one run_plan, or press it in a "
+                  "computer_use call that does nothing else, with its window number written as a number. Lines before the shortcut may have run.)")
 # Not asked about, but what follows needs a check first.
 MAY_OPEN = frozenset({"ctrl+n", "ctrl+shift+n", "ctrl+t", "ctrl+s", "ctrl+l"})
 SAFE_CHORDS = frozenset(
@@ -220,6 +225,30 @@ def app_shortcut(code: str) -> str | None:
     if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
         return None
     return key.value if _within_window(key.value) else None
+
+
+def refused_with_other_code(code: str, said: str) -> str | None:
+    """What the model is told when the driver refused a shortcut that could be asked about, had it stood alone."""
+    if _NOT_APPROVED not in said or app_shortcut(code):
+        return None
+    nodes = list(ast.walk(ast.parse(code)))
+    elements = {name for name, values in _given(nodes).items() if any(map(_names_an_element, values))}
+    return SHORTCUT_ALONE if any(_shortcut_to_an_app(node, elements) for node in nodes) else None
+
+
+def _names_an_element(value: ast.expr) -> bool:
+    return any(isinstance(node, ast.Attribute) and node.attr == "element" for node in ast.walk(value))
+
+
+def _shortcut_to_an_app(node: ast.AST, elements: set[str]) -> bool:
+    """Whether this call could be asked about alone, once its window is a number; an element's press never is."""
+    match node:
+        case ast.Call(func=ast.Attribute(value=ast.Name(id=name))) if name in elements:
+            return False
+        case ast.Call(func=func, args=args, keywords=keywords):
+            bare = ast.Call(func, args, [given for given in keywords if given.arg != "window"])
+            return app_shortcut(ast.unparse(bare)) is not None
+    return False
 
 
 def _within_window(text: str) -> bool:

@@ -7,14 +7,16 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/background-mode.yml
-      - bridge/openskydive_bridge/**
       - qa/demo/demo_platform.py
       - qa/live/background*
       - qa/live/bridge_task.py
       - qa/live/form_page.*
+      - qa/live/local_server.py
       - scripts/computer-use*
       - scripts/computer-use-patches/**
       - scripts/setup-agent.*
+  schedule:
+    - cron: "11 2 * * *"  # main, once a night
   workflow_dispatch:
 
 permissions:

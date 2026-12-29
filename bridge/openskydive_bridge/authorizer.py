@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
@@ -15,7 +16,8 @@ from uuid import uuid4
 from . import driver_patches, foreground
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .chords import (
-    DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS, Pressed, app_shortcut, deletes_in_finder, normalize_chord, read_keys, shown_chord,
+    DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS, Pressed, app_shortcut, deletes_in_finder, normalize_chord, read_keys,
+    refused_with_other_code, shown_chord,
 )
 from .confirmation import PLAIN_ALLOW, STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
 from .foreground import Foreground, Shower, Wanted, while_wanted
@@ -38,8 +40,10 @@ from .gate import (
 )
 from .closed_last import ClosedLast
 from .code_apps import App, Reading
-from .element_labels import ElementLabels, did_nothing, result_text
+from .element_labels import ElementLabels, apps_read, did_nothing, result_text
 from .element_numbers import Numbers, element_numbers
+from .first_look import running_apps
+from .given_password import Field, _of_system, fits, given as gave, names_of, no, sign_in_field, typed_text, wanted, window_question, words_question
 from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
@@ -47,14 +51,15 @@ from .task_outcome import TaskOutcome, app_blocker
 from .textedit_save import TextEditSave
 from .app_question import LEFT, AppQuestion
 from .ask_first import AskFirst, Step, described
-from .password_fields import Field, sign_in_field, typed_text
-from .plan_steps import WINDOW_GONE, read_code
+from .plan_steps import WINDOW_GONE, app_handle, read_code
 from .read_ahead import ahead
 from .undo_log import UndoLog
 from .window_close import NO_CLOSE, Close, WindowClose, close_target, requested_close
 from .quoted_text import unquoted
 from .redact import Redactor
+from .restart import LIST_NAMES
 from .secret_fields import SecretFields, Typed, TypedSecrets
+from .typed_password import NOT_CONFIRMED, TypedPassword
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames, Listed
@@ -148,13 +153,24 @@ def _past_the_trash(reading: Reading | None) -> bool:
         for site in reading.sites)
 
 
+# Letters and symbols by category that draw nothing: a Braille cell, fillers of Hangul, blank hieroglyphs, a notehead.
+_DRAWN_EMPTY = "\u2800\u3164\u115f\u1160\uffa0\U00013441\U00013442\U0001d159"
+
+
+def _shows(line: str) -> bool:
+    """Whether a person sees anything of this line. An accent, a space or a control character alone does not count."""
+    return any(unicodedata.category(c)[0] not in "CMZ" and c not in _DRAWN_EMPTY for c in line)
+
+
 def _all_told(command: Found, reading: Reading) -> bool:
     """Whether all that a step runs as a command can be read in the step itself, so that the model's word on it is about
-    that command: every input goes there, once and in order, its text is written out, and it is more than a key alone,
-    which runs what stands there already."""
+    that command: every input goes there, once and in order, its text is written out, and it is more than a key alone
+    or a first line that shows nothing, which run what stands there already."""
+    if not all(site.method in TYPES and _shown(site) is not None for site in command.sites):
+        return False
+    typed = next((site.text or "" for site in command.sites if site.method != "press_key"), "")
     return (command.question is not None and not command.unsure and not command.more and _straight(reading)
-            and all(site.method in TYPES and _shown(site) is not None for site in command.sites)
-            and any(site.method != "press_key" for site in command.sites))
+            and _shows(re.split(r"[\r\n]", typed)[0]))
 
 
 @ahead
@@ -226,6 +242,16 @@ WRITE_THE_NUMBER = ("Not run: this call does not say which elements it acts on (
                     "element's number in this call, as in app.element(12).click().")
 REPEAT_ENDED = ("Not run: the repeated clicking the user agreed to has ended (a pause, a stop, a new "
                 "instruction, its limits, or a click it does not cover); it is not asked about again here.")
+# Normal mode only.
+THEIRS_TO_TYPE = ("Not run: this types into a field for a password or a code. Only a password that the user gave in this task, "
+                  "word for word, for the app they named or the website whose address they gave, is typed for them, by one "
+                  "type_text call with the field's number and nothing else in the step. A code, a payment password and one for "
+                  "the computer itself never are. If this is not such a password, end here and ask the user to type it, then to "
+                  "tell you to go on.")
+NOT_THE_WINDOW = ("Not run: this is not the window of the app or website that the user gave the password for. Do not type it here. "
+                  "Look at the user's words again, find or open the app or website they named, read it, and type the password into its "
+                  "field there. If they named none or it cannot be found, end here and ask the user to type it, then to tell you to go on.")
+# Safe mode only.
 THEIRS_UNLESS_ASKED = ("Not run: this types into a field for a password or a code. Only a password to sign in to an app or a website is "
                        "typed for the user, who is asked first, by one type_text call with the field's number and nothing else in "
                        "the step. A code, a PIN, a payment password and one for the computer itself never are, nor is one whose "
@@ -233,11 +259,14 @@ THEIRS_UNLESS_ASKED = ("Not run: this types into a field for a password or a cod
                        "user to type it, then to tell you to go on.")
 NAME_THE_FIELD = ("Not run: the app shows a field for a password or a code, and this call does not say which field the "
                   "keys go to. Read the app again and name the field's number in the call, "
-                  "with no Tab or new line inside the text. A code, a PIN and a payment password are for the user to type.")
+                  "with no Tab or new line inside the text. A password or a code that the user did not give for it is theirs to type.")
 # In Normal mode, where the installed driver does not check the keys it sends (patch 0071).
 WRITE_THE_KEY = ('Not run: this call does not show which key it presses. Write each key out in the call, such as '
                  'app.press_key("Tab"), with no variable, loop or method kept from an earlier call.')
 SHORTCUT_REFUSED = "The approved window must be in front. No shortcut was sent. Use its menu or button."
+SHORTCUT_WITHHELD = ("Not run: openSkydive presses no shortcut in a terminal, a developer tool with a terminal pane open, a remote desktop, "
+                     "a virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify. Nothing was sent. "
+                     "Use a menu or a button there, or leave this step to the user.")
 INTERRUPTED = "Not run: the task was interrupted before this step started. Check the screen again before acting."
 
 # Driver options openSkydive's own code passes, through the driver patches (scripts/computer-use-patches): a click
@@ -618,6 +647,7 @@ class Authorizer:
         self._gate = gate
         self._confirmations = confirmations
         self._arbiter = arbiter
+        self.dispatch_allowed: Callable[[], bool] = lambda: True
         self._admission = (arbiter.epoch, confirmations.withdrawals)
         self._on_refused = on_refused
         self._on_allowed = on_allowed
@@ -645,6 +675,8 @@ class Authorizer:
         # The user's own words for this task, as typed or said, without what the session puts around them: the
         # agent's first look (first_look.py) names the app from them. Set by the session; "" when there are none.
         self.asked_for = ""
+        self.given: list[str] = []  # what the user said or typed for this task themselves, by the core's word
+        self._elsewhere: set[tuple[int, str]] = set()  # the apps a given password was not for, by how much was said then
         self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
         self._menu_in: set = set()
@@ -658,6 +690,7 @@ class Authorizer:
         run.counts_as_input = self.counts_as_input
         run.counts_as_drag = self.counts_as_drag
         self._typed_secrets = TypedSecrets()
+        self._password = TypedPassword()  # whether the one typed last is known to be whole
         self._secret_codes: set[str] = set()  # the steps that may have typed a password: never sent, now or later
         self.hides = run.hides = self._typed_secrets.hide
         self._drags: set[str] = set()  # names of drags begun through computer in a step that took over
@@ -668,6 +701,7 @@ class Authorizer:
         # Where the step that just ended left the front app, still being read (see ``step_ended``): the read, the
         # step's code, and whether it used global input.
         self._noting: tuple[concurrent.futures.Future, str, bool] | None = None
+        self._given_into: tuple[str, Callable[[], Awaitable[bool | None]]] | None = None  # the checked field: its focus, a new check
         self._show = show
         self._apps = AppNames()  # what the driver's numbers and ids of apps stand for
         # The driver session (AppNames.session), when the step last allowed lists the apps: its result is read for them.
@@ -769,7 +803,7 @@ class Authorizer:
                 question := self.outcome.question(title, self.save.sure_path if self.save else "")):
             always_ask, title = True, question
         if self._gate.mode == "act" and (lost := self.app_question.not_theirs(
-                code, [step.code for step in self._kept.stored] if self._kept.used_by(code) else [])):
+                self._labels.as_listed(code), [step.code for step in self._kept.stored] if self._kept.used_by(code) else [])):
             if not self._gate.safe_mode:
                 return LEFT[lost]
             always_ask = True
@@ -820,6 +854,8 @@ class Authorizer:
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        if self._password.unconfirmed and self.counts_as_input(code) and not self._secrets.only_fields(reading, numbers):
+            return NOT_CONFIRMED
         shortcut = await self._foreground_shortcut(code, bridge_owned)
         if isinstance(shortcut, str):
             return shortcut
@@ -844,25 +880,32 @@ class Authorizer:
         private = secret is not None or not self._secret_codes.isdisjoint(kept)
         if secret is not None and (command is None or secret is Typed.SECRET):  # a command is shown whole to be agreed to
             self._typed_secrets.expect(reading, kept)
-        field = None
+        given, field = None, None
         if secret is Typed.UNKNOWN:
             return NAME_THE_FIELD
         if secret is Typed.SECRET:
             try:
                 if not named and (repeat is None or begins):
-                    named = True  # asked about in both modes: an app that would run the text as a command is no place for it
+                    named = True  # in both modes: an app that would run the text as a command is no place for it
                     reading, command = await self._runs_command(code, named)
-                field = await self._sign_in_field(reading, apps) if command is None else None
-            except TimeoutError:  # paused or stopped meanwhile
-                field = None
+                if command is not None:
+                    no("a command")
+                elif self._gate.safe_mode:
+                    field = await self._sign_in_field(reading, apps)
+                else:  # nothing would ask before it is typed
+                    given = await self._given(reading, apps)
+            except TimeoutError:
+                no("paused or stopped")
             if self.holds != looked_at:
                 return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
             if isinstance(command, str):
                 self._typed_secrets.went(True)
                 return self._not_run(title, reading, command)
-            if field is None:
+            if field is None and not given:
                 self._typed_secrets.went(True)  # not typed, but the next title may still have it
-                return THEIRS_UNLESS_ASKED
+                if self._gate.safe_mode:
+                    return THEIRS_UNLESS_ASKED
+                return THEIRS_TO_TYPE if given is None or self._looked_enough(apps) else NOT_THE_WINDOW
         if decision is Decision.ALLOW and not numbers.known and self._gate.check(
                 title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
@@ -870,7 +913,8 @@ class Authorizer:
         if decision is Decision.ALLOW and not agreed and not continuing and self.counts_as_input(code):
             try:
                 # What the task was judged to do tells nothing of a password.
-                asks = field is not None or private and self._gate.safe_mode or not as_said and await self._asks_first(
+                # One that the user gave is all that this step types: it deletes and pays nothing.
+                asks = private and self._gate.safe_mode or not (given or as_said) and await self._asks_first(
                     described(title, code, reading, apps, sorted(numbers.possible), kept, secret=private, once=repeat is None))
             except TimeoutError:  # paused or stopped meanwhile
                 asks = True
@@ -955,6 +999,16 @@ class Authorizer:
         await self._make_way(code, taking_over or continuing, repeat)
         if note := self.before_dispatch():
             return note
+        if given and sys.platform == "win32":
+            try:
+                same = await self._focus_given()
+            except TimeoutError:  # paused or stopped meanwhile
+                return self.before_dispatch(cancelled=True)
+            if note := self.before_dispatch(cancelled=not same):
+                if self.holds != self._admission[0] or note == STEERED_NOTE:
+                    return note
+                self._typed_secrets.went(True)
+                return THEIRS_TO_TYPE
         self._step = code if taking_over or continuing else None
         self.under_way = True
         self._real_keys = shortcut is not None
@@ -972,6 +1026,8 @@ class Authorizer:
         self._on_allowed(title, code)
         sends = self.counts_as_input(code)
         self._typed_secrets.went(sends)
+        if secret is Typed.SECRET:
+            self._password.typing(code)
         if private:
             self._secret_codes |= {code, *kept}
         if self.ask_first is not None:  # what may be a password is not kept to be sent with a later question
@@ -1039,13 +1095,33 @@ class Authorizer:
         moment = self._moment
         if not await self._bar_let_go() or not (window := foreground.shortcut_window()):
             return SHORTCUT_REFUSED
-        return _Shortcut(chord, window) if self._moment == moment else INTERRUPTED
+        withheld = await self._withheld(window[0])
+        if self._moment != moment:
+            return INTERRUPTED
+        return SHORTCUT_WITHHELD if withheld else _Shortcut(chord, window)
+
+    def shortcut_refused(self, code: str, said: str) -> str | None:
+        """What the model is told of a shortcut the driver refused; None where this run asks about none."""
+        if not self._gate.allows_foreground_shortcut or not self._allows_front(code):
+            return None
+        return refused_with_other_code(code, said)
+
+    async def _withheld(self, program: str) -> bool:
+        """Whether this program gets no shortcut, whoever agreed. Yes too when it cannot be told in time what it is."""
+        if self._commands is None or _of_system(plain(program)):
+            return True
+        try:
+            return await self._unless_held(asyncio.to_thread(self._commands.takes_no_shortcut, program), READ_APPS_S)
+        except TimeoutError:
+            return True
 
     async def _keys_ready(self, code: str, bridge_owned: bool, shortcut: _Shortcut | None) -> bool:
         if bridge_owned or not self._allows_front(code):
             return shortcut is None
         released = await self._bar_let_go()
-        return shortcut is None or released and foreground.shortcut_window() == shortcut.window
+        if shortcut is None:
+            return True
+        return released and foreground.shortcut_window() == shortcut.window and not await self._withheld(shortcut.window[0])
 
     def _permission(self, code: str, shortcut: _Shortcut | None) -> tuple[str, tuple[int, int], dict[str, str]] | None:
         if shortcut is None:
@@ -1193,6 +1269,8 @@ class Authorizer:
     def not_done(self) -> Message | None:
         """What the person is told when the task ends and a step of it was never sent. A new instruction ends the steps
         planned before it."""
+        if self._password.unconfirmed:
+            return Message("failed.passwordNotConfirmed")
         undone = [step for step in self._undone if step.withdrawals == self._confirmations.withdrawals]
         if not undone:
             return None
@@ -1299,8 +1377,10 @@ class Authorizer:
             return command.question
         return Message("ask.stepRuns", step=step, question=command.question)
 
-    def code_ran(self, code: str, whole: bool) -> None:
-        """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut."""
+    def code_ran(self, code: str, whole: bool, said: str = "") -> None:
+        """This code ended in the driver's worker; ``whole``: it ran to its end, with no failure and no cut. ``said``: its
+        result."""
+        self._password.ran(code, whole, said)
         self._closed_last.ran(code)
         if self._commands is not None:
             self._commands.ran(code, whole)
@@ -1326,8 +1406,9 @@ class Authorizer:
         """Check the current step again after the last wait, immediately before sending it."""
         epoch, withdrawn = self._admission
         steered = withdrawn != self._confirmations.withdrawals
-        if not cancelled and not steered and self._arbiter.free and self.holds == epoch:
+        if not cancelled and not steered and self._arbiter.free and self.holds == epoch and self.dispatch_allowed():
             return None
+        self._password.not_sent()
         # No tool result will arrive to return Esc for a step we never dispatched.
         self._run.step_over()
         self._step = None
@@ -1444,13 +1525,78 @@ class Authorizer:
         typed = typed_text(reading)
         if typed is None or not apps or len(apps) != 1:
             return None
-        element, window = typed
+        _, element, window = typed
         app = next(iter(apps))
         reply = await self._own_look(read_code(app, window))
         if reply is None or not reply.ok or not reply.text:
             return None
         self.saw(reply.text, asked=app)
         return sign_in_field(reply.text, element)
+
+    def _looked_enough(self, apps: set[str]) -> bool:
+        """Whether the model at work was sent to find the right window twice since the user last said something, or was just
+        in this app before. It may have another name for the user, so no more looking: they type the password."""
+        now = len(self.given)
+        before = {app for said, app in self._elsewhere if said == now}
+        self._elsewhere |= {(now, app) for app in apps}
+        if len(before) < 2 and before.isdisjoint(apps):
+            return False
+        no("sent to look for the window before")
+        return True
+
+    async def _given(self, reading: Reading | None, apps: set[str] | None) -> bool | None:
+        """Whether this step types a password that the user gave in this task, into the field it is for, by a new read of the
+        whole window and by the model's word on what they want (given_password.py). False: the user gave it for another app or
+        website. None: it is theirs to type. TimeoutError: paused or stopped meanwhile."""
+        typed, ask_first = typed_text(reading), self.ask_first
+        if typed is None:
+            return no("not one text into one element")
+        if not apps or len(apps) != 1:
+            return no("not one app")
+        if not gave(typed[0], self.given):
+            return no("not as the user gave it")
+        if ask_first is None or ask_first.judge is None:
+            return no("no model to ask")
+        text, element, window = typed
+        app = next(iter(apps))
+        listing = await self._own_look(LIST_NAMES)
+        running = running_apps(listing.text if listing is not None and listing.ok else None)
+        asked = ""
+
+        async def judged() -> bool | None:
+            """One read of the window, judged. The first asks the model; each later one must show the same as that one."""
+            nonlocal asked
+            reply = await self._own_look(read_code(app, window))
+            if reply is None or not reply.ok or not reply.text:
+                return no("window not read")
+            self.saw(reply.text, asked=app)
+            also, others = names_of(next(iter(apps_read(reply.text)), ""), running)  # by the window, not by the code's name
+            known = {*self._secrets.apps, *(listed[0].casefold() for listed in self._apps.listed.values()), *others}
+            if not (right := fits(reply.text, element, self.given, known, also)):
+                return right
+            now = window_question(reply.text, element, text)
+            if asked:
+                return True if now == asked else no("window changed")
+            asked = now
+            answers = await self._unless_held(ask_first.about_password(words_question(text, self.given), asked))
+            if not answers:
+                return no("no answer")
+            if not (right := wanted(*answers, reply.text, element, also)):
+                return no("answered no") if right is None else False
+            return True
+
+        if not (right := await judged()) or not (right := await judged()):  # it may have changed while the model was asked
+            return right
+        self._given_into = f"{app_handle(app)}.element({element}).focus()", judged
+        return True
+
+    async def _focus_given(self) -> bool:
+        """Give the field that ``_given`` checked the keyboard focus, once, and check the whole window again after it. Whether
+        the password may still be typed there. Windows only: there the driver types into a password field that has the focus,
+        and gives it to none. It checks the focus itself before each key. TimeoutError: paused or stopped meanwhile."""
+        focus, judged = self._given_into
+        await self._own_look(focus)
+        return bool(await judged())
 
     async def _asks_first(self, step: Step) -> bool:
         """Whether this step may delete for good or pay what the user did not name (ask_first.py): asked in both modes.

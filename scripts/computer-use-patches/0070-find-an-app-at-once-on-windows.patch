@@ -6,8 +6,7 @@ What: on Windows an app that is not running is found faster by its name.
   Not seen for up to 60 seconds: a second app of a name that one app already had when the list was read.
 Default behaviour changed: yes, on Windows only.
 Systems: Windows. The macOS and Linux drivers are unchanged.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0069)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0069)
 Upstream: TODO
 Remove when: the pinned commit keeps a list of the installed apps.
 Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/LaunchNameTests.cs

@@ -84,6 +84,7 @@ from .plan_steps import (
     why_not_into,
     InvalidStep,
     app_name,
+    breaks_a_line,
     goes_to_focus,
     count_shown,
     has_toggle_role,
@@ -122,6 +123,7 @@ from .plan_steps import (
 )
 from .read_ahead import aside
 from .tree_changes import changed_lines
+from .typed_password import PASSWORD_NOT_WHOLE, PASSWORD_UNCERTAIN
 
 from .window_frames import FrameSource
 
@@ -268,6 +270,23 @@ TEXT_NOT_SHOWN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. Dispatch
 # (scripts/computer-use-patches/0033).
 TEXT_INTERPRETED = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. The original window's input queue accepted "
                               r"the characters\.", re.M)
+# What it says when the field a text went to looks the same afterwards, or cannot be read
+# (scripts/computer-use-patches/0092). A field may refuse characters or answer late, so this is told, not a failure.
+TEXT_UNCERTAIN = re.compile(r"^Action \[dispatched\]: [^\n]*?/ insert\. [^\n]*?(No change was seen in the field|"
+                            r"Whether the field took the text cannot be told)\b", re.M)
+PASSWORD_LOOK = ("whether the password field took every character cannot be told. Look at the field before you sign in, and "
+                 "do not type the password again because of this alone")
+# A page that was loaded behind another window has never been drawn, and a browser drops the keys sent to it until it is.
+# It takes a click all the same. A page that was drawn once and covered later takes its keys.
+PASSWORD_BEHIND = ("That window may have dropped the password, as one that has not been on the screen yet can do. Do not submit it "
+                   "and do not type the password again now. End here: ask the user to bring that window to the front and to "
+                   "look at the password field, then to tell you to go on.")
+
+
+def behind_note(behind: str, result: str) -> str:
+    """What the model is told of a window that stayed behind (``Authorizer.not_in_front``), and more when ``result`` says
+    that a password went to a field that does not show whether it arrived."""
+    return f"{behind} {PASSWORD_BEHIND}" if "hether the password field took every character cannot be told" in result else behind
 
 
 # A step that nothing looked at after it: its input went out, and whether it did anything is not known. Not "ok",
@@ -495,6 +514,9 @@ class PlanRun:
         step, into = await self._into_clicked(step)
         if into is not None:
             self._rest = (step, *self._rest[1:])  # it names an element by number now: a reset of the driver ends that
+        if breaks_a_line(step.text) and (self._screen_changed or any(moves_the_focus(s) for s in self._since)):
+            # In a terminal it may answer a question that nobody saw when the step was said to be harmless.
+            step = replace(step, harmless=False)
         why = step.risk()
         if why is None and into is not None and await aside(is_secret_field, self._tree or "", step.element):
             why = "types into a password field"
@@ -647,6 +669,16 @@ class PlanRun:
             # The press may land after the confirmation, on the element changed meanwhile (Windows, 12-23): it is
             # looked at again before the next step and at the plan's end.
             self._pressed.append((number, step.element, seen, step, record))
+        if step.kind == "type" and PASSWORD_NOT_WHOLE.search(reply.text):
+            # Whatever its check finds: the steps after it would sign in with a wrong password.
+            record["result"] = "password not whole"
+            raise _Stop("ran, but the password field did not take every character. Do not sign in. Clear the field "
+                        "before you type the password again, or say that it was not typed whole.")
+        password_untold = step.kind == "type" and PASSWORD_UNCERTAIN.search(reply.text) is not None
+        if password_untold and len(self._rest) > 1:
+            # The step after it could sign in with an empty or half a password.
+            record["result"] = "password not confirmed"
+            raise _Stop(f"ran; {PASSWORD_LOOK}")
         if step.kind == "type" and step.expect.kind == "none" and TEXT_NOT_SHOWN.search(reply.text):
             # No check of its own would notice, and the steps after it count on the text.
             verdict = Verdict(UNCHANGED, "no text in the window changed")
@@ -680,6 +712,11 @@ class PlanRun:
             if shown is not None:
                 self._was_shown.setdefault(shown[0], set()).update(shown[1])
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
+        if step.kind == "type" and (not held or step.expect.kind == "none"):
+            if uncertain := TEXT_UNCERTAIN.search(reply.text):
+                detail += f"; {uncertain[1][0].lower()}{uncertain[1][1:]}"
+        if password_untold:
+            detail += f"; {PASSWORD_LOOK}"
         if not held:
             if (step.kind == "click" and step.element is not None and step.expect.kind == "tree_text"
                     and before and self._tree and await aside(_changed, before, self._tree)):

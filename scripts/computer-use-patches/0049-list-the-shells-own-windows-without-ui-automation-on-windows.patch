@@ -16,9 +16,7 @@ Default behaviour changed: no for ordinary windows, which come from EnumWindows 
   layers is listed at once, also where UI Automation was too slow. The Shell's input helpers without any area, which UI
   Automation leaves out too, are not listed.
 Systems: Windows (native C#).
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025 and 0046, next to whose
-  tests this patch adds its own).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0048)
 Upstream: TODO
 Remove when: the pinned commit no longer waits for UI Automation's list of the desktop's windows.
 Test: tests/native/windows/WindowWalkTests.cs

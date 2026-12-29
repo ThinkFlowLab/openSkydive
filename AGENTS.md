@@ -28,6 +28,12 @@ agents too.
 Run `scripts/test.sh`, or the suites it runs (see the table in CONTRIBUTING.md), and report the commands and
 what they printed. Name every check you did not run and why. An unrun check is not a pass.
 
+## Report a speed measurement
+
+Compare versions with `qa/release/speed_profile.py` (see [docs/benchmarks.md](docs/benchmarks.md#run-profiles)) and give the
+person that page. Do not make another report format. If the page lacks something, add it there. Say how many runs each
+version had and which differences are within the noise.
+
 ## Opening a pull request
 
 Fill in `.github/pull_request_template.md`, starting with why the change is needed. Say that an AI tool wrote

@@ -168,19 +168,21 @@ def test_windows_can_start_from_the_default_theme(monkeypatch, fail: bool) -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stalled", ["read", "write"])
-async def test_theme_timeout_revokes_pending_writes(monkeypatch, stalled: str) -> None:
-    release, finished = Event(), Event()
+async def test_theme_timeout_revokes_pending_writes(monkeypatch, pass_time, stalled: str) -> None:
+    stuck, release, finished = Event(), Event(), Event()
     registry = MagicMock()
     changes: list[tuple[str, int]] = []
 
     def read(key: object, part: str) -> tuple[int, int]:
         if stalled == "read":
+            stuck.set()
             assert release.wait(5)
         return (changes[-1][1] if changes else 1), registry.REG_DWORD
 
     def write(key: object, part: str, reserved: int, kind: int, value: int) -> None:
         changes.append((part, value))
         if stalled == "write":
+            stuck.set()
             assert release.wait(5)
 
     registry.QueryValueEx.side_effect = read
@@ -188,11 +190,12 @@ async def test_theme_timeout_revokes_pending_writes(monkeypatch, stalled: str) -
     registry.CreateKeyEx.return_value.__exit__.side_effect = lambda *args: finished.set()
     monkeypatch.setattr(computer_appearance, "winreg", registry, raising=False)
     monkeypatch.setattr(computer_appearance, "notify_windows", Mock())
-    monkeypatch.setattr(local_agent, "ANSWERS_WITHIN_S", 0.1)
     told = Told()
     told.session.use_appearance(appearance_control("win32", {}))
     try:
         await told.session.handle(Command("start", {"task": "t", "text": "dark mode on", "mode": "act"}))
+        assert await asyncio.to_thread(stuck.wait, 5)
+        pass_time(local_agent.ANSWERS_WITHIN_S)
         await _wait_for(told._events, "failed")
         release.set()
         assert await asyncio.to_thread(finished.wait, 2)

@@ -375,13 +375,30 @@ def now_said(words: str) -> str:
     return words
 
 
+def _ended(before: str) -> str:
+    """The words of an ended task, as the next one quotes them."""
+    return now_said(before).strip().rstrip("。.!！?？，,;；")[:200]
+
+
+def said_by_user(words: str, before: str) -> str | None:
+    """What the user said themselves in words that may begin with the ended task's, as ``follows`` puts them there. ``before``:
+    that task's words. They may be another agent's and hold anything, so they are taken off whole, never by a mark in them.
+    None: the words quote a task that is not this one, and whose they are is not known."""
+    for form in (FOLLOWS_ZH, FOLLOWS_EN):
+        head = form.removesuffix("{now}")
+        if words.startswith(head.partition("{before}")[0]):
+            quoted = head.format(before=_ended(before))
+            return words[len(quoted):] if _ended(before) and words.startswith(quoted) else None
+    return words
+
+
 def follows(before: str, now: str) -> str:
     """A sentence said while a task ran, once it has ended, as a new task: the ended task's words go with it."""
-    before = now_said(before).strip().rstrip("。.!！?？，,;；")
+    before = _ended(before)
     if not before:
         return now
     zh = bool(_SYLLABLE.search(now))  # in the language of what the user says now
-    return (FOLLOWS_ZH if zh else FOLLOWS_EN).format(before=before[:200], now=now.strip())
+    return (FOLLOWS_ZH if zh else FOLLOWS_EN).format(before=before, now=now.strip())
 
 
 # Why a voice intent was not done, for the run log: a fixed code, never the words (v8.2 test, 2026-12-21).

@@ -434,9 +434,9 @@ class ElementLabels:
         A read of one element (``element``, or a part of the result ``without_element_reads`` leaves out) gives its words
         only: it shows nothing around the element, so it does not say whether the element is still an item of a menu."""
         text = _text(result)
-        if "Tree:" not in text:
-            return
         tree = _read_tree(text)
+        if tree is None:
+            return
         if element and tree.element is not None:  # what it is now, not what an earlier task saw
             for table in (self._earlier.words, self._earlier.risky):
                 table.pop(tree.element, None)
@@ -923,7 +923,7 @@ def apps_read(text: str) -> frozenset[str]:
 
 @ahead
 def _read_tree(text: str) -> _Tree | None:
-    if "Tree:" not in text:
+    if "Tree:" not in text and "Scope: application menu." not in text:
         return None
     apps = apps_read(text)
     try:
@@ -998,6 +998,16 @@ def _name_of(words: str) -> str:
     return " ".join(_role_and_name(identity(words))[1].casefold().split())
 
 
+def _ax_control(words: str) -> str:
+    # macOS can add an empty value before the actions when reading an unnamed control alone.
+    prefix, _, actions = words.partition(' Value: "", ')
+    if actions.startswith('Actions: "AX') and not _role_and_name(prefix.replace("-", " "))[1]:
+        return f"{prefix} {actions}"
+    return words
+
+
 def same_element(before: list[str], now: list[str]) -> bool:
     """Whether two reads show the same element: a role and name in common."""
-    return bool({identity(w) for w in before} & {identity(w) for w in now})
+    if {identity(w) for w in before} & {identity(w) for w in now}:
+        return True
+    return bool({_ax_control(w) for w in before} & {_ax_control(w) for w in now})

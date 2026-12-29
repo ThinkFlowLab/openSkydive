@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "qa" / "live"))
 from instant_commands import (  # noqa: E402
-    BY_NAME, STEPS, brave_steps, edge_steps, named_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
+    BY_NAME, SIDEWAYS, STEPS, brave_steps, edge_steps, named_steps, reveal_steps, steps_for, Seen, Step, Tab, Window, faults, leaves_the_page, loads_again, lost_bookmarks, nothing, scrolling, scrolls, scrolls_a_page, shows, tabs, text, zooms,
 )
 
 from openskydive_bridge import commands, weather  # noqa: E402
@@ -136,7 +136,7 @@ UNTRIED = {"home_page", *(f"tab_{number}" for number in range(4, 9))}  # a windo
 
 
 def test_every_command_that_runs_without_a_model_is_tried_in_the_browser():
-    said = [step.words for step in STEPS if not step.asks_model and step.mode == "act"]
+    said = [step.words for step in (*STEPS, *SIDEWAYS) if not step.asks_model and step.mode == "act"]
     assert {found.action for words in said if (found := match(words))} == commands.ALL.keys() - UNTRIED
     assert {found[0].action for words in said if (found := commands.question(words.casefold()))} == commands.QUESTIONS.keys()
     assert all(match(step.words) is None for step in STEPS if step.asks_model)
@@ -186,7 +186,7 @@ def test_the_linux_run_checks_the_model_fallback_and_a_single_window(platform: s
         assert [s.words for s in steps] == [s.words for s in (*scrolling(platform), *STEPS)]
         return
     assert [step.words for step in steps if step.alone] == ["tab one", "tab 2", "find on this page"]
-    assert [step.words for step in steps if not step.alone] == [step.words for step in STEPS[:-1]]
+    assert [step.words for step in steps if not step.alone] == [step.words for step in (*STEPS[:-1], *SIDEWAYS)]
     for step in steps:
         intent = match(step.words)
         local_question = commands.question(step.words.casefold()) is not None or weather.asked(step.words) is not None
@@ -315,13 +315,40 @@ def test_fallback_keeps_the_page_unchanged(words: str) -> None:
 
 @pytest.mark.parametrize("platform, flags", [("linux", ("--force-renderer-accessibility",)), ("win32", ()), ("darwin", ())])
 def test_accessible_named_checks_require_direct_clicks(platform, flags):
-    assert named_steps(platform, flags) == BY_NAME
+    assert named_steps(platform, flags)[:len(BY_NAME)] == BY_NAME
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_a_far_text_must_come_into_view_and_nothing_else_may_change(platform: str) -> None:
+    english, chinese, _, folded, *_ = reveal_steps(platform)
+    told = "“Delivery dates” is in view." if platform == "win32" else "openSkydive did not confirm that it is in view."
+    shown = now(scroll=3400, texts=("Delivery dates",))
+    assert not faults(english, START, START, seen(shown, said=told))
+    assert faults(english, START, START, seen(shown, said="Done.")) and faults(english, START, START, seen(shown, said=told, model_calls=1))
+    for wrong in (now(scroll=3400), now(texts=("Delivery dates",)), now(scroll=3400, texts=("运费说明",)), now(scroll=3400, texts=("Delivery dates",), focused=False),
+                  now(scroll=3400, texts=("Delivery dates",), active="INPUT"), now(scroll=3400, texts=("Delivery dates",), ticked=("Gift wrap",)),
+                  now(scroll=3400, texts=("Delivery dates",), pressed=("Twin",))):
+        assert faults(english, START, START, seen(wrong, said=told))
+    assert faults(chinese, START, START, seen(shown, said="“运费说明”已在可见区域。"))
+    assert not faults(folded, START, START, seen(now(scroll=2800), said="It did not confirm it."))
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_a_text_that_is_there_twice_or_a_second_request_asks_the_model(platform: str) -> None:
+    for step in named_steps(platform, ())[-2:]:
+        assert not faults(step, START, START, seen(START, model_calls=1)) and faults(step, START, START, seen(START))
+        assert faults(step, START, START, seen(now(scroll=3400), model_calls=1))
+
+
+def test_linux_leaves_a_text_to_the_model() -> None:
+    steps = named_steps("linux", ("--force-renderer-accessibility",))[len(BY_NAME):]
+    assert [step.words for step in steps] == [step.words for step in reveal_steps("linux")] and all(step.asks_model and step.change is nothing for step in steps)
 
 
 def test_linux_without_an_accessibility_tree_must_leave_every_control_alone():
     first, *steps = named_steps("linux", ("--no-sandbox",))
-    assert first == BY_NAME[0] and len(steps) == len(BY_NAME) - 1
-    for step, original in zip(steps, BY_NAME[1:], strict=True):
+    assert first == BY_NAME[0]
+    for step, original in zip(steps, (*BY_NAME[1:], *reveal_steps("linux")), strict=True):
         assert (step.words, step.mode, step.asks) == (original.words, original.mode, False)
         assert not faults(step, START, START, seen(START, model_calls=1))
         assert faults(step, START, START, seen(START))
@@ -354,3 +381,44 @@ def test_named_switch_keeps_the_same_tabs(words: str, title: str) -> None:
     switched = now(name=title)
     assert not faults(step, START, START, seen(switched))
     assert faults(step, START, START, seen(replace(switched, tabs=("a", "b", "replacement"))))
+
+
+@pytest.mark.parametrize("words,start,end,took,accepted", [
+    ("keep scrolling", 0, 4096, 24.53, False),
+    ("继续向下滚动", 1500, 4082, 15.38, False),
+    ("继续向上滚动", 4096, 3945, 0.66, False),
+    ("继续向下滚动", 1500, 2700, 32.07, True),
+    ("keep scrolling up", 3000, 1800, 30, True),
+    ("keep scrolling up", 3000, 1800, 29.99, False),
+    ("keep scrolling", 0, 599, 30, False),
+    ("keep scrolling", 0, 600, 30, True),
+    ("keep scrolling", 2000, 1000, 30, False),
+    ("继续向上滚动", 2200, 3000, 30, False),
+    ("keep scrolling up", 500, 0, 2, True),
+    ("scroll to the top", 3000, 1800, 30, False),
+])
+def test_keep_scrolling_reaches_the_edge_or_runs_to_the_limit(words: str, start: int, end: int, took: float, accepted: bool) -> None:
+    step = next(s for s in steps_for("darwin") if s.words == words)
+    result = seen(now(bottom=4495, scroll=end), seconds=took)
+    problems = faults(step, START, now(bottom=4495, scroll=start), result)
+    assert (not problems) == accepted
+    assert faults(step, START, now(bottom=4495, scroll=start), replace(result, model_calls=1))
+    assert faults(step, START, now(bottom=4495, scroll=start), replace(result, window=now(bottom=4495, scroll=end, values="changed")))
+
+
+@pytest.mark.parametrize("view,accepted", [(0, False), (1, True)])
+def test_time_limit_requires_a_measured_viewport(view: int, accepted: bool) -> None:
+    step = next(s for s in steps_for("darwin") if s.words == "keep scrolling")
+    result = seen(now(view=view, scroll=1800), seconds=31)
+    problems = faults(step, START, now(view=view, scroll=0), result)
+    assert (not problems) == accepted
+
+
+@pytest.mark.parametrize("words, delta", [("scroll left", -80), ("向左滚动", -1), ("scroll right", 80), ("向右滚动", 1)])
+def test_horizontal_scroll_checks_direction_and_controls(words: str, delta: int) -> None:
+    step = next(s for s in scrolling("darwin") if s.words == words)
+    start = now(side=200)
+    assert not faults(step, START, start, seen(now(side=200 + delta)))
+    for bad in (start, now(side=200 - delta), now(side=200 + delta, values="changed"), now(side=200 + delta, scroll=0)):
+        assert faults(step, START, start, seen(bad))
+    assert next(s for s in steps_for("linux") if s.words == words).asks_model

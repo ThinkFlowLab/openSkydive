@@ -6,7 +6,7 @@ import re
 import pytest
 
 from openskydive_bridge import live_gemini
-from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, CHAT_MODEL_VARIABLE, AsrChatLive
 from openskydive_bridge.live_openrouter import OpenRouterRealtime, Words
 from openskydive_bridge.voice_numbers import ask_whole, find_hearing_conflict, find_request_conflict, one_form
 
@@ -180,7 +180,7 @@ async def test_each_voice_asks_again_for_another_number(voice, here, starts, mon
 async def test_with_local_asr_and_chat_another_number_is_asked_again():
     reply = _chat_response(calls=[_intent("request", "Set the volume to 13.")])
     app = App(spotter=FakeSpotter("SET THE VOLUME TO THIRTY"), backend=lambda: AsrChatLive(
-        {API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"}, asr_factory=lambda: ScriptedAsr(["Set the volume to 13."]),
+        {API_BASE_VARIABLE: "http://127.0.0.1:8000/v1", CHAT_MODEL_VARIABLE: "local-vlm"}, asr_factory=lambda: ScriptedAsr(["Set the volume to 13."]),
         transport=_mock_transport([reply], [])))
     await app.voice_on()
     await spoken(app)

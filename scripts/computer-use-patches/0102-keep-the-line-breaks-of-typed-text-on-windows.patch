@@ -1,0 +1,220 @@
+What: on Windows typed text keeps its line breaks in Notepad and in other rich text editors. type_text("a\nb") left "ab" in
+  Windows 11 Notepad, and the receipt was the usual one. The driver sends a break as WM_CHAR, or as WM_UNICHAR when the
+  control says that it takes that message. Notepad says so and then drops the break. On one Windows 11 computer the system's
+  RichEdit20W and RICHEDIT50W dropped it from both messages too; a plain Edit field took WM_CHAR.
+  A break for such an editor now goes as EM_REPLACESEL, the message that inserts text at the selection. It is no Enter
+  key, so it does not send a chat message or press a default button. Undo takes it back.
+  Measured in Notepad: four texts (2 to 40 lines, typed into the window, into the editor and as a replacement) lost every
+  break without this patch and arrived exactly with it. A text of 40 lines took 15 s with it and 19 s without (one run).
+What stays: every check before each character, the order of the characters, and the key that comes with each one. A break
+  that got no answer is not sent again, and nothing follows it. A read-only editor would accept this message, so it is not
+  sent there. A field of one line, a plain Edit field, a browser and any other control get the messages they got before.
+Not covered: the editor's limit on the length of its text does not stop a break. An editor that is recognised neither by its
+  window class nor by the system's class number keeps the old behaviour.
+Default behaviour changed: yes, line breaks in typed text now arrive in rich text editors.
+Systems: Windows only (C#).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0101)
+Upstream: TODO
+Remove when: the pinned commit keeps the line breaks of typed text in Notepad.
+Test: tests/native/windows/WindowKeyboardTests.cs (RichEditorLineBreaks)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs b/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs
+index 2f4533b..6e5cef6 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/CharacterDispatch/ClassFamily.cs
+@@ -24,6 +24,12 @@ namespace ComputerUse.Windows
+                        String.Equals(RealClass, "SysListView32", StringComparison.OrdinalIgnoreCase);
+             }
+         }
++        // EM_REPLACESEL would also write to a read-only editor.
++        internal bool InsertsLineBreaks(long? style)
++        {
++            const long multiline = 4, readOnly = 0x800;
++            return Unicode && RichEdit20 && style.HasValue && (style.Value & (multiline | readOnly)) == multiline;
++        }
+         internal bool DocumentCommands { get { return ScintillaInput.Matches(this); } }
+         internal bool PreferPasteMessage(bool shared)
+         {
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 745d3e0..bb7960a 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -32,7 +32,8 @@ namespace ComputerUse.Windows
+ 
+     internal interface INativeWindowUnicodeText
+     {
+-        bool AcceptsUnicodeText(Request request);
++        // The message that makes a line break in this window.
++        uint BreakMessage(Request request);
+     }
+ 
+     // Shared hosts can acknowledge WM_CHAR before processing the edit.
+@@ -506,7 +507,7 @@ namespace ComputerUse.Windows
+             Request continuationCheck = r;
+             int completed = 0, planned = 0;
+             string unitName = "command";
+-            bool unicodeEntered = false;
++            uint breakSent = 0;
+             TextRoute route = null;
+             Func<bool?> differs = null, taken = null;
+             bool queuedText = false;
+@@ -536,7 +537,7 @@ namespace ComputerUse.Windows
+                 }, queuedText || key != null && key.Queued, () => {
+                     r.Effect = r.Dispatched = op.Dispatched = true;
+                     attempted = pending = true;
+-                    if (message == 0x0109) unicodeEntered = true;
++                    if (message == 0x0109 || message == 0x00c2) breakSent = message;
+                     result["dispatch"] = "unknown";
+                     if (message == held.DownMessage) down = true;
+                     if (release) { down = false; upPending = true; }
+@@ -632,13 +633,13 @@ namespace ComputerUse.Windows
+                 else if (text != null && !clearRange)
+                 {
+                     // Some controls filter WM_CHAR control characters but
+-                    // implement WM_UNICHAR. Probe once, before selection. A
++                    // take another message. Probe once, before selection. A
+                     // typed newline must not become a Submit/Return command.
+-                    bool unicodeBreaks = false;
++                    uint breakMessage = 0x0102;
+                     var unicodeText = receiver as INativeWindowUnicodeText;
+                     if (unicodeText != null && (text.IndexOf('\r') >= 0 || text.IndexOf('\n') >= 0))
+                     {
+-                        try { unicodeBreaks = unicodeText.AcceptsUnicodeText(r); }
++                        try { breakMessage = unicodeText.BreakMessage(r); }
+                         catch (InputProbeUnavailable) { r.Check(); }
+                     }
+                     var router = receiver as INativeWindowQueuedText;
+@@ -701,7 +702,7 @@ namespace ComputerUse.Windows
+                         while (i < scalarEnd)
+                         {
+                             char unit = text[i++];
+-                            send(unicodeBreaks && (unit == '\r' || unit == '\n') ? 0x0109u : 0x0102u, unit, 1);
++                            send(unit == '\r' || unit == '\n' ? breakMessage : 0x0102u, unit, 1);
+                             continuingElement = op.VirtualKeyboard;
+                         }
+                         if (!queuedText) send(packet.UpMessage, packet.Code, packet.Data | unchecked((int)0xc0000000));
+@@ -853,7 +854,8 @@ namespace ComputerUse.Windows
+                                                   key != null && key.EditCommand == 0x304 ? "WM_UNDO" :
+                                                   key != null && key.EditCommand == 0x454 ? "EM_REDO" :
+                                                   key != null && key.CharacterOnly ? "WM_CHAR(control)" :
+-                                                  unicodeEntered ? "SendMessageTimeoutW (WM_UNICHAR)" : "SendMessageTimeoutW",
++                                                  breakSent == 0x0109 ? "SendMessageTimeoutW (WM_UNICHAR)" :
++                                                  breakSent == 0x00c2 ? "SendMessageTimeoutW (EM_REPLACESEL)" : "SendMessageTimeoutW",
+                                                   completed > 0 ? "invoked" : "possible"));
+                 if (cleanup != null) effects.Add(Effect("cleanup", "keyboard", (key ?? packet).UpMessage == 0x105 ? "WM_SYSKEYUP" : "WM_KEYUP", cleanup));
+                 if (navigation != null && navigation.FocusReturn != null) effects.Add(navigation.FocusReturn);
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index b922884..079cf0c 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -920,7 +920,19 @@ namespace ComputerUse.Windows
+                 currentRequest = request;
+             }
+ 
+-            public bool AcceptsUnicodeText(Request request)
++            public uint BreakMessage(Request request)
++            {
++                request.Check();
++                recipient.Validate();
++                // A rich editor loses a break in either message, also when it
++                // says that it takes WM_UNICHAR. EM_REPLACESEL inserts one and
++                // is no Enter key.
++                if (Edit && classes.InsertsLineBreaks(NativeSelectionInsertWin32.ObserveStyle(recipient.Handle)))
++                    return 0x00c2;
++                return AcceptsUnicodeText(request) ? 0x0109u : 0x0102u;
++            }
++
++            bool AcceptsUnicodeText(Request request)
+             {
+                 // WM_UNICHAR + UNICODE_NOCHAR queries the protocol without
+                 // editing the control. Never spend the last send budget on it.
+@@ -1087,6 +1099,16 @@ namespace ComputerUse.Windows
+                     if (queuedText) Native.NoteVisualInput();
+                     return;
+                 }
++                if (message == 0x00c2)
++                {
++                    using (var inserted = NativeSelectionInsertWin32.CreateBuffer(((char)value).ToString()))
++                    {
++                        entering();
++                        if (!NativeSelectionInsertWin32.Send(recipient.Handle, inserted, timeout).Completed)
++                            throw new Failure("execution_unknown", "the original control did not acknowledge the line break");
++                    }
++                    return;
++                }
+                 UIntPtr reply;
+                 entering();
+                 if (Native.SendMessageTimeoutRaw(recipient.Handle, message, new IntPtr(value), new IntPtr(data),
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index f17f707..54dc96b 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -197,14 +197,14 @@ namespace ComputerUse.Windows
+         NativeWindowKey reserved;
+         public bool WindowOnly { get; private set; }
+         public bool EditPaste { get; private set; }
+-        bool acceptsUnicode, probeUnavailable;
++        bool acceptsUnicode, richLines, probeUnavailable;
+         bool appMessageLoopKey;
+         int unicodeQueries;
+-        public bool AcceptsUnicodeText(Request request)
++        public uint BreakMessage(Request request)
+         {
+             unicodeQueries++;
+             if (probeUnavailable) throw new InputProbeUnavailable();
+-            return acceptsUnicode;
++            return richLines ? 0x00c2u : acceptsUnicode ? 0x0109u : 0x0102u;
+         }
+         bool missingAccelerator, disappearingAccelerator, missingEditorCommand, failedInvoke;
+         public Func<Request, Action> Command(Dictionary<string, object> target, string[] within, string chord, Request request)
+@@ -347,6 +347,7 @@ namespace ComputerUse.Windows
+             lineProbe.Dispatch("insert", "\r");
+             lineProbe.Expect(0x102);
+             Check(lineProbe.unicodeQueries == 2);
++            RichEditorLineBreaks();
+             CharactersComeWithAKey();
+             probe.Dispatch("replace", "");
+             probe.Expect(0xb1, 0x303);
+@@ -607,6 +608,33 @@ namespace ComputerUse.Windows
+             probe.Expect();
+         }
+ 
++        // A rich editor drops a typed break, also when it says that it takes WM_UNICHAR.
++        static void RichEditorLineBreaks()
++        {
++            foreach (string name in new[] { "RichEditD2DPT", "RICHEDIT50W", "RichEdit20W", "Edit" })
++            {
++                var control = new NativeCharacterClassEvidence { NativeClass = "Named by its app", RealClass = name, Unicode = true };
++                Check(control.InsertsLineBreaks(0x50000104) == (name != "Edit"));
++                // One line only, read only, unknown.
++                Check(!control.InsertsLineBreaks(0x50000100) && !control.InsertsLineBreaks(0x50000904) && !control.InsertsLineBreaks(null));
++            }
++            foreach (string kind in new[] { "insert", "replace" })
++            {
++                var window = new WindowKeyboardTests { richLines = true, acceptsUnicode = true };
++                var result = window.Dispatch(kind, "A\r\rB");
++                AssertProgress(result, "utf16", 4, 4, false, null);
++                Check(window.messages.Skip(kind == "replace" ? 1 : 0).SequenceEqual(new uint[] { 0x102, 0xc2, 0xc2, 0x102 }));
++                Check(window.unicodeQueries == 1);
++                var effects = Wire.Array(Wire.Object(result["impact"])["effects"]).Select(Wire.Object).ToArray();
++                Check(Equals(effects.Last()["mechanism"], "SendMessageTimeoutW (EM_REPLACESEL)"));
++            }
++            // A break that got no answer is not sent again, and nothing follows it.
++            var stopped = new WindowKeyboardTests { richLines = true, failOn = 0xc2 };
++            var cut = stopped.Dispatch("insert", "A\rB");
++            stopped.Expect(0x102, 0xc2);
++            Check(Equals(cut["dispatch"], "unknown"));
++        }
++
+         // Edge drops every character after a key its own list handled, until
+         // the next key goes down. The stand-in's Send does the same.
+         static void CharactersComeWithAKey()
+@@ -1275,7 +1303,7 @@ namespace ComputerUse.Windows
+                 if (message == failStroke) throw new Failure("execution_unknown", "timed out after entering the window procedure");
+                 return;
+             }
+-            bool typed = !queuedMessage && sendsText && (message == 0x102 || message == 0x109);
++            bool typed = !queuedMessage && sendsText && (message == 0x102 || message == 0x109 || message == 0xc2);
+             if (typed && !strokeHeld) throw new Exception("a character without its key: the window would drop it");
+             if (typed && typedInStroke++ != 0 && !Char.IsLowSurrogate((char)value))
+                 throw new Exception("two characters shared one key");

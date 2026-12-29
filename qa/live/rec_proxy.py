@@ -6,7 +6,9 @@ response back as it arrives. Logs one JSON line per call: start/first-byte/end (
 model, stream flag, request size, status, usage, and per content type the text length
 (thinking vs visible). Request bodies (screen trees, screenshots) are not stored.
 """
-import http.client, http.server, json, socketserver, ssl, sys, threading, time
+import http.client, http.server, json, ssl, sys, threading, time
+
+from local_server import LocalServer
 
 UP = "api.anthropic.com"
 PORT, LOG = int(sys.argv[1]), sys.argv[2]
@@ -107,9 +109,5 @@ class H(http.server.BaseHTTPRequestHandler):
         c.close()
 
 
-class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    daemon_threads = True
-
-
 print(f"proxy on 127.0.0.1:{PORT} -> {UP}", flush=True)
-S(("127.0.0.1", PORT), H).serve_forever()
+LocalServer(("127.0.0.1", PORT), H).serve_forever()

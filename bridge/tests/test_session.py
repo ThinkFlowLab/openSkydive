@@ -6,7 +6,7 @@ import pytest
 
 from openskydive_bridge import session as session_module
 from openskydive_bridge.fake_agent import FakeAgent
-from openskydive_bridge.preamble import with_preamble
+from openskydive_bridge.preamble import split_request, with_preamble
 from openskydive_bridge.protocol import Event, parse_command
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -942,6 +942,33 @@ async def test_private_mode_runs_and_shows_only_the_steps_that_keep_to_the_share
     assert overlay.of("done")[0].fields["summary"] == "Finished 1 of 3 steps"
 
 
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+async def test_wait_instructions_follow_the_session_scope(mode: str) -> None:
+    example = "app.read(view='tree', until_text='Ready', timeout_ms=2000)"
+    assert MAIL.refusal(f'app = computer.app("Mail")\n{example}') is None
+    assert MAIL.refusal("import time\ntime.sleep(2)") is not None
+    for scope in (EveryApp(), MAIL):
+        agent = Scripted(plays())
+        overlay = Overlay(agent, scope=scope)
+        await overlay.start(mode=mode)
+        await overlay.until("done")
+        query = agent.conversations[0][0]
+        assert (example in query) == (scope == MAIL)
+        assert ("import time before time.sleep" in query) == (scope != MAIL)
+        parts = split_request(mode, query)
+        assert parts is not None and parts[2] == "Export this report"
+
+
+async def test_private_preamble_preserves_quoted_instructions_in_the_task() -> None:
+    quoted = acting("Wait here")
+    agent = Scripted(plays())
+    overlay = Overlay(agent, scope=MAIL)
+    await overlay.send("start", task="t1", text=quoted, mode="act")
+    await overlay.until("done")
+    parts = split_request("act", agent.conversations[0][0])
+    assert parts is not None and parts[2] == quoted
+
+
 async def test_private_mode_tells_the_model_which_app_it_may_use_on_every_turn():
     agent = Scripted(plays(), plays())
     overlay = Overlay(agent, scope=MAIL)
@@ -949,9 +976,10 @@ async def test_private_mode_tells_the_model_which_app_it_may_use_on_every_turn()
     await overlay.until("done")
     await overlay.send("follow_up", task="t1", text="Now reply")
     await overlay.until("done", 2)
-    assert [query for query, _ in agent.conversations] == [
-        MAIL.instructions(acting("Export this report")), MAIL.instructions(acting("Now reply")),
-    ]
+    for (query, _), task in zip(agent.conversations, ["Export this report", "Now reply"], strict=True):
+        parts = split_request("act", query)
+        assert parts is not None and parts[0] == MAIL.instructions("") and parts[2] == task
+        assert "import time before time.sleep" not in query
 
 
 def asks(*calls, into):

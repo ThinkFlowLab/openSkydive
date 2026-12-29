@@ -609,7 +609,7 @@ async def test_neither_mode_asks_about_the_window_you_order_closed(safe, state):
     await says(app)
     assert desk.closes == 1 and not app.of("confirm") and app.session._open_question() is None
     if step:  # what the task's model is told of it is not the user's own word for any step
-        assert step.ask_first._said == words
+        assert step.ask_first._said == words and not step.given
     await app.session.close()
 
 

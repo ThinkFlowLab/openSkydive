@@ -22,12 +22,13 @@ import instant_browser  # noqa: E402
 import instant_pages  # noqa: E402
 from openskydive_bridge import instant  # noqa: E402
 from openskydive_bridge.runs_commands import Apps  # noqa: E402
-from instant_commands import STEPS, Tab, Window, scrolling  # noqa: E402
+from instant_commands import SIDEWAYS, STEPS, Tab, Window, scrolling  # noqa: E402
 from instant_live import Clock  # noqa: E402
 from instant_pages import DevTools, bookmarks_in, page, port_in, titles_in, window_in  # noqa: E402
 
 LOOK = {"shown": True, "title": "One", "width": 900, "scroll": 5, "bottom": 4000, "loaded": 1.5, "ready": True, "focused": True, "text": "abc",
-        "values": "5,50", "view": 600, "pressed": [], "ticked": []}
+        "values": "5,50", "view": 600, "pressed": [], "ticked": [], "side": 0,
+        "active": "BODY", "texts": []}
 
 
 COUNT = len(STEPS) + len(scrolling(sys.platform))
@@ -39,7 +40,7 @@ def look(id: str, window: int, **changed) -> dict:
 
 def test_the_window_under_test_is_the_one_that_is_not_another():
     looks = [look("b", 2), look("a", 2, shown=False), look("z", 1)]
-    assert window_in(looks, {1}) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True, "5,50", 600))
+    assert window_in(looks, {1}) == Window(("a", "b"), Tab("One", 900, 5, 4000, 1.5, "abc", True, "5,50", 600, active="BODY"))
 
 
 @pytest.mark.parametrize("looks", (
@@ -346,7 +347,7 @@ def test_the_script_opens_everything_and_closes_it_again(monkeypatch, tmp_path, 
                           "browser quits", "bridge closed", "browser closed", "model closed", "film saved as film.gif"]
     assert parts.bridge_env == {**parts.env, "OPENSKYDIVE_RUN_LOGS": str(out.resolve() / "logs"), "OPENSKYDIVE_WEATHER": "met.no"}
     assert instant_browser.os.environ == {} and (out / "events.jsonl").exists()
-    total = len(STEPS) + 2 if platform == "linux" else COUNT
+    total = len(STEPS) + len(SIDEWAYS) + 2 if platform == "linux" else COUNT
     assert capsys.readouterr().out == f"warm-up: PASS  1 'reset zoom' (act) 1.00 s: Zoomed.\n{said}{total - count} of {total} commands did what they say\n"
     assert instant_browser.main() == code  # into the same folder
 

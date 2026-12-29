@@ -1,0 +1,735 @@
+What: text and keys for a named text field on Windows reach it without a click first.
+ Many programs draw all their fields in one window, and Windows gives the keys to the field that has the focus. When the
+ caller named another field, the driver refused, and the model had to click the field and type again. Now the driver
+ gives the named field the focus itself, checks that the focus is on that field, and only then types.
+ One rule for every program: an editable text field, document or combo box that is enabled, can take the focus and
+ shares its window. No program is named. A field with a window of its own, a grid cell and a button work as before.
+What it checks: the field's window is in front (or a popup of that window, such as a list of suggestions, while the
+ window keeps the keyboard), no dialog blocks it, and the person holds no key or button. After the focus call, both
+ the field itself and Windows must name this field as the focused one, within 250 ms. If not, no key is sent. The same
+ check runs before every character: when the focus moves away, typing stops there, and the focus is not taken back.
+ One operation gives focus once at most.
+What it cannot check: Windows gives a character to the window, and the program hands it to its focused field. When the
+ focus moves right after a check, that one character can still reach the other field. A field with its own window does
+ not have this.
+What stays: a route that needs no focus change is still used first. When a field takes its whole text at once, a
+ replacement uses only that, moves no focus, and reports a failure instead of typing. A window behind another one
+ gets no focus change. The checks for a click's place, for real keys, for a paste and for the person taking over are the same.
+Default behaviour changed: yes, typing into a named field that has no focus now works instead of being refused.
+ A password field, or a field that does not say whether it is one, gets no focus and is refused as before. Its whole
+ text can still be replaced when it takes a value.
+Systems: Windows only (C#). Needs 0092.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit gives a named field the focus before it types.
+Test: tests/native/windows/FocusFirstTests.cs
+
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index eaba0d9..7125e29 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -63,6 +63,8 @@ Python transport ── begin 能力协商 ── Windows 常驻驱动（本次
+ | `selection_issue = ancestorWindow` | 元素借用了祖先窗口，无法按独立 Edit 控件插入 | 仍可恢复原控件的本地焦点或使用按键 |
+ | `address_issue = noMenuSurface` | 已收起的子菜单项和父菜单均无可指向的区域，且原对象没有可用命令 | 仅解释这次旧菜单项的零派发，其他菜单仍可使用 |
+ 
++指定的文本框没有键盘焦点，而它的窗口（或该窗口自己的弹窗）在最前面时，驱动会先让这个控件获得焦点。确认焦点就在它上面后才输入，每个字符前再核对一次；没有获得焦点时一个字符也不发送，焦点中途移走时停止输入。窗口在后面时不移动焦点。密码框，以及没有明确报告自己不是密码框的控件，不走这条路，规则和以前一样。控件能整框写入时，整框替换直接写入值，不移动焦点；写入失败时报告错误，不改为逐字输入。
++
+ 读取失败本身无法证明上述冲突。短时调用优先检查原地址时，如果该路线明确没有提交，剩余时间仍会用于检查其他机制。工具结果还会保留已提交的前缀和清理事实。写后读取失败不会撤销已经发生的写入。
+ 
+ 每次输入的 `attempts[].cleanup` 保留原生执行当时的清理结果。写后观察结束时，前台恢复情况由 `actual.foreground_restoration` 表示。如果这一步无法确认，错误和操作事件还会单列 `scope_cleanup = unknown`。即使两处清理结果不同，已经派发的动作也不应重发。
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index c14c7cd..745d3e0 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -267,6 +267,20 @@ namespace ComputerUse.Windows
+                 units.Add(Declare(op, target, within, windowShortcut, null, null));
+                 reason = null;
+             }
++            // Last of all: a control without focus, in the window in front.
++            // Nothing is given focus here, only when this offer is executed.
++            var focusFirst = provider as INativeWindowFocusProvider;
++            if (units.Count == 0 && focusFirst != null && !op.FocusGiven && target["node"] != null && !realKeys && prepared == null &&
++                (kind == "insert" || kind == "replace" || kind == "key"))
++            {
++                var offer = NativePointerProperty.Optional(
++                    () => focusFirst.FocusFirst(target, within, kind, direct, op.Keyboard, r), r);
++                if (offer != null)
++                {
++                    units.Add(Declare(op, target, within, offer, null, null, family: direct ? "windowMessages" : null));
++                    reason = null;
++                }
++            }
+             var facts = Wire.Obj("kind", "inputContext", "binding", target, "observed", "observation:" + Guid.NewGuid().ToString("N"),
+                                  "targetLabel", "Original keyboard target", "identity", "yes", "withinScope", "yes",
+                                  "enabled", "unknown", "blockedBy", new string[0], "within", within, "primitives", units,
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/Preparation/NativeWindowFocusOffer.cs b/os_adapter/windows/Sources/Control/Keyboard/Preparation/NativeWindowFocusOffer.cs
+new file mode 100644
+index 0000000..0f7b67b
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/Keyboard/Preparation/NativeWindowFocusOffer.cs
+@@ -0,0 +1,81 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++
++namespace ComputerUse.Windows
++{
++    // The addressed control has no keyboard focus, and its window is in front.
++    // null: this control cannot be given focus for this input. Read-only.
++    internal interface INativeWindowFocusProvider
++    {
++        NativeWindowFocusOffer FocusFirst(Dictionary<string, object> target, string[] within, string kind,
++                                          bool addressed, KeyboardSession session, Request request);
++    }
++
++    // Focus is given at execution, once per operation, to the named control. No
++    // character or key has a recipient here: Send always refuses. Only the
++    // receiver resolved after the control itself reports focus can take input.
++    internal sealed class NativeWindowFocusOffer : INativeWindowKeyboardReceiver
++    {
++        internal const int FocusWithinMs = 250;
++        internal const string NotFocused =
++            "the addressed control did not take keyboard focus; no keyboard input was sent";
++
++        // The window hands each character to the field with focus at that
++        // moment, so one can still reach another field when focus moves right
++        // after the check. That must not be a password: only a clear "no" counts.
++        internal static bool NotPassword(object answer) { return Equals(answer, false); }
++
++        // Throws unless the control can still be given focus.
++        internal Action<Request> Ready;
++        internal Action SetFocus;
++        // Whether the focused element is this control and no other.
++        internal Func<Request, bool> Holds;
++        internal Func<Request, INativeWindowKeyboardReceiver> Resolve;
++
++        internal INativeWindowKeyboardReceiver TakeFocus(Request r, KeyboardPreparation trace)
++        {
++            r.Check();
++            Ready(r);
++            trace.GivesFocus(NotFocused);
++            trace.Enter("UIA.SetFocus");
++            try
++            {
++                SetFocus();
++                trace.Acknowledge();
++            }
++            catch (Exception error)
++            {
++                r.Check();
++                trace.CheckOwnership();
++                if (!NativePointerProperty.ProbeFailure(error)) throw;
++            }
++            // Neither a returned call nor an error settles it: focus can come
++            // later, or never. Only the focused control itself counts.
++            double until = Math.Min(Wire.Now + FocusWithinMs, r.Deadline);
++            while (!Holds(r))
++            {
++                r.Check();
++                trace.CheckOwnership();
++                if (Wire.Now >= until) throw new Failure("input_unavailable", NotFocused);
++                r.Wait(5);
++            }
++            var receiver = Resolve(r);
++            if (receiver == null || receiver is NativeWindowFocusOffer) throw new Failure("input_unavailable", NotFocused);
++            receiver.Validate(r);
++            trace.CheckOwnership();
++            return receiver;
++        }
++
++        static Failure NoRecipient() { return new Failure("input_unavailable", NotFocused); }
++        public void Validate(Request request) { Ready(request); }
++        public void CheckRecipient(Request request, bool continuingElement = false) { throw NoRecipient(); }
++        public void RequireFullSelection(Request request) { throw NoRecipient(); }
++        public NativeWindowKey ResolveKey(ushort key, Request request) { throw NoRecipient(); }
++        public void Send(uint message, int value, int data, Action validate, Func<int> ready, bool queued, Action entering)
++        {
++            throw NoRecipient();
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeExecution.cs b/os_adapter/windows/Sources/Control/NativeExecution.cs
+index 3f06b00..8d9b86e 100644
+--- a/os_adapter/windows/Sources/Control/NativeExecution.cs
++++ b/os_adapter/windows/Sources/Control/NativeExecution.cs
+@@ -131,6 +131,12 @@ namespace ComputerUse.Windows
+                 ValidateIntent(intent);
+         }
+ 
++        // Keys that first have to move focus come after a route that need not.
++        static bool NeedsFocus(NativeWriteOperation operation)
++        {
++            return operation.Contracts.Values.Any(contract => contract.WindowKeyboard is NativeWindowFocusOffer);
++        }
++
+         static bool KeyboardIntent(Dictionary<string, object> intent)
+         {
+             return new[] { "focus", "key", "insert", "paste" }.Contains((string)intent["kind"]);
+@@ -213,7 +219,7 @@ namespace ComputerUse.Windows
+                 if (keyboard != null && Equals(operation.Intent["kind"], "replace"))
+                 {
+                     directEdit = Wire.Object(keyboard.Inspect(operation, target, within, r));
+-                    if (target["node"] == null || Wire.Array(directEdit["primitives"]).Length != 0)
++                    if (target["node"] == null || Wire.Array(directEdit["primitives"]).Length != 0 && !NeedsFocus(operation))
+                         return directEdit;
+                 }
+             }
+@@ -228,7 +234,8 @@ namespace ComputerUse.Windows
+             if (KeyboardIntent(operation.Intent) && keyboard != null)
+             {
+                 var keyboardFacts = Wire.Object(keyboard.Inspect(operation, target, within, r));
+-                if (r.MinimumInput && (target["node"] == null || Wire.Array(keyboardFacts["primitives"]).Length != 0))
++                bool needsFocus = NeedsFocus(operation);
++                if (r.MinimumInput && (target["node"] == null || Wire.Array(keyboardFacts["primitives"]).Length != 0 && !needsFocus))
+                     return keyboardFacts;
+                 var inserts = provider as INativeSelectionInsertProvider;
+                 if ((string)operation.Intent["kind"] == "insert")
+@@ -265,8 +272,9 @@ namespace ComputerUse.Windows
+                             Wire.Obj("id", contract.Id, "unit", contract.Unit, "channel", "object", "globalInput", "no", "supported", "yes",
+                                      "readiness", "yes", "pending", new string[0], "backgroundPreparation", "no",
+                                      "preparationOptions", new string[0]);
+-                        keyboardFacts["primitives"] =
+-                            Wire.Array(keyboardFacts["primitives"]).Concat(new[] { primitive }).ToArray();
++                        var keys = Wire.Array(keyboardFacts["primitives"]);
++                        keyboardFacts["primitives"] = needsFocus ? new object[] { primitive }.Concat(keys).ToArray()
++                                                                 : keys.Concat(new[] { primitive }).ToArray();
+                     }
+                 }
+                 return keyboardFacts;
+@@ -432,6 +440,14 @@ namespace ComputerUse.Windows
+                 try
+                 {
+                     var keyboardFacts = directEdit ?? Wire.Object(keyboard.Inspect(operation, target, within, r));
++                    // Keys follow the focus, a value goes to the control itself.
++                    // Do not move focus for text the control takes as a whole.
++                    if (replacementSupported == true && NeedsFocus(operation))
++                    {
++                        foreach (var given in operation.Contracts.Where(item => item.Value.WindowKeyboard is NativeWindowFocusOffer).ToArray())
++                            operation.Contracts.Remove(given.Key);
++                        keyboardFacts["primitives"] = new object[0];
++                    }
+                     result["primitives"] = primitives.Concat(Wire.Array(keyboardFacts["primitives"])).ToArray();
+                     result["input"] = keyboardFacts["input"];
+                     if (keyboardFacts.ContainsKey("addressIssue")) result["addressIssue"] = keyboardFacts["addressIssue"];
+diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+index 9654bcc..a2e57ee 100644
+--- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+@@ -470,6 +470,16 @@ namespace ComputerUse.Windows
+                         var trace = new KeyboardPreparation(operation, r, preparation);
+                         try
+                         {
++                            var unfocused = contract.WindowKeyboard as NativeWindowFocusOffer;
++                            if (unfocused != null)
++                            {
++                                try { contract.WindowKeyboard = unfocused.TakeFocus(r, trace); }
++                                catch (InputTakenOver error)
++                                {
++                                    InputProgress.Record(operation, result, "command", 1, 0, false, error);
++                                    throw;
++                                }
++                            }
+                             var local = contract.WindowKeyboard as INativeWindowKeyboardPreparation;
+                             if (local != null && NativeWriteOperation.Same(operation.Original, target))
+                                 contract.WindowKeyboard = local.PrepareReceiver((string)operation.Intent["kind"],
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs b/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs
+new file mode 100644
+index 0000000..6f57a7c
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs
+@@ -0,0 +1,93 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Runtime.InteropServices;
++using System.Windows.Automation;
++using UIA = NativeUIA;
++
++namespace ComputerUse.Windows
++{
++    internal sealed partial class NativeUiaKeyboard : INativeWindowFocusProvider
++    {
++        // Many controls share one native window, which gives keys to the one
++        // with focus. The caller named the control, so the driver may give it
++        // focus, as a click would, but only inside the window in front.
++        public NativeWindowFocusOffer FocusFirst(Dictionary<string, object> binding, string[] within, string kind,
++                                                 bool addressed, KeyboardSession session, Request r)
++        {
++            if (binding["node"] == null || kind == "replace" && !addressed && session == null) return null;
++            var identity = boundary.Address(binding, within, r);
++            var root = identity.Window.Native;
++            var node = identity.Node;
++            if (!InFront(root) || !TakesText(node, r)) return null;
++            return new NativeWindowFocusOffer {
++                Ready = request => {
++                    // Includes modal windows and the control's ancestors.
++                    var original = boundary.Validate(binding, within, request).Native;
++                    if (original.Handle != root.Handle || original.Generation != root.Generation)
++                        throw new Failure("stale_target", "the original keyboard window was replaced");
++                    if (!TakesText(node, request))
++                        throw new Failure("input_unavailable", "the addressed control cannot be given keyboard focus");
++                    NativeInputAccess.RequireWindow(root.Handle);
++                    // Focus must not move under a key or button the person holds.
++                    Native.Released();
++                    if (!InFront(root))
++                        throw new Failure("input_unavailable", "another window came to the front; no keyboard input was sent");
++                    request.Check();
++                },
++                SetFocus = () => {
++                    try
++                    {
++                        using (UiaClient.TransactionBudget(NativeWindowFocusOffer.FocusWithinMs)) node.Element.SetFocus();
++                    }
++                    finally { Native.NoteVisualInput(); }
++                },
++                Holds = request => InFront(root) && HoldsFocus(node, request),
++                Resolve = request => {
++                    var receiver = (DirectedReceiver)(addressed ? Address(binding, within, kind, false, request)
++                        : ResolveKeyboard(binding, within, kind, session, request));
++                    receiver.RequireOwnFocus();
++                    return receiver;
++                }
++            };
++        }
++
++        // An edit field that shares its native window. One with a window of
++        // its own, a grid cell, a button and a password keep the rules they have.
++        bool TakesText(NativeNodeRecord node, Request r)
++        {
++            if (node.Element.Accessible != null && node.Element.Accessible.IsCell) return false;
++            var role = NativeUiaBoundary.Property(node.Element, AutomationElement.ControlTypeProperty, r);
++            return (Equals(role, ControlType.Edit) || Equals(role, ControlType.Document) || Equals(role, ControlType.ComboBox)) &&
++                   Equals(NativeUiaBoundary.Property(node.Element, AutomationElement.IsKeyboardFocusableProperty, r), true) &&
++                   Equals(NativeUiaBoundary.Property(node.Element, AutomationElement.IsEnabledProperty, r), true) &&
++                   !Equals(NativeUiaBoundary.Property(node.Element, ValuePattern.IsReadOnlyProperty, r), true) &&
++                   NativeWindowFocusOffer.NotPassword(NativeUiaBoundary.Property(node.Element, AutomationElement.IsPasswordProperty, r)) &&
++                   !OwnWindow(node, store.NativeHandle(node.Element, r), r);
++        }
++
++        // Two sources: the control's own answer, and the one element that the
++        // system names as focused. Neither reads any text.
++        static bool HoldsFocus(NativeNodeRecord node, Request r)
++        {
++            UIA.IUIAutomationCacheRequest query = null;
++            return !String.IsNullOrEmpty(node.Runtime) && ReportsFocus(node, r) &&
++                   SampleFocusedRuntime(ref query, r) == node.Runtime;
++        }
++
++        // The window itself, or a popup of its own (a list of suggestions)
++        // that leaves the keyboard with the window.
++        static bool InFront(Window root)
++        {
++            var front = Native.GetForegroundWindow();
++            if (front == IntPtr.Zero || !Native.IsWindowEnabled(root.Handle)) return false;
++            if (front == root.Handle) return true;
++            var owner = front;
++            for (int i = 0; i < 16 && owner != IntPtr.Zero && owner != root.Handle; i++) owner = Native.GetWindow(owner, 4); // GW_OWNER
++            if (owner != root.Handle) return false;
++            var gui = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
++            return Native.GetGUIThreadInfo(0, ref gui) && gui.Focus != IntPtr.Zero && Native.Inside(root.Handle, gui.Focus);
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 96b25c1..89a154d 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -311,7 +311,7 @@ namespace ComputerUse.Windows
+             readonly NativeCharacterClassEvidence classes;
+             readonly bool writing, shared, directEditor, addressed, pasteChord, menuQueue, selectionItem;
+             readonly KeyboardSession session;
+-            bool restoredView, queuedText;
++            bool restoredView, queuedText, ownFocus;
+             Request queuedRequest;
+             UiaElement pinnedEditor;
+             internal UiaElement PinnedEditor { get { return pinnedEditor; } }
+@@ -366,6 +366,10 @@ namespace ComputerUse.Windows
+                 restoredView = true;
+             }
+ 
++            // The driver gave this control its focus. Every character then
++            // needs the system to still name this control as the focused one.
++            internal void RequireOwnFocus() { ownFocus = true; }
++
+             internal void PinEditor(UiaElement editor, Request r)
+             {
+                 string identity = NativeReadStore.Runtime(editor);
+@@ -450,6 +454,8 @@ namespace ComputerUse.Windows
+                 if (local != null ? !local.Current(r) : shared && !selectionItem && document == null &&
+                     !Equals(NativeUiaBoundary.Property(node.Element, AutomationElement.HasKeyboardFocusProperty, r), true))
+                     throw new Failure("input_unavailable", "the shared HWND no longer directs keys to the original element");
++                if (ownFocus && !continuingElement && !(InFront(root) && HoldsFocus(node, r)))
++                    throw new Failure("input_unavailable", "the addressed control lost keyboard focus; the rest was not sent");
+                 if (document != null) document.Check(false, r);
+                 if (!Native.Inside(root.Handle, recipient.Handle) || (LocalFocusRequired && !QueueMatches()))
+                     throw new Failure("input_unavailable", "the original window's local keyboard recipient changed");
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs b/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs
+index 5a529bb..06343ad 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs
+@@ -55,6 +55,12 @@ namespace ComputerUse.Windows
+ 
+         internal void CheckOwnership() { op.CheckOwnership(); }
+ 
++        internal void GivesFocus(string otherwise)
++        {
++            if (op.FocusGiven) throw new Failure("input_unavailable", otherwise);
++            op.FocusGiven = true;
++        }
++
+         internal Action PrepareCommand(INativeMenuAccelerator provider, NativeInputContract contract)
+         {
+             if (provider == null || !contract.AppMessageLoopKey || contract.WindowCommand != null ||
+@@ -120,7 +126,7 @@ namespace ComputerUse.Windows
+             request.Effect = true;
+             if (last == null && !preparation.Contains("local keyboard receiver")) preparation.Add("local keyboard receiver");
+             last = Wire.Obj("stage", cleanup ? "cleanup" : "preparation", "device", "focus",
+-                            "transport", mechanism == "LegacyIAccessible.Select" ? "accessibility" : "process",
++                            "transport", mechanism == "LegacyIAccessible.Select" || mechanism == "UIA.SetFocus" ? "accessibility" : "process",
+                             "mechanism", mechanism, "state", "possible");
+             if (cleanup) FocusReturn = last;
+             else Effects.Add(last);
+diff --git a/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs b/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
+index ac8fdfb..964de79 100644
+--- a/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
++++ b/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
+@@ -30,6 +30,9 @@ namespace ComputerUse.Windows
+         readonly Func<bool> sameOwner;
+         internal string RevocationReason { get; private set; }
+         internal bool DispatchEvidence;
++        // The driver moved focus for this operation. It does so once: when
++        // focus goes elsewhere after that, no renewed offer takes it back.
++        internal bool FocusGiven;
+         double slowestProbe;
+         internal double ProbeReserve
+         {
+diff --git a/tests/native/windows/FocusFirstTests.cs b/tests/native/windows/FocusFirstTests.cs
+new file mode 100644
+index 0000000..066b453
+--- /dev/null
++++ b/tests/native/windows/FocusFirstTests.cs
+@@ -0,0 +1,310 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Runtime.InteropServices;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // One window with several controls: keys go to the one with focus. The
++    // caller names a control that has no focus, with no click before it.
++    internal sealed class FocusFirstTests : INativeWindowKeyboardReceiver, INativeWindowKeyboardProvider,
++                                            INativeAddressedKeyboardProvider, INativeWindowFocusProvider,
++                                            INativeKeyboardProvider, INativeKeyboardTextProvider, INativeObjectProvider,
++                                            INativeValueReplacementObjectProvider
++    {
++        const string Named = "edit", Other = "other";
++        readonly List<string> typed = new List<string>(), characters = new List<string>();
++        string focused = Other;
++        bool offers = true, takesFocus = true, owned = true, inFront = true, losesFocus;
++        int focusCalls, holdsAfter, looks, stealAfter = Int32.MaxValue, stealOnKey = Int32.MaxValue, keysDown, messages, handOverAfter = Int32.MaxValue;
++        Exception focusError;
++        NativeWriteOperation op;
++
++        static void Check(bool ok, string what) { if (!ok) throw new Exception("Focus first: " + what); }
++
++        internal static void Run()
++        {
++            foreach (bool direct in new[] { true, false })
++            {
++                foreach (string kind in new[] { "insert", "key" }) ReachesTheNamedControl(kind, direct);
++                NothingWithoutFocus(direct);
++                StopsWhenFocusMoves(direct);
++            }
++            OnlyWhenNeeded();
++            foreach (bool direct in new[] { true, false })
++            {
++                AWholeValueNeedsNoFocus(direct);
++                AFailedValueIsNotTyped(direct);
++                NotForAPassword(direct);
++            }
++            OncePerOperation();
++            LateOrFailingAnswer();
++            ThePersonComesFirst();
++        }
++
++        static void ReachesTheNamedControl(string kind, bool direct)
++        {
++            var window = new FocusFirstTests();
++            var id = window.Inspect(kind, direct);
++            Check(window.focusCalls == 0 && window.focused == Other && window.messages == 0, "looking moves nothing");
++            var result = window.Execute(id);
++            Check(Equals(result["dispatch"], "dispatched") && result["errorCode"] == null, kind + ": " + result["dispatch"] + " " + result["detail"]);
++            Check(window.focusCalls == 1 && window.messages != 0 && window.typed.All(at => at == Named), kind + " in the named control only");
++            var effect = Wire.Object(Wire.Array(Wire.Object(result["impact"])["effects"]).First());
++            Check(Equals(effect["mechanism"], "UIA.SetFocus") && Equals(effect["transport"], "accessibility") &&
++                  Equals(effect["stage"], "preparation") && Equals(effect["state"], "invoked"), "the receipt names the focus step");
++        }
++
++        static void NothingWithoutFocus(bool direct)
++        {
++            // SetFocus returned without an error, and another control kept the keys.
++            var ignored = new FocusFirstTests { takesFocus = false };
++            var behind = new FocusFirstTests();
++            foreach (var window in new[] { ignored, behind })
++            {
++                var id = window.Inspect("insert", direct);
++                window.inFront = window != behind;
++                var result = window.Execute(id);
++                Check(window.messages == 0 && !window.op.Dispatched, "not one character");
++                Check(Equals(result["dispatch"], "notDispatched") && Equals(result["errorCode"], "input_unavailable") &&
++                      Equals(result["retryReason"], "routeUnavailable"), "another route may be tried: " + result["dispatch"] + " " + result["detail"]);
++            }
++            Check(ignored.focusCalls == 1 && behind.focusCalls == 0, "one request, and none behind another window");
++        }
++
++        static void StopsWhenFocusMoves(bool direct)
++        {
++            var window = new FocusFirstTests { stealAfter = 2 };
++            var result = window.Execute(window.Inspect("insert", direct));
++            Check(window.characters.SequenceEqual(new[] { Named, Named }) && window.focusCalls == 1, "the rest is not sent, and focus is not taken back");
++            Check(Equals(result["dispatch"], "partial") && result["retryReason"] == null &&
++                  Equals(Wire.Object(result["inputProgress"])["acceptedAtLeast"], 2), "a partial text is reported: " + result["dispatch"]);
++            // The program can move the focus on the key that comes before the character.
++            window = new FocusFirstTests { stealOnKey = 2 };
++            result = window.Execute(window.Inspect("insert", direct));
++            Check(window.characters.SequenceEqual(new[] { Named }) && window.focusCalls == 1, "a character does not follow the focus its key moved");
++            Check(Equals(result["dispatch"], "partial"), "one character of the text is reported: " + result["dispatch"]);
++        }
++
++        static void OnlyWhenNeeded()
++        {
++            var has = new FocusFirstTests { focused = Named };
++            has.Execute(has.Inspect("insert", true));
++            Check(has.focusCalls == 0 && has.messages != 0, "a control with focus keeps its route");
++            var none = new FocusFirstTests { offers = false };
++            Check(none.Inspect("insert", true) == null, "no offer, no route");
++            foreach (var intent in new[] { Wire.Obj("kind", "paste", "parameters", Wire.Obj("text", "abc")),
++                                           Wire.Obj("kind", "key", "parameters", Wire.Obj("key", "ctrl+Tab", "realKeys", true)) })
++            {
++                var window = new FocusFirstTests();
++                Check(window.Inspect(intent, true) == null && window.focusCalls == 0, "not for " + intent["kind"]);
++            }
++            var app = new FocusFirstTests();
++            Check(app.Inspect(Wire.Obj("kind", "insert", "parameters", Wire.Obj("text", "abc")), true, null) == null, "a window is not a control");
++        }
++
++        // Keys follow the focus, a value goes to the control. A field that takes a
++        // whole value gets that offer alone; one that does not still gets focus.
++        static void AWholeValueNeedsNoFocus(bool direct)
++        {
++            foreach (bool takesValue in new[] { true, false })
++            {
++                var window = new FocusFirstTests { replaceable = takesValue };
++                var ready = window.Replace(direct);
++                Check(ready.SequenceEqual(new[] { takesValue ? "native_value_replace" : "key_sequence" }), "replace, " + takesValue + ": " + String.Join(", ", ready));
++                Check(window.op.Contracts.Values.Any(item => item.WindowKeyboard is NativeWindowFocusOffer) != takesValue, "no focus offer is left behind");
++                Check(window.focusCalls == 0, "looking moves nothing");
++            }
++        }
++
++        // The program may have taken a part of the value: keys would add to it.
++        static void AFailedValueIsNotTyped(bool direct)
++        {
++            var window = new FocusFirstTests { replaceable = true };
++            window.Replace(direct);
++            var contract = window.op.Contracts.Values.Single();
++            var result = Wire.Object(new NativeExecution(window, new NativeKeyboard(window)).Execute(window.op,
++                Wire.Obj("kind", contract.Unit, "primitiveId", contract.Id, "target", contract.Target, "foreground", false),
++                new Request(CancellationToken.None, 5000) { MinimumInput = direct }));
++            Check(window.values == 1 && result["errorCode"] != null && result["retryReason"] == null,
++                  "the failure is reported, and no other route is tried: " + result["dispatch"] + " " + result["errorCode"]);
++            Check(window.focusCalls == 0 && window.messages == 0, "no focus change and no key");
++        }
++
++        // A password, or a control that does not say: the rules of before.
++        static void NotForAPassword(bool direct)
++        {
++            foreach (var answer in new Func<object>[] { () => true, () => null, () => { throw new COMException("no answer"); } })
++            {
++                var window = new FocusFirstTests { password = answer };
++                Check(window.Inspect("insert", direct) == null && window.Inspect("key", direct) == null, "no keys for a password");
++                Check(window.Replace(direct).Length == 0, "nor a replacement by keys");
++                window.replaceable = true;
++                Check(window.Replace(direct).SequenceEqual(new[] { "native_value_replace" }), "its whole value can still be set");
++                Check(window.focusCalls == 0 && window.focused == Other && window.messages == 0, "focus does not move");
++            }
++        }
++
++        string[] Replace(bool direct)
++        {
++            var target = Wire.Obj("node", Named, "surface", "window", "capture", null);
++            op = new NativeWriteOperation(target, Wire.Obj("kind", "replace", "parameters", Wire.Obj("text", "abcd")),
++                                          intentEvidence: true, sameOwner: () => owned) { DispatchEvidence = true };
++            var facts = Wire.Object(new NativeExecution(this, new NativeKeyboard(this)).Inspect(op, target, new string[0],
++                new Request(CancellationToken.None, 5000) { MinimumInput = direct }));
++            return Wire.Array(facts["primitives"]).Select(Wire.Object).Where(item => Equals(item["readiness"], "yes"))
++                       .Select(item => (string)item["unit"]).ToArray();
++        }
++
++        sealed class Free : IDisposable { public void Dispose() { } }
++        bool replaceable;
++        int values;
++        Func<object> password = () => false;
++        public IDisposable Acquire(Request request) { return new Free(); }
++        public NativeObjectState Read(Dictionary<string, object> target, string[] within, Request request) { throw new NotSupportedException(); }
++        public Action Prepare(NativeObjectState state, string unit, string action, string text, Request request)
++        {
++            return () => { values++; throw new COMException("the program failed while it took the value"); };
++        }
++        public NativeObjectState ReadValueReplacement(Dictionary<string, object> target, string[] within, Request request)
++        {
++            return new NativeObjectState { Role = "ControlType.Edit", Enabled = true, Replaceable = replaceable };
++        }
++
++        static void OncePerOperation()
++        {
++            foreach (bool ignored in new[] { true, false })
++            {
++                // The control never took focus, or lost it before the first character.
++                var window = new FocusFirstTests { takesFocus = !ignored, losesFocus = !ignored };
++                var id = window.Inspect("insert", true);
++                window.Offer(true);
++                var spare = window.op.Contracts.Keys.Single(key => key != id);
++                window.Execute(id);
++                Check(window.focusCalls == 1 && window.messages == 0, "focus given, nothing typed");
++                int before = window.op.Contracts.Count;
++                window.Offer(true);
++                Check(window.op.Contracts.Count == before, "a renewed look does not offer focus again");
++                var result = window.Execute(spare);
++                Check(window.focusCalls == 1 && window.messages == 0 && Equals(result["dispatch"], "notDispatched"), "an older offer does not take focus back");
++            }
++        }
++
++        static void LateOrFailingAnswer()
++        {
++            var late = new FocusFirstTests { holdsAfter = 4 };
++            late.Execute(late.Inspect("insert", true));
++            Check(late.messages != 0 && late.focusCalls == 1, "focus can come a little later");
++            // The call failed, but the control has the focus: that is what counts.
++            var slow = new FocusFirstTests { focusError = new TimeoutException() };
++            slow.Execute(slow.Inspect("insert", true));
++            Check(slow.messages != 0 && slow.typed.All(at => at == Named), "the control's focus decides, not the call");
++            var failed = new FocusFirstTests { focusError = new TimeoutException(), takesFocus = false };
++            var result = failed.Execute(failed.Inspect("insert", true));
++            Check(failed.messages == 0 && Equals(result["dispatch"], "notDispatched"), "a failed call types nothing");
++        }
++
++        static void ThePersonComesFirst()
++        {
++            foreach (bool before in new[] { true, false })
++            {
++                var window = new FocusFirstTests();
++                var id = window.Inspect("insert", true);
++                if (before) window.owned = false;
++                else window.handOverAfter = 1;
++                var result = window.Execute(id);
++                Check(window.focusCalls == (before ? 0 : 1) && window.messages == 0, "the person took over: nothing typed");
++                Check(Equals(result["dispatch"], "notDispatched") && result["retryReason"] == null &&
++                      Equals(Wire.Object(result["inputProgress"])["stopReason"], "userTakeover"), "no other route is tried");
++            }
++        }
++
++        string Inspect(string kind, bool direct)
++        {
++            return Inspect(Wire.Obj("kind", kind, "parameters", kind == "key" ? Wire.Obj("key", "Down") : Wire.Obj("text", "abcd")), direct);
++        }
++
++        string Inspect(Dictionary<string, object> intent, bool direct, string node = Named)
++        {
++            var target = Wire.Obj("node", node, "surface", "window", "capture", null);
++            op = new NativeWriteOperation(target, intent, intentEvidence: true, sameOwner: () => owned) { DispatchEvidence = true };
++            Offer(direct);
++            return op.Contracts.Count == 0 ? null : op.Contracts.Values.Single().Id;
++        }
++
++        void Offer(bool direct)
++        {
++            NativeWindowKeyboard.Inspect(this, op, op.Original, new string[0],
++                                         new Request(CancellationToken.None, 5000) { MinimumInput = direct });
++        }
++
++        Dictionary<string, object> Execute(string id)
++        {
++            var contract = op.Contracts[id];
++            var command = Wire.Obj("kind", contract.Unit, "primitiveId", id, "target", contract.Target, "foreground", false);
++            return Wire.Object(new NativeKeyboard(this).Execute(op, command,
++                new Request(CancellationToken.None, 5000) { MinimumInput = true }));
++        }
++
++        public NativeWindowFocusOffer FocusFirst(Dictionary<string, object> target, string[] within, string kind, bool addressed,
++                                                 KeyboardSession session, Request request)
++        {
++            if (!offers || !NativeWindowFocusOffer.NotPassword(password())) return null;
++            return new NativeWindowFocusOffer {
++                Ready = r => { if (!inFront) throw new Failure("input_unavailable", "behind another window"); },
++                SetFocus = () => {
++                    focusCalls++;
++                    if (takesFocus) focused = Named;
++                    if (focusCalls >= handOverAfter) owned = false;
++                    if (focusError != null) throw focusError;
++                },
++                Holds = r => ++looks > holdsAfter && focused == Named,
++                Resolve = r => Resolve()
++            };
++        }
++
++        INativeWindowKeyboardReceiver Resolve()
++        {
++            if (focused != Named) throw new InputAddressUnavailable("sharedReceiver", "another control has the keys");
++            return this;
++        }
++
++        public INativeWindowKeyboardReceiver ResolveKeyboard(Dictionary<string, object> target, string[] within, string kind,
++                                                             KeyboardSession session, Request request) { return Resolve(); }
++        public INativeWindowKeyboardReceiver Address(Dictionary<string, object> target, string[] within, string kind,
++                                                     bool pasteChord, Request request) { return Resolve(); }
++        public void Validate(Request request)
++        {
++            request.Check();
++            if (losesFocus && focusCalls != 0) focused = Other;
++        }
++        public void CheckRecipient(Request request, bool continuingElement = false)
++        {
++            if (focused != Named) throw new Failure("input_unavailable", "the control lost focus");
++        }
++        // Keys for whatever has the focus of the desktop: never in this route.
++        static Exception Global() { return new Exception("Focus first: global input was used"); }
++        public NativeKeyboardState Read(Dictionary<string, object> target, string[] within, Request request, bool text = false) { throw Global(); }
++        public void RequireIdle(NativeKeyEvent[] events, Request request) { throw Global(); }
++        public void Focus(NativeKeyboardState state, Request request) { throw Global(); }
++        public INativeKeyboardSequence BeginSequence(NativeKeyboardState state, Request request) { throw Global(); }
++        public NativeTextSelection Selection(NativeKeyboardState state, Request request) { throw Global(); }
++        public void SelectAll(NativeKeyboardState state, Request request) { throw Global(); }
++        public void RequireFullSelection(Request request) { throw new NotSupportedException(); }
++        public NativeWindowKey ResolveKey(ushort key, Request request) { return new NativeWindowKey { Code = key, Characters = "" }; }
++        public void Send(uint message, int value, int data, Action validate, Func<int> ready, bool queued, Action entering)
++        {
++            validate();
++            Check(ready() > 0, "time for the message");
++            entering();
++            messages++;
++            typed.Add(focused);
++            if (message == 0x0102) characters.Add(focused);
++            if (message == 0x0100) keysDown++;
++            if (characters.Count >= stealAfter || keysDown >= stealOnKey) focused = Other;
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index b31be3a..99484fe 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1700,6 +1700,7 @@ namespace ComputerUse.Windows
+             WindowKeyboardTests.Run();
+             ForegroundChordTests.Run();
+             ForegroundActivationTests.Run();
++            FocusFirstTests.Run();
+             DirectedInputTests.Run();
+             VirtualKeyboardTests.Run();
+             WindowPasteTests.Run();

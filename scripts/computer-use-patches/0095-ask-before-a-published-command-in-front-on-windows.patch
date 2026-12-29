@@ -1,0 +1,111 @@
+What: a program can publish the shortcut of a button or menu item. For press_key("ctrl+s") the driver then invoked that
+  item and pressed no key, also in the window in front and without the approval that patches 0087 and 0088 ask for.
+  In front this route now ends as a posted shortcut does: refused, unless the host approved the shortcut for the window.
+  openSkydive asks the user for that approval when a step is one literal press_key alone, such as
+  computer.app("Editor").press_key("ctrl+s", window=0). It asks for no Ctrl+Alt or Win chord: those are refused in front.
+Default behaviour changed: yes. A chord with Ctrl, Alt or Win runs no published command in the window in front. A window at
+  the back keeps it. So does a driver started without global input (OPENSKYDIVE_BACKGROUND_INPUT=1). The panel's Background
+  mode and Private mode start it with global input. They are refused in front, and neither can get an approval. Select all by
+  text range is unchanged.
+Systems: Windows.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patch 0094)
+Upstream: TODO
+Remove when: the driver asks its host before it runs the command of a shortcut in the window in front.
+Test: MenuCommands in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj), and
+  bridge/tests/live_menu_command.py on a desktop.
+Relies on: NativeUiaKeyboard.Command being the only way to a published command: FindCommand finds one button or menu item
+  under FrameControl, and NativeWindowKeyboard.Execute falls back to a posted key, which 0088 refuses. All cases of
+  live_menu_command.py show it: ctrl+s and ctrl+alt+s in front, ctrl+s at the back, and ctrl+s without the keyboard. The
+  driver's other route, KeyboardPreparation.PrepareCommand, uses the same lookup and check. Patch 0088 switches it off.
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+index d449ff4..32a83ab 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+@@ -69,6 +69,18 @@ namespace ComputerUse.Windows
+             return windowClass.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal) || windowClass == "MozillaWindowClass";
+         }
+ 
++        internal const string NotApproved = "a shortcut for the window in front needs the user's approval; " +
++            "send it as one literal press_key alone, so that the user can be asked. No command ran";
++
++        // The menu command of a shortcut does what the shortcut does, also of a chord such as Ctrl+Alt+S that is never sent as keys. A
++        // caller that may not use the keyboard keeps it: it never gets an approval, and its windows are meant to stay where they are.
++        internal static bool NeedsApproval(bool inFront, bool globalInputAllowed, string chord)
++        {
++            var key = EditorChord.From(NativeKeys.Chord(chord));
++            return inFront && globalInputAllowed && key != null &&
++                   (key.Control || (key.Modifiers & (QueueModifiers.Alt | QueueModifiers.Super)) != 0);
++        }
++
+         // Also after an approval: a console runs what it gets, another computer's screen passes it on, and a prompt of
+         // Windows for a password or a permission is the person's. A program that cannot be told may be any of these.
+         static readonly HashSet<string> WithheldClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowCommands.cs b/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
+index ffd08a2..bce5bee 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
+@@ -220,7 +220,7 @@ namespace ComputerUse.Windows
+                     Native.NoteVisualInput();
+                     try
+                     {
+-                        var resolve = ResolveCommand(contract.Target, contract.Within, window, accelerator, r, menuOnly: true);
++                        var resolve = ResolveCommand(contract.Target, contract.Within, window, chord, accelerator, r, menuOnly: true);
+                         if (resolve != null && Native.GetForegroundWindow() == frame.Handle &&
+                             (ExpandCollapseState)menu.CurrentExpandCollapseState == ExpandCollapseState.Expanded)
+                             return resolve(r);
+@@ -243,11 +243,11 @@ namespace ComputerUse.Windows
+         {
+             var accelerator = NativeKeys.Accelerator(chord);
+             if (accelerator == null) return null;
+-            return ResolveCommand(target, within, boundary.Validate(target, within, r), accelerator, r, menuOnly: false);
++            return ResolveCommand(target, within, boundary.Validate(target, within, r), chord, accelerator, r, menuOnly: false);
+         }
+ 
+         Func<Request, Action> ResolveCommand(Dictionary<string, object> target, string[] within, NativeWindowRecord window,
+-                                             string accelerator, Request r, bool menuOnly)
++                                             string chord, string accelerator, Request r, bool menuOnly)
+         {
+             try
+             {
+@@ -267,6 +267,8 @@ namespace ComputerUse.Windows
+                         var invoke = (UIA.IUIAutomationInvokePattern)raw;
+                         NativeUiaBoundary.SameWindow(window, boundary.Validate(target, within, request), request);
+                         request.Check();
++                        if (ForegroundChord.NeedsApproval(Native.GetForegroundWindow() == window.Native.Handle, request.GlobalInputAllowed, chord))
++                            throw new Failure("input_unavailable", ForegroundChord.NotApproved);
+                         return () => { invoke.Invoke(); Native.NoteVisualInput(); };
+                     }
+                     catch (ElementNotAvailableException) { request.Check(); }
+diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
+index c53df76..7db7b49 100644
+--- a/tests/native/windows/ForegroundChordTests.cs
++++ b/tests/native/windows/ForegroundChordTests.cs
+@@ -33,6 +33,7 @@ namespace ComputerUse.Windows
+             AddressedUnlessAsked();
+             RefusedNeverAddressed();
+             OtherRoutesAreNotOffered();
++            MenuCommands();
+             NothingToAnotherWindow();
+             PartOfTheChord();
+             WindowsAppInFront();
+@@ -117,6 +118,19 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // The command behind a published shortcut runs without a key. In front it needs the same approval.
++        static void MenuCommands()
++        {
++            Check(ForegroundChord.NeedsApproval(true, true, "ctrl+s") && ForegroundChord.NeedsApproval(true, true, "alt+shift+F8") &&
++                  ForegroundChord.NeedsApproval(true, true, "ctrl+alt+s") && ForegroundChord.NeedsApproval(true, true, "super+s"), "in front it is asked for");
++            Check(!ForegroundChord.NeedsApproval(false, true, "ctrl+s"), "a window at the back keeps its commands");
++            Check(!ForegroundChord.NeedsApproval(true, false, "ctrl+s"), "so does a caller without the keyboard");
++            Check(!ForegroundChord.NeedsApproval(true, true, "F5") && !ForegroundChord.NeedsApproval(true, true, "shift+F10"), "a key without Ctrl or Alt is none");
++            // The Python client writes key names as Chord knows them. Command asks Accelerator first, so an unknown one ends there.
++            try { NativeKeys.Accelerator("ctrl+f8"); Check(false, "an unknown key is refused"); }
++            catch (Failure error) { Check(error.Code == "invalid_request", "an unknown key is refused as one"); }
++        }
++
+         // Notepad, Word and other desktop programs: only a permission that names the window reaches them.
+         static void OrdinaryWindow()
+         {

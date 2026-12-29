@@ -10,8 +10,7 @@ What: a list of items that hold nothing but their name, set out in rows and colu
 Default behaviour changed: yes, for the lists above and for a layout that was refused because of a pattern: they show the
   items one below the other instead of the raw facts. No item, number or action is left out. Other layouts are as before.
 Systems: the shared Rust reader, on all three; seen on Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0058)
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0058)
 Upstream: TODO
 Remove when: the pinned commit reads such a list without the fallback.
 Test: src/geometric/patterns/tests.rs in the read engine (icons_without_cells_stay_a_plain_list,

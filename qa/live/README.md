@@ -210,7 +210,7 @@ that nobody had touched.
 A takeover question is answered Skip, any other Allow. With `--brain live` the bridge runs in Private mode with the test
 browser only, and the page's text and pictures go to the model's provider. INVALID means that a precondition failed, for
 example that a window was never seen in front before the task. `runs.jsonl` has the evidence, `*.steps.json` the driver's
-answers. `.github/workflows/background-mode.yml` runs the scripted cases on Linux and Windows.
+answers. `.github/workflows/background-mode.yml` runs the scripted cases on Linux, Windows and macOS: once a night on `main`, and on a pull request that changes the driver or these tests.
 
 ## The edge ring on Linux (manual)
 

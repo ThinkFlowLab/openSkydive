@@ -314,3 +314,35 @@ def test_a_late_switch_cannot_override_a_paused_activation(desktop: Desktop, act
 
     assert not show(allowed)
     activate.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["active", "missing", "other", "lost", "timeout"])
+def test_launch_waits_for_a_window_manager_event_before_identification(desktop: Desktop, change: str) -> None:
+    desktop.active = 0
+
+    def publish(previous: int, limit: float) -> bool:
+        assert previous == 0 and limit > 0
+        if change == "lost":
+            raise OSError
+        desktop.active = 20 if change == "other" else 10
+        return change != "timeout"
+
+    desktop.wait_for_switch = Mock(side_effect=publish)
+    if change == "missing":
+        desktop.windows = []
+    if change == "lost":
+        with pytest.raises(OSError):
+            app_switch.first_focus()
+    else:
+        ready = app_switch.first_focus()
+        assert (ready and app_switch.linux_in_front("Mousepad")) == (change == "active")
+    desktop.wait_for_switch.assert_called_once()
+
+
+def test_wait_requires_a_connected_x11_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(x11, "session_problem", lambda: "wayland")
+    monkeypatch.setattr(x11, "open_display", lambda: pytest.fail("opened XWayland"))
+    assert not app_switch.first_focus()
+    monkeypatch.setattr(x11, "session_problem", lambda: None)
+    monkeypatch.setattr(x11, "open_display", lambda: None)
+    assert not app_switch.first_focus()

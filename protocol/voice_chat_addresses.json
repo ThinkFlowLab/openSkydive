@@ -1,0 +1,21 @@
+[
+  ["https://api.deepseek.com/v1/", "deepseek"],
+  ["https://API.DEEPSEEK.COM", "deepseek"],
+  ["https://api.deepseek.com.example.org", "remote"],
+  ["https://example.org:8443/v1", "remote"],
+  ["http://localhost:11434/v1", "local"],
+  ["http://127.0.0.2:8080", "local"],
+  ["http://[::1]:8080/v1", "local"],
+  ["http://[::ffff:127.0.0.1]:8000", "local"],
+  ["https://localhost", "local"],
+  ["http://10.0.0.1", "invalid"],
+  ["http://localhost.example.org", "invalid"],
+  ["https://user:pass@example.org", "invalid"],
+  ["https://example.org/v1?key=value", "invalid"],
+  ["https://example.org/#", "invalid"],
+  ["https://example.org:70000", "invalid"],
+  ["https://bad host/v1", "invalid"],
+  ["http://127.1", "invalid"],
+  ["https:///v1", "invalid"],
+  ["ftp://localhost", "invalid"]
+]

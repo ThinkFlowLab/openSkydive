@@ -17,6 +17,7 @@ from .chords import normalize_chord, types_a_character, unreadable_chord
 from .code_apps import POINTS, Reading, Site
 from .element_labels import apps_read
 from .element_numbers import Numbers
+from .gate import INPUT_METHODS
 from .plan_steps import TooMuch, reported_focus, tree_words
 from .read_ahead import ahead
 from .runs_commands import TYPES, pastes, role_of
@@ -36,6 +37,12 @@ _FIELD = ("text field", "textfield", "text area", "text box", "textbox", "text e
           "secure text field", "password text", "combo box", "document", "文本栏", "文本框", "安全文本栏", "文本区域",
           "文本输入区", "搜索栏", "编辑")
 
+_ONE_FIELD = tuple(role for role in _FIELD if role != "document")  # a click in a document may land on a button in it
+_INTO = frozenset({"click", "double_click"})
+_LOOKING = frozenset({"focus", "scroll", "reopen", "release"})
+_NOT_READ = frozenset({"close", "close_window", "getattr"})
+_CLEARS = frozenset(normalize_chord(key) for key in (
+    "ctrl+a", "cmd+a", "backspace", "delete", "home", "end", "shift+home", "shift+end"))
 _LINES = ("text area", "文本区域", "文本输入区")  # where Enter begins a line
 
 
@@ -130,6 +137,25 @@ class SecretFields:
                           for fields in self._walk(reading, numbers, None)[0]):
             return []
         return new
+
+    def only_fields(self, reading: Reading | None, numbers: Numbers) -> bool:
+        """Whether all that this step sends goes into text fields that were read, and submits nothing: it clicks into one,
+        clears it or types a text without Enter or Tab. Moving the focus or the page counts as nothing sent."""
+        named = {method for method in (*INPUT_METHODS, "getattr") if reading and re.search(rf"\b{method}\b", reading.code)}
+        if reading is None or named & _NOT_READ:
+            return False
+        if not reading.sites:  # one that only moves the focus or the page; or something kept, which is not told
+            return bool(named) and named <= _LOOKING
+        return all(site.method in _LOOKING or self._into_a_field(site, _named(site, numbers)) for site in reading.sites)
+
+    def _into_a_field(self, site: Site, fields: Fields) -> bool:
+        if site.shared or not fields or not all(
+                isinstance(each, int) and (words := self._words(each)) and all(role_of(every, _ONE_FIELD) for every in words)
+                for each in fields):
+            return False
+        if site.method == "press_key":
+            return _key(site) is not None and normalize_chord(site.text or "") in _CLEARS
+        return site.method in _INTO or site.method == "type_text" and site.text is not None and site.text.isprintable()
 
     def read_for(self, app: str) -> None:
         self._read_for.add(app)

@@ -286,3 +286,8 @@ def test_only_the_requested_change_can_pass():
     assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, width=800))
     assert not typed_commands.only_the_other_zoomed(before, replace(zoomed, others=()))
     assert not typed_commands.only_the_other_zoomed(replace(before, others=()), zoomed)
+
+def test_a_window_that_was_found_counts_when_the_next_search_misses_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = iter(["", "5\n7"])
+    monkeypatch.setattr(typed_commands, "xdotool", lambda *args: next(answers, ""))
+    assert typed_commands.window_of("^a terminal$") == "7"

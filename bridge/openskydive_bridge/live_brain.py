@@ -57,8 +57,9 @@ from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
+from .closed_last import _GONE
 from .confirmation import STEERED_NOTE
-from .element_labels import NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
+from .element_labels import _HEADER_START, _HOSTED_MENU, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
 from .late_answer import OWN_LOOK, READ_AGAIN_AT, changed_part, controls, lists_news, worth_showing
@@ -264,13 +265,6 @@ NO_EFFECT = ("This picture is the same as the one before your click at a point: 
              "element number.")
 WORKED = " Your clicks at points that did change the picture in this app before: {points}."
 UNMOVED = "This picture is the same as the one before the scroll: the content did not move, so it ends here."
-NOTE = ("Stop acting for a moment. In words only, with no tool call, write a short progress note for yourself: "
-        "which parts of the task are done (name the items), which remain, what you tried that did not work and must not be "
-        "repeated (where you pointed, what happened), and what the screen showed that you must remember. The conversation "
-        "will continue from this note and the latest picture.")
-YOUR_NOTE = "Your progress note, written at this point of the record:"
-OLDER_NOTE = "A progress note of yours from earlier in this conversation:"
-MEMO_KEEP = 3000
 # The agent's mode line before a request speaks to a model that writes driver code; the brain says it its way.
 _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will not run, they are recorded as "
                              "the plan. Plan every step with an action, then finish with a one-line summary."),
@@ -309,6 +303,7 @@ _UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was
 _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
+_NO_DELIVERY = re.compile(r"^ComputerUseError: click \[[^\]\n]*?Element (\d+)[^\]\n]*\]: No click delivery", re.M)
 _TYPING = {"typeText", "replace"}
 _INPUTS = _TYPING | {"insert", "paste", "key", "pressKey", "click", "scroll", "drag", "focus", "action", "openMenu"}
 _NO_KEYS = re.compile(r"^ComputerUseError: [^\n]*(?:current keyboard layout|full replacement requires a concrete input control)", re.I | re.M)
@@ -354,7 +349,7 @@ ALREADY_RUNNING = ("Not run: {name} is running already as app {app}; opening it 
 NOT_RUNNING = ("Not run: app {app} is not running (no window), so this would start a second copy. Use the running "
                "app with a window from apps; use open only if the task is to start an app that is not running.")
 # A reply's actions run in order as one group (``LiveBrain._queue``), one model call for all of them.
-DROPPED = "Not run: an earlier action of this reply did not go through (see its result)."
+DROPPED = "Not run: an earlier action of this reply did not go through (see its result), or the user spoke."
 ASK_LATER = ("Not run: a step the user may be asked to confirm runs on its own, aimed at the picture the actions "
              "before it return. Call it again from that picture if it is still right.")
 AFTER_CHANGE = ("Not run: it came after an action that changes what the picture shows ({title!r}). Decide it from "
@@ -365,6 +360,7 @@ FUSED_FAILED = "Stopped: see the result of the last action of this group, and ch
 GROUP_DONE = "Done; the picture after the last action of this reply shows the result."
 GIVEN = {"click": "That control's number was gone, so nothing was clicked. It was found again by its name and clicked once "
                   "(done for you):",
+         "point": "Nothing was clicked by that control's number, so a click at your point was tried, once (done for you):",
          "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:"}
 OPENED_AS = "The app you opened is app {app} ({name}). Use this number for it."
@@ -373,8 +369,8 @@ OPENED_UNSURE = ("It is not certain which of these is the app you opened, or its
                  "call apps again if it is not in it, and call look before you act in it.")
 _OPENED_APP = re.compile(r'^(?:App: |Window \d+[^\n]*?, App: )"((?:[^"\\]|\\.)*)"', re.M)
 AFTER_CLICK = "The window at least {seconds:g} s after that click (read for you):"
-WENT_BACK = ("The window at least {seconds:g} s after that click (read for you) looks as it did before the click again. The last "
-             "picture given for it was taken in between and shows how it looked for a moment:")
+AS_BEFORE = "The window at least {seconds:g} s after that click (read for you) looks as it did before the click again."
+WENT_BACK = AS_BEFORE + " The last picture given for it was taken in between and shows how it looked for a moment:"
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
@@ -449,7 +445,7 @@ _QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
 _RUNNING_NAME = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)")
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
-_BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
+_BOILER = re.compile(r",? ?Secondary Actions: (?:\"?doDefault\"?, )?\"?showContextMenu\"?|Value: ￼+,? ?|￼")
 _EMPTY_VALUE = re.compile("Value: ￼+,? ?|￼")
 _NUMBERED = re.compile(rf"^([+~ ]?)(\t*)((?:[A-Za-z ]+: )?\d{{1,{MAX_DIGITS}}} .*)$")
 _HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:alert|application|browser|button|cell|check ?box|close button|code|color well|column|"
@@ -458,7 +454,7 @@ _HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:aler
                      r"progress indicator|radio button|row|row header|ruler|scroll area|scroll ?bar|section|separator|sheet|slider|spinner|"
                      r"split button|split group|static text|switch|tab|tab group|table|text|text area|text field|time field|toggle button|toolbar|tree|"
                      r"tree item|unknown|value indicator|web area|window) \((?=(?:[^()\n]*, )?hidden(?:, |\)))[^()\n]*\)(?=[ ,]|$)")
-_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |,|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
+_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |[,\]]|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
                     r" \[name: \"(?:[^\"\\]|\\.)*\"\])*")
 _NONE_SELECTED = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?Selected children: 0(?=,|$)")
 _IN_MENU = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:menu|menu item|separator)\b(?! button)")
@@ -470,7 +466,7 @@ _BARE = re.compile(r"^\d+ (?:container|filler|panel|section|unknown|separator(?:
 _ELEMENTS = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|( \| ++)(?=(?:[A-Za-z ]+: )?\d{1,20} )")
 _INSIDE = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|((?<! )  +| > | ?; | \[)(?=\d+(?:[ \]]|$))")
 _SHARED = re.compile(r"(?m)^\t*(?P<label>[A-Za-z][A-Za-z ]*) \[elements? (?P<numbers>\d[^\]\n]*)\]: (?P<fact>.+)$")
-_IDLE = re.compile(r"(?:(?:<unavailable>|showContextMenu|clickAncestor|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
+_IDLE = re.compile(r"(?:(?:<unavailable>|\"?showContextMenu\"?|\"?clickAncestor\"?|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
                    r"(?:, |$))+")
 _ALIKE = re.compile(r"^(\t*)(?:(?:Elements|Items) \[.*\]:$|(Outline|(?:Visual |Visible )?[Rr]ecords)\b.*:)")
 _READ_NOTES = re.compile(r"^[+~ ]?\t*(?:Element \d+: )?(?:Children: (?:total unknown|0/\d+ read); partial: |Inspect subtree: app\.element\(|"
@@ -882,6 +878,38 @@ OTHER_WINDOWS = ("This is window {shown} of the app. Its other windows: {others}
                  "window number: a click in this picture cannot reach it.")
 
 
+_IMAGE_OF = re.compile(r"^Image: [Ww]indows? (\d+(?:, \d+)*)$", re.M)
+_BLOCKED = re.compile(r"Blocked by: \d")
+_FRONT_UNLISTED = re.compile(r"Window \d+[^\n]*\((?:[^()\n]*, )?current[,)][^\n]*\nAX: unavailable")
+_PART = re.compile(r"Window (\d+)(?=[:,]|$)(?![^\n]*\((?:[^()\n]*, )?(?:not expanded|outside read scope)\b)")
+
+
+def _by_window(tree: str) -> tuple[list[str], dict[int, list[str]]]:
+    body, parts = False, {}
+    first = lines = []
+    for line in tree.splitlines():
+        body = line.startswith("Tree:") or body and not _HEADER_START.match(line)
+        headed = None if not body and _SUPPLEMENT.search(line) else _PART.match(line)
+        lines = parts.setdefault(int(headed[1]), []) if headed else first if body and _HOSTED_MENU.match(line) else lines
+        lines.append(line)
+    return first, parts
+
+
+def _lines_of_windows(tree: str, view: list[int]) -> str:
+    first, parts = _by_window(tree)
+    return "\n".join([*first, *(line for n in view for line in parts.get(n, []))])
+
+
+@ahead
+def _windows_in_view(text: str) -> list[int]:
+    tree = max(text.rfind("\nTree:"), 0)
+    images = list(_IMAGE_OF.finditer(text, max(text.rfind("\nTree:", 0, tree), 0)))
+    _, parts = _by_window(text[tree:])
+    shown = map(int, images[-1][1].split(", ")) if images else parts
+    free = [n for n in shown if not any(map(_BLOCKED.match, parts.get(n, [])))]
+    return [n for n in free if _FRONT_UNLISTED.match("\n".join(parts.get(n, [])))] or free
+
+
 def _shown_window(text: str) -> int | None:
     if len(_TREE_LINE.findall(text)) > 1 and (images := _SHOWN.findall(text)):
         return int(images[-1])
@@ -900,6 +928,13 @@ HAS_CLOSED = "Window {window} is not a window of this app now, so the whole app 
 _HAS_CLOSED = re.compile(r"^Window \d+ is not a window of this app now, so the whole app is read\.$", re.M)
 _WINDOW_GONE = re.compile(r"^ComputerUseError: [^\n]*(?:Window identity no longer exists|working window lifetime ended|"
                           r"window does not belong to this App)", re.M)
+
+_APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\n]*(?:application is no longer (?:in the directory|running)|"
+                         r"target process exited)", re.M)
+APP_CLOSED = ("Sent. The app has closed or restarted since, so this window is gone. If the task needed that, go on or finish. If not, "
+              "call apps to see what is open.")
+_ENDS_HERE = re.compile("^Not run: (?:the user |this is a dry run|the task was interrupted|the requested expression and result are already|the checkbox already)"
+                        r"|\bend here|not try it again|leave this step to the user|Stop and ask the user")
 
 
 def _look(window: int | None) -> str:
@@ -934,8 +969,8 @@ LOOK = "app.read(view=\"both\", full=True)"
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _TREE_ROW = re.compile(r"^[~+ -]?(?:\t|\d+ ).*", re.M)
 _FIRST_LISTED = re.compile(r"^[ \t]*\d+ [^\n]*", re.M)
-STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
-               "in this driver session (labels and values may have changed since; the element numbers still hold):")
+STORED_TREE = ("The tree of app {app}, as you got it in its latest whole read in this driver session (labels and values may "
+               "have changed since; the element numbers still hold):")
 
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -1421,6 +1456,7 @@ _FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )
 _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
+_TAB_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\([ *]\) )?tab (?:item (?=\())?(?:\([^)\n]*\) )*\"?([^,|(\n\"]+?)(?= - Memory usage - |[,|(\n\"]|$)", re.M)
 _TICKED = re.compile(r"^\[[^\]]*\] ")
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
 # What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
@@ -1447,6 +1483,12 @@ def _named_control(title: str, tree: str) -> tuple[str, str] | None:
     return (next(iter(found[longest])), longest) if len(found[longest]) == 1 else None
 
 
+def _named_tab(title: str, tree: str) -> str | None:
+    said = _said(_VERB.sub("", title))
+    numbers = {number for number, listed in _TAB_LINE.findall(tree) if f"{_said(listed)} tab" == said}
+    return numbers.pop() if len(numbers) == 1 and not _pressable(tree, said) else None
+
+
 def _as_titled(args: dict, tree: str) -> dict:
     """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
     one letter. Gemini names the right key far more often than it finds its number or its place."""
@@ -1464,6 +1506,8 @@ def _titled_element(title: str, given: object, tree: str) -> str | None:
         if name and len(matches) == 1 and re.search(
                 rf"(?:^|\|)[+~\t ]*{matches[0]} (?:\[[^\]]*\] )?(?:tick box|check ?box) ", tree, re.I | re.M):
             return matches[0]
+    if given is None and (tab := _named_tab(title, tree)) is not None:
+        return tab
     if (operator := _operator(title, tree)) is not None:
         return operator
     if (named := _named_control(title, tree)) is not None:
@@ -1520,7 +1564,7 @@ def _task_messages(messages: list[dict]) -> list[dict]:
 
 
 def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dict] | None = None,
-          memo: str = "", noted: int = 0, groups: Mapping[str, list[str]] | None = None) -> tuple[str, list[str]]:
+          groups: Mapping[str, list[str]] | None = None) -> tuple[str, list[str]]:
     """A history the connection never saw, as one record: the request in full, earlier steps in short, the last
     result in full (slimmed) with its last picture. A new connection starts from this, not every old picture."""
     lines: list[str] = [EARLIER]
@@ -1529,8 +1573,6 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
     results = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
     last_result = results[-1] if results else -1
     for i, m in enumerate(messages):
-        if memo and i == noted:
-            lines += [YOUR_NOTE if noted else OLDER_NOTE, memo]
         role = m.get("role")
         parts = parts_of(m.get("content"))
         text = text_of(parts)
@@ -1557,8 +1599,6 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             lines.append(f"[user] {text[:6000]}")
         if pictures_of(parts) and i >= last_result and not _CROP.search(text):
             picture = pictures_of(parts)[-1:]
-    if memo and noted >= len(messages):
-        lines += [YOUR_NOTE, memo]
     return "\n".join(_shortened_steps(lines, steps)), picture
 
 
@@ -1643,6 +1683,7 @@ class LiveBrain:
         self._sizes: dict[int, tuple[int, int]] = {}  # app number -> its latest whole picture's size
         self._chinese = False  # whether the request is in Chinese: the brain's own titles follow it
         self._windows: dict[int, int | None] = {}  # app number -> the window number its latest read named
+        self._in_view: dict[int | None, list[int]] = {}
         self._chosen: dict[int | None, int] = {}  # app number -> the window the model asked to look at
         self._numbers: dict[int, set[int]] = {}  # app number -> the window numbers its results gave in this driver session
         self._acting: dict[str, int] = {}  # call id -> the app it acts on
@@ -1658,11 +1699,12 @@ class LiveBrain:
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._opened: dict[str, tuple[str, str, str, list[str]]] = {}
-        self._warned: set[int] = set()  # apps without a window the model was told about once
+        self._warned: set[object] = set()  # apps without a window, and an unscrolled list, that the model was told about
         self._reread: str | None = None
+        self._dropped = False
         self._checking: str | None = None
-        self._memo = ""  # the model's own progress note, written before a grown connection is closed
-        self._noted: list[str] = []
+        self._remarks: dict[str, str] = {}
+        self._hints: dict[str, str] = {}
         self._clean = True
         self._cut: str | None = None
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
@@ -1672,6 +1714,7 @@ class LiveBrain:
         self._after_wait: dict[str, str] = {}  # the last of such reads -> what the model is told of it
         self._pictured: dict[int, str] = {}  # app -> the picture of its window that the model saw last
         self._unrun: dict[str, str] = {}  # call id -> why it was not run, said when the model is next asked
+        self._asked: set[str] = set()
         self._own: set[str] = set()  # calls the brain made itself (the apps list and look at the start)
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
         self._groups: dict[str, list[str]] = {}
@@ -1680,7 +1723,7 @@ class LiveBrain:
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
         self._answered: set[str] = set()  # steps calls already answered
         self._kept_ids: set[str] = set()  # looks the model never got: a record leaves them out
-        self._kept_trees: set[int | None] = set()  # apps whose stored tree is from such a look
+        self._kept_trees: set[int | None] = set()  # apps whose stored tree is from such a look, or whose window closed
         self._untitled: set[str] = set()  # lists of apps given without their window titles
         self._own_given: set[str] = set()  # the brain's own calls whose results the model was told of
         self._started = False
@@ -1694,9 +1737,9 @@ class LiveBrain:
         self._asked_anew = False
         self._compared = False
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
-        self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._objected: list[str] = []  # why a finish was sent back so far in this task
+        self._told_before: set[object] = set()
         self._request = ""  # all that the person said in this task
         self._shown_app: int | None = None
         self._last_result = ""  # the newest result's text, which a final answer is held against
@@ -1783,8 +1826,9 @@ class LiveBrain:
         size = picture_size(b64)
         if whole and size and app is not None:
             self._sizes[app] = size
-            said = self._judge(b64, app)
+            said = self._judge(b64, app) or self._remarks.get(b64)
             if said is not None:
+                self._remarks[b64] = said
                 await self._wire.text(said)
 
     def _judge(self, b64: str, app: int) -> str | None:
@@ -1842,18 +1886,12 @@ class LiveBrain:
         worked = self._worked.get(app)
         return NO_EFFECT + (WORKED.format(points=", ".join(json.dumps([round(v) for v in p]) for p in worked)) if worked else "")
 
-    async def _write_memo(self, new: list[dict]) -> None:
-        """Before a grown connection closes, the model's own note of where the task stands (after the latest
-        results, given on this connection first), for the next connection to start from."""
-        self._memo = ""
+    async def _take_in(self, new: list[dict]) -> None:
+        self._clean = False
         try:
-            self._clean = False
             await self._send_new(new, opening=False)
-            await self._wire.text(NOTE)
-            reply = await self._reply()
-            self._memo = _cut(reply.text, MEMO_KEEP)
         except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
-            self._note({"memo_failed": type(error).__name__})
+            self._note({"take_in_failed": type(error).__name__})
 
     async def _reply(self) -> Reply:
         if self.plan is not None:
@@ -1911,14 +1949,19 @@ class LiveBrain:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
             aim = self._to_look_at(rest)
             if self._clean and prints[:len(self._sent)] == self._sent:
-                await self._write_memo(rest[len(self._sent):])
-                self._noted = prints
+                await self._take_in(rest[len(self._sent):])
             if aim is not None:
                 look = self._look_first(aim)
                 self._reread = look["id"]
                 return Reply(calls=[look])
         if fresh:
-            await self._open(signature)
+            try:
+                await self._open(signature)
+            except OSError as error:
+                if not grown:
+                    raise
+                self._note({"open_again": type(error).__name__})
+                await self._open(signature)
         new = rest[len(self._sent):]
         self._trace({"fresh": fresh, "new": [{"role": m.get("role"), "text": text_of(parts_of(m.get("content")))[:6000],
                                               "pictures": len(pictures_of(parts_of(m.get("content"))))} for m in new]})
@@ -1935,12 +1978,21 @@ class LiveBrain:
             # once, a long-expression run that then stopped): a new one, from a record of the task. Nothing of the
             # unfinished reply was run: its calls are handed out only once it is whole.
             self._note({"retry": type(error).__name__})
+            tried, self._dropped = self._dropped, False
+            if tried:
+                raise
+            if (aim := self._to_look_at(rest)) is not None and _person_said(rest[-1]) is None:
+                look = self._look_first(aim)
+                self._reread, self._dropped = look["id"], True
+                return Reply(calls=[look])
             await self._open(signature)
             await self._send_new(rest, opening=True)
             self._sent = prints
             reply = await self._actions(await self._ask_to_compare(rest))
         reply.ms = int((self._clock() - started) * 1000)
-        self._clean = True
+        self._clean, self._dropped = True, False
+        self._remarks.clear()
+        self._hints.clear()
         self.calls += 1
         if reply.text and not reply.calls:
             self._said.append(reply.text)
@@ -2055,6 +2107,7 @@ class LiveBrain:
             pictured = self._later.get(str(self._prior_result(new, new[waited[-1]])), SETTLE)
             again = self._judge(self._pictured[app], app) == SAME_AGAIN  # the window is as it was
             self._after_wait = {last: (DONE_BEFORE if again else "") + WENT_BACK.format(seconds=pictured)}
+            self._hints[last] = (DONE_BEFORE if again else "") + AS_BEFORE.format(seconds=pictured)
         return looks
 
     def _keep_list(self, new: list[dict]) -> None:
@@ -2092,6 +2145,9 @@ class LiveBrain:
         self._own_given.add(look)
         if not _TREE_WHOLE.search(text):
             if text.lstrip().startswith("Stopped") or RENUMBERED_SAID in text:
+                return history
+            if self._dropped and "ComputerUseError" not in text and any(map(_picture_message, history[at + 1:])):
+                self._note_window("look", self._acting[look], text)
                 return history
             return [m for i, m in enumerate(history) if i != at and not (i > at and _picture_message(m))
                     and not any(c.get("id") == look for c in m.get("tool_calls") or [])]
@@ -2194,14 +2250,14 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._chosen, self._numbers, self._known, self._earlier):
+                         self._windows, self._in_view, self._chosen, self._numbers, self._known, self._earlier):
                 kept.clear()
 
     def _forget_windows(self) -> None:
         self._earlier.update(self._trees_given)
-        self._memo, self._queue = "", []
+        self._queue = []
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                     self._chosen, self._sizes, self._looks):
+                     self._in_view, self._chosen, self._sizes, self._looks, self._unrun, self._hints, self._remarks):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
@@ -2249,6 +2305,23 @@ class LiveBrain:
         self._cut = click["id"] if self._cut is not None else None
         return click
 
+    def _click_at_point(self, last: dict | None) -> dict | None:
+        call_id, said = (last or {}).get("tool_call_id"), text_of(parts_of((last or {}).get("content")))
+        args, app = self._args.get(call_id, {}), self._acting.get(call_id)
+        refused, key = _NO_DELIVERY.search(said), (self._windows.get(app, 0), _action_key({"name": "click", "args": args}))
+        if (args.get("element") is not None or call_id != self._handed or call_id in self._own | self._asked
+                or len(self._sequence.get(app, ())) != 1 or refused is None or "\nTree: " in said or not did_nothing(said)
+                or key in self._missed_points.get(app, {})):
+            return None
+        try:
+            _pixel(args.get("at"), self._sizes.get(app))
+        except Refused:
+            return None
+        click = self._own_call("click", {**args, "app": app})
+        line = click["args"]["code"].split("\n")[1]
+        self.by_number({line: re.sub(r"^app\.click\((.*?)(?:, )?at=.*", rf"app.element({refused[1]}).click(\1)", line)})
+        return self._note_click(app, click)
+
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
         now), and the next ones are the apps and a whole look at the app last acted on, made without a model call."""
@@ -2280,7 +2353,7 @@ class LiveBrain:
         steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
             return self._next_queued(None if steered else last)
-        if (again := None if steered else self._click_again(last)) is not None:
+        if (again := None if steered else self._click_again(last) or self._click_at_point(last)) is not None:
             self._handed = again["id"]
             return again
         if not self._start:
@@ -2302,7 +2375,7 @@ class LiveBrain:
             return call
         self._cut = None if last is None else last.get("tool_call_id")
         for call in self._queue:
-            self._unrun[call["id"]] = DROPPED
+            self._unrun.update(dict.fromkeys(self._members.get(call["id"], [call["id"]]), DROPPED))
         self._queue, self._handed = [], None
         return None
 
@@ -2320,7 +2393,7 @@ class LiveBrain:
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._missed_points, self._banned, self._told, self._outcomes, self._sequence,
-                     self._failed, self._objected, self._no_such):
+                     self._failed, self._objected, self._told_before, self._no_such):
             kept.clear()
         self._missed, self._again, self._acted = False, None, False
 
@@ -2347,7 +2420,7 @@ class LiveBrain:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
         return self._plainly({"id": call_id, "name": COMPUTER_USE,
-                              "args": in_language(translate(name, args, None, window=self._windows.get(args.get("app"), 0)), self._chinese)})
+                              "args": in_language(translate(name, args, self._sizes.get(args.get("app")), window=self._windows.get(args.get("app"), 0)), self._chinese)})
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -2403,6 +2476,7 @@ class LiveBrain:
                     held = c
                     break
                 group.append(c)
+                self._asked.update([c["id"]] if asks else [])
                 if asks or ends_group(c["name"], c["args"]) or self._windows.get(self._app_of(c), 0) is None:
                     break
             calls, refusals = [], []
@@ -2427,10 +2501,10 @@ class LiveBrain:
                 group = []
             for i, c in enumerate(group):
                 app = self._app_of(c)
-                if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and not self._bulk_warned
+                if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and NOT_SCROLLED not in self._warned
                         and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))
                         and not (i == 0 and self._in_open_menu(c))):
-                    self._bulk_warned = True
+                    self._warned.add(NOT_SCROLLED)
                     refusals.append((c, NOT_SCROLLED))
                     continue
                 failed = self._failed.get(_action_key(c))
@@ -2527,7 +2601,8 @@ class LiveBrain:
                 yield call_id, text_of(parts_of(m.get("content")))
 
     def _last_did_nothing(self) -> bool:
-        return did_nothing(next(iter(self._actions_done()), ("", ""))[1])
+        said = next(iter(self._actions_done()), ("", ""))[1].lstrip()
+        return did_nothing(said) or said.startswith("Not run") and not _ENDS_HERE.search(said)
 
     def _last_stopped_early(self) -> bool:
         call_id, text = next(iter(self._actions_done()), ("", ""))
@@ -2586,7 +2661,7 @@ class LiveBrain:
         return is_right(last) and went_through(text) and self._app_of({"args": last}) == self._app_of(call)
 
     async def _objection(self, answer: str) -> str | None:
-        """Why this finish is sent back, each reason at most once in a task."""
+        """Why this finish is sent back, each reason at most once in a task, and once more after a move."""
         if self.calls == 0:
             return None
         besides = await self._besides_no_such_app(answer)
@@ -2757,8 +2832,11 @@ class LiveBrain:
         if args.get("element") is None and args.get("at") is None and missing in self._no_such:
             raise Refused(NO_SUCH.format(name=missing, count=self._no_such[missing] or "no"))
         aimed = args.get("element") is not None or args.get("at") is not None
+        lists = self._lists(app)[:2 if aimed else None]
+        view = self._in_view.get(app) if args.get("at") is not None and args.get("element") is None else None
+        of_seen = lists if view is None else [await aside(_lines_of_windows, tree, view) for tree in lists]
         found = args
-        for tree in self._lists(app)[:2 if aimed else None]:
+        for tree in of_seen:
             found = await aside(_as_titled, args, tree)
             if found != args:
                 break
@@ -2766,14 +2844,19 @@ class LiveBrain:
         named = type(number) is int and any(title.lower() in w.lower() for w in self._labels.words(number))
         if _RIGHT_SAID.match(title) and not named:
             raise Refused(SET_RIGHT)
-        if found != args or app not in self._outdated and app not in self._earlier:
+        elsewhere = [given for tree in lists if of_seen != lists and (given := await aside(_as_titled, args, tree)) not in (args, found)]
+        if (found != args or app not in self._outdated and app not in self._earlier) and not elsewhere:
             return found
         listed = await self._as_listed(app, args)
-        now, before = (self._asks({"name": "click", "args": given}) for given in (args, listed))
-        return {**args, "title": STILL_ASKED.format(title=missing[:90])} if before and not now else args
+        now, *older = (self._asks({"name": "click", "args": given}) for given in (found, *elsewhere, listed))
+        return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
 
     async def _as_listed(self, app: int | None, args: dict) -> dict:
-        return await aside(_as_titled, args, self._trees_given.get(app) or self._earlier.get(app, ""))
+        for trees in (self._newest_given, self._trees_given, self._earlier):
+            given = await aside(_as_titled, args, trees.get(app, ""))
+            if given != args:
+                return given
+        return args
 
     def _look_args(self, app: int | None, args: dict) -> dict:
         """A look's arguments, at the window the model chose in this app before when it names none.
@@ -2942,7 +3025,9 @@ class LiveBrain:
     async def _send_new(self, new: list[dict], opening: bool) -> None:
         """What the connection has not seen: outputs for its actions (each with its picture), then any user
         message; on a new connection with history before it, that history as a record first."""
+        self._hints.update({n: f"[you: {self._names.get(n)}] {self._args.get(n, {}).get('title', '')} [result] {why}" for n, why in self._unrun.items()})
         if opening:
+            self._unrun.clear()
             i = len(new)
             while i > 0 and new[i - 1].get("role") == "user" and not _picture_message(new[i - 1]):
                 i -= 1
@@ -2950,17 +3035,24 @@ class LiveBrain:
             history, opened = await self._without_opened_list(history)
             history = self._with_the_look(history)
             if history:
-                covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
-                noted = len(self._as_given(new[:min(covered, i)]))
-                record, picture = await on_a_thread(recap, history, self._names, self._args, self._memo, noted, self._groups)
-                await self._wire.text(record + self._no_list())
+                record, picture = await on_a_thread(recap, history, self._names, self._args, self._groups)
+                await self._wire.text("\n".join([record, *self._hints.values()]) + self._no_list())
+                told = {*self._objected, *self._warned}
+                self._objected = [why for why in self._objected if why in self._told_before]
+                self._warned &= self._told_before
+                self._told_before |= told
                 last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
-                last_app = self._acting.get(last_id)
+                last_app = self._acting.get(self._groups.get(last_id, [last_id])[-1])
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
                             "")
                 # The record's last result is in it in full, but may show no whole tree.
                 await read_ahead(last)
                 self._labels.saw(last)
+                others = [tree for app in self._trees if app != last_app and (tree := await self._stored_tree(app, "")) is not None]
+                for tree in others:
+                    most = self._wire.reopen_at // 10 // len(others)
+                    start = tree if len(tree) <= most else tree[:most].rpartition("\n")[0]
+                    await self._wire.text(tree if start == tree else f"{start}\n{CUT_REST.format(left=len(tree) - len(start))}")
                 stored = await self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
                 if stored is not None:
                     await self._wire.text(stored)
@@ -2991,7 +3083,7 @@ class LiveBrain:
                 # One call for several of the model's actions: each answered, the last with the result itself.
                 members = self._members.pop(m["tool_call_id"])
                 text = text_of(parts)
-                through = went_through(text) or closed_after(text)
+                through = went_through(text) or closed_after(text) or self._closed_the_app(members, text)
                 for member in members[:-1]:
                     if member in self._pending:
                         await self._result(member, "Action [dispatched]" if through else FUSED_FAILED, [], [])
@@ -3069,6 +3161,11 @@ class LiveBrain:
         if name not in ("look", "apps", "wait", "open", WATCH):
             self._acted = went_through(text) or closed_after(text)
         self._acted = self._acted or _paste_unsure(text)
+        if any(gone.search(text) for gone in (_APP_CLOSED, _WINDOW_GONE, _HAS_CLOSED, _GONE)):
+            self._kept_trees.add(app)
+        if self._closed_the_app(group or [call_id], text):
+            text = APP_CLOSED
+            self._chosen.pop(app, None)
         if closed_after(text) and "ComputerUseError" in text:
             text = _UNCONFIRMED.sub("Sent.", text)
             await read_ahead(text)
@@ -3076,15 +3173,17 @@ class LiveBrain:
             self._list(text)
         self._note_window(name, app, text)
         quiet = call_id in self._quiet
+        told = await aside(self._of_paste, [call_id] if group is None else group, text)
+        if told:
+            self._hints[call_id] = told
         parent = self._parent.get(call_id)
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
                 said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
-                self._lines.setdefault(parent, []).append(await aside(self._of_paste, [call_id] if group is None else group, text)
-                                                          + self._line(call_id, said))
+                self._lines.setdefault(parent, []).append(told + self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
-            await self._wire.output(parent, await aside(self._of_paste, [call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
+            await self._wire.output(parent, told + "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             pictures = await self._own_result(call_id, name, app, text, pictures)
@@ -3094,7 +3193,7 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
-            await self._wire.output(call_id, await aside(self._of_paste, [call_id] if group is None else group, text) + self._app_number(name, app)
+            await self._wire.output(call_id, told + self._app_number(name, app)
                                     + (slim(text, part) or "(no output)") + _other_windows(text))
         await self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
@@ -3102,6 +3201,10 @@ class LiveBrain:
             for b64 in pictures:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
+
+    def _closed_the_app(self, call_ids: list[str], text: str) -> bool:
+        closed = _APP_CLOSED.search(text)
+        return closed is not None and went_through(text[:closed.start()]) and self._ran(text, call_ids) >= len(call_ids)
 
     def _check_failed(self, call_id: str, text: str) -> bool:
         return (call_id == self._checking and not self._is_kept(call_id) and RENUMBERED_SAID not in text
@@ -3148,7 +3251,7 @@ class LiveBrain:
         fields = {args.get("element") for args in replaced if not LINES.search(str(args["text"]))}
         fields -= {int(line[1]) for line in _SENT_TO.finditer(text) if line[1] and line[2] in ("key", "paste")}
         at = _FAILED_AT.search(text)
-        if (not fields or went_through(text) or closed_after(text) or text.lstrip().startswith("Not run")
+        if (not fields or went_through(text) or closed_after(text) or text.lstrip().startswith(("Not run", APP_CLOSED))
                 or at is not None and int(at[1]) not in fields):
             return ""
         failed = _FAILED_STEP.search(text)
@@ -3169,7 +3272,7 @@ class LiveBrain:
     def run_over(self) -> None:
         """The agent's run ended. What the brain read and the model was not yet told of stays here: the next run in this
         conversation is about other words."""
-        untold = self._own - self._own_given
+        self._dropped, untold = False, self._own - self._own_given
         self._untitled |= {call_id for call_id in untold if self._names.get(call_id) == "apps"}
         self._kept_ids |= {call_id for call_id in untold if self._names.get(call_id) == "look"}
 
@@ -3207,7 +3310,7 @@ class LiveBrain:
         if call_id in self._later:
             return self._after_wait.get(call_id, AFTER_CLICK.format(seconds=self._later[call_id]))
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
-        return why + GIVEN[name].format(app=app)
+        return why + GIVEN["point" if self._args[call_id].get("at") is not None else name].format(app=app)
 
     def _listed(self, call_id: str, text: str) -> str:
         """The list of apps as the model may have it: without the windows' titles when an earlier run left it
@@ -3251,6 +3354,7 @@ class LiveBrain:
             self._chosen.pop(app, None)  # it may have closed
         elif shown is not None and not failed:
             self._windows[app] = shown
+            self._in_view[app] = _windows_in_view(text) or [shown]
         elif name == "open" and _OPENED_APP.search(text) is not None and _TREE_WHOLE.search(text) is None:
             self._windows.setdefault(app, None)
 
@@ -3261,6 +3365,8 @@ class LiveBrain:
             self._unlisted = not said.startswith((STEERED_NOTE, INTERRUPTED))
             return
         self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
+        if _APP_LINE.search(text):
+            self._kept_trees |= self._trees.keys() - self._windowed
         self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
                          for n, name, titles in _RUNNING_LINE.findall(text)}
 
@@ -3318,7 +3424,7 @@ class LiveBrain:
         if app is None or _TREE_WHOLE.search(last) or _NO_TREE.search(last) or app not in self._trees:
             await self._keep_tree(app, last, part)
             return None
-        if app in self._kept_trees or app in self._outdated:
+        if app in self._kept_trees or app in self._outdated or _APP_CLOSED.search(last):
             return None
         return STORED_TREE.format(app=app) + "\n" + await aside(_slim_tree, self._trees[app], self._parts[app])
 
@@ -3418,7 +3524,7 @@ def _local_name(env: Mapping[str, str]) -> str:
 
 # Every brain that OPENSKYDIVE_BRAIN can name.
 BRAINS = {QWEN_OMNI: Brain(lambda env: live_qwen.MODEL, _qwen_wires),
-          GEMINI_LIVE: Brain(lambda env: live_gemini.DEFAULT_MODEL, _shared_session),
+          GEMINI_LIVE: Brain(live_gemini.model_of, _shared_session),
           QWEN4_LOCAL: Brain(_local_name, _local_wires)}
 
 

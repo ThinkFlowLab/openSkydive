@@ -62,11 +62,11 @@ class Steps:
                                    saw=self.authorize.saw, given_back=lambda: None,
                                    names=lambda: self._bindings.names("s1"))
 
-    async def step(self, title: str, code: str, worked: bool = True):
+    async def step(self, title: str, code: str, worked: bool = True, said: str = ""):
         outcome = await screen({"title": title, "code": code}, self.authorize, element_check=self._check)
         if isinstance(outcome, Call):
             self._bindings.ran(code, "s1", whole=worked)
-            self.authorize.code_ran(code, worked)
+            self.authorize.code_ran(code, worked, said)
             receipt = {"transport": "globalHID", "state": "invoked"} if code.startswith("computer.click") else ""
             self.authorize.step_ended("tool_result", {"result": receipt})
         return outcome

@@ -26,7 +26,12 @@ Headers (the key included) pass through and are never logged; request bodies are
 """
 from __future__ import annotations
 
-import contextlib, http.client, http.server, json, os, re, signal, socketserver, ssl, subprocess, sys, threading, time
+import contextlib, http.client, http.server, json, os, re, signal, ssl, subprocess, sys, threading, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live"))
+
+from local_server import LocalServer  # noqa: E402
 
 UP = "openrouter.ai"
 TEST_UPSTREAM = os.environ.get("DEMO_PROXY_TEST_UPSTREAM")  # host:port of a plain-HTTP stand-in, self-test only
@@ -175,8 +180,7 @@ def handler(want: str, pin: str | None, log: str, *, tape=None):
     return H
 
 
-class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
-    daemon_threads = True
+S = LocalServer
 
 
 def start(*args: str, **options) -> subprocess.Popen:

@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from ..controls import SAID, Control
@@ -14,6 +14,13 @@ _NO_NAMES = frozenset({
     "here", "there", "it", "this", "that", "them", "the", "first", "second", "third", "fourth", "fifth", "last", "other", "same",
     "button", "link", "tab", "checkbox", "这里", "那里", "这个", "那个", "它",
 })
+
+
+@dataclass(frozen=True)
+class Native:
+
+    action: str
+    proves: bool  # the element then tells whether the action worked
 
 
 @dataclass(frozen=True)
@@ -33,6 +40,11 @@ class Aimed:
     already_zh: str = ""
     unless: Callable[[re.Match[str]], bool] = lambda heard: False  # words that fit and mean something else
     only_browsers: bool = False
+    native: Mapping[str, Native] | None = None  # by system, the element's own action, for a command that clicks nothing
+    not_seen: str = "notSeen"
+    not_seen_zh: str = "已按下“{name}”，但 openSkydive 没能看到它发生变化。"
+    changed: str = "controlChanged"
+    unsure: str = "pressUnsure"
 
     def locate(self, tree: str, heard: re.Match[str]) -> Control | None:
         article = heard.groupdict().get("article") or ""

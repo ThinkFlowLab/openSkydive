@@ -27,13 +27,14 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import rerun  # noqa: E402  (puts this checkout's bridge and qa/local-model first on the path)
 import common  # noqa: E402
+from local_server import LocalServer  # noqa: E402
 
 from openskydive_bridge import screen_stream as ss  # noqa: E402
 
@@ -117,7 +118,7 @@ def serve(page: str):
             self.end_headers()
             self.wfile.write(body)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = LocalServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

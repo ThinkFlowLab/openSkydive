@@ -1,0 +1,776 @@
+What: on Windows a window in the background can be closed after its menu was opened, and its title bar buttons work.
+  Two causes left a window that could not be closed, in Notepad and in a plain window with a menu alike, and a third
+  pressed the wrong button:
+  1. Escape closes a menu's popup and leaves the menu bar active. A window ignores system commands while its thread is in
+     that loop, and WindowPattern.Close is one: it reported no error and the window stayed. The driver's own cleanup
+     stopped too once the popup was gone. Closing a window and the cleanup now share one step, DirectedMenu.Leave: only
+     when the window's thread is in a menu of that window, it sends WM_CANCELMODE and waits up to 250 ms for the end.
+     If the menu stays, closing is refused as not sent.
+  2. A posted press on close, minimize, maximize or help started a loop in the window that waits for the real mouse
+     button. No posted message ended it, WM_CLOSE included. The driver now sends the button's own system command
+     (WM_SYSCOMMAND) on release, and nothing on press. The mouse messages for a left click on these buttons are gone.
+  3. The window's answer to WM_NCHITTEST places these buttons where they were before desktop composition: 52 pixels wide
+     at 150 % scaling where 70 are drawn. The middle of the drawn Maximize was answered as Minimize, and the outer part of
+     Close as Maximize. The driver now asks the window for its drawn buttons (WM_GETTITLEBARINFOEX) and the drawn one
+     decides. A window that draws its own frame (no composition for it) keeps its own answer. Two reports are wrong for
+     maximized windows and are allowed for: the buttons reach the top of the screen, above the reported rectangles, and in
+     a right-to-left window the reported Close spans the title bar, so a click on the title there presses nothing.
+  No name or class of an application is looked at.
+Default behaviour changed: yes, as above, for windows in the background. A left click on a button that is missing or
+  unavailable is refused, and so is a drag that starts on one of these buttons. Other clicks on a window's frame, such as
+  on the title, are as before.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0089)
+Upstream: TODO
+Remove when: the pinned commit closes a window whose menu bar is active and sends the title bar buttons' commands.
+Test: tests/regression/test_windows_close_window.py, tests/native/windows/DirectedInputTests.cs
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs b/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs
+index 3d287c2..b273dd4 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs
+@@ -343,6 +343,28 @@ namespace ComputerUse.Windows
+             return opened;
+         }
+ 
++        // A window ignores its system commands while its thread is in a menu
++        // loop, also once the last popup is closed. Without one this sends
++        // nothing. False: the loop is still there.
++        internal static bool Leave(Window root, int timeout)
++        {
++            uint pid;
++            uint thread = Native.GetWindowThreadProcessId(root.Handle, out pid);
++            Func<IntPtr> owner = () => {
++                var q = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
++                return Native.GetGUIThreadInfo(thread, ref q) && Native.Inside(root.Handle, q.MenuOwner)
++                    ? q.MenuOwner : IntPtr.Zero;
++            };
++            var window = owner();
++            if (window == IntPtr.Zero) return true;
++            UIntPtr ignored;
++            if (Native.SendMessageTimeoutRaw(window, 0x1f, IntPtr.Zero, IntPtr.Zero, 35, (uint)Math.Max(1, timeout),
++                                             out ignored) == IntPtr.Zero) return owner() == IntPtr.Zero;
++            double stop = NativeDragSession.Uptime + 250;
++            while (owner() != IntPtr.Zero && NativeDragSession.Uptime < stop) Thread.Sleep(2);
++            return owner() == IntPtr.Zero;
++        }
++
+         internal void Cancel()
+         {
+             if (!started) return;
+@@ -370,17 +392,12 @@ namespace ComputerUse.Windows
+                 if (NativeMenuItem.GetMenu(root.Handle) != bar || Queue().MenuOwner != root.Handle) return;
+                 // Do not dismiss a new user-owned menu that happens to
+                 // be running on the same thread as the old one.
+-                if (popups.Count == 0 && Native.GetForegroundWindow() == root.Handle) return;
+-                if (popups.Count != 0 && (Native.Generation(popups[0].Handle) != popups[0].Generation ||
+-                                         !Owns(popups[0].Handle, menus[0]))) return;
+-                UIntPtr ignored;
+-                if (Native.SendMessageTimeoutRaw(root.Handle, 0x1f, IntPtr.Zero, IntPtr.Zero, 35,
+-                                                 (uint)Math.Max(1, stop - NativeDragSession.Uptime), out ignored) ==
+-                    IntPtr.Zero)
+-                    throw new Failure("execution_unknown", "could not cancel the original menu");
+-                stop = NativeDragSession.Uptime + 250;
+-                while (Queue().MenuOwner == root.Handle && NativeDragSession.Uptime < stop) Thread.Sleep(2);
+-                if (Queue().MenuOwner == root.Handle)
++                // Escape can have closed our popup and left the menu bar
++                // active. In the background that is still our own loop.
++                bool open = popups.Count != 0 && Native.Generation(popups[0].Handle) == popups[0].Generation &&
++                            Owns(popups[0].Handle, menus[0]);
++                if (!open && Native.GetForegroundWindow() == root.Handle) return;
++                if (!Leave(root, (int)(stop - NativeDragSession.Uptime)))
+                     throw new Failure("execution_unknown", "the application retained its menu loop");
+             }
+             catch (NativeWindowEnded) { /* The original menu ended with its window. */ }
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 62f237e..483ddcd 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -25,6 +25,7 @@ namespace ComputerUse.Windows
+         readonly uint down, up;
+         readonly int value, data, modifiers;
+         int? frameHit;
++        int frameCommand;
+         readonly bool key, queued, held, wheel;
+         bool localEntry, skipBorrow;
+         readonly bool accelerator;
+@@ -806,10 +807,19 @@ namespace ComputerUse.Windows
+                 ProjectStart();
+                 frameHit = PointerFrame.Refresh(frameHit, NativeClientPoint.FrameHit(root.Handle, start, timeout));
+             }
++            if (first)
++            {
++                frameCommand = PointerFrame.Command(down, frameHit,
++                    (Native.GetWindowLongPtr(root.Handle, -16).ToInt64() & 0x1000000) != 0);
++                if (frameCommand != 0 && held)
++                    throw new DirectedNotSent("input_unavailable", "a title bar button cannot start a drag");
++                if (frameCommand != 0 && !NativeMenuItem.AcceptsSystemCommand(root.Handle, frameCommand))
++                    throw new DirectedNotSent("input_unavailable", "the title bar button is unavailable");
++            }
+             var target = root;
+             var position = first || !held ? start : Point(command);
+             var region = frameHit;
+-            if (!first)
++            if (!first && frameCommand == 0)
+             {
+                 Native.GUI gui;
+                 if (TryQueue(out gui) && gui.Capture != IntPtr.Zero && Native.Inside(root.Handle, gui.Capture))
+@@ -832,12 +842,16 @@ namespace ComputerUse.Windows
+             var parameter = NativeClientPoint.Pack(point.X, point.Y);
+             int argument;
+             uint message = PointerFrame.Message(down, up, first, end, region, out argument);
++            if (frameCommand != 0) { message = 0x112; argument = frameCommand; }
+             Validate();
+             Check(target);
+             if (first) entering(this);
+             CheckOwnership();
+-            limit.Remaining(NativeDragSession.Uptime, timeout);
+-            if (!PostMessage(target.Handle, message, new IntPtr(argument), parameter))
++            int remaining = limit.Remaining(NativeDragSession.Uptime, timeout);
++            // The command acts on release, like the button.
++            if (frameCommand != 0 && end && !DirectedMenu.Leave(root, Math.Min(250, remaining)))
++                throw new DirectedNotSent("input_unavailable", "the window is still in its menu");
++            if ((frameCommand == 0 || end) && !PostMessage(target.Handle, message, new IntPtr(argument), parameter))
+                 throw new DirectedNotSent("input_unavailable", "the window rejected the frame gesture (Win32 " +
+                                           Marshal.GetLastWin32Error() + ")");
+             pressed = !end;
+@@ -1233,6 +1247,8 @@ namespace ComputerUse.Windows
+             pendingMouseUp = false;
+             if (!captureOnly && (closed || !pressed)) return;
+             closed = true;
++            // Nothing was sent for a title bar button before its release.
++            if (frameCommand != 0) return;
+             try
+             {
+                 root.Validate();
+diff --git a/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs b/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs
+index 6eda7f2..7ef206c 100644
+--- a/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs
++++ b/os_adapter/windows/Sources/Control/Directed/NativeMenuItem.cs
+@@ -31,6 +31,7 @@ namespace ComputerUse.Windows
+ 
+         [DllImport("user32.dll")] internal static extern IntPtr GetMenu(IntPtr h);
+         [DllImport("user32.dll")] static extern IntPtr GetSystemMenu(IntPtr h, bool revert);
++        [DllImport("user32.dll")] static extern uint GetMenuState(IntPtr menu, uint item, uint flags);
+         [DllImport("user32.dll")] internal static extern int GetMenuItemCount(IntPtr menu);
+         [DllImport("user32.dll")] static extern bool GetMenuBarInfo(IntPtr h, int kind, int item, ref Bar result);
+         [DllImport("user32.dll")] static extern int MenuItemFromPoint(IntPtr h, IntPtr menu, Native.POINT p);
+@@ -52,6 +53,20 @@ namespace ComputerUse.Windows
+             Disabled = (item.State & 3) != 0;
+         }
+ 
++        // What Windows does with a press on the title bar button of this
++        // command: nothing without the button, or when it is unavailable.
++        internal static bool AcceptsSystemCommand(IntPtr window, int command)
++        {
++            long style = Native.GetWindowLongPtr(window, -16).ToInt64();
++            if (command == 0xf020) return (style & 0x20000) != 0;
++            if (command == 0xf030) return (style & 0x10000) != 0;
++            if (command != 0xf060) return true;
++            // A window menu without the command makes the button unavailable
++            // too: its state is then all ones.
++            IntPtr menu = GetSystemMenu(window, false);
++            return menu == IntPtr.Zero || (GetMenuState(menu, (uint)command, 0) & 3) == 0;
++        }
++
+         static bool Query(IntPtr site, bool top, int index, out Bar result)
+         {
+             result = new Bar { Size = Marshal.SizeOf(typeof(Bar)) };
+diff --git a/os_adapter/windows/Sources/Control/NativeClientPoint.cs b/os_adapter/windows/Sources/Control/NativeClientPoint.cs
+index 8499168..9d512cb 100644
+--- a/os_adapter/windows/Sources/Control/NativeClientPoint.cs
++++ b/os_adapter/windows/Sources/Control/NativeClientPoint.cs
+@@ -66,13 +66,53 @@ namespace ComputerUse.Windows
+                 throw new Failure("input_unavailable", "the point left the original window frame");
+             if (NativeMenuItem.At(handle, true, screen) != null) return 5; // HTMENU
+             UIntPtr result;
++            double limit = NativeDragSession.Uptime + Math.Max(1, Math.Min(100, timeout));
+             if (Native.SendMessageTimeoutRaw(handle, 0x84, IntPtr.Zero, Pack(screen.X, screen.Y),
+                                              1 | 2 | 32, (uint)Math.Max(1, Math.Min(100, timeout)), out result) == IntPtr.Zero)
+                 return PointerFrame.Pending;
+             int hit = unchecked((int)result.ToUInt64());
++            if (hit == 2 || hit == 8 || hit == 9 || hit == 20 || hit == 21)
++                return DrawnButton(handle, screen, hit, (int)(limit - NativeDragSession.Uptime));
+             return hit == 1 ? (int?)null : hit;
+         }
+ 
++        // Desktop composition draws the title bar buttons wider than the
++        // places DefWindowProc answers for: the middle of a drawn Maximize
++        // can be answered as Minimize. What is drawn there decides. A window
++        // that draws its own frame keeps its own answer.
++        // In a maximized window the buttons reach the top of the screen, above
++        // the reported rectangles. In a maximized right-to-left window the
++        // reported Close spans the title bar: there it only counts where the
++        // window answers a button and no other button is drawn.
++        static int DrawnButton(IntPtr window, Native.POINT screen, int hit, int timeout)
++        {
++            int composed;
++            if (Native.DwmGetWindowAttribute(window, 1, out composed, 4) != 0 || composed == 0) return hit;
++            const int size = 140; // TITLEBARINFOEX
++            var data = Marshal.AllocHGlobal(size);
++            try
++            {
++                for (int i = 0; i < size; i += 4) Marshal.WriteInt32(data, i, 0);
++                Marshal.WriteInt32(data, size);
++                UIntPtr ignored;
++                if (Native.SendMessageTimeoutRaw(window, 0x33f, IntPtr.Zero, data, 1 | 2 | 32,
++                                                 (uint)Math.Max(1, timeout), out ignored) == IntPtr.Zero)
++                    return PointerFrame.Pending;
++                var whole = Native.Bounds(window);
++                int middle = whole.Left + whole.Width / 2;
++                for (int i = 2; i < 6; i++) // Close is last
++                {
++                    if ((Marshal.ReadInt32(data, 20 + 4 * i) & 0x8000) != 0) continue; // STATE_SYSTEM_INVISIBLE
++                    int left = Marshal.ReadInt32(data, 44 + 16 * i), right = Marshal.ReadInt32(data, 52 + 16 * i);
++                    if (hit == 2 && left <= middle && middle < right) continue;
++                    if (screen.X >= left && screen.X < right && screen.Y < Marshal.ReadInt32(data, 56 + 16 * i))
++                        return i == 2 ? 8 : i == 3 ? 9 : i == 4 ? 21 : 20;
++                }
++                return hit;
++            }
++            finally { Marshal.FreeHGlobal(data); }
++        }
++
+         internal static Window Receiver(Window root, Native.POINT screen, Request request)
+         {
+             var handle = root.Handle;
+diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+index 5b0becb..9e015b0 100644
+--- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
++++ b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+@@ -532,6 +532,14 @@ namespace ComputerUse.Windows
+         [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
+         static extern bool PostWindowMessage(IntPtr window, uint message, IntPtr key, IntPtr value);
+ 
++        // WindowPattern.Close is a system command: a window whose menu is
++        // open, or was just closed with Escape, ignores it without an error.
++        static void LeaveMenu(Window window)
++        {
++            if (!DirectedMenu.Leave(window, 250))
++                throw new DirectedNotSent("input_unavailable", "the window is still in its menu");
++        }
++
+         static Action PrepareClose(NativeWindowRecord window, Request r)
+         {
+             var w = window.Native;
+@@ -547,13 +555,14 @@ namespace ComputerUse.Windows
+                         root.TryGetCurrentPattern(WindowPattern.Pattern, out provider))
+                     {
+                         var pattern = (UIA.IUIAutomationWindowPattern)provider;
+-                        return () => { w.Validate(); pattern.Close(); };
++                        return () => { w.Validate(); LeaveMenu(w); pattern.Close(); };
+                     }
+                 }
+                 catch (COMException) { r.Check(); }
+             }
+             return () => {
+                 w.Validate();
++                LeaveMenu(w);
+                 if (!PostWindowMessage(w.Handle, 0x10, IntPtr.Zero, IntPtr.Zero))
+                     throw new DirectedNotSent("input_unavailable", "WM_CLOSE failed (Win32 " +
+                                               Marshal.GetLastWin32Error() + ")");
+@@ -626,7 +635,10 @@ namespace ComputerUse.Windows
+             case "ScrollItem.ScrollIntoView":
+                 return WithRepaint(() => ((UIA.IUIAutomationScrollItemPattern)pattern).ScrollIntoView());
+             case "Window.Close":
+-                return WithRepaint(() => ((UIA.IUIAutomationWindowPattern)pattern).Close());
++                return WithRepaint(() => {
++                    LeaveMenu(node.Window.Native);
++                    ((UIA.IUIAutomationWindowPattern)pattern).Close();
++                });
+             default:
+                 throw new Failure("invalid_request", "unknown native UIA action");
+             }
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+index 3adfcde..c3f584d 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+@@ -25,6 +25,23 @@ namespace ComputerUse.Windows
+             return hit.HasValue ? message - 0x160u : message;
+         }
+ 
++        // A left DOWN on a title bar button starts a loop in the window's
++        // procedure that follows the real mouse and ends with its button.
++        // No message ends it, and the window can then not be closed. What
++        // the button does is a system command of its own.
++        internal static int Command(uint down, int? hit, bool maximized)
++        {
++            if (down != 0x201) return 0;
++            switch (hit)
++            {
++            case 8: return 0xf020;                      // HTMINBUTTON: SC_MINIMIZE
++            case 9: return maximized ? 0xf120 : 0xf030; // HTMAXBUTTON: SC_RESTORE, SC_MAXIMIZE
++            case 20: return 0xf060;                     // HTCLOSE: SC_CLOSE
++            case 21: return 0xf180;                     // HTHELP: SC_CONTEXTHELP
++            default: return 0;
++            }
++        }
++
+         internal static int? Refresh(int? before, int? current)
+         {
+             if (before.HasValue && current.HasValue)
+diff --git a/tests/native/windows/DirectedInputTests.cs b/tests/native/windows/DirectedInputTests.cs
+index 522363c..a6b488a 100644
+--- a/tests/native/windows/DirectedInputTests.cs
++++ b/tests/native/windows/DirectedInputTests.cs
+@@ -285,6 +285,14 @@ namespace ComputerUse.Windows
+             Check(PointerFrame.Message(0x209, 0x208, true, false, PointerFrame.Pending, out state) == 0xa9 && state == 0 &&
+                   PointerFrame.Message(0x204, 0x205, false, true, 5, out state) == 0xa5 && state == 5,
+                   "A frame gesture retains middle double-click, right release and unresolved hit semantics.");
++            Check(PointerFrame.Command(0x201, 8, false) == 0xf020 && PointerFrame.Command(0x201, 9, false) == 0xf030 &&
++                  PointerFrame.Command(0x201, 9, true) == 0xf120 && PointerFrame.Command(0x201, 20, false) == 0xf060 &&
++                  PointerFrame.Command(0x201, 21, false) == 0xf180,
++                  "A press on a title bar button is its system command, not a wait for the real mouse.");
++            Check(PointerFrame.Command(0x204, 20, false) == 0 && PointerFrame.Command(0x203, 20, false) == 0 &&
++                  PointerFrame.Command(0x201, 2, false) == 0 && PointerFrame.Command(0x201, 5, false) == 0 &&
++                  PointerFrame.Command(0x201, PointerFrame.Pending, false) == 0 && PointerFrame.Command(0x201, null, false) == 0,
++                  "Other buttons and other parts of the frame keep their mouse messages.");
+             Check(PointerFrame.Refresh(PointerFrame.Pending, 2) == 2 &&
+                   PointerFrame.Refresh(5, PointerFrame.Pending) == 5 &&
+                   PointerFrame.Refresh(0, PointerFrame.Pending) == 0,
+diff --git a/tests/regression/test_windows_close_window.py b/tests/regression/test_windows_close_window.py
+new file mode 100644
+index 0000000..4de9f1b
+--- /dev/null
++++ b/tests/regression/test_windows_close_window.py
+@@ -0,0 +1,72 @@
++# coding: utf-8
++"""Windows close, minimize and maximize in the background, after a menu too, on a desktop nobody sees."""
++
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++NATIVE = ROOT / "os_adapter/windows"
++pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows and the Framework compiler")
++
++
++@pytest.fixture(scope="module")
++def fixture(tmp_path_factory):
++    folder = tmp_path_factory.mktemp("close-window")
++    framework = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319")
++    compiler = framework / "csc.exe"
++    if not compiler.is_file():
++        pytest.skip("needs the .NET Framework 4.8 compiler")
++
++    def run(*command):
++        done = subprocess.run([str(part) for part in command], cwd=NATIVE, capture_output=True, timeout=120)
++        assert done.returncode == 0, (done.stdout + done.stderr).decode(errors="replace")
++
++    run(compiler, "/nologo", "/platform:x64", f"/out:{folder / 'import-uia.exe'}", NATIVE / "Build/ImportUia.cs")
++    run(folder / "import-uia.exe", folder)
++    references = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "System.Windows.Forms"]
++    references += [f"WPF/{name}" for name in ("WindowsBase", "UIAutomationClient", "UIAutomationTypes",
++                                               "UIAutomationProvider", "UIAutomationClientsideProviders")]
++    program = folder / "close-window.exe"
++    arguments = ["/nologo", "/platform:x64", "/main:ComputerUse.Windows.CloseWindowFixture", f"/out:{program}",
++                 *(f"/reference:{framework / name}.dll" for name in references),
++                 f"/reference:{folder / 'Interop.NativeUIA.dll'}",
++                 *sorted((NATIVE / "Sources").rglob("*.cs")), ROOT / "tests/regression/windows_fixtures/close_window.cs"]
++    (folder / "fixture.rsp").write_text("".join(f'"{argument}"\n' for argument in arguments), encoding="utf-8-sig")
++    run(compiler, f"@{folder / 'fixture.rsp'}")
++    return program
++
++
++CASES = {
++    "close": "a window without an open menu closes",
++    "menu": "a window closes while its menu is open",
++    "escaped": "a window closes after Escape closed its menu, but left the menu bar active",
++    "escaped-message": "the same without a UI Automation root",
++    "escaped-button": "the same with the title bar button",
++    "returned": "the driver leaves the menu bar when it takes back the menu it opened",
++    "button": "the close button closes the window",
++    "minimize": "the minimize button does, and the window can be closed afterwards",
++    "maximize": "the maximize button does, twice, and the window can be closed afterwards",
++    "drawn-minimize": "the minimize button does at the edge of what is drawn",
++    "drawn-maximize": "the same for the maximize button, which is not the minimize button there",
++    "drawn-close": "the same for the close button, which is not the maximize button there",
++    "maximized-title": "a click on the title of a maximized window presses no button",
++    "maximized-top": "the buttons of a maximized window reach the top of the screen",
++    "rtl-maximized-title": "a click on the title of a maximized right-to-left window does not close it",
++    "rtl-maximized-buttons": "the buttons of that window are where they are drawn",
++    "help": "the help button leaves a window that can be closed",
++    "caption": "a click on the title itself is what it was",
++    "drag": "a drag that starts on a button is refused before anything is sent",
++    "noclose": "an unavailable close button is refused",
++    "removed": "the same when the window menu has no close command",
++}
++
++
++@pytest.mark.parametrize("case", CASES)
++def test_a_background_window_acts_on_its_buttons_and_closes(fixture, tmp_path, case):
++    """Before: the window kept waiting for the mouse, or ignored the request because its menu bar was active."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), case, str(result)], check=True, timeout=60)
++    assert result.read_text(encoding="utf-8") == "", CASES[case]
+diff --git a/tests/regression/windows_fixtures/close_window.cs b/tests/regression/windows_fixtures/close_window.cs
+new file mode 100644
+index 0000000..5da7ac7
+--- /dev/null
++++ b/tests/regression/windows_fixtures/close_window.cs
+@@ -0,0 +1,362 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.ComponentModel;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // An ordinary window with a menu bar, in a process of its own on a
++    // desktop nobody sees, and the driver's own menu, click and close.
++    static class CloseWindowFixture
++    {
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct StartInfo
++        {
++            public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags;
++            public short Show, B; public IntPtr C, In, Out, Error;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
++
++        delegate IntPtr Procedure(IntPtr window, uint message, IntPtr first, IntPtr second);
++
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct WindowClass
++        {
++            public uint Style; public Procedure Call; public int ClassExtra, WindowExtra;
++            public IntPtr Instance, Icon, Cursor, Background; public string Menu, Name;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Message { public IntPtr Window; public uint Id; public IntPtr First, Second; public uint Time; public int X, Y, Z; }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Bar { public int Size; public Native.RECT Bounds; public IntPtr Menu, Popup; public uint Flags; }
++
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateDesktopW(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern bool CreateProcessW(string name, StringBuilder line, IntPtr a, IntPtr b, bool inherit, int flags,
++                                          IntPtr environment, string folder, ref StartInfo info, out Started started);
++        [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr handle, int milliseconds);
++        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr handle, int code);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref WindowClass type);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr first, IntPtr second);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateWindowExW(int extended, string type, string title, uint style, int x, int y, int width,
++                                             int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string type, string title);
++        [DllImport("user32.dll")] static extern IntPtr CreateMenu();
++        [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern bool AppendMenuW(IntPtr menu, uint flags, IntPtr id, string text);
++        [DllImport("user32.dll")] static extern IntPtr GetSystemMenu(IntPtr window, bool revert);
++        [DllImport("user32.dll")] static extern int EnableMenuItem(IntPtr menu, uint id, uint flags);
++        [DllImport("user32.dll")] static extern bool DeleteMenu(IntPtr menu, uint id, uint flags);
++        [DllImport("user32.dll")] static extern bool GetMenuBarInfo(IntPtr window, int kind, int item, ref Bar bar);
++        [DllImport("user32.dll")] static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
++        [DllImport("user32.dll")] static extern bool TranslateMessage(ref Message message);
++        [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref Message message);
++        [DllImport("user32.dll")] static extern void PostQuitMessage(int code);
++        [DllImport("user32.dll", EntryPoint = "PostMessageW")]
++        static extern bool Post(IntPtr window, uint message, IntPtr first, IntPtr second);
++
++        static readonly string Program = typeof(CloseWindowFixture).Assembly.Location;
++        static readonly StringBuilder Failures = new StringBuilder();
++        static readonly Procedure Default = (window, message, first, second) => {
++            if (message == 2) PostQuitMessage(0);
++            return DefWindowProcW(window, message, first, second);
++        };
++
++        static void App(string shape)
++        {
++            string name = "CloseWindowApp";
++            var type = new WindowClass { Call = Default, Name = name };
++            RegisterClassW(ref type);
++            IntPtr menu = CreateMenu(), file = CreatePopupMenu();
++            AppendMenuW(file, 0, new IntPtr(501), "One");
++            AppendMenuW(menu, 16, file, "&File");
++            uint style = shape == "plainbuttons" ? 0x00C80000u : 0x00CF0000u;
++            var window = CreateWindowExW(shape == "help" ? 0x400 : shape.StartsWith("rtl") ? 0x400000 : 0, name, "app", shape == "help" ? 0x00C80000u : style,
++                                         50, 50, 400, 300, IntPtr.Zero, menu, IntPtr.Zero, IntPtr.Zero);
++            if (shape == "noclose") EnableMenuItem(GetSystemMenu(window, false), 0xf060, 1);
++            if (shape == "removed") DeleteMenu(GetSystemMenu(window, false), 0xf060, 0);
++            Native.ShowWindow(window, shape.Contains("maximized") ? 3 : 5);
++            Message message;
++            while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
++            {
++                TranslateMessage(ref message);
++                DispatchMessageW(ref message);
++            }
++        }
++
++        static void Check(bool condition, string message) { if (!condition) Failures.AppendLine(message); }
++
++        static bool Until(Func<bool> condition, int milliseconds = 1500)
++        {
++            for (int i = 0; i < milliseconds / 20; i++)
++            {
++                if (condition()) return true;
++                Thread.Sleep(20);
++            }
++            return condition();
++        }
++
++        static Native.GUI Queue(IntPtr window)
++        {
++            uint pid;
++            var queue = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
++            Native.GetGUIThreadInfo(Native.GetWindowThreadProcessId(window, out pid), ref queue);
++            return queue;
++        }
++
++        static DirectedMenu Open(Window root)
++        {
++            UIntPtr ignored;
++            // Nothing has the focus on this desktop until a window is told so.
++            Native.SendMessageTimeoutRaw(root.Handle, 6, new IntPtr(1), IntPtr.Zero, 35, 500, out ignored);
++            Native.SendMessageTimeoutRaw(root.Handle, 7, IntPtr.Zero, IntPtr.Zero, 35, 500, out ignored);
++            var bar = new Bar { Size = Marshal.SizeOf(typeof(Bar)) };
++            if (!GetMenuBarInfo(root.Handle, -3, 1, ref bar)) throw new Exception("no menu bar");
++            uint pid;
++            var menu = new DirectedMenu(root, Native.GetWindowThreadProcessId(root.Handle, out pid));
++            var command = NativeMenuItem.Find(root.Handle, true, bar.Bounds).Command();
++            command["id"] = 1;
++            double stop = NativeDragSession.Uptime + 3000;
++            menu.Send(command, () => { if (NativeDragSession.Uptime > stop) throw new Failure("timeout", "menu"); });
++            Check(Until(() => Queue(root.Handle).MenuOwner == root.Handle), "the menu did not open");
++            return menu;
++        }
++
++        static void Escape(IntPtr window)
++        {
++            Post(window, 0x100, new IntPtr(27), new IntPtr(0x10001));
++            Post(window, 0x101, new IntPtr(27), new IntPtr(unchecked((int)0xc0010001)));
++            Thread.Sleep(200);
++            Check(Queue(window).MenuOwner == window, "Escape closed the popup and also left the menu bar");
++        }
++
++        static void Close(Window root, bool automation)
++        {
++            var prepare = typeof(NativeUiaObjects).GetMethod("PrepareClose", BindingFlags.Static | BindingFlags.NonPublic);
++            var record = new NativeWindowRecord { Native = root, RootNode = automation ? "root" : null };
++            ((Action)prepare.Invoke(null, new object[] { record, new Request(CancellationToken.None, 5000) }))();
++        }
++
++        static bool FindButton(IntPtr window, int hit, out int x, out int y)
++        {
++            Native.RECT bounds;
++            Native.GetWindowRect(window, out bounds);
++            int last = -1;
++            x = -1;
++            y = bounds.Top + 16;
++            for (int at = bounds.Right - 4; at > bounds.Left; at--)
++            {
++                bool inside = NativeClientPoint.FrameHit(window, new Native.POINT { X = at, Y = y }, 500) == hit;
++                if (inside && last < 0) last = at;
++                if (!inside && last - at > 10) { x = (last + at) / 2; return true; }
++                if (!inside) last = -1;
++            }
++            return false;
++        }
++
++        // Where the button is drawn, not where the window says it is.
++        static bool FindDrawn(IntPtr window, int index, out int x, out int y)
++        {
++            UIntPtr ignored;
++            var data = Marshal.AllocHGlobal(140);
++            try
++            {
++                Marshal.WriteInt32(data, 140);
++                Native.SendMessageTimeoutRaw(window, 0x33f, IntPtr.Zero, data, 35, 500, out ignored);
++                Func<int, int> side = i => Marshal.ReadInt32(data, 44 + 16 * index + 4 * i);
++                // The outer edge is where the drawn button and the answer differ most.
++                x = side(0) + 6;
++                y = (side(1) + side(3)) / 2;
++                return side(2) - side(0) > 12;
++            }
++            finally { Marshal.FreeHGlobal(data); }
++        }
++
++        static int? HitAt(IntPtr window, int x, int y)
++        {
++            return NativeClientPoint.FrameHit(window, new Native.POINT { X = x, Y = y }, 500);
++        }
++
++        // Every point of a drawn button is that button, from the top of the screen down.
++        static void CheckButton(IntPtr window, int from, int to, int middle, int hit)
++        {
++            for (int x = from; x < to; x += 3)
++                foreach (int y in new[] { middle / 4, middle / 2, middle })
++                    if (HitAt(window, x, y) != hit)
++                    {
++                        Failures.AppendLine("x " + x + " y " + y + " is " + HitAt(window, x, y) + ", not " + hit);
++                        return;
++                    }
++        }
++
++        static string Click(Window root, int hit, string kind = "click", int drawn = 0)
++        {
++            int x = -1, y = 0;
++            // A window that was just maximized or restored may still be moving.
++            if (!Until(() => drawn == 0 ? FindButton(root.Handle, hit, out x, out y)
++                                        : FindDrawn(root.Handle, drawn, out x, out y))) throw new Exception("no such button: " + hit);
++            return Send(root, x, y, kind);
++        }
++
++        static string Send(Window root, int x, int y, string kind)
++        {
++            var identity = Wire.Obj("handle", root.Handle.ToInt64().ToString(), "pid", (int)root.Pid, "started", root.Started.ToString());
++            var pair = new DirectedPair(Wire.Obj("op", "reserve", "id", "click", "kind", kind, "root", identity, "source", identity,
++                "expires", NativeDragSession.Uptime + 5000, "press", 0x201, "x", x, "y", y, "frameHit", HitAt(root.Handle, x, y)));
++            var limit = new DirectedDeadline(NativeDragSession.Uptime + 5000, () => true);
++            try
++            {
++                pair.Execute(Wire.Obj("op", "press", "id", "click"), 500, current => { }, limit);
++                Thread.Sleep(100);
++                var up = Wire.Obj("op", "up", "id", "click");
++                if (kind == "drag") { up["x"] = x; up["y"] = y; }
++                pair.Execute(up, 500, current => { }, limit);
++                return "sent";
++            }
++            catch (DirectedNotSent) { return "refused"; }
++        }
++
++        static bool Style(IntPtr window, long bit) { return (Native.GetWindowLongPtr(window, -16).ToInt64() & bit) != 0; }
++
++        static void Case(string name, Window root)
++        {
++            var window = root.Handle;
++            Func<bool> closed = () => !Native.IsWindow(window);
++            switch (name)
++            {
++            case "close": Close(root, true); break;
++            case "menu": Open(root); Close(root, true); break;
++            case "escaped": Open(root); Escape(window); Close(root, true); break;
++            case "escaped-message": Open(root); Escape(window); Close(root, false); break;
++            case "escaped-button": Open(root); Escape(window); Click(root, 20); break;
++            case "button": Click(root, 20); break;
++            case "returned":
++                var menu = Open(root);
++                Escape(window);
++                menu.Cancel();
++                Check(Queue(window).MenuOwner == IntPtr.Zero, "the driver left the menu bar active");
++                Close(root, true);
++                break;
++            case "minimize":
++                Click(root, 8);
++                Check(Until(() => Style(window, 0x20000000)), "not minimized");
++                Close(root, true);
++                break;
++            case "maximize":
++                Click(root, 9);
++                Check(Until(() => Style(window, 0x1000000)), "not maximized");
++                Click(root, 9);
++                Check(Until(() => !Style(window, 0x1000000)), "not restored");
++                Close(root, true);
++                break;
++            case "drawn-maximize":
++                Click(root, 9, "click", 3);
++                Check(Until(() => Style(window, 0x1000000)), "not maximized");
++                Close(root, true);
++                break;
++            case "drawn-minimize":
++                Click(root, 8, "click", 2);
++                Check(Until(() => Style(window, 0x20000000)), "not minimized");
++                Close(root, true);
++                break;
++            case "drawn-close": Click(root, 20, "click", 5); break;
++            case "maximized-title":
++            case "rtl-maximized-title":
++                Native.RECT whole;
++                int x, title;
++                Native.GetWindowRect(window, out whole);
++                Check(Until(() => FindDrawn(window, 5, out title, out title)), "no buttons");
++                FindDrawn(window, 5, out x, out title);
++                Check(HitAt(window, (whole.Left + whole.Right) / 2, title) == 2, "the title is not the title");
++                Send(root, (whole.Left + whole.Right) / 2, title, "click");
++                Check(!Until(closed, 300) && Style(window, 0x1000000), "a click on the title did something");
++                Close(root, true);
++                break;
++            case "maximized-top":
++            case "rtl-maximized-buttons":
++                int y, other, close;
++                Check(Until(() => FindDrawn(window, 3, out x, out y)), "no buttons");
++                FindDrawn(window, 2, out other, out y);
++                FindDrawn(window, 3, out x, out y);
++                FindDrawn(window, 5, out close, out y);
++                int width = Math.Abs(x - other);
++                CheckButton(window, other, other + width - 8, y, 8);
++                CheckButton(window, x, x + width - 8, y, 9);
++                CheckButton(window, name[0] == 'r' ? 4 : close, name[0] == 'r' ? x - 10 : close + width - 16, y, 20);
++                Close(root, true);
++                break;
++            case "caption": Check(Click(root, 2) == "sent", "a click on the title was refused"); Close(root, true); break;
++            case "help": Click(root, 21); Thread.Sleep(200); Close(root, false); break;
++            case "drag": Check(Click(root, 20, "drag") == "refused", "a drag began on a button"); Close(root, true); break;
++            case "noclose":
++            case "removed":
++                Check(Click(root, 20) == "refused", "an unavailable button was pressed");
++                Check(!Until(closed, 300), "an unavailable button closed the window");
++                Close(root, false);
++                break;
++            default: throw new Exception(name);
++            }
++            Check(Until(closed), "the window is still open");
++        }
++
++        static Started Start(string arguments, string desktop)
++        {
++            var info = new StartInfo { Desktop = "WinSta0\\" + desktop };
++            info.Size = Marshal.SizeOf(typeof(StartInfo));
++            Started child;
++            if (!CreateProcessW(null, new StringBuilder("\"" + Program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false,
++                                0x08000000, IntPtr.Zero, null, ref info, out child)) throw new Win32Exception();
++            return child;
++        }
++
++        static void Run(string name, string desktop)
++        {
++            var app = Start("app " + name, desktop);
++            try
++            {
++                var window = IntPtr.Zero;
++                Until(() => (window = FindWindowW("CloseWindowApp", null)) != IntPtr.Zero && Native.IsWindowVisible(window), 5000);
++                Case(name, new Window {
++                    Handle = window, Pid = (uint)app.Pid, Generation = Native.Generation(window),
++                    Started = Process.GetProcessById(app.Pid).StartTime.ToUniversalTime().Ticks
++                });
++            }
++            finally { if (WaitForSingleObject(app.Process, 500) != 0) TerminateProcess(app.Process, 1); }
++        }
++
++        [MTAThread]
++        static int Main(string[] args)
++        {
++            if (args[0] == "app") { App(args[1]); return 0; }
++            if (args.Length == 2)
++            {
++                string desktop = "computer-use-close-window-" + Process.GetCurrentProcess().Id;
++                if (CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero)
++                    throw new Win32Exception();
++                var child = Start(args[0] + " \"" + args[1] + "\" " + desktop, desktop);
++                if (WaitForSingleObject(child.Process, 30000) == 0) return 0;
++                TerminateProcess(child.Process, 1);
++                return 1;
++            }
++            Native.Initialize(false);
++            try { Run(args[0], args[2]); }
++            catch (Exception error) { Failures.AppendLine(error.ToString()); }
++            File.WriteAllText(args[1], Failures.ToString());
++            return 0;
++        }
++    }
++}

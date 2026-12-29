@@ -1,0 +1,95 @@
+Window 0, App: "Google Chrome" (window scope); computer.app('instance:1305F23F-3DAF-4573-BEE6-78C0B707ABF3:0').read(window=0).
+Window 1: "Other - Google Chrome" (outside read scope); window=1
+Tree: full
+AX: collected; Image: not requested.
+Reported AX focus in window 0 at capture: element 18.
+0 standard window Probe - Google Chrome, Document: http://127.0.0.1:49211/One, Actions: "AXRaise"
+	3 container
+		Toolbar: 4 toolbar (focusable)
+			5 button Back, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+			6 button (disabled) Forward, Value: ""
+			7 button Reload, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+			8 container Actions: "AXShowMenu"
+				9 pop up button View site information, Value: "", Actions: "AXShowMenu" | 10 text field (text-input) Address and search bar, Placeholder: Ask Google or type a URL, Value: 127.0.0.1:49211/One, Actions: "AXPress", "AXShowMenu" | 11 button Bookmark this tab, Value: ""
+			12 button Sign In to Chrome?, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+			13 pop up button Chrome, Has popup: true, Value: "", Activate: perform_action("AXPress"), Actions: "AXShowMenu"
+		14 container
+			16 container
+			74 container
+			Region: 17 scroll area (focusable)
+				Region: 18 HTML content (collapsed, reports focus) Probe, Value: "", URL: http://127.0.0.1:49211/One, Actions: "AXShowMenu"
+					19 banner (collapsed) Actions: "AXShowMenu"
+						20 text (collapsed) "Top bar ", Actions: "AXShowMenu"
+						21 link (collapsed) Questions, Value: "", Actions: "AXShowMenu"
+							22 text (collapsed) Questions, Actions: "AXShowMenu"
+					23 heading (collapsed) Probe heading, Minimum: 0, Maximum: 0, Value: 1, Actions: "AXShowMenu"
+						24 text (collapsed) Probe heading, Actions: "AXShowMenu"
+					Region: 25 heading (collapsed) Delivery dates, Outline level: 1, Minimum: 0, Maximum: 0, Value: 2, Actions: "AXShowMenu"
+						26 text (collapsed) Delivery dates, Actions: "AXShowMenu"
+						28 text (collapsed) We deliver on weekdays. See Delivery dates above., Actions: "AXShowMenu"
+						29 region (collapsed) Returns, Actions: "AXShowMenu"
+							Region: 30 heading (collapsed) Returns, Outline level: 1, Minimum: 0, Maximum: 0, Value: 2, Actions: "AXShowMenu"
+								31 text (collapsed) Returns, Actions: "AXShowMenu"
+								33 text (collapsed) Send it back., Actions: "AXShowMenu"
+							32 container (collapsed) Actions: "AXShowMenu"
+					Region: 34 heading (collapsed) Split heading words, Outline level: 1, Minimum: 0, Maximum: 0, Value: 2, Actions: "AXShowMenu"
+						35 text (collapsed) "Split ", Actions: "AXShowMenu"
+						36 text (collapsed) heading, Actions: "AXShowMenu"
+						37 text (collapsed) " words", Actions: "AXShowMenu"
+						38 container (collapsed) Actions: "AXShowMenu"
+							39 text (collapsed) "Ask ", Actions: "AXShowMenu"
+							40 link (collapsed) Far link, Value: "", Actions: "AXShowMenu"
+								41 text (collapsed) Far link, Actions: "AXShowMenu"
+							42 text (collapsed) " now", Actions: "AXShowMenu"
+						43 content list (collapsed) Actions: "AXShowMenu"
+							44 container (collapsed) Actions: "AXShowMenu"
+								45 AXListMarker (collapsed) Value: "• ", Actions: "AXShowMenu"
+								46 text (collapsed) List entry, Actions: "AXShowMenu"
+						47 button (collapsed) Far button, Value: "", Actions: "AXShowMenu"
+						51 text (collapsed) Cell words, Actions: "AXShowMenu"
+					Region: 52 heading (collapsed) 运费说明, Outline level: 1, Minimum: 0, Maximum: 0, Value: 2, Actions: "AXShowMenu"
+						53 text (collapsed) 运费说明, Actions: "AXShowMenu"
+						55 disclosure triangle (collapsed) More details, Value: "", Actions: "AXShowMenu" [54 details (collapsed) Actions: "AXShowMenu"] [56 text (collapsed) More details, Actions: "AXShowMenu"]
+						59 text (collapsed) Folded words, Actions: "AXShowMenu"
+						60 container (collapsed) Actions: "AXShowMenu"
+							61 text (collapsed) Clear words, Actions: "AXShowMenu"
+						62 container (collapsed) Actions: "AXShowMenu"
+							63 text (collapsed) Twice here, Actions: "AXShowMenu"
+						64 container (collapsed) Actions: "AXShowMenu"
+							65 text (collapsed) Twice here, Actions: "AXShowMenu"
+						68 text (collapsed) Inner words, Actions: "AXShowMenu"
+						69 container (collapsed) Actions: "AXShowMenu"
+							70 text (collapsed) "Email ", Actions: "AXShowMenu" | 71 text field (text-input, collapsed) Email, Value: "", Actions: "AXPress", "AXShowMenu"
+						72 container (collapsed) Actions: "AXShowMenu"
+							73 text (collapsed) Last words, Actions: "AXShowMenu"
+					27 container (collapsed) Actions: "AXShowMenu"
+					48 container (collapsed) Actions: "AXShowMenu"
+					49 container (collapsed) Actions: "AXShowMenu"
+					50 container (collapsed) Cell words, Actions: "AXShowMenu"
+					57 container (collapsed) Actions: "AXShowMenu"
+					58 container (collapsed) Actions: "AXShowMenu"
+					66 container (collapsed) Actions: "AXShowMenu"
+					67 container (collapsed) Actions: "AXShowMenu"
+			15 container
+		75 container
+			76 pop up button Tab search, Has popup: true, Value: "", Actions: "AXShowMenu"
+			77 container
+				Region: 78 tab group (focusable) Value: ""
+					79 (*) tab (selected) Probe - Memory usage - 19.8 MB, Actions: "AXShowMenu"
+						80 button Close, Value: ""
+					81 ( ) tab Two, Actions: "AXShowMenu"
+						82 button Close, Value: ""
+					83 ( ) tab Three, Actions: "AXShowMenu"
+						84 button Close, Value: ""
+				85 container
+			86 button New Tab, Value: "", Actions: "AXShowMenu" | 87 container
+		88 container
+	89 close button
+	90 full screen button Actions: "AXShowMenu", "AXZoomWindow" ("zoom the window")
+		Help: this button also has an action to zoom the window
+	91 minimize button
+	1 container Probe - Google Chrome, URL: http://127.0.0.1:49211/One
+	2 container Actions: "AXShowMenu"
+Selection [18]: [0,0) UTF-16
+Selection [71]: [0,0) UTF-16
+Viewport bounds of element 17 (reported geometry): intersect edge: 45.

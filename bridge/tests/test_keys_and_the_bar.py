@@ -8,7 +8,7 @@ import pytest
 from openskydive_bridge import authorizer as authorizer_module
 from openskydive_bridge.arbiter import Arbiter, voice_soft_hold
 from openskydive_bridge.ask_first import AskFirst
-from openskydive_bridge.authorizer import NAME_THE_FIELD, NOT_RUN, THEIRS_UNLESS_ASKED, Authorizer
+from openskydive_bridge.authorizer import NAME_THE_FIELD, NOT_RUN, THEIRS_TO_TYPE, Authorizer
 from openskydive_bridge.confirmation import Confirmations
 from openskydive_bridge.driver import Worker, run_step
 from openskydive_bridge.fake_agent import DemoDesktop
@@ -243,7 +243,7 @@ async def test_a_key_that_is_asked_about_is_pressed_only_after_a_yes(monkeypatch
 
 
 @pytest.mark.parametrize("code, note", [
-    ('computer.app("Chat").element(4).press_key("ctrl+v")', THEIRS_UNLESS_ASKED),
+    ('computer.app("Chat").element(4).press_key("ctrl+v")', THEIRS_TO_TYPE),
     ('app = computer.app("Chat")\napp.press_key("Tab")\napp.type_text("x1")', NAME_THE_FIELD),
 ])
 async def test_a_step_left_to_the_person_does_not_wait_for_the_keyboard(monkeypatch, code, note):

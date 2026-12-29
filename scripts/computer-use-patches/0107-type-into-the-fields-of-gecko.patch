@@ -1,0 +1,192 @@
+What: on Linux, text for an element of Firefox or Thunderbird was reported as accepted, and the field stayed empty.
+  Gecko before version 161 answers an insertion and a replacement through the accessibility interface with success and
+  changes nothing. For such a version the driver no longer offers that edit and types the text with the keyboard, which
+  brings the window to the front. Text that the keyboard cannot type is refused.
+  A replacement empties the field first: typed over a selection of several paragraphs, Gecko drops the first letter.
+Default behaviour changed: yes, on Linux, for text for an element of these programs.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0035-ask-about-the-mouse-only-when-it-is-needed-on-linux.patch.
+Remove when: Gecko before version 161 is no longer in use, or the pinned commit checks for it.
+Test: tests/regression/test_linux_text_for_gecko.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
+index 4a48258e..94f4202c 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
+@@ -5,6 +5,7 @@
+ 
+ from computer_use_linux.contracts.protocol import Failure, require
+ from computer_use_linux.control.click.passes.project_click_offers import project_click_offers
++from computer_use_linux.control.native_text_codec import ignores_edits
+ 
+ from .optional_candidates import local_query_failure
+ from .passes.attach_selected_context import attach_selected_context
+@@ -53,6 +54,10 @@ class NativeInputContextPipeline:
+                     result = collect_pointer_contracts(scope, actions, ctx, self.units.element_pointer)
+         else:
+             result = collect_unit_contracts(unit, scope, selected, ctx)
++        if unit is self.units.text:
++            field = unit.store.get(scope.target["node"], scope.target["surface"])
++            if ignores_edits(unit.ax, field.obj):
++                result["primitives"] = []
+         if unit is self.units.text and getattr(self.desktop, "can_input", False):
+             options = {} if selected is None else dict(selection=selected)
+             result = collect_keyboard_contracts(scope, options, result, ctx, self.units.typed_text)
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py b/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py
+index 85b0684c..4d751a55 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py
+@@ -9,11 +9,14 @@ boundary; optional toolkit metadata is not permission to edit an object.
+ Sources: GNOME atspi-editabletext.c; Qt qtbase atspiadaptor.cpp (InsertText).
+ """
+ 
++import re
+ from dataclasses import dataclass
+ from typing import Literal
+ 
+ from computer_use_linux.contracts.protocol import Failure
+ 
++FIRST_GECKO_THAT_TAKES_EDITS = 161
++
+ 
+ @dataclass(frozen=True)
+ class AsciiTextCodec:
+@@ -66,3 +69,15 @@ def text_codec(ax, obj, *, text: str | None = None, fallback: TextCodec | None =
+     # neither known providers nor standards-compliant new ones need a whitelist.
+     qt = toolkit.strip().casefold() == "qt"
+     return TextCodec("utf16-units" if qt else "utf8-bytes")
++
++
++def ignores_edits(ax, obj) -> bool:
++    accessible = ax.atspi.Accessible
++    try:
++        app = ax.call(accessible.get_application, obj)
++        if app is None or ax.call(accessible.get_toolkit_name, app) != "Gecko":
++            return False
++        version = re.match(r"\d+", ax.call(accessible.get_toolkit_version, app) or "")
++    except ax.glib.Error:
++        return False
++    return version is not None and int(version[0]) < FIRST_GECKO_THAT_TAKES_EDITS
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
+index 2e6cf124..54a3de5f 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
+@@ -17,6 +17,7 @@ from computer_use_linux.contracts.protocol import Failure, integer, require
+ from computer_use_linux.control.native_keyboard import NativeKeyboard
+ from computer_use_linux.control.native_selection import Changed
+ from computer_use_linux.control.native_sequence_receiver import NativeSequenceReceiver
++from computer_use_linux.control.native_text_codec import ignores_edits
+ from computer_use_linux.system.x11_pointer import PointerCallbacks
+ 
+ 
+@@ -351,6 +352,9 @@ class NativeTypedText(NativeKeyboard):
+                     if not text and count:
+                         self.desktop.press_key("BackSpace", ctx, validate=guard, before_dispatch=barrier)
+                     elif text:
++                        if count and ignores_edits(self.ax, r["obj"]):
++                            self.desktop.press_key("BackSpace", ctx, validate=guard, before_dispatch=barrier)
++                            content_started = True
+                         self.desktop.type_text(
+                             text, ctx, validate=guard, before_dispatch=barrier, before_character=character
+                         )
+diff --git a/tests/regression/test_linux_text_for_gecko.py b/tests/regression/test_linux_text_for_gecko.py
+new file mode 100644
+index 00000000..3400283e
+--- /dev/null
++++ b/tests/regression/test_linux_text_for_gecko.py
+@@ -0,0 +1,93 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from regression.test_linux_ascii_text_codec import native_modules, scene
++
++__all__ = ["native_modules", "scene"]
++
++
++@pytest.fixture
++def offered(scene):
++    load = importlib.import_module
++    pipeline = load("computer_use_linux.control.input_context.pipeline")
++    units = load("computer_use_linux.control.input_context.model").ContextUnits
++    typed = SimpleNamespace(ax=scene.ax, inspect=lambda *_, **__: dict(primitives=[dict(unit="key_sequence")]))
++    others = dict.fromkeys(("desktop_input", "pointer", "paste", "keyboard", "element_pointer", "action"))
++    contexts = units(text=scene.unit, typed_text=typed, **others)
++
++    target = dict(scene.target, capture=None)
++
++    def offered(toolkit, version, keyboard=True):
++        scene.provider.toolkit, scene.provider.version = toolkit, version
++        intent = dict(kind="insert", parameters=dict(text="abc"))
++        operation = scene.modules.operation.NativeOperation(target, scene.ctx.deadline, intent, writable=True)
++        scope = SimpleNamespace(operation=operation, target=target, request=dict(within=[]))
++        native = pipeline.NativeInputContextPipeline(contexts, set(), SimpleNamespace(can_input=keyboard))
++        return [primitive["unit"] for primitive in native.run(scope, scene.ctx)["primitives"]]
++
++    return offered
++
++
++@pytest.mark.parametrize("version", ["60.9", "160.0.1"])
++def test_a_field_of_an_old_gecko_is_only_typed_into(offered, version):
++    assert offered("Gecko", version) == ["key_sequence"]
++    assert offered("Gecko", version, keyboard=False) == []
++
++
++@pytest.mark.parametrize("toolkit, version", [("Gecko", "161.0"), ("Gecko", None), ("gtk", "3.24")])
++def test_other_fields_are_written_to_as_before(offered, toolkit, version):
++    assert offered(toolkit, version) == ["native_text_edit", "key_sequence"]
++
++
++def test_a_program_that_does_not_answer_is_written_to_as_before(offered, scene):
++    scene.provider.failure = "version"
++    assert offered("Gecko", "115.6.0") == ["native_text_edit", "key_sequence"]
++
++
++def test_a_field_whose_program_is_gone_is_written_to_as_before(offered, scene):
++    scene.provider.app = None
++    assert offered("Gecko", "115.6.0") == ["native_text_edit", "key_sequence"]
++
++
++@pytest.mark.parametrize(
++    "version, count, sent",
++    [("160.0.1", 6, ["BackSpace", "abc"]), ("160.0.1", 0, ["abc"]), ("161.0", 6, ["abc"])],
++)
++def test_a_full_field_of_an_old_gecko_is_emptied_before_a_replacement(scene, monkeypatch, version, count, sent):
++    typed = importlib.import_module("computer_use_linux.control.native_typed_text")
++    monkeypatch.setattr(typed, "NativeSequenceReceiver", Mock())
++    scene.provider.toolkit, scene.provider.version = "Gecko", version
++    done, selected = [], [True]
++
++    def press_key(key, _ctx, validate, before_dispatch):
++        checks = unit.guard.call_count
++        validate()
++        before_dispatch()
++        assert unit.guard.call_count > checks and operation.dispatched
++        done.append(key)
++        selected[0] = False
++
++    def type_text(text, _ctx, validate, before_dispatch, before_character):
++        validate()
++        before_character()
++        before_dispatch()
++        done.append(text)
++
++    unit = object.__new__(typed.NativeTypedText)
++    unit.ax, unit.b, unit.recipients = scene.ax, None, None
++    unit.desktop = Mock(keys=(), buttons=(), press_key=press_key, type_text=type_text, allow_global_input=True)
++    unit.guard = Mock(return_value=dict(ready=True, obj=scene.field, window=None))
++    unit.selection = lambda _: (count, (0, count) if selected[0] else None)
++    contract = dict(unit="key_sequence", typedText=True, supported=True, target=scene.target)
++    contract.update(shortcutSelection=False, replacement=True)
++    operation = SimpleNamespace(
++        intent=dict(kind="replace", parameters=dict(text="abc")), contracts=dict(id=contract), dispatched=False
++    )
++    command = dict(kind="key_sequence", primitiveId="id", target=scene.target, foreground=False)
++    result = unit.execute(operation, command, scene.ctx)
++    assert (done, result["errorCode"]) == (sent, None)

@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="#快速开始">快速开始</a> ·
   <a href="#检查安装状态">自检</a> ·
   <a href="#它能做什么">演示</a> ·
-  <a href="#openskydive-与传统电脑操作智能体对比">与传统智能体对比</a> ·
+  <a href="#性能">性能</a> ·
   <a href="#openskydive-与-openai-skydive-对比">与 OpenAI Skydive 对比</a> ·
   <b><a href="#使用指南">使用指南</a></b> ·
   <a href="#常见问题">常见问题</a> ·
@@ -224,7 +224,18 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
 [更多排查方法](docs/setup-check.md) · [其他模型](docs/models.md)
 
-## openSkydive 与传统电脑操作智能体对比
+## 性能
+
+2026 年 12 月 28 至 29 日的测试使用 OpenRouter 提供的 Qwen4 35B A3B。各项测试的任务不同。
+
+| 基准测试 | 实测结果 | 测试范围 |
+| --- | --- | --- |
+| [桌面任务](docs/benchmarks.md#macos-desktop-tasks) | 35/36 和 39/40 | 两组 macOS 任务，测试程序自动确认操作 |
+| [SkyBench](docs/benchmarks.md#skybench) | Linux 3/3，macOS 2/3，Windows 未评分 | 每个平台填写三份求职申请 |
+| [Realtime-Bench 2.0](docs/benchmarks.md#realtime-bench) | 1/15 | 一轮 macOS 试测，网页任务 1/10，游戏 0/5 |
+| [OSWorld 2.0](#更长的工作流程脚本演示) | 无分数 | 脚本演示 |
+
+### openSkydive 与传统电脑操作智能体对比
 
 传统的电脑操作智能体每点击一次或按一次键，都要调用一次模型：截图、询问模型、操作，然后重复。openSkydive 的智能体可以在一次模型调用里完成好几步。装上[本地模型](docs/models.md#the-agent-and-the-local-model-opt-in)后，它能自己点击移动的目标。下面的左侧是 openSkydive 的经典智能体（[v1](docs/jiuwen-agent.md#the-classic-agent-v1)），它按传统方式工作。右侧是 openSkydive 的智能体。两者都通过 OpenRouter 使用 Claude Haiku 5.5。
 
@@ -361,7 +372,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
 | 模型 | 任意：OpenRouter、Anthropic、OpenAI、ChatGPT 套餐、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
 | 源代码 | 开放。你可以阅读、修改和复刻。 | 不开放 |
 | 模型得到什么 | 你的任务，以及智能体所操作应用的无障碍文本和截图；在 [Private mode](docs/private-mode.md) 下只有一个应用的。打开云端语音时，语音服务商会收到你说的话。 | 语音模式下的实时屏幕视频和麦克风声音 |
-| 有风险的步骤之前 | 默认的普通模式会直接运行命令，只在永久删除、付款时你没说清金额和收款人、输入密码，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行并非无害的命令前，也会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
+| 有风险的步骤之前 | 默认的普通模式会直接运行命令，只在永久删除、付款时你没说清金额和收款人，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行并非无害的命令前，也会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
 
 OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chatgpt.com/docs/features/skydive)、[Mac 指南](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)和[发布公告](https://openai.com/index/meet-skydive/)，截至 2026 年 12 月。
 
@@ -371,7 +382,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **语音或文字。** 面板条打开时直接说话，或者打字。说完一句话，任务就开始。打开[云端语音](docs/live-voice.md)（macOS 和 Windows，实验功能）后，可以在任务运行时说话来修改它。
 - **[两种智能体架构](#两种智能体架构)。** 你说的话转成文字，交给你选择的大脑模型；或者由一个 Gemini Live 会话直接听你说话并操作（**Streaming**，实验功能）。
 - **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西，完成后可以选择真正执行。Guide 显示每一步，由你自己操作。
-- **普通模式和安全模式。** 默认是[普通模式（Normal mode）](docs/using.md#normal-and-safe-mode)，按你说的直接做，不再确认，也会直接在终端运行命令；只在永久删除、付款时你没说清金额和收款人、输入密码，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行命令前，智能体也会尽量先问你，并等你回答。两种模式都可能漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
+- **普通模式和安全模式。** 默认是[普通模式（Normal mode）](docs/using.md#normal-and-safe-mode)，按你说的直接做，不再确认，也会直接在终端运行命令；只在永久删除、付款时你没说清金额和收款人，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行命令前，智能体也会尽量先问你，并等你回答。两种模式都可能漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
 - **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算：持续移动鼠标约半秒，它会立刻暂停。在 Linux（X11）上，按键、点击或滚动滚轮也会让它立刻暂停。其他情况（Windows 和 macOS 上的按键、点击和滚轮，正在拖动的步骤，以及 Wayland）会在这一步结束时暂停（前提是你还在继续操作）。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。

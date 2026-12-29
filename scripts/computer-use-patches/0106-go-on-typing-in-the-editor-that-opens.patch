@@ -1,0 +1,562 @@
+What: on Linux, text typed into LibreOffice: into the window while the focus is on a cell, and into a named paragraph.
+  When the focus of LibreOffice Calc 7.3 is on a cell, typing could stop after the first character: "The original
+  control lost keyboard focus during continuous input", or, after Delete, "Another control acquired keyboard focus
+  during continuous input". The cell kept a part of the text, and typing again gave "hhello". The first character
+  opens the editor of the cell, the focus moves from the sheet to that editor, and the driver took that for a loss of
+  the focus. It depends on the accessible tree that Calc builds when it starts. In the other form of that tree the
+  driver knows neither the receiver nor the root of the window, checks the window alone, and the text goes through.
+  When text for a window has begun and the focus leaves a receiver that is not a text field, the driver now waits up to
+  2 seconds for a focused, visible field with editable text inside a spreadsheet document, and goes on there. Any other
+  field, such as the Name Box, does not count. The wait is only for windows with a "root pane", as those of LibreOffice;
+  in other programs the text is refused at once, as before. An open menu of the program takes the keys while the editor
+  still reports the focus, so the text is refused then. Text that names an element, text that began in a text field,
+  single keys and pasted text are checked as before, and so is text for the desktop.
+  In Writer 7.3 grab_focus and set_caret_offset move one end of the selection only. Text for a paragraph above the
+  selected words replaced that paragraph, and after text for any other paragraph, or after replace=True, the next
+  text, key or paste for the window replaced everything in between. A key or a paste for a paragraph did the same: it
+  is sent when the driver had connected before Writer opened, and refused after the focus step at other times. A named
+  paragraph without the caret now gets an empty selection at its start before the focus and before its text, and what
+  stays selected in other paragraphs is dropped before the insertion. element.focus() drops the selection too, and
+  replace=True always does and leaves the caret in that paragraph. When the named paragraph already has the caret,
+  other text replaces what is selected in it (refused for a list item when its bullet is selected too; the selection
+  then stays), and a key or a paste replaces the whole selection, in other paragraphs too, as before. This is for
+  paragraphs and headings of programs with the GTK toolkit; other controls, and paragraphs of web pages, are left as
+  they were.
+Default behaviour changed: yes, on Linux, for text typed into a window, and for text, keys and pastes for a paragraph
+  of Writer.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0079-apply-a-number-typed-into-a-number-field.patch, 0104-refuse-keys-that-an-open-menu-would-take.patch.
+Remove when: the pinned commit goes on typing in the editor that the first character opens, and
+  text for a named paragraph of Writer leaves the other paragraphs alone.
+Test: tests/regression/test_linux_typing_opens_an_editor.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py b/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py
+index 7dc8ca8f..1ce5971f 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py
++++ b/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py
+@@ -13,6 +13,8 @@ def prepare_native_receiver(r, ctx, preparation, desktop, target_service):
+         ctx.sent()
+         preparation.append("nativeFocus")
+         # This is addressed preparation; it is not the requested key.
++        if r.get("role") in ("paragraph", "heading"):
++            target_service.drop_selection(r["obj"])
+         target_service.call("Component", "grab_focus", r["obj"])
+ 
+ 
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py b/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py
+index 7b1e9beb..11ece3a9 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py
+@@ -7,7 +7,8 @@ This is not editor selection or a session focus lock. Capture happens after
+ preparation, before the first keyboard event. AT-SPI Collection (or
+ one bounded tree walk, as used by screen readers) discovers current FOCUSED
+ objects; native objects and their live parent paths, never tokens or labels,
+-prove identity. Subsequent checks do not rediscover or switch recipients.
++prove identity. Subsequent checks do not rediscover or switch recipients,
++except once: text for a window goes on in the cell editor that it opened.
+ 
+ An AX-free application can use its exact X input-focus window. That boundary
+ does not identify toolkit controls sharing one X window. Once an accessible
+@@ -24,6 +25,7 @@ from computer_use_linux.control.native_focus_discovery import NativeFocusDiscove
+ class NativeSequenceReceiver(NativeFocusDiscovery):
+     SEARCH_SECONDS = 0.5
+     SEARCH_NODES = 1024
++    EDITOR_SECONDS = 2.0
+ 
+     def __init__(self, backend, window, ctx, *, recipients, obj=None, pointer_focused=False):
+         self.recipients = recipients
+@@ -35,6 +37,7 @@ class NativeSequenceReceiver(NativeFocusDiscovery):
+         self.window = window.key
+         self.xid = self.desktop.keyboard_focus()
+         self.obj = None
++        self.native, self.named, self.typed = window, obj is not None, False
+         self.parent_keys = ()
+         self.source = "x11"
+         try:
+@@ -189,11 +192,58 @@ class NativeSequenceReceiver(NativeFocusDiscovery):
+ 
+     def validate(self):
+         try:
+-            self._validate()
++            opens_editor = self._opens_editor()
++            try:
++                self._validate()
++            except Exception:
++                if not opens_editor or not self._follow_editor():
++                    raise
++            if opens_editor or self.source == "editor":
++                self._refuse_menu()
+         except Exception:
+             self.recipients.hint = None
+             raise
+ 
++    def _opens_editor(self):
++        if not self.typed or self.obj is None or self.named:
++            return False
++        interfaces = self._try(self._call, "get_interfaces", self.obj)
++        if not interfaces or "EditableText" in interfaces:
++            return False
++        return "root pane" in (self._try(self._roles, self.parent_keys) or ())
++
++    def _refuse_menu(self):
++        require(
++            not self.desktop.menu_open(self.native.pid),
++            "An open menu would take the rest of the text. Close it, and read the window before typing again.",
++            "input_unavailable",
++        )
++
++    def _follow_editor(self):
++        until = time.monotonic() + self.EDITOR_SECONDS
++        while time.monotonic() < until:
++            self._refuse_menu()
++            self.ax.begin(self.ctx)
++            for event in tuple(self.ax.focus_events.values()):
++                if self._try(self._enter_cell, event):
++                    return True
++            self.ctx.pause()
++        return False
++
++    def _roles(self, path):
++        return [self._call("get_role_name", self.objects[key]) for key in path]
++
++    def _enter_cell(self, editor):
++        if "document spreadsheet" not in self._roles(self._path(editor)):
++            return False
++        if not self._states(editor).contains(self.ax.atspi.StateType.EDITABLE):
++            return False
++        if "EditableText" not in self._call("get_interfaces", editor):
++            return False
++        self.obj, self.source = editor, "editor"
++        self._validate()
++        return True
++
+     def _validate(self):
+         self._native_focus()
+         require(
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_target.py b/os_adapter/linux/src/computer_use_linux/control/native_target.py
+index 6df65715..257cc667 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_target.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_target.py
+@@ -38,6 +38,12 @@ class NativeTarget:
+             raise Failure("The selected control state is unavailable.", "input_unavailable")
+         return states
+ 
++    def drop_selection(self, obj, offset=None):
++        if self.call("Accessible", "get_role_name", obj) in ("paragraph", "heading"):
++            gtk = self.call("Accessible", "get_toolkit_name", obj) == "gtk"
++            if gtk and (offset is not None or self.call("Text", "get_caret_offset", obj) == -1):
++                self.call("Text", "add_selection", obj, offset or 0, offset or 0)
++
+     def read_only(self, states):
+         flag = getattr(self.ax.atspi.StateType, "READ_ONLY", None)
+         return flag is not None and states.contains(flag)
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
+index 4237530d..2e6cf124 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
+@@ -286,7 +286,7 @@ class NativeTypedText(NativeKeyboard):
+         def character():
+             nonlocal content_started
+             guard()
+-            content_started = True
++            content_started = sequence.typed = True
+ 
+         try:
+             if operation.intent["kind"] != "insert" or operation.intent["parameters"]["text"]:
+diff --git a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
+index 0226ffc9..98c0e1a8 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
+@@ -52,6 +52,7 @@ class NativeTextPipeline:
+             obj = check()
+             text = operation.intent["parameters"]["text"]
+             applied = ""
++            self.target.drop_selection(obj, 0 if kind == "replace" else None)
+             if kind == "replace":
+                 with CurrentValue(self.ax, ctx) as current:
+                     field = number_field(self.call, current, obj, text, (self.ax.glib.Error,))
+@@ -97,6 +98,7 @@ class NativeTextPipeline:
+                         "The original insertion offset is no longer present after deletion.",
+                         "input_unavailable",
+                     )
++                self.target.drop_selection(obj, start)
+                 mutate("insert_text", obj, start, text, codec.insertion_length(text))
+             else:
+                 return dict(
+diff --git a/tests/regression/test_linux_number_field.py b/tests/regression/test_linux_number_field.py
+index 37800348..58a95bca 100644
+--- a/tests/regression/test_linux_number_field.py
++++ b/tests/regression/test_linux_number_field.py
+@@ -139,7 +139,8 @@ def edit(module, monkeypatch):
+         ax = SimpleNamespace(begin=lambda _: None, glib=SimpleNamespace(Error=ProviderError))
+         operation = SimpleNamespace(intent={"parameters": {"text": text}}, dispatched=False)
+         ctx = SimpleNamespace(sent=lambda: None, check=check, effect="none", pause=pause)
+-        return module.NativeTextPipeline(ax, None, None, None, call).run(operation, {}, ctx)
++        target = SimpleNamespace(drop_selection=lambda *_: None)
++        return module.NativeTextPipeline(ax, target, None, None, call).run(operation, {}, ctx)
+ 
+     def refuse():
+         raise ProviderError("no value")
+diff --git a/tests/regression/test_linux_typing_opens_an_editor.py b/tests/regression/test_linux_typing_opens_an_editor.py
+new file mode 100644
+index 00000000..a30140b0
+--- /dev/null
++++ b/tests/regression/test_linux_typing_opens_an_editor.py
+@@ -0,0 +1,355 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++class States(set):
++    def contains(self, flag):
++        return flag in self
++
++
++class Node:
++    def __init__(self, key, parent=None, *, focused=False, text=False):
++        self.key, self.parent, self.role = key, parent, "paragraph" if text else "panel"
++        self.interfaces = ["Accessible", "Text", "EditableText"] if text else ["Accessible"]
++        self.states = States(("SHOWING", "VISIBLE"))
++        self.states.update(name for name, on in (("FOCUSED", focused), ("EDITABLE", text)) if on)
++        self.children = []
++        if parent:
++            parent.children.append(self)
++
++
++@pytest.fixture
++def scene():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        module = importlib.import_module("computer_use_linux.control.native_sequence_receiver")
++        protocol = importlib.import_module("computer_use_linux.contracts.protocol")
++    root = Node("root")
++    pane = Node("pane", root)
++    pane.role = "root pane"
++    bar, document = Node("bar", pane), Node("document", pane)
++    document.role = "document spreadsheet"
++    table, cell = Node("table", document), Node("cell", document)
++    editor, search = Node("editor", cell, text=True), Node("search", bar, text=True)
++    locked = Node("locked", cell, text=True)
++    locked.states.discard("EDITABLE")
++    cell.states.add("EDITABLE")
++    api = SimpleNamespace(
++        get_state_set=lambda obj: obj.states,
++        get_parent=lambda obj: obj.parent,
++        get_role_name=lambda obj: obj.role,
++        get_interfaces=lambda obj: obj.interfaces,
++        get_child_count=lambda obj: len(obj.children),
++        get_child_at_index=lambda obj, index: obj.children[index],
++    )
++    flags = ("FOCUSED", "EDITABLE", "READ_ONLY", "MANAGES_DESCENDANTS", "SHOWING", "VISIBLE")
++    context = protocol.Request(time.monotonic() + 5, threading.Event())
++    pending = []
++
++    def begin(_):
++        if pending:
++            pending.pop(0)()
++
++    ax = SimpleNamespace(
++        native_key=lambda obj: obj.key,
++        live=lambda obj: None,
++        call=lambda method, *args: method(*args),
++        pump=lambda: None,
++        begin=begin,
++        glib=SimpleNamespace(Error=RuntimeError),
++        ctx=context,
++        focus_events={},
++        atspi=SimpleNamespace(Accessible=api, StateType=SimpleNamespace(**{flag: flag for flag in flags})),
++    )
++    desktop = SimpleNamespace(active=lambda: "x", focus_belongs=lambda _: True, keyboard_focus=lambda: 77)
++    desktop.menu_open = lambda pid: False
++    window = SimpleNamespace(key="x", pid=7, title="Sheets", accessible=root)
++    recipients = SimpleNamespace(hint=None)
++
++    def capture(holder, named=None):
++        holder.states.add("FOCUSED")
++        ax.focus_events[holder.key] = holder
++        backend = SimpleNamespace(ax=ax, desktop=desktop)
++        return module.NativeSequenceReceiver(backend, window, context, recipients=recipients, obj=named)
++
++    def move(holder, target, stays=False):
++        if not stays:
++            holder.states.discard("FOCUSED")
++        ax.focus_events.pop(holder.key, None)
++        target.states.add("FOCUSED")
++        ax.focus_events[target.key] = target
++
++    return SimpleNamespace(**locals(), failure=protocol.Failure)
++
++
++@pytest.mark.parametrize("late", (0, 3))
++@pytest.mark.parametrize("holder", ("pane", "table"))
++def test_text_goes_on_in_the_editor_that_its_first_character_opens(scene, holder, late):
++    holder = getattr(scene, holder)
++    sequence = scene.capture(holder)
++    sequence.validate()
++    sequence.typed = True
++    if late:
++        holder.states.discard("FOCUSED")
++        scene.ax.focus_events.pop(holder.key)
++    scene.pending.extend([lambda: None] * late + [lambda: scene.move(holder, scene.editor)])
++    for _ in range(3 + late):
++        sequence.validate()
++    assert sequence.obj is scene.editor
++
++
++def test_two_controls_that_both_report_the_focus_stop_the_text(scene):
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    scene.move(scene.table, scene.editor, stays=True)
++    scene.ax.focus_events["table"] = scene.table
++    refused(scene, sequence)
++
++
++def refused(scene, sequence):
++    sequence.EDITOR_SECONDS = 0.1
++    with pytest.raises(scene.failure):
++        sequence.validate()
++
++
++def test_an_editor_that_opens_before_the_first_character_stops_the_text(scene):
++    sequence = scene.capture(scene.table)
++    scene.move(scene.table, scene.editor)
++    refused(scene, sequence)
++
++
++@pytest.mark.parametrize("when", ("before", "during", "after"))
++def test_an_open_menu_stops_the_text_for_a_cell(scene, when):
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    if when == "after":
++        scene.move(scene.table, scene.editor)
++        sequence.validate()
++    menus = [scene.window.pid]
++    if when == "during":
++        scene.table.states.discard("FOCUSED")
++        scene.pending.extend([lambda: None] * 2 + [menus.clear, lambda: scene.move(scene.table, scene.editor)])
++    scene.desktop.menu_open = lambda pid: pid in menus
++    with pytest.raises(scene.failure, match="open menu"):
++        sequence.validate()
++
++
++@pytest.mark.parametrize("case", ("first", "field", "program"))
++def test_an_open_menu_does_not_stop_other_text(scene, case):
++    if case == "program":
++        scene.pane.role = "panel"
++    sequence = scene.capture(scene.editor if case == "field" else scene.table)
++    sequence.typed = case != "first"
++    scene.desktop.menu_open = lambda pid: True
++    sequence.validate()
++
++
++def test_text_for_a_named_element_does_not_move(scene):
++    sequence = scene.capture(scene.table, named=scene.table)
++    sequence.typed = True
++    scene.move(scene.table, scene.editor)
++    refused(scene, sequence)
++
++
++def test_text_does_not_move_from_one_field_to_another(scene):
++    sequence = scene.capture(scene.editor)
++    sequence.typed = True
++    scene.move(scene.editor, Node("neighbour", scene.cell, text=True))
++    refused(scene, sequence)
++
++
++@pytest.mark.parametrize(
++    "holder, target",
++    (("pane", "search"), ("table", "cell"), ("table", "locked")),
++)
++def test_text_does_not_move_out_of_the_document_or_to_a_control_that_takes_none(scene, holder, target):
++    sequence = scene.capture(getattr(scene, holder))
++    sequence.typed = True
++    scene.move(getattr(scene, holder), getattr(scene, target))
++    refused(scene, sequence)
++
++
++@pytest.mark.parametrize("lost", (("FOCUSED",), ("SHOWING", "VISIBLE")))
++def test_a_field_without_the_focus_or_out_of_sight_is_passed_over(scene, lost):
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    other = Node("other", scene.cell, focused=True, text=True)
++    other.states.difference_update(lost)
++    scene.ax.focus_events["other"] = other
++    scene.move(scene.table, scene.editor)
++    sequence.validate()
++    assert sequence.obj is scene.editor
++
++
++def test_other_programs_are_refused_without_the_wait(scene):
++    scene.pane.role = "panel"
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    scene.table.states.discard("FOCUSED")
++    scene.pending.extend([lambda: None] * 3 + [lambda: scene.move(scene.table, scene.editor)])
++    refused(scene, sequence)
++
++
++@pytest.mark.parametrize("answer", ([], RuntimeError("gone")))
++def test_text_stops_when_the_first_receiver_is_gone(scene, answer):
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    scene.move(scene.table, scene.editor)
++    known = scene.api.get_interfaces
++
++    def interfaces(obj):
++        if obj is scene.table and isinstance(answer, Exception):
++            raise answer
++        return answer if obj is scene.table else known(obj)
++
++    scene.api.get_interfaces = interfaces
++    with pytest.raises(scene.failure, match="during continuous input"):
++        sequence.validate()
++
++
++def test_a_sheet_that_reports_the_focus_a_little_longer_is_waited_for(scene):
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    scene.move(scene.table, scene.editor, stays=True)
++    scene.ax.focus_events["table"] = scene.table
++    scene.pending.extend([lambda: None] * 3 + [lambda: scene.table.states.discard("FOCUSED")])
++    sequence.validate()
++    assert sequence.obj is scene.editor
++
++
++def test_a_cancelled_request_stops_the_wait(scene):
++    sequence = scene.capture(scene.table)
++    sequence.typed = True
++    scene.table.states.discard("FOCUSED")
++    scene.pending.extend([lambda: None] * 2 + [scene.context.stopped.set])
++    with pytest.raises(scene.failure) as stopped:
++        sequence.validate()
++    assert stopped.value.code == "cancelled"
++
++
++def test_the_text_unit_says_when_the_first_character_goes(scene, monkeypatch):
++    typed = importlib.import_module("computer_use_linux.control.native_typed_text")
++    sequence, seen = SimpleNamespace(typed=False, validate=lambda: None), []
++    monkeypatch.setattr(typed, "NativeSequenceReceiver", lambda *args, **kwargs: sequence)
++    monkeypatch.setattr(typed, "require_global_input", lambda desktop: None)
++
++    def type_text(text, ctx, validate, before_dispatch, before_character):
++        for _ in text:
++            validate()
++            seen.append(sequence.typed)
++            before_character()
++
++    unit = object.__new__(typed.NativeTypedText)
++    unit.b, unit.ax, unit.recipients = None, scene.ax, scene.recipients
++    unit.desktop = SimpleNamespace(type_text=type_text, require_idle_input=lambda: None, keys=(), buttons=())
++    unit.preflight = lambda *args, **kwargs: None
++    unit.guard = lambda *args: dict(ready=True, window=scene.window, obj=None)
++    contract = dict(unit="key_sequence", typedText=True, supported=True, target={})
++    contract.update(shortcutSelection=False, replacement=False)
++    operation = SimpleNamespace(contracts={"one": contract}, dispatched=False)
++    operation.intent = dict(kind="insert", parameters=dict(text="abc"))
++    command = dict(primitiveId="one", target={}, kind="key_sequence", foreground=False)
++    unit.execute(operation, command, scene.context)
++    assert seen == [False, True, True]
++
++
++def test_text_without_a_known_receiver_stops_with_the_first_reason(scene):
++    sequence = scene.capture(scene.table)
++    sequence.obj, sequence.typed = None, True
++    scene.desktop.active = lambda: "y"
++    refused(scene, sequence)
++
++
++def type_in_writer(scene, mark, point, target, toolkit="gtk", role="paragraph", kind="insert", focus=False):
++    control = "computer_use_linux.control."
++    names = ("native_target", "native_text", "text.pipeline", "keyboard.passes.prepare_native_receiver")
++    native, text, pipeline, prepare = (importlib.import_module(control + name) for name in names)
++    doc = SimpleNamespace(text="One Two Three", mark=mark, point=point)
++
++    def length(word):
++        return len(doc.text[word:].partition(" ")[0])
++
++    def selected(word):
++        low, high = (min(max(place - word, 0), length(word)) for place in sorted((doc.mark, doc.point)))
++        return [SimpleNamespace(start_offset=low, end_offset=high)] if low < high else []
++
++    def caret(word):
++        return doc.point - word if word <= doc.point <= word + length(word) else -1
++
++    def select(word, start, end):
++        doc.mark, doc.point = word + start, word + end
++
++    def grab(word):
++        doc.point = word if caret(word) < 0 else doc.point
++
++    def edit(word, start, end, new):
++        first, last, grown = word + start, word + end, len(new) - (end - start)
++        doc.text = doc.text[:first] + new + doc.text[last:]
++        doc.mark, doc.point = (place + grown if place >= last else min(place, first) for place in (doc.mark, doc.point))
++        return True
++
++    calls = dict(
++        get_role_name=lambda word: role,
++        get_toolkit_name=lambda word: toolkit,
++        get_character_count=length,
++        get_n_selections=lambda word: len(selected(word)),
++        get_selection=lambda word, index: selected(word)[index],
++        get_caret_offset=caret,
++        add_selection=select,
++        grab_focus=grab,
++        delete_text=lambda word, start, end: edit(word, start, end, ""),
++        insert_text=lambda word, start, new, size: edit(word, start, start, new),
++        set_text_contents=lambda word, new: edit(word, 0, length(word), "") and edit(word, 0, 0, new),
++        get_interfaces=lambda word: ["Text", "EditableText"],
++    )
++    unit = object.__new__(text.NativeText)
++    unit.target = object.__new__(native.NativeTarget)
++    unit.call = unit.target.call = lambda interface, name, word, *rest: calls[name](word, *rest)
++    unit.target.selected = lambda *args, **kwargs: ({}, ())
++    unit.target.validate_scope = lambda *args: None
++    try:
++        unit.selection(target)
++    except scene.failure:
++        focus = True
++    if focus:
++        receiver = dict(role=role, obj=target, can_grab=True, ready=False)
++        idle = SimpleNamespace(require_idle_input=lambda: None)
++        prepare.prepare_native_receiver(receiver, scene.context, [], idle, unit.target)
++    contract = dict(unit="native_text_edit", target={}, within=(), kind=kind, codec=None)
++    operation = SimpleNamespace(contracts={"one": contract}, intent=dict(kind=kind, parameters=dict(text="+")))
++    command = dict(kind="native_text_edit", primitiveId="one", target={}, foreground=False)
++    unit.guard = lambda *args, **kwargs: (target, True, True, ["Text"], role)
++    run = pipeline.NativeTextPipeline(scene.ax, unit.target, unit.guard, unit.selection, unit.call).run
++    assert run(operation, command, scene.context)["dispatch"] == "dispatched"
++    return doc.text[: doc.point] + "|" + doc.text[doc.point :], doc.mark == doc.point
++
++
++@pytest.mark.parametrize(
++    "mark, point, target, role, kind, text",
++    (
++        (4, 7, 0, "heading", "insert", "+|One Two Three"),
++        (0, 9, 4, "paragraph", "insert", "One +|Two Three"),
++        (0, 13, 8, "paragraph", "insert", "One Two +|"),
++        (0, 13, 8, "paragraph", "replace", "One Two +|"),
++    ),
++)
++def test_text_for_a_writer_paragraph_leaves_the_others_alone(scene, mark, point, target, role, kind, text):
++    assert type_in_writer(scene, mark, point, target, role=role, kind=kind) == (text, True)
++
++
++def test_text_replaces_what_is_selected_in_the_named_paragraph(scene):
++    assert type_in_writer(scene, 9, 11, 8, focus=True) == ("One Two T+|ee", True)
++
++
++@pytest.mark.parametrize("toolkit, role", (("Gecko", "paragraph"), ("gtk", "text")))
++def test_text_for_another_program_does_not_move_its_selection(scene, toolkit, role):
++    assert type_in_writer(scene, 4, 7, 8, toolkit, role) == ("One Two +|Three", False)

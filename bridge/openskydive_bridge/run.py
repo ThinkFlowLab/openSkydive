@@ -9,6 +9,7 @@ from .hands_off import may_drag
 from .keys import READY_TIMEOUT, KeyHold
 from .mapping import MAY_HAVE_CHANGED, EventMapper
 from .messages import Message
+from .openjiuwen_shapes import NothingSent
 from .pointer import Box, Pointer, point_in
 from .protocol import Event
 from .redact import scrub_tree
@@ -141,6 +142,7 @@ class Run:
         return text if self.note is None else Message("done.and", summary=text, note=self.note)
 
     def failed(self, error: BaseException) -> None:
+        self._acted = self._acted and not isinstance(error, NothingSent)
         self.incomplete(reason_for(error))
 
     def incomplete(self, reason: str) -> None:

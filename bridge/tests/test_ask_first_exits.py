@@ -61,6 +61,9 @@ SHAPES = {
 
 PAGE = f'Window 0, App: "Chat"\nTree: full\n1 text Welcome\n7 {FIELD}\n9 button Go\n'
 
+WHOLE = ("Action [dispatched]: #1 Window 0 / Element 7 / insert. Dispatched the addressed keyboard messages. "
+         "The password field took every character.")
+
 
 class Told:
     """A run whose every way out is written down."""
@@ -93,7 +96,7 @@ class Told:
     async def step(self, title, code):
         authorize = self.run.authorize
         authorize._run.say("step", n=1, title=title, dry=False)  # noqa: SLF001
-        return await self.run.step(title, APP + code)
+        return await self.run.step(title, APP + code, said=WHOLE)  # so a password that it types is not in the way
 
     def ways_out(self):
         return {"task": self.judge.tasks, "steps": self.judge.steps, "events": [str(e.fields) for e in self.events],
@@ -113,10 +116,10 @@ async def test_a_step_and_the_ones_after_it_tell_nothing_of_a_password(kind, saf
     code = {**KINDS, **SHAPES}[kind]
     told = Told(safe, caplog)
     await told.step("Fill in the password", f'app.element(7).type_text("{SECRET}")')
-    assert told.events and told.judge.steps == [] and len(told.run.questions) == 1  # in both modes
+    assert told.events and told.judge.steps == [] and len(told.run.questions) == safe
     asked = len(told.run.questions)
     await told.step(f"Use {SECRET} there", code)
-    if SECRET in code:
+    if safe and SECRET in code:
         # Typing where a password goes: asked about when it is one text into one named field, else left to the user.
         assert len(told.run.questions) == asked + (kind == "type_text") and told.judge.steps == []
     told.run.authorize.saw(f'Window 0, App: "Chat"\nTree: full\n1 text {SECRET}\n7 {FIELD} {SECRET}\n9 button Sign in\n')

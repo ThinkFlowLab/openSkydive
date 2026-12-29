@@ -27,6 +27,8 @@
 {"dir":"event","type":"steer","task":"t1","state":"read"}
 {"dir":"event","type":"steer","task":"t1","state":"not_taken"}
 {"dir":"command","type":"start","task":"t1","text":"Export this report as a PDF","mode":"act"}
+{"dir":"command","type":"start","task":"t1","text":"Export this report as a PDF","mode":"act","by_user":true}
+{"dir":"command","type":"follow_up","task":"t1","text":"Not 30, make it 20","steer":true,"by_user":true}
 {"dir":"command","type":"start","task":"t3","text":"Click the lit cells","mode":"act","ui":["confirm_picture"]}
 {"dir":"command","type":"start","task":"t4","text":"Export this report as a PDF","mode":"act","background":true,"ui":["confirm_picture"]}
 {"dir":"command","type":"start","task":"t2","text":"Reply to Mara","mode":"act","notes":{"Mail":["Sign emails with 'Best, Sam'"]},"front_app":"Mail"}

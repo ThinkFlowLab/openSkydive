@@ -12,8 +12,7 @@ Default behaviour changed: only the names listed for installed apps that are not
   and file name stay as aliases, so a selector that worked before still matches. Running apps are unchanged. No
   rule for any one app. Listing 105 installed apps took 14 ms instead of 6 ms (median of 7).
 Systems: macOS only (os_adapter/macos); applied on all three.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0006)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0006)
 Upstream: TODO
 Remove when: the pinned commit lists installed apps by their localized names upstream.
 Test: os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift (needs Xcode; its 7 tests also pass without it,

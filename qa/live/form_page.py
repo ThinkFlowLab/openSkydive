@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+
+from local_server import LocalServer
 
 PAGE = Path(__file__).with_name("form_page.html")
 
@@ -52,7 +54,7 @@ class DryPage:
                     pass
                 self._send(204, b"", "text/plain")
 
-        self.server = ThreadingHTTPServer((host, port), Handler)
+        self.server = LocalServer((host, port), Handler)
         self.url = f"http://{host}:{self.server.server_address[1]}/"
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 

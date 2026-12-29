@@ -264,7 +264,7 @@ async def test_every_press_is_asked_about_where_the_person_wants_that():
 
 
 def test_control_is_what_the_tree_says():
-    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False, False)
+    assert list(controls(tree("3 [x] checkbox (collapsed) A, Actions: B"))) [-1] == Control(3, "checkbox", "A", True, True, False, False, False)
 
 
 @pytest.mark.asyncio
@@ -380,8 +380,8 @@ async def test_on_linux_the_click_goes_to_the_app_by_the_name_it_was_found_with(
     desktop._answer = lambda code: reply if code == desktop.codes[0] else original(code)
     front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
     assert (await said("click save", desktop, front=lambda: front))[0] == "Pressed “Save”."
-    assert desktop.codes[1] == desktop.codes[0]
-    assert all(code.startswith('computer.app("Google chrome").element(4).') for code in desktop.codes[2:]) and desktop.pressed == [4]
+    assert desktop.codes[1] == 'computer.app("Google chrome").element(4).read()' and desktop.codes[2] == desktop.codes[0]
+    assert all(code.startswith('computer.app("Google chrome").element(4).') for code in desktop.codes[3:]) and desktop.pressed == [4]
 
 
 @pytest.mark.asyncio
@@ -660,7 +660,7 @@ async def test_linux_names_come_from_the_scoped_read(monkeypatch: pytest.MonkeyP
     def answer(code: str) -> str:
         if code != desktop.codes[0]:
             return original(code)
-        if swap and len(desktop.codes) == 2:
+        if swap and desktop.codes.count(code) == 2:
             return reply.replace("application:1", "application:2")
         return reply
 
@@ -716,3 +716,70 @@ async def test_an_article_can_be_part_of_a_button_label(verb: str) -> None:
     assert (await said(words, ambiguous))[2] and not ambiguous.pressed
     literal = Shop("4 button The Guardian")
     assert not (await said(words, literal))[2] and literal.pressed == [4]
+
+
+NOTE = "Window 1 tree partial: Only the parent of the requested node was not read."
+ROW = "4 button Count up | 5 button Save"
+
+
+class LinuxShop(Shop):
+    """A Linux window as its driver tells it: whole, and with a note that what is above the window was not read."""
+
+    def __init__(self, alone: str) -> None:
+        super().__init__(ROW)
+        self._alone = alone
+
+    def _answer(self, code: str) -> str:
+        if "list_apps" in code or ".element(" in code and ".read()" not in code:
+            return super()._answer(code)
+        if code.endswith(".element(5).read()"):
+            return f"Element 5:\nTree: full\n{self._alone}"
+        header = """Window 1, App: "Google Chrome" (window scope); computer.app('application:1').read(window=1)."""
+        return (f"INSTANT_APP Google Chrome window=1\n{header}\nReported input window: unknown\nTree: full\n"
+                f"0 window Shop - Google Chrome\n{ROW}\n{NOTE}")
+
+
+async def said_on_linux(monkeypatch: pytest.MonkeyPatch, desktop: Shop, step: str, allow: bool | None = None) -> tuple[str, list[str], list[str], list[str]]:
+    """As ``said``, with a model that is asked whether a step may delete for good or pay, and what it was asked."""
+    asked: list[str] = []
+
+    async def judge(self: RecordingPlanner, question: str) -> str:
+        asked.append(question)
+        return "might" if question.startswith("An assistant works on") else json.dumps({"step": step})
+
+    monkeypatch.setattr(RecordingPlanner, "judge", judge, raising=False)
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    return *await said("click save", desktop, front=lambda: front, allow=allow), asked[1:]
+
+
+@pytest.mark.asyncio
+async def test_on_linux_a_control_that_is_not_first_on_its_row_needs_no_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop = LinuxShop("5 button Save")
+    summary, questions, planned, judged = await said_on_linux(monkeypatch, desktop, "no")
+    assert (summary, questions, planned, desktop.pressed) == ("Pressed “Save”.", [], [], [5])
+    assert len(judged) == 1 and "element 5: button Save" in judged[0]
+
+
+@pytest.mark.asyncio
+async def test_on_linux_a_control_that_may_delete_is_still_asked_about(monkeypatch: pytest.MonkeyPatch) -> None:
+    desktop = LinuxShop("5 button Save")
+    summary, questions, _, _ = await said_on_linux(monkeypatch, desktop, "deletes_for_good", allow=False)
+    assert (summary, questions, desktop.pressed) == ("Skipped: Press “Save”.", ["Press “Save”?"], [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alone", ("5 button Send", "5 link Save", "ComputerUseError: stale_target"))
+async def test_on_linux_a_control_that_reads_otherwise_alone_is_for_the_model(monkeypatch: pytest.MonkeyPatch, alone: str) -> None:
+    desktop = LinuxShop(alone)
+    _, questions, planned, judged = await said_on_linux(monkeypatch, desktop, "no")
+    assert (questions, desktop.pressed, judged) == ([], [], []) and len(planned) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_preview_on_linux_reads_no_element_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session_mod, "PLATFORM", "linux")
+    desktop = LinuxShop("5 button Save")
+    front = Target("chrome", 7, "Shop - Google Chrome", program="Google-chrome")
+    await said("click save", desktop, mode="dry", front=lambda: front)
+    assert not [code for code in desktop.codes if ".element(" in code]

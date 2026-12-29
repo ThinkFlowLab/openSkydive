@@ -1,0 +1,389 @@
+What: on Windows, the receipt for typed text says whether the field changed.
+ The driver said that it sent the keyboard messages, even when the field stayed empty. Now it reads the length of the
+ field's text and the selection once before typing and compares after the whole text is sent, for at most 300 ms.
+ - Changed: the receipt is the same as before.
+ - Not changed: "No change was seen in the field, so it may not hold the text."
+ - Not readable: "Whether the field took the text cannot be told."
+ The rule is the same for a window in front and for one behind. Nothing is typed again and nothing is refused.
+What it cannot tell: that the text is right. A field that took part of the text counts as changed. A replacement that
+ leaves the same length and selection counts as not changed.
+Privacy: only lengths are compared. The text is not kept, logged or returned. A password field, or a field that does not
+ say whether it is one, is not read through UI Automation; a standard Windows field gives its length only.
+Default behaviour changed: only the words of the receipt, and up to 300 ms more when nothing changes.
+Systems: Windows only (C#). Needs 0091.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit says whether the field took the text.
+Test: tests/native/windows/WindowKeyboardTests.cs (TextWithoutEffect)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
+index 611f09b..08f7bdb 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
+@@ -44,4 +44,55 @@ namespace ComputerUse.Windows
+             }
+         }
+     }
++
++    internal interface INativeWindowTextEffect
++    {
++        // Reads the field that a text is about to go to. Then says whether
++        // it changed; that is null when it cannot be told.
++        Func<bool?> ObserveText(Request request);
++    }
++
++    // How long the text of a field is and whether some of it is selected.
++    // The text itself is never kept.
++    internal sealed class TextSize
++    {
++        internal int? Length;
++        internal bool? Selected;
++
++        // A text that went in makes the field longer or shorter, or takes the
++        // place of a selection. That the window did something else, such as
++        // drawing itself again, says nothing about the text.
++        internal static bool? Differs(TextSize before, TextSize after)
++        {
++            if (before == null || after == null || !before.Length.HasValue || !after.Length.HasValue) return null;
++            if (before.Length != after.Length) return true;
++            if (before.Length == 0 || before.Selected == false) return false;
++            return before.Selected.HasValue && after.Selected.HasValue ? before.Selected != after.Selected : (bool?)null;
++        }
++    }
++
++    internal static class TextEffect
++    {
++        const string Sent = "Dispatched the addressed keyboard messages. ";
++        internal const string Accepted = Sent + "Read the window to verify their effect.";
++        // The caller looks for the first sentence after "Dispatched" in both.
++        internal const string NotShown = Sent +
++            "No change was seen in the field, so it may not hold the text. Read it before you rely on it, " +
++            "and do not type the text again because of this message alone.";
++        internal const string Unknown = Sent +
++            "Whether the field took the text cannot be told. Read the window to verify their effect.";
++
++        // One look when the change is already there, which is the usual case.
++        // The text is never sent again.
++        internal static bool? Changed(Func<bool?> differs, Request request)
++        {
++            double until = Math.Min(Wire.Now + KeyEffect.ShownWithinMs, request.Deadline - 200);
++            while (true)
++            {
++                bool? changed = differs();
++                if (changed != false || Wire.Now >= until) return changed;
++                request.Wait(10);
++            }
++        }
++    }
+ }
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 2381d6b..a0b473f 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -494,7 +494,7 @@ namespace ComputerUse.Windows
+             string unitName = "command";
+             bool unicodeEntered = false;
+             TextRoute route = null;
+-            Func<bool?> differs = null;
++            Func<bool?> differs = null, taken = null;
+             bool queuedText = false;
+             Exception stopped = null;
+             NativeWindowKey key = null;
+@@ -647,6 +647,9 @@ namespace ComputerUse.Windows
+                         selectAll();
+                         if (text.Length == 0) send(0x0303, 0, 0); // WM_CLEAR on the selected text.
+                     }
++                    // Read after the selection, which is not the text's doing.
++                    var field = text.Length == 0 ? null : receiver as INativeWindowTextEffect;
++                    taken = route != null ? route.Changed : field == null ? null : field.ObserveText(r);
+                     var continuation = receiver as INativeWindowTextContinuation;
+                     double yieldBy = 0;
+                     for (int i = 0; i < text.Length;)
+@@ -764,11 +767,12 @@ namespace ComputerUse.Windows
+                     }
+                 }
+                 finished = true;
+-                bool nothingShown = route != null && attempted && QueuedText.NothingShown(route, r);
++                bool? changed = taken != null && attempted ? TextEffect.Changed(taken, r) : true;
+                 if (!focusOnly)
+-                    result["detail"] = nothingShown ? QueuedText.NotShown : queuedText ? QueuedText.Accepted : paste != null ? paste.Observe() : !attempted ? "Empty text required no input." :
++                    result["detail"] = changed == false ? route != null ? QueuedText.NotShown : TextEffect.NotShown :
++                        queuedText ? QueuedText.Accepted : changed == null ? TextEffect.Unknown : paste != null ? paste.Observe() : !attempted ? "Empty text required no input." :
+                         key != null && key.Queued ? "The original window's input queue accepted the key messages." :
+-                        "Dispatched the addressed keyboard messages. Read the window to verify their effect.";
++                        TextEffect.Accepted;
+                 if (differs != null && attempted)
+                     result["detail"] = KeyEffect.Receipt(differs, (string)result["detail"], r);
+                 r.Check();
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
+index f9570d8..0281543 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
+@@ -27,7 +27,6 @@ namespace ComputerUse.Windows
+ 
+     internal static class QueuedText
+     {
+-        internal const int ShownWithinMs = 300;
+         internal const string Accepted =
+             "The original window's input queue accepted the characters. Read the window to verify their effect.";
+         // The caller looks for "No text in the window changed".
+@@ -35,19 +34,6 @@ namespace ComputerUse.Windows
+             "Dispatched the characters, but the window may not have taken them. " +
+             "No text in the window changed. Read the window before typing them again.";
+ 
+-        // One look when the change is already there, which is the usual case.
+-        internal static bool NothingShown(TextRoute route, Request request)
+-        {
+-            double until = Math.Min(Wire.Now + ShownWithinMs, request.Deadline - 200);
+-            while (true)
+-            {
+-                bool? changed = route.Changed();
+-                if (changed != false) return false;
+-                if (Wire.Now >= until) return true;
+-                request.Wait(10);
+-            }
+-        }
+-
+         // Digits, signs and symbols. Enter, Tab and Escape act on a dialog
+         // instead of writing, and a single letter is often the shortcut of a
+         // command, one no label shows among them.
+diff --git a/os_adapter/windows/Sources/Control/NativeTextSize.cs b/os_adapter/windows/Sources/Control/NativeTextSize.cs
+new file mode 100644
+index 0000000..3a7b12a
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/NativeTextSize.cs
+@@ -0,0 +1,56 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Windows.Automation;
++using System.Windows.Automation.Text;
++
++namespace ComputerUse.Windows
++{
++    // null, or a null in it: the field does not say. It is typed into all the
++    // same, so nothing it does may stop the text or fail it afterwards.
++    internal static class NativeTextSize
++    {
++        // An edit control of Windows. It answers for a password too: with a
++        // length, never with the characters.
++        internal static TextSize Read(IntPtr edit, Request r)
++        {
++            try
++            {
++                var selection = NativeSelectionInsertWin32.Selection(edit, r);
++                return new TextSize { Length = NativeSelectionInsertWin32.TextLength(edit, r),
++                                      Selected = selection.End > selection.Start };
++            }
++            catch (Exception) { r.Check(); return null; }
++        }
++
++        // The value of a page is its address, and a button has none to type
++        // in: only what can be written to is a field.
++        internal static TextSize Read(UiaElement element, Request r)
++        {
++            try
++            {
++                object value;
++                if (!Equals(NativeUiaBoundary.Property(element, AutomationElement.IsPasswordProperty, r), false) ||
++                    !Equals(NativeUiaBoundary.Property(element, ValuePattern.IsReadOnlyProperty, r), false) ||
++                    (value = NativeUiaBoundary.Property(element, ValuePattern.ValueProperty, r)) == null) return null;
++                return new TextSize { Length = ((string)value).Length, Selected = Selected(element, r) };
++            }
++            catch (Exception) { r.Check(); return null; }
++        }
++
++        internal static bool? Selected(UiaElement element, Request r)
++        {
++            r.Check();
++            try
++            {
++                object pattern;
++                if (!element.TryGetCurrentPattern(TextPattern.Pattern, out pattern)) return null;
++                var ranges = ((UiaTextPattern)pattern).GetSelection();
++                if (ranges == null || ranges.Length != 1 || ranges[0] == null) return null;
++                return ranges[0].CompareEndpoints(TextPatternRangeEndpoint.Start, ranges[0],
++                                                  TextPatternRangeEndpoint.End) != 0;
++            }
++            catch (Exception) { r.Check(); return null; }
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowDocument.cs b/os_adapter/windows/Sources/Control/NativeWindowDocument.cs
+index 75ff400..52475c7 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowDocument.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowDocument.cs
+@@ -376,6 +376,13 @@ namespace ComputerUse.Windows
+             catch (ElementNotAvailableException) { return null; }
+         }
+ 
++        internal TextSize Size(Request r)
++        {
++            if (selection == null) return null;
++            RequestUpdate(r);
++            return new TextSize { Length = Length(), Selected = Selected() };
++        }
++
+         internal Action ObserveEdit(Request r, bool final)
+         {
+             if (selection == null) return null;
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index e73811b..96b25c1 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -295,7 +295,8 @@ namespace ComputerUse.Windows
+                                         INativeWindowPasteReceiver, INativeWindowShortcut, INativeWindowTextContinuation,
+                                         INativeClipboardWindow, INativeWindowActivation, INativeWindowRangeReplacement,
+                                         INativeWindowKeyboardPreparation, INativeWindowUnicodeText, INativeWindowPasteMenu,
+-                                        INativeWindowQueuedText, INativeWindowKeyEffect, INativeWindowForegroundChord
++                                        INativeWindowQueuedText, INativeWindowKeyEffect, INativeWindowTextEffect,
++                                        INativeWindowForegroundChord
+         {
+             readonly NativeUiaKeyboard owner;
+             DirectedInputClient pair;
+@@ -954,6 +955,33 @@ namespace ComputerUse.Windows
+                 return () => before == null ? null : before.Differs(request);
+             }
+ 
++            public Func<bool?> ObserveText(Request request)
++            {
++                var read = TextReader(request);
++                if (read == null) return () => null;
++                var before = read();
++                return () => before == null ? null : TextSize.Differs(before, read());
++            }
++
++            // The field that gets the text, in front or not. A window that is
++            // not in front has no focused element of its own to ask for.
++            Func<TextSize> TextReader(Request request)
++            {
++                if (Edit) return () => NativeTextSize.Read(recipient.Handle, request);
++                if (document != null) return () => document.Size(request);
++                if (local != null) return () => local.Size(request);
++                var element = pinnedEditor;
++                try
++                {
++                    var focused = element == null ? UiaElement.FocusedElement : null;
++                    if (focused != null && Native.Inside(root.Handle, owner.store.NativeHandle(focused, request)))
++                        element = focused;
++                }
++                catch (Exception) { request.Check(); }
++                if (element == null && node != null) element = node.Element;
++                return element == null ? (Func<TextSize>)null : () => NativeTextSize.Read(element, request);
++            }
++
+             bool TextQueueReady()
+             {
+                 return QueueMatches() && OwnsMenu(root.Handle) == false;
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs b/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs
+index 6060392..4eb31b9 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowLocalEditor.cs
+@@ -127,6 +127,11 @@ namespace ComputerUse.Windows
+             catch (ElementNotAvailableException) { r.Check(); return null; }
+         }
+ 
++        internal TextSize Size(Request r)
++        {
++            return new TextSize { Length = Length(r), Selected = NativeTextSize.Selected(editor, r) };
++        }
++
+         UiaTextPattern Text()
+         {
+             object pattern;
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index d03e885..220757f 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -10,7 +10,7 @@ namespace ComputerUse.Windows
+     internal sealed class WindowKeyboardTests : INativeWindowKeyboardReceiver, INativeWindowKeyboardProvider,
+         INativeWindowShortcut, INativeWindowTextContinuation, INativeWindowActivation, INativeWindowRangeReplacement,
+         INativeWindowKeyboardPair, INativeWindowCommands, INativeAddressedKeyboardProvider, INativeWindowPasteReceiver,
+-        INativeWindowUnicodeText, INativeWindowQueuedText, INativeWindowKeyEffect
++        INativeWindowUnicodeText, INativeWindowQueuedText, INativeWindowKeyEffect, INativeWindowTextEffect
+     {
+         // shownAfter: the window shows a change once it has this many characters. -1: it has no text to compare.
+         bool queuesText;
+@@ -39,6 +39,74 @@ namespace ComputerUse.Windows
+             };
+         }
+ 
++        // What the field shows at each look after a whole text; the last one stays.
++        bool?[] fieldLooks = { true };
++        int fieldLooked, fieldReads, typedAtRead;
++        public Func<bool?> ObserveText(Request request)
++        {
++            fieldReads++;
++            typedAtRead = messages.Count;
++            fieldLooked = 0;
++            return () => {
++                Check(messages.Count > typedAtRead && !strokeHeld);
++                return fieldLooks[Math.Min(fieldLooked++, fieldLooks.Length - 1)];
++            };
++        }
++
++        static void TextWithoutEffect()
++        {
++            const string sent = "Dispatched the addressed keyboard messages. ";
++            Func<bool?[], string, string, string> type = (looks, kind, text) => {
++                var window = new WindowKeyboardTests { fieldLooks = looks };
++                var result = window.Dispatch(kind, text);
++                Check(Equals(result["dispatch"], "dispatched"));
++                // Once, whatever the field shows. Compared once, not after each character.
++                Check(window.values.Count == text.Length + (kind == "replace" ? 1 : 0) && window.fieldReads == 1);
++                // What a replacement selects is not what the text did.
++                Check(window.typedAtRead == (kind == "replace" ? 1 : 0));
++                return (string)result["detail"];
++            };
++            foreach (string kind in new[] { "insert", "replace" })
++            {
++                Check(type(new bool?[] { true }, kind, "abc") == sent + "Read the window to verify their effect.");
++                Check(type(new bool?[] { false, false, true }, kind, "abc") == sent + "Read the window to verify their effect.");
++                Check(type(new bool?[] { false }, kind, "abc") == TextEffect.NotShown);
++                Check(type(new bool?[] { false }, kind, "a") == TextEffect.NotShown); // The last character counts too.
++                Check(type(new bool?[] { null }, kind, "abc") == TextEffect.Unknown);
++                Check(type(new bool?[] { false, null }, kind, "abc") == TextEffect.Unknown);
++            }
++            // The caller ends a plan at these words. A page may filter characters or answer late.
++            Check(TextEffect.NotShown.StartsWith(sent) && TextEffect.Unknown.StartsWith(sent) &&
++                  !TextEffect.NotShown.Contains("No text in the window changed"));
++            Check(TextEffect.NotShown.Contains("do not type the text again because of this message alone"));
++            // A page that refreshed after each character did not thereby take it.
++            var refreshed = new WindowKeyboardTests { progress = new int[0], fieldLooks = new bool?[] { false } };
++            Check(Equals(refreshed.Dispatch("insert", "abc")["detail"], TextEffect.NotShown) && refreshed.progress.Length == 3);
++            // A window without a field has its own comparison; an emptied field and a key are no typed text.
++            var other = new WindowKeyboardTests { observedOnly = true, shownAfter = -1 };
++            Check(Equals(other.Dispatch("insert", "yes")["detail"], TextEffect.Unknown) && other.fieldReads == 0);
++            other = new WindowKeyboardTests { fieldLooks = new bool?[] { false } };
++            other.Dispatch("replace", "");
++            other.Dispatch("key", "Return");
++            Check(other.fieldReads == 0);
++
++            Func<int?, bool?, TextSize> size = (length, selected) => new TextSize { Length = length, Selected = selected };
++            Action<TextSize, TextSize, bool?> differs = (before, after, expected) =>
++                Check(TextSize.Differs(before, after) == expected);
++            differs(size(3, false), size(6, false), true);
++            differs(size(6, true), size(3, null), true);
++            differs(size(3, false), size(3, false), false);
++            differs(size(0, null), size(0, null), false); // Nothing can be selected in an empty field.
++            differs(size(3, true), size(3, false), true); // Replaced by a text as long as it was.
++            differs(size(3, true), size(3, true), false);
++            differs(size(3, null), size(3, false), null);
++            differs(size(3, true), size(3, null), null);
++            differs(size(null, false), size(3, false), null); // A password, or a field that does not say.
++            differs(size(3, false), size(null, false), null);
++            differs(null, size(3, false), null);
++            differs(size(3, false), null, null);
++        }
++
+         static void KeyWithoutEffect()
+         {
+             Func<WindowKeyboardTests, string, string> press = (window, key) => {
+@@ -267,6 +335,7 @@ namespace ComputerUse.Windows
+             Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
+             QueuedCharacters();
+             KeyWithoutEffect();
++            TextWithoutEffect();
+             var lineProbe = new WindowKeyboardTests { acceptsUnicode = true };
+             lineProbe.Dispatch("insert", "sentence");
+             Check(lineProbe.unicodeQueries == 0);

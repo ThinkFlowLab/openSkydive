@@ -27,8 +27,7 @@ Default behaviour changed: yes, in the case above on Windows. A read of the runn
   host's checks before reopen apply unchanged.
 Systems: Windows (native C# and the texts); the shared Python code accepts one new optional field that only the
   Windows driver sends.
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its Windows driver has no app.reopen()).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit opens a folder window for a File Explorer that shows only the desktop upstream.
 Test: tests/native/windows/ShellWindowTests.cs (which window counts, which of the three things is done),

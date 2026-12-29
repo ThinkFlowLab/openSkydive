@@ -643,7 +643,9 @@ class AskFirst:
         """``judge`` None: no model can be asked beside the work. ``said``: the user's words for this task, "" for one
         another agent drives: what that agent says of it are not the user's words. ``earlier``: what they asked before it in the same conversation."""
         self.judge = judge
+        self.private = False  # Private mode: what a window shows is not sent to ask about a password
         self._asking: asyncio.Future | None = None
+        self._answered: dict[tuple[str, ...], list[dict]] = {}  # of a password: a step tried again is not judged anew
         self._said = [said] if said else []
         self._whole = bool(said)  # what is said to a task whose own words are not known does not tell what it may do
         self._earlier = [words for words in earlier if words][-EARLIER:]
@@ -728,6 +730,24 @@ class AskFirst:
             log.warning("What the task might do was not judged: %s", type(error).__name__)
             return Task(True)
         return task_verdict(answer)
+
+    async def about_password(self, *questions: str) -> list[dict] | None:
+        """The answers to what is asked before a password is typed (given_password.py), asked at once. None: not all were answered."""
+        if self.judge is None or self.private:
+            return None
+        if questions in self._answered:
+            return self._answered[questions]
+        try:
+            async with asyncio.timeout(STEP_S):
+                self._asking = asyncio.gather(*(self.judge(self._scrub(question)) for question in questions))
+                answers = await self._asking
+        except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001 - not told: the password is the user's to type
+            if isinstance(error, asyncio.CancelledError) and (task := asyncio.current_task()) is not None and task.cancelling():
+                raise  # this check itself was let go, not the question taken back (``without_model``)
+            log.warning("Whether a password is meant for a field was not judged: %s", type(error).__name__)
+            return None
+        self._answered[questions] = [_json(answer) for answer in answers]
+        return None if self.private else self._answered[questions]
 
     async def step(self, step: Step, look: Look = _cannot_look) -> bool:
         """Whether the user is asked before this step. ``look`` reads its app anew where too little of it is known."""

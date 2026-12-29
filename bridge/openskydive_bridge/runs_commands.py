@@ -87,6 +87,7 @@ class Apps:
     naming: frozenset[str] = frozenset()  # the windows, by title, where a file's name is open for typing: Enter ends that
     all_naming: bool = False  # so has every folder window
     others: frozenset[str] = frozenset()  # names of apps known to be none of these
+    other_screens: frozenset[str] = frozenset()  # apps that show another computer, which gets their keys
     whole: bool = True  # False: read for one step (``of``), so an open app may be in no set, and ``open`` may be missed
     # The titles of all open windows, where the reader sees them, each with a name for the process that has it. That name is
     # in the sets above too: a title may change at any time, its process does not.
@@ -254,13 +255,23 @@ class CommandInput:
     def is_command_line(self, *called: str) -> bool:
         """Treat unknown foreground apps as possible terminals."""
         known = names(called)
+        apps = self._in_front(known)
+        return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
+
+    def takes_no_shortcut(self, program: str) -> bool:
+        """Whether the program in front is a command line or another computer's screen, or cannot be told."""
+        known = names([program])
+        apps = self._in_front(known)
+        told = apps.others | apps.hosts | apps.launchers | apps.files
+        return apps == UNREAD or apps.front is Kind.COMMANDS or not known.isdisjoint(apps.commands | apps.other_screens) or known.isdisjoint(told)
+
+    def _in_front(self, known: frozenset[str]) -> Apps:
         read_these = getattr(self._read, "of", None)
         try:
-            apps = read_these(known, True) if read_these is not None else self._read()
-        except Exception as error:  # noqa: BLE001 - whatever failed, the careful answer is yes
+            return read_these(known, True) if read_these is not None else self._read()
+        except Exception as error:  # noqa: BLE001 - whatever failed, the app is not known
             log.warning("Could not read which apps run commands (%s)", type(error).__name__)
-            return True
-        return apps == UNREAD or apps.front is Kind.COMMANDS or bool(known & apps.commands)
+            return UNREAD
 
     def _needs(self, reading: Reading, keys_app: str | None) -> tuple[frozenset[str], bool]:
         """The names of the apps this step's input may go to, and whether keys may go to the one in front."""

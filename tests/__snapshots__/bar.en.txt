@@ -3557,9 +3557,14 @@ data-chip: Collapse · K1
 - Use one duration of up to seven days for a reminder.
 + openSkydive could not finish this command: E1.
 
-## failed.undoFailed, panel
+## failed.radioAccess, panel
 (as before, but)
 - openSkydive could not finish this command: E1.
++ Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
+
+## failed.undoFailed, panel
+(as before, but)
+- Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
 + openSkydive could not finish putting back the old text. Please look at the field.
 
 ## failed.wechatEmpty, panel
@@ -3587,9 +3592,14 @@ data-chip: Collapse · K1
 - This step was not done: E1. openSkydive could not find out in time which app would get the input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
-## failed.noSdk, panel
+## failed.passwordNotConfirmed, panel
 (as before, but)
 - A step was not done. openSkydive could not tell what would happen to its input.
++ openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
+
+## failed.noSdk, panel
+(as before, but)
+- openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
 + Select an SDK before creating the project.
 
 ## failed.blockedSave, panel
@@ -3641,6 +3651,11 @@ data-chip: Collapse · K1
 (as before, but)
 - Could not verify the exact text. Check the content and capitalization.
 + openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+
+## failed.scrollToUnsure, panel
+(as before, but)
+- openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ openSkydive cannot tell whether the browser scrolled to “E1”. Look at the page before you try again.
 
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
@@ -4035,10 +4050,17 @@ data-chip: Expand · K1
 + title: openSkydive could not finish this command: E1.
 + openSkydive could not finish this command: E1.
 
-## failed.undoFailed, pill
+## failed.radioAccess, pill
 (as before, but)
 - title: openSkydive could not finish this command: E1.
 - openSkydive could not finish this command: E1.
++ title: Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
++ Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
+
+## failed.undoFailed, pill
+(as before, but)
+- title: Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
+- Windows has not allowed openSkydive to switch this radio yet. If Windows asks, answer it, then try again.
 + title: openSkydive could not finish putting back the old text. Please look at the field.
 + openSkydive could not finish putting back the old text. Please look at the field.
 
@@ -4077,10 +4099,17 @@ data-chip: Expand · K1
 + title: A step was not done. openSkydive could not tell what would happen to its input.
 + A step was not done. openSkydive could not tell what would happen to its input.
 
-## failed.noSdk, pill
+## failed.passwordNotConfirmed, pill
 (as before, but)
 - title: A step was not done. openSkydive could not tell what would happen to its input.
 - A step was not done. openSkydive could not tell what would happen to its input.
++ title: openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
++ openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
+
+## failed.noSdk, pill
+(as before, but)
+- title: openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
+- openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
 + title: Select an SDK before creating the project.
 + Select an SDK before creating the project.
 
@@ -4153,6 +4182,13 @@ data-chip: Expand · K1
 - Could not verify the exact text. Check the content and capitalization.
 + title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
 + openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+
+## failed.scrollToUnsure, pill
+(as before, but)
+- title: openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
+- openSkydive cannot tell whether it pressed “E1”. Look at the app before you try again.
++ title: openSkydive cannot tell whether the browser scrolled to “E1”. Look at the page before you try again.
++ openSkydive cannot tell whether the browser scrolled to “E1”. Look at the page before you try again.
 
 ## nothing changed
 Failed
@@ -6246,10 +6282,17 @@ data-chip: Expand · K1
 + title: Press “E1”
 + Press “E1”
 
-## step.tick
+## step.scrollTo
 (as before, but)
 - title: Press “E1”
 - Press “E1”
++ title: Scroll to “E1”
++ Scroll to “E1”
+
+## step.tick
+(as before, but)
+- title: Scroll to “E1”
+- Scroll to “E1”
 + title: Tick “E1”
 + Tick “E1”
 
@@ -6337,17 +6380,45 @@ data-chip: Expand · K1
 + title: Scroll down
 + Scroll down
 
-## step.scrollUp
+## step.scrollRight
 (as before, but)
 - title: Scroll down
 - Scroll down
++ title: Scroll right
++ Scroll right
+
+## step.scrollLeft
+(as before, but)
+- title: Scroll right
+- Scroll right
++ title: Scroll left
++ Scroll left
+
+## step.scrollUp
+(as before, but)
+- title: Scroll left
+- Scroll left
 + title: Scroll up
 + Scroll up
 
-## step.scrollDownLittle
+## step.keepUp
 (as before, but)
 - title: Scroll up
 - Scroll up
++ title: Keep scrolling up for up to 30 seconds
++ Keep scrolling up for up to 30 seconds
+
+## step.keepDown
+(as before, but)
+- title: Keep scrolling up for up to 30 seconds
+- Keep scrolling up for up to 30 seconds
++ title: Keep scrolling down for up to 30 seconds
++ Keep scrolling down for up to 30 seconds
+
+## step.scrollDownLittle
+(as before, but)
+- title: Keep scrolling down for up to 30 seconds
+- Keep scrolling down for up to 30 seconds
 + title: Scroll down a little
 + Scroll down a little
 
@@ -6533,10 +6604,108 @@ data-chip: Expand · K1
 + title: Lock the screen
 + Lock the screen
 
-## step.screenshot
+## step.useHeadphones
 (as before, but)
 - title: Lock the screen
 - Lock the screen
++ title: Use the headphones for sound
++ Use the headphones for sound
+
+## step.useSpeakers
+(as before, but)
+- title: Use the headphones for sound
+- Use the headphones for sound
++ title: Use the speakers for sound
++ Use the speakers for sound
+
+## step.dndOn
+(as before, but)
+- title: Use the speakers for sound
+- Use the speakers for sound
++ title: Turn Do Not Disturb on
++ Turn Do Not Disturb on
+
+## step.dndOff
+(as before, but)
+- title: Turn Do Not Disturb on
+- Turn Do Not Disturb on
++ title: Turn Do Not Disturb off
++ Turn Do Not Disturb off
+
+## step.sleep
+(as before, but)
+- title: Turn Do Not Disturb off
+- Turn Do Not Disturb off
++ title: Put the computer to sleep
++ Put the computer to sleep
+
+## step.wifiOn
+(as before, but)
+- title: Put the computer to sleep
+- Put the computer to sleep
++ title: Turn Wi-Fi on
++ Turn Wi-Fi on
+
+## step.wifiOff
+(as before, but)
+- title: Turn Wi-Fi on
+- Turn Wi-Fi on
++ title: Turn Wi-Fi off
++ Turn Wi-Fi off
+
+## step.wifiOffAsked
+(as before, but)
+- title: Turn Wi-Fi off
+- Turn Wi-Fi off
++ title: Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
++ Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
+
+## step.bluetoothOn
+(as before, but)
+- title: Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
+- Turn Wi-Fi off, even though Cloud voice and the model stop working without another network connection
++ title: Turn Bluetooth on
++ Turn Bluetooth on
+
+## step.bluetoothOff
+(as before, but)
+- title: Turn Bluetooth on
+- Turn Bluetooth on
++ title: Turn Bluetooth off
++ Turn Bluetooth off
+
+## step.bluetoothOffAsked
+(as before, but)
+- title: Turn Bluetooth off
+- Turn Bluetooth off
++ title: Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
++ Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
+
+## step.brighter
+(as before, but)
+- title: Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
+- Turn Bluetooth off, even though a Bluetooth keyboard, mouse or headset disconnects
++ title: Turn the screen brightness up
++ Turn the screen brightness up
+
+## step.dimmer
+(as before, but)
+- title: Turn the screen brightness up
+- Turn the screen brightness up
++ title: Turn the screen brightness down
++ Turn the screen brightness down
+
+## step.brightness
+(as before, but)
+- title: Turn the screen brightness down
+- Turn the screen brightness down
++ title: Set the screen brightness
++ Set the screen brightness
+
+## step.screenshot
+(as before, but)
+- title: Set the screen brightness
+- Set the screen brightness
 + title: Take a screenshot of all displays
 + Take a screenshot of all displays
 
@@ -6610,10 +6779,17 @@ data-chip: Expand · K1
 + title: Allow System Events to change the Mac appearance (E1) when macOS asks next
 + Allow System Events to change the Mac appearance (E1) when macOS asks next
 
-## step.darkOn
+## step.macMusic
 (as before, but)
 - title: Allow System Events to change the Mac appearance (E1) when macOS asks next
 - Allow System Events to change the Mac appearance (E1) when macOS asks next
++ title: Allow openSkydive to control E1 for “E1” when macOS asks next
++ Allow openSkydive to control E1 for “E1” when macOS asks next
+
+## step.darkOn
+(as before, but)
+- title: Allow openSkydive to control E1 for “E1” when macOS asks next
+- Allow openSkydive to control E1 for “E1” when macOS asks next
 + title: Turn dark mode on
 + Turn dark mode on
 
@@ -6652,17 +6828,108 @@ data-chip: Expand · K1
 + title: Previous song
 + Previous song
 
-## step.switchApp
+## step.fullScreenWindow
 (as before, but)
 - title: Previous song
 - Previous song
++ title: Show the front window full screen
++ Show the front window full screen
+
+## step.leaveFullScreenWindow
+(as before, but)
+- title: Show the front window full screen
+- Show the front window full screen
++ title: Leave full screen
++ Leave full screen
+
+## step.windowPair
+(as before, but)
+- title: Leave full screen
+- Leave full screen
++ title: Put “E1” on the left and “E1” on the right
++ Put “E1” on the left and “E1” on the right
+
+## step.nextWindow
+(as before, but)
+- title: Put “E1” on the left and “E1” on the right
+- Put “E1” on the left and “E1” on the right
++ title: Switch to the next window
++ Switch to the next window
+
+## step.minimizeWindow
+(as before, but)
+- title: Switch to the next window
+- Switch to the next window
++ title: Minimize the front window
++ Minimize the front window
+
+## step.maximizeWindow
+(as before, but)
+- title: Minimize the front window
+- Minimize the front window
++ title: Maximize the front window
++ Maximize the front window
+
+## step.restoreWindow
+(as before, but)
+- title: Maximize the front window
+- Maximize the front window
++ title: Restore the front window
++ Restore the front window
+
+## step.leftWindow
+(as before, but)
+- title: Restore the front window
+- Restore the front window
++ title: Move the front window to the left half
++ Move the front window to the left half
+
+## step.rightWindow
+(as before, but)
+- title: Move the front window to the left half
+- Move the front window to the left half
++ title: Move the front window to the right half
++ Move the front window to the right half
+
+## step.backWindow
+(as before, but)
+- title: Move the front window to the right half
+- Move the front window to the right half
++ title: Undo the last window move
++ Undo the last window move
+
+## step.otherWindow
+(as before, but)
+- title: Undo the last window move
+- Undo the last window move
++ title: Move the front window to the other screen
++ Move the front window to the other screen
+
+## step.switchApp
+(as before, but)
+- title: Move the front window to the other screen
+- Move the front window to the other screen
 + title: Switch to “E1”
 + Switch to “E1”
 
-## step.createFolder
+## step.closeAppWindow
 (as before, but)
 - title: Switch to “E1”
 - Switch to “E1”
++ title: Close the window of “E1”
++ Close the window of “E1”
+
+## step.hideApp
+(as before, but)
+- title: Close the window of “E1”
+- Close the window of “E1”
++ title: Hide “E1”
++ Hide “E1”
+
+## step.createFolder
+(as before, but)
+- title: Hide “E1”
+- Hide “E1”
 + title: Create “E1” in Downloads
 + Create “E1” in Downloads
 
@@ -6673,10 +6940,24 @@ data-chip: Expand · K1
 + title: Open “E1”
 + Open “E1”
 
-## step.showDownload
+## step.zipSelected
 (as before, but)
 - title: Open “E1”
 - Open “E1”
++ title: Zip the selected file in Downloads
++ Zip the selected file in Downloads
+
+## step.renameSelected
+(as before, but)
+- title: Zip the selected file in Downloads
+- Zip the selected file in Downloads
++ title: Rename the selected download to “E1”
++ Rename the selected download to “E1”
+
+## step.showDownload
+(as before, but)
+- title: Rename the selected download to “E1”
+- Rename the selected download to “E1”
 + title: Show the latest download
 + Show the latest download
 
@@ -6818,9 +7099,24 @@ data-chip: Collapse · K1
 - Pressed “E1”.
 + Not run: “E1” changed before it was pressed.
 
-## done.ticked
+## done.scrolledTo
 (as before, but)
 - Not run: “E1” changed before it was pressed.
++ “E1” is in view.
+
+## done.scrollToAsked
+(as before, but)
+- “E1” is in view.
++ Asked the browser to scroll to “E1”. openSkydive did not confirm that it is in view.
+
+## done.scrollToChanged
+(as before, but)
+- Asked the browser to scroll to “E1”. openSkydive did not confirm that it is in view.
++ Not scrolled: “E1” changed before the request.
+
+## done.ticked
+(as before, but)
+- Not scrolled: “E1” changed before the request.
 + “E1” is ticked.
 
 ## done.unticked
@@ -7027,14 +7323,34 @@ data-chip: Collapse · K1
 - Showed the browser history.
 + Scrolled down.
 
-## done.scrollUp
+## done.scrollRight
 (as before, but)
 - Scrolled down.
++ Scrolled right.
+
+## done.scrollLeft
+(as before, but)
+- Scrolled right.
++ Scrolled left.
+
+## done.scrollUp
+(as before, but)
+- Scrolled left.
 + Scrolled up.
+
+## done.keptUp
+(as before, but)
+- Scrolled up.
++ Scrolled up and stopped.
+
+## done.keptDown
+(as before, but)
+- Scrolled up and stopped.
++ Scrolled down and stopped.
 
 ## done.scrollDownLittle
 (as before, but)
-- Scrolled up.
+- Scrolled down and stopped.
 + Scrolled down a little.
 
 ## done.scrollUpLittle
@@ -7247,9 +7563,59 @@ data-chip: Collapse · K1
 - E1.
 + Screen locked.
 
-## done.screenshot
+## done.useHeadphones
 (as before, but)
 - Screen locked.
++ The sound output is set to the headphones.
+
+## done.useSpeakers
+(as before, but)
+- The sound output is set to the headphones.
++ The sound output is set to the speakers.
+
+## done.dndOn
+(as before, but)
+- The sound output is set to the speakers.
++ Do Not Disturb is on.
+
+## done.dndOff
+(as before, but)
+- Do Not Disturb is on.
++ Do Not Disturb is off.
+
+## done.sleep
+(as before, but)
+- Do Not Disturb is off.
++ The computer was asked to sleep.
+
+## done.wifiOn
+(as before, but)
+- The computer was asked to sleep.
++ Wi-Fi is on.
+
+## done.wifiOff
+(as before, but)
+- Wi-Fi is on.
++ Wi-Fi is off.
+
+## done.bluetoothOn
+(as before, but)
+- Wi-Fi is off.
++ Bluetooth is on.
+
+## done.bluetoothOff
+(as before, but)
+- Bluetooth is on.
++ Bluetooth is off.
+
+## done.brightness
+(as before, but)
+- Bluetooth is off.
++ The screen brightness is at E1%.
+
+## done.screenshot
+(as before, but)
+- The screen brightness is at E1%.
 + Saved E1 in E1.
 
 ## done.scheduleTimer
@@ -7313,9 +7679,19 @@ data-chip: Collapse · K1
 - System Events is unavailable. Check System Settings → Privacy & Security → Automation.
 + The screen helper is unavailable. Check Screen Recording in System Settings.
 
-## done.darkOn
+## done.noMacPlayer
 (as before, but)
 - The screen helper is unavailable. Check Screen Recording in System Settings.
++ Open just one player, Music or Spotify.
+
+## done.noMusicAccess
+(as before, but)
+- Open just one player, Music or Spotify.
++ Check access to E1 in System Settings → Privacy & Security → Automation.
+
+## done.darkOn
+(as before, but)
+- Check access to E1 in System Settings → Privacy & Security → Automation.
 + Dark mode is on.
 
 ## done.darkOff
@@ -7343,14 +7719,89 @@ data-chip: Collapse · K1
 - Requested the next song.
 + Requested the previous song.
 
-## done.switchedApp
+## done.fullScreenWindow
 (as before, but)
 - Requested the previous song.
++ The window is full screen.
+
+## done.leaveFullScreenWindow
+(as before, but)
+- The window is full screen.
++ Left full screen.
+
+## done.windowPair
+(as before, but)
+- Left full screen.
++ “E1” is on the left and “E1” on the right.
+
+## done.nextWindow
+(as before, but)
+- “E1” is on the left and “E1” on the right.
++ Switched to the next window.
+
+## done.minimizeWindow
+(as before, but)
+- Switched to the next window.
++ Minimized the window.
+
+## done.maximizeWindow
+(as before, but)
+- Minimized the window.
++ Maximized the window.
+
+## done.restoreWindow
+(as before, but)
+- Maximized the window.
++ Restored the window.
+
+## done.leftWindow
+(as before, but)
+- Restored the window.
++ Moved the window to the left half.
+
+## done.rightWindow
+(as before, but)
+- Moved the window to the left half.
++ Moved the window to the right half.
+
+## done.backWindow
+(as before, but)
+- Moved the window to the right half.
++ Returned the window to its previous position.
+
+## done.otherWindow
+(as before, but)
+- Returned the window to its previous position.
++ Moved the window to the other screen.
+
+## done.maximizeAlready
+(as before, but)
+- Moved the window to the other screen.
++ The window is already maximized.
+
+## done.leftAlready
+(as before, but)
+- The window is already maximized.
++ The window is already on the left half.
+
+## done.rightAlready
+(as before, but)
+- The window is already on the left half.
++ The window is already on the right half.
+
+## done.switchedApp
+(as before, but)
+- The window is already on the right half.
 + Switched to “E1”.
+
+## done.hiddenApp
+(as before, but)
+- Switched to “E1”.
++ Hid “E1”.
 
 ## done.folderCreated
 (as before, but)
-- Switched to “E1”.
+- Hid “E1”.
 + Created “E1” in Downloads.
 
 ## done.folderOpened
@@ -7358,9 +7809,19 @@ data-chip: Collapse · K1
 - Created “E1” in Downloads.
 + Opening “E1”.
 
-## done.showDownload
+## done.zipSelected
 (as before, but)
 - Opening “E1”.
++ Created a ZIP in Downloads.
+
+## done.renameSelected
+(as before, but)
+- Created a ZIP in Downloads.
++ Renamed to “E1” and kept the extension.
+
+## done.showDownload
+(as before, but)
+- Renamed to “E1” and kept the extension.
 + Showing the latest download.
 
 ## done.showScreenshot

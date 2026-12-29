@@ -1,0 +1,257 @@
+What: a host can approve one shortcut for one window (patch 0087). The driver then still sent it to a browser or to a
+  Windows app such as Calculator only. For Notepad and other desktop programs it answered "real keys go only to a browser
+  or a Windows app that is in front", and patch 0088 refuses to post such a shortcut, so an approved Ctrl+S never arrived.
+  An approval that names the window now also reaches an ordinary desktop program. The chord is pressed once. The process,
+  the window handle, the window in front and held keys are checked as before, and an open menu still stops it.
+  An approval never reaches a console or terminal, a remote desktop, a virtual machine or a Windows prompt for a password
+  or a permission, by the class of the window or the name of its program. Nor does it reach a window whose program or
+  integrity level cannot be read, or whose level is higher than the driver's.
+Default behaviour changed: no. The host must name the window for this one call. A chord named without a window still goes
+  to a browser or a Windows app only.
+Systems: Windows. The revision number in the Python client is read on all three.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0087, 0088 and 0093)
+Upstream: TODO
+Remove when: the driver sends an approved shortcut to ordinary programs and keeps it from these.
+Test: OrdinaryWindow in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj), and
+  bridge/tests/live_notepad_keys.py on a desktop.
+Relies on: NativeWindowKeyboardWin32.ForegroundInput being the only place that sends an approved chord, and on
+  DirectedPair refusing a posted one (0088). BoundShortcut, NothingToAnotherWindow and OrdinaryWindow show the first, and
+  windows_keyboard_handoff.py --shortcuts the second. For a new driver, run those, all of live_notepad_keys.py (its console
+  case too) and qa/live/browser_keys.py (ctrl+a, and "Ctrl+A without permission").
+
+diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
+index 0bf6e10..456cab5 100644
+--- a/computer_use_engine/session/real_keys.py
++++ b/computer_use_engine/session/real_keys.py
+@@ -19,7 +19,7 @@ from typing import Any, Mapping
+ from computer_use.protocol.validation import normalize_key
+ 
+ Permission = str | dict[str, str]
+-REVISION = 4
++REVISION = 5
+ META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
+ FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
+ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sends it as metadata, never as an argument
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+index d8afa8a..d449ff4 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
+@@ -11,14 +11,18 @@ namespace ComputerUse.Windows
+         // This window is in front and does nothing with the messages of a key. Windows apps such as Calculator are like that.
+         bool OnlyRealKeys { get; }
+         string WindowIdentity { get; }
+-        // Fails when this window may not get real keys: it is not in front, or neither a browser nor a Windows app.
+-        INativeGlobalKeyboardAuthority ForegroundInput(Request request);
++        // Fails when this window may not get real keys: it is not in front, or it is no browser, no Windows app and not the one
++        // that the host approved.
++        INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved);
+     }
+ 
+     // Real keys for one window that is in front. A browser reads Ctrl and Alt from the keyboard's own state, and gets them for a
+     // caller that asks. A Windows app reads every key from the system's input, and gets them whenever they are allowed.
+     internal static class ForegroundChord
+     {
++        internal const string NotThere = "no shortcut goes to a console, another computer's screen, a prompt of Windows or a program that " +
++            "cannot be told; the key was not sent";
++
+         internal const string Refused = "real keys go only to a browser or a Windows app that is in front; the key was not sent";
+ 
+         // What the receipt says when the driver chose real keys by itself, after it checked the window.
+@@ -43,9 +47,10 @@ namespace ComputerUse.Windows
+             var window = contract.WindowKeyboard as INativeWindowForegroundChord;
+             if (window == null || op.Original["node"] != null && Asked(op)) throw new Failure("input_unavailable", Refused);
+             var parameters = Wire.Object(op.Intent["parameters"]);
+-            if (parameters.ContainsKey("approvedWindow") && Wire.Str(parameters, "approvedWindow") != window.WindowIdentity)
++            bool approved = parameters.ContainsKey("approvedWindow");
++            if (approved && Wire.Str(parameters, "approvedWindow") != window.WindowIdentity)
+                 throw new Failure("input_unavailable", "the approved window changed. The shortcut was not sent.");
+-            return window.ForegroundInput(r);
++            return window.ForegroundInput(r, approved);
+         }
+ 
+         // Messages stay the way for every other window and key, and for a call whose host did not allow this.
+@@ -64,6 +69,40 @@ namespace ComputerUse.Windows
+             return windowClass.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal) || windowClass == "MozillaWindowClass";
+         }
+ 
++        // Also after an approval: a console runs what it gets, another computer's screen passes it on, and a prompt of
++        // Windows for a password or a permission is the person's. A program that cannot be told may be any of these.
++        static readonly HashSet<string> WithheldClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
++            "ConsoleWindowClass", "PseudoConsoleWindow", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty", "PuTTY", "VirtualConsoleClass",
++            "TscShellContainerClass", "VMUIFrame", "VMPlayerFrame", "Credential Dialog Xaml Host"
++        };
++        static readonly HashSet<string> WithheldPrograms = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
++            "cmd", "powershell", "pwsh", "powershell_ise", "wt", "WindowsTerminal", "conhost", "OpenConsole", "wsl", "bash",
++            "ubuntu", "debian", "kali-linux", "git-bash", "git-cmd", "mintty", "putty", "plink", "superputty", "Solar-PuTTY",
++            "kitty", "kitty_portable", "ConEmu", "ConEmu64", "ConEmuC", "ConEmuC64", "Cmder", "alacritty", "wezterm",
++            "wezterm-gui", "rio", "tabby", "hyper", "warp", "WindTerm", "electerm", "MobaXterm", "Xshell", "SecureCRT",
++            "ttermpro", "Termius", "FinalShell", "BvSsh", "BvTerminal", "SmarTTY",
++            "mstsc", "msrdc", "msrdcw", "mRemoteNG", "RDCMan", "RoyalTS", "RemoteDesktopManager", "RemoteDesktopManager64",
++            "RemoteDesktopManagerFree", "vmconnect", "WindowsSandboxClient", "WindowsSandboxRemoteSession", "horizon-client",
++            "vmware-view", "wfica32", "CDViewer", "TeamViewer", "AnyDesk", "RustDesk", "ToDesk", "SunloginClient", "AweSun",
++            "strwinclt", "g2viewer", "ScreenConnect.WindowsClient", "dwrcc", "Radmin", "UltraViewer_Desktop", "Supremo",
++            "parsecd", "nxplayer", "Moonlight", "vncviewer", "tvnviewer", "vmware", "vmplayer", "vmware-vmx", "VirtualBox",
++            "VirtualBoxVM", "qemu-system-x86_64", "qemu-system-x86_64w", "qemu-system-i386", "qemu-system-i386w",
++            "qemu-system-aarch64", "qemu-system-aarch64w", "scrcpy", "HD-Player", "dnplayer", "Nox", "MEmu",
++            "CredentialUIBroker", "consent", "LogonUI"
++        };
++
++        internal static bool Withheld(string windowClass, string program)
++        {
++            return String.IsNullOrEmpty(windowClass) || String.IsNullOrEmpty(program) || WithheldClasses.Contains(windowClass) ||
++                   WithheldPrograms.Contains(program);
++        }
++
++        // Windows drops input for a program with a higher integrity level and tells nobody. An unknown level may be one.
++        internal static bool TakesInput(int? own, bool uiAccess, int? target)
++        {
++            return own != null && target != null && (uiAccess || target <= own);
++        }
++
+         // Windows itself takes Win chords, Alt+Tab, Ctrl+Escape, Alt+Escape, and Ctrl+Alt chords that start a program.
+         static bool TakenByWindows(int code, bool control, bool alt, bool super)
+         {
+diff --git a/os_adapter/windows/Sources/Control/NativeInputAccess.cs b/os_adapter/windows/Sources/Control/NativeInputAccess.cs
+index a77ea8a..f541020 100644
+--- a/os_adapter/windows/Sources/Control/NativeInputAccess.cs
++++ b/os_adapter/windows/Sources/Control/NativeInputAccess.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Diagnostics;
+ using System.Runtime.InteropServices;
++using System.Text;
+ 
+ namespace ComputerUse.Windows
+ {
+@@ -127,6 +128,38 @@ namespace ComputerUse.Windows
+                 RequireIntegrity(own.Level, target.Level, description, pid);
+         }
+ 
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
++        static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref uint size);
++
++        // For input that a person approved: here an unknown level is a reason to stop.
++        internal static bool KnownNotHigher(IntPtr window)
++        {
++            var own = Read(GetCurrentProcess());
++            var target = OfProcess<Identity>(window, Read);
++            return ForegroundChord.TakesInput(own == null ? (int?)null : own.Level, own != null && own.UiAccess,
++                                              target == null ? (int?)null : target.Level);
++        }
++
++        // The file name of the window's program without its ending. Null: it cannot be told.
++        internal static string Program(IntPtr window)
++        {
++            return OfProcess<string>(window, process => {
++                var path = new StringBuilder(32768);
++                uint size = (uint)path.Capacity;
++                return QueryFullProcessImageName(process, 0, path, ref size)
++                    ? System.IO.Path.GetFileNameWithoutExtension(path.ToString()) : null;
++            });
++        }
++
++        static T OfProcess<T>(IntPtr window, Func<IntPtr, T> read) where T : class
++        {
++            IntPtr process = OpenProcess(0x1000, false, Native.PID(window)); // QUERY_LIMITED_INFORMATION
++            if (process == IntPtr.Zero)
++                return null;
++            try { return read(process); }
++            finally { CloseHandle(process); }
++        }
++
+         internal static void RequireIntegrity(int ownLevel, int targetLevel, string description, uint pid)
+         {
+             if (targetLevel > ownLevel)
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 89a154d..b922884 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -754,11 +754,15 @@ namespace ComputerUse.Windows
+                 get { return !menuQueue && WindowsApp && Native.GetForegroundWindow() == root.Handle; }
+             }
+ 
+-            public INativeGlobalKeyboardAuthority ForegroundInput(Request request)
++            public INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved)
+             {
+                 Func<bool> inFront = () => Native.GetForegroundWindow() == root.Handle;
+-                if (menuQueue || !inFront() || !WindowsApp && !ForegroundChord.Browser(Native.Class(root.Handle)))
++                string name = Native.Class(root.Handle);
++                if (menuQueue || !inFront() || !approved && !WindowsApp && !ForegroundChord.Browser(name))
+                     throw new Failure("input_unavailable", ForegroundChord.Refused);
++                if (approved && (ForegroundChord.Withheld(name, NativeInputAccess.Program(root.Handle)) ||
++                                 !NativeInputAccess.KnownNotHigher(root.Handle)))
++                    throw new Failure("input_unavailable", ForegroundChord.NotThere);
+                 var desktop = new NativeDesktopKeyboard(request.GlobalInputAllowed);
+                 return new ForegroundChordInput(desktop, () => { desktop.RequireIdle(null, request); root.Validate(); }, inFront);
+             }
+diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
+index d7b92cf..c53df76 100644
+--- a/tests/native/windows/ForegroundChordTests.cs
++++ b/tests/native/windows/ForegroundChordTests.cs
+@@ -14,7 +14,7 @@ namespace ComputerUse.Windows
+         readonly List<uint> messages = new List<uint>();
+         readonly List<string> sent = new List<string>();
+         readonly HashSet<int> held = new HashSet<int>();
+-        bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand;
++        bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand, ordinary;
+         string approvedWindow;
+         public string WindowIdentity { get { return "17:33"; } }
+ 
+@@ -28,6 +28,7 @@ namespace ComputerUse.Windows
+             Check(new[] { "Chrome_WidgetWin_1", "Chrome_WidgetWin_0", "MozillaWindowClass" }.All(ForegroundChord.Browser) &&
+                   !new[] { "Notepad", "MozillaDialogClass", "", "XChrome_WidgetWin_1" }.Any(ForegroundChord.Browser), "window classes");
+             BoundShortcut();
++            OrdinaryWindow();
+             SentToTheWindowInFront();
+             AddressedUnlessAsked();
+             RefusedNeverAddressed();
+@@ -116,6 +117,37 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        // Notepad, Word and other desktop programs: only a permission that names the window reaches them.
++        static void OrdinaryWindow()
++        {
++            foreach (var window in new[] {
++                new[] { "ConsoleWindowClass", "ping" }, new[] { "CASCADIA_HOSTING_WINDOW_CLASS", "WindowsTerminal" },
++                new[] { "Window", "CMD" }, new[] { "mintty", "mintty" },
++                new[] { "TscShellContainerClass", "mstsc" }, new[] { "VMUIFrame", "vmware" },
++                new[] { "Qt5QWindowIcon", "VirtualBoxVM" }, new[] { "Shell", "Xshell" },
++                new[] { "Window", "mRemoteNG" }, new[] { "Credential Dialog Xaml Host", "CredentialUIBroker" },
++                new[] { "#32770", "consent" } })
++                Check(ForegroundChord.Withheld(window[0], window[1]), window[1] + " gets no shortcut");
++            Check(ForegroundChord.TakesInput(8192, false, 8192) && ForegroundChord.TakesInput(8192, false, 4096) &&
++                  ForegroundChord.TakesInput(8192, true, 12288), "a level that is not higher, or a driver with UI access");
++            Check(!ForegroundChord.TakesInput(8192, false, 12288) && !ForegroundChord.TakesInput(8192, false, null) &&
++                  !ForegroundChord.TakesInput(null, false, 8192) && !ForegroundChord.TakesInput(8192, true, null), "a higher or an unknown level");
++            Check(ForegroundChord.Withheld("Notepad", null) && ForegroundChord.Withheld("", "notepad"), "nor does what cannot be told");
++            Check(!ForegroundChord.Withheld("Notepad", "notepad") && !ForegroundChord.Withheld("Chrome_WidgetWin_1", "chrome") &&
++                  !ForegroundChord.Withheld("OpusApp", "WINWORD"), "ordinary programs do");
++            var approved = new ForegroundChordTests { ordinary = true, approvedWindow = "17:33" };
++            approved.Expect(approved.Press("ctrl+s"), "dispatched", null, 4, null);
++            Check(approved.sent.SequenceEqual(new[] { "+17 +83 -83 -17" }) && approved.messages.Count == 0, "one approved shortcut");
++            var behind = new ForegroundChordTests { ordinary = true, approvedWindow = "17:33", browserInFront = false };
++            var other = new ForegroundChordTests { ordinary = true, approvedWindow = "17:34" };
++            var unnamed = new ForegroundChordTests { ordinary = true };
++            foreach (var window in new[] { behind, other, unnamed })
++            {
++                window.Expect(window.Press("ctrl+s"), "notDispatched", "input_unavailable", 0, "unavailable");
++                Check(window.sent.Count == 0 && window.messages.Count == 0, "nothing without a permission for the window in front");
++            }
++        }
++
+         static void BoundShortcut()
+         {
+             foreach (string key in new[] { "ctrl+a", "ctrl+F8", "ctrl+F9" })
+@@ -264,9 +296,9 @@ namespace ComputerUse.Windows
+             return new NativeWriteOperation(target, intent, intentEvidence: true, sameOwner: () => owned) { DispatchEvidence = true };
+         }
+ 
+-        public INativeGlobalKeyboardAuthority ForegroundInput(Request request)
++        public INativeGlobalKeyboardAuthority ForegroundInput(Request request, bool approved)
+         {
+-            if (!browserInFront) throw new Failure("input_unavailable", ForegroundChord.Refused);
++            if (!browserInFront || ordinary && !approved) throw new Failure("input_unavailable", ForegroundChord.Refused);
+             return new ForegroundChordInput(this, () => { }, () => looks++ < looksInFront);
+         }
+ 

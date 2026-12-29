@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import ctypes
+import json
 import os
+from ctypes import wintypes
 import sys
 import time
 from collections.abc import Callable
@@ -71,5 +74,25 @@ def _permit(stage: str) -> bool:
     return sys.stdin.readline().strip() == "go"
 
 
+def chosen(app: CDispatch, active: Callable[[], int]) -> tuple[int, str] | None:
+    window = active()
+    views = [view for view in app.Windows() if view.HWND == window and Path(view.FullName).name.casefold() == "explorer.exe"]
+    if not window or len(views) != 1:
+        return None
+    document = views[0].Document
+    selected = document.SelectedItems()
+    if selected.Count != 1:
+        return None
+    path = selected.Item(0).Path
+    if str(Path(path).parent) != document.Folder.Self.Path or active() != window:
+        return None
+    return window, path
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--selected"]:
+        active = ctypes.windll.user32.GetForegroundWindow
+        active.restype = wintypes.HWND
+        print(json.dumps(chosen(Dispatch("Shell.Application"), active)))
+        sys.exit(0)
     sys.exit(0 if show(Dispatch("Shell.Application"), Path(os.environ["OPENSKYDIVE_IMAGE"]), _permit) else 1)

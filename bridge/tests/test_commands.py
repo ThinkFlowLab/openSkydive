@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,7 +49,8 @@ def test_no_two_commands_have_the_same_name():
 def test_it_has_keys_that_can_be_read_on_every_system(command):
     expected = VERIFIED_PLATFORMS - {"linux"} if command in commands.scroll.COMMANDS else VERIFIED_PLATFORMS
     assert set(command.keys) == expected
-    assert not [chord for way in command.keys.values() if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
+    ways = [*command.keys.values(), *(way for keys in command.keys_in.values() for way in keys.values())]
+    assert not [chord for way in ways if (chord := chord_of(way)) is not None and unreadable_chord(chord)]
 
 
 def test_its_texts_are_in_the_catalogue(command):
@@ -81,8 +83,40 @@ def test_keys_by_system():
 
 def test_a_command_for_some_browsers_is_none_in_the_others():
     downloads = commands.ALL["downloads"]
-    assert downloads.runs_in("Google Chrome") and not downloads.runs_in("Safari")
-    assert commands.ALL["go_back"].runs_in("Safari")
+    assert downloads.way("Google Chrome", "darwin") == "cmd+shift+j" and downloads.way("Safari", "darwin") is None
+    assert commands.ALL["go_back"].way("Safari", "darwin") == "cmd+["
+
+
+@pytest.mark.parametrize("app, words, mac, others", (
+    *((app, *keys) for app in ("Opera", "opera", "Opera GX", "Vivaldi") for keys in (
+        ("next tab", "cmd+alt+right", "ctrl+page_down"), ("上一个标签页", "cmd+alt+left", "ctrl+page_up"), ("tab 2", "cmd+2", "ctrl+2"))),
+    ("Opera", "the last tab", None, None), ("Vivaldi", "the last tab", "cmd+9", "ctrl+9"),
+    ("Opera", "find on this page", None, "ctrl+f"), ("Vivaldi", "find on this page", "cmd+f", "ctrl+f"),
+))
+def test_a_browser_gets_its_own_keys(app, words, mac, others):
+    front = replace(CHROME, app=app)
+    windows = plan(words, target=front, scope=EveryApp(), platform="win32")
+    assert (windows.real_keys if windows else None) == others
+    step = plan(words, target=front, scope=EveryApp(), platform="darwin")
+    assert step is None if mac is None else f'press_key("{mac}"' in step.code
+
+
+def test_chrome_keeps_its_keys_for_tabs():
+    pressed = {words: plan(words, target=CHROME, scope=EveryApp(), platform="win32").real_keys for words in ("next tab", "上一个标签页", "the last tab")}
+    assert pressed == {"next tab": "ctrl+tab", "上一个标签页": "ctrl+shift+tab", "the last tab": "ctrl+9"}
+
+
+@pytest.mark.parametrize("scope, offers, background, runs", (
+    (EveryApp(), True, False, True), (EveryApp(), False, False, False), (EveryApp(), True, True, False), (OneApp("Google Chrome"), True, False, False)))
+def test_windows_presses_only_where_the_real_keyboard_is_free(monkeypatch, scope, offers, background, runs):
+    monkeypatch.setattr(driver_patches, "offers_real_keys", lambda: offers)
+    monkeypatch.setattr("openskydive_bridge.instant.background_input", lambda *, system: background)
+    assert (plan("next tab", target=CHROME, scope=scope, platform="win32") is not None) is runs
+
+
+def test_guide_names_the_keys_of_the_browser_in_front():
+    step = plan("next tab", target=replace(CHROME, app="Opera"), scope=EveryApp(), platform="win32")
+    assert step.guide_summary == "Press Ctrl+PgDn to switch to next tab."
 
 
 @pytest.mark.parametrize("words, action", (
@@ -530,3 +564,10 @@ def test_private_shortcut_recognizes_escaped_accessibility_titles(separator):
     assert private_keys(tree, target, "zoom in") == [("cmd+=", 3)]
     literal = Target("Google Chrome", 7, title=json.dumps(title)[1:-1], visible_count=1)
     assert private_keys(tree, literal, "close this tab") == []
+
+
+@pytest.mark.parametrize("app, keys", (("Safari", None), ("Safari浏览器", None), ("Safari Technology Preview", None), ("Firefox", "cmd+d"), ("Google Chrome", "cmd+d")))
+def test_a_bookmark_that_only_opens_a_dialog_is_for_the_model(app, keys):
+    """Safari asks where to put it, and has no bookmark until someone presses Add."""
+    step = plan("bookmark this page", target=replace(CHROME, app=app), scope=EveryApp(), platform="darwin")
+    assert step is None if keys is None else f'press_key("{keys}"' in step.code

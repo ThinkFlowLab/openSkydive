@@ -28,8 +28,10 @@ from typing import Any, Callable, Mapping
 
 from . import code_check, commands, driver_patches, x11
 from .chords import RISKY_CHORDS, normalize_chord
+from .commands import brightness
 from .commands.aimed import Aimed
 from .commands.shortcut import Shortcut, Way, Wheel, chord_of, sentence, shown_keys
+from .commands.scroll import turns_in
 from .commands.media import Request, request
 from .commands.websites import Page, destination
 from .commands.sound import Change
@@ -432,6 +434,11 @@ def unavailable_answer(first: Message, text: str, language: str | None) -> Messa
     else:
         message, chinese = Message("done.timeUnavailable"), "无法重新查询时间。"
     return message.worded(chinese) if _speaks_chinese(language, bool(_CJK.search(text))) else message
+
+
+def brightness_wish(text: str) -> brightness.Wish | None:
+    said = _numeric_command(text)
+    return brightness.requested(said.casefold()) if said else None
 
 
 _LOCK_SCREEN = sentence(r"lock (?:the |my )?(?:screen|computer|pc|laptop)", r"锁屏|锁定(?:屏幕|电脑)|(?:把)?(?:屏幕|电脑)锁(?:上|定|起来)")
@@ -1048,19 +1055,18 @@ def target_of(command: Shortcut | Aimed, target: Target | None) -> Target | None
     return target
 
 
-def _takes_shortcuts(app_name: str, command: Shortcut, platform: str, scope: Scope) -> bool:
-    if platform not in command.keys or not is_browser(app_name) or not command.runs_in(app_name):
-        return False
+def _way_in(app_name: str, command: Shortcut, platform: str, scope: Scope) -> Way | None:
+    """What does this in the app in front, or None where only the model can."""
+    way = command.way(app_name, platform) if is_browser(app_name) else None
     if platform == "darwin":
-        return True
-    if platform == "linux":
-        return not isinstance(scope, OneApp)
-    return not isinstance(scope, OneApp) and driver_patches.offers_real_keys() and not background_input(system=platform)
+        return way
+    takes_keys = platform == "linux" or driver_patches.offers_real_keys() and not background_input(system=platform)
+    return way if takes_keys and not isinstance(scope, OneApp) else None
 
 
-def _window_code(command: Shortcut, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
+def _window_code(command: Shortcut, chord: str | None, target: Target, title: str | None, platform: str, shared_app: str | None, cached: tuple[int, int] | None, *,
                  menu: str | None, surely: bool, skip_observe: bool) -> str | None:
-    chord, retry = chord_of(command.keys[platform]), platform != "win32"
+    retry = platform != "win32"
     if platform == "linux":
         return _build_linux_code(target, title, chord, command) if chord else None
     if shared_app is not None:
@@ -1134,12 +1140,14 @@ def not_done(title: Message, zh: bool) -> tuple[Message, Message]:
     return dry, skipped
 
 
-def _excluded(target: Target, command: Aimed) -> bool:
+def _excluded(target: Target, command: Aimed, platform: str) -> bool:
+    if command.native is not None and platform not in command.native:
+        return True
     return target.app.casefold() == OWN_PROGRAM or target.small_window is not None or command.only_browsers and not is_browser(target.app)
 
 
 def _look_step(command: Aimed, intent: Intent, target: Target, scope: Scope, platform: str, language: str | None) -> InstantStep | None:
-    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command):
+    if isinstance(scope, OneApp) or intent.heard is None or _excluded(target, command, platform):
         return None
     if platform == "linux":
         code = _build_linux_code(target, target.clean_title, None, command)
@@ -1190,10 +1198,9 @@ def build_step(
 
     if isinstance(intent.command, Aimed):
         return _look_step(intent.command, intent, target, scope, plat, language)
-    if not _takes_shortcuts(app_name, intent.command, plat, scope):
+    way = _way_in(app_name, intent.command, plat, scope)
+    if way is None:
         return None
-
-    way = intent.command.keys[plat]
     chord = chord_of(way)
     risky = _is_risky(chord)
     clean_title = target.clean_title
@@ -1202,7 +1209,7 @@ def build_step(
     window_keys = chord if plat != "linux" and shared_app is None else None
     cached = _reuse(target, plat, window_keys, menu, cached_binding) if window_keys is not None else None
     skip_observe = window_keys is not None and _leaves_out_the_read(skip_postwrite_observe)
-    code = _window_code(intent.command, target, clean_title, plat, shared_app, cached, menu=menu, surely=risky, skip_observe=skip_observe)
+    code = _window_code(intent.command, chord, target, clean_title, plat, shared_app, cached, menu=menu, surely=risky, skip_observe=skip_observe)
 
     if code is None or not _only_to_the_app(code, scope):
         return None
@@ -1243,7 +1250,7 @@ def build_step(
         bound_app=None if cached is None else cached[0],
         real_keys=_on_the_keyboard(chord, plat),
     )
-    return _with_wheel_look(step, way, shared_app)
+    return _with_wheel_look(step, turns_in(app_name, plat, way), shared_app)
 
 
 def _guide_summary(title: Message, way: Way, zh: bool, menu: str | None) -> Message:
@@ -1298,7 +1305,6 @@ _WIN_BROWSER_DRIVER_NAMES: dict[str, str] = {
 
 
 _MAC_CG_CACHE: dict[str, Any] | None = None
-_MAC_WS_CACHE: dict[str, Any] | None = None
 
 
 def _mac_cg_handles() -> dict[str, Any] | None:
@@ -1343,59 +1349,6 @@ def _mac_cg_handles() -> dict[str, Any] | None:
         "k_height": cf.CFStringCreateWithCString(None, b"Height", utf8),
     }
     return _MAC_CG_CACHE
-
-
-def _mac_nsworkspace_front() -> tuple[str, int | None] | None:
-    """In-process macOS frontmost app lookup via AppKit NSWorkspace (~0.07 ms, zero subprocess forks)."""
-    global _MAC_WS_CACHE
-    if _MAC_WS_CACHE is None:
-        try:
-            objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-            ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
-            c_void_p = ctypes.c_void_p
-            objc.objc_getClass.restype = c_void_p
-            objc.objc_getClass.argtypes = [ctypes.c_char_p]
-            objc.sel_registerName.restype = c_void_p
-            objc.sel_registerName.argtypes = [ctypes.c_char_p]
-            ws_cls = objc.objc_getClass(b"NSWorkspace")
-            if not ws_cls:
-                _MAC_WS_CACHE = {}
-                return None
-            _MAC_WS_CACHE = {
-                "ws_cls": ws_cls,
-                "send_ptr": ctypes.CFUNCTYPE(c_void_p, c_void_p, c_void_p)(("objc_msgSend", objc)),
-                "send_int": ctypes.CFUNCTYPE(ctypes.c_int, c_void_p, c_void_p)(("objc_msgSend", objc)),
-                "send_cstr": ctypes.CFUNCTYPE(ctypes.c_char_p, c_void_p, c_void_p)(("objc_msgSend", objc)),
-                "sel_shared": objc.sel_registerName(b"sharedWorkspace"),
-                "sel_front": objc.sel_registerName(b"frontmostApplication"),
-                "sel_pid": objc.sel_registerName(b"processIdentifier"),
-                "sel_bid": objc.sel_registerName(b"bundleIdentifier"),
-                "sel_utf8": objc.sel_registerName(b"UTF8String"),
-            }
-        except (OSError, AttributeError):
-            _MAC_WS_CACHE = {}
-            return None
-    if not _MAC_WS_CACHE:
-        return None
-    try:
-        ws = _MAC_WS_CACHE["send_ptr"](_MAC_WS_CACHE["ws_cls"], _MAC_WS_CACHE["sel_shared"])
-        if not ws:
-            return None
-        app = _MAC_WS_CACHE["send_ptr"](ws, _MAC_WS_CACHE["sel_front"])
-        if not app:
-            return None
-        pid = int(_MAC_WS_CACHE["send_int"](app, _MAC_WS_CACHE["sel_pid"]))
-        bid_ns = _MAC_WS_CACHE["send_ptr"](app, _MAC_WS_CACHE["sel_bid"])
-        bundle = None
-        if bid_ns:
-            raw_bid = _MAC_WS_CACHE["send_cstr"](bid_ns, _MAC_WS_CACHE["sel_utf8"])
-            if raw_bid:
-                bundle = raw_bid.decode("utf-8", "replace")
-        if bundle == OWN_BUNDLE_ID:
-            return ("own", None)
-        return ("app", pid) if pid > 0 else ("unknown", None)
-    except Exception:  # noqa: BLE001 - fall back cleanly to lsappinfo
-        return None
 
 
 def _normal_row(width: float, height: float, layer: int | None) -> bool:
@@ -1497,10 +1450,7 @@ def _mac_front_window(pid: int | None) -> tuple[str, int, str | None, int, tuple
 
 def _mac_front_state() -> tuple[str, int | None]:
     """Return ``('own', None)`` when openSkydive's bar is frontmost, ``('app', pid)`` for another app, or ``('unknown', None)``."""
-    fast = _mac_nsworkspace_front()
-    if fast is not None:
-        return fast
-    try:
+    try:  # NSWorkspace is quicker, but a process that runs no AppKit events gets its first answer for ever
         asn = _lsappinfo("front").strip()
         if not asn:
             return ("unknown", None)
@@ -1671,6 +1621,10 @@ class X11Reader:
                 if target and (target.window, target.x11_pid) == (window, pid):
                     return target
         return None
+
+    def settled(self) -> Target | None:
+        """The window in front once the bar has given up the focus."""
+        return self._read(True)
 
     def _read(self, wait: bool) -> Target | None:
         try:

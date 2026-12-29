@@ -41,6 +41,7 @@ LIVE = REPO / "qa" / "live"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LIVE))
 
+import driver_actions  # noqa: E402
 import model_proxy  # noqa: E402
 import run_profile  # noqa: E402
 from server import DemoServer  # noqa: E402
@@ -713,6 +714,7 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
     rec["profile"] = run_profile.save_typed(voice_dir is not None, bridge.logs, logs_before, f"{bridge.label} {item} r{n}",
                                             events, t0, out / f"{stamp(t0)}_{item}_r{n}.profile.svg")
+    rec["driver_calls"] = driver_actions.read(driver_actions.log_folder(os.environ), t0, t_end)
     return rec
 
 
