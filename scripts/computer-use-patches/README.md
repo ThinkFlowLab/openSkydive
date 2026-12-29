@@ -272,6 +272,9 @@ Each patch's note says what it does in full. In short:
   `0104-refuse-keys-that-an-open-menu-would-take.patch`.
 - `0107-type-into-the-fields-of-gecko.patch`: on Linux text for a field of Firefox or Thunderbird before version 161 is
   typed with the keyboard, because these versions accept a direct edit and drop it.
+- `0108-type-into-a-word-document-through-its-queue-on-windows.patch`: on Windows text typed into a Word document goes
+  through the window's message queue, the only way Word takes it. The driver compares the text before the caret, and an action
+  whose text did not show fails and says what to do. A line break is the Enter key. Needs 0033, 0091, 0092 and 0102.
 
 ## Adding a patch
 
