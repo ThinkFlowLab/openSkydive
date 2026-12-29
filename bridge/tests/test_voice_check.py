@@ -177,7 +177,7 @@ async def test_chat_check_sends_only_a_fixed_greeting_and_never_repeats_the_serv
     monkeypatch.setattr(Server, "client", lambda server, transport, timeout_s: client(server, httpx.MockTransport(answer), timeout_s))
     result = await voice_check.problem("asr-chat", {API_BASE_VARIABLE: "http://localhost:8080/v1", CHAT_MODEL_VARIABLE: "local"})
     assert sent == [("http://localhost:8080/v1/chat/completions", {
-        "model": "local", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1,
+        "model": "local", "messages": [{"role": "user", "content": "Hi"}],
     })]
     assert SECRET not in str(result)
     if expected is None:

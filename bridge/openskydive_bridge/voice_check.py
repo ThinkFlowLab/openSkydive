@@ -45,7 +45,7 @@ async def problem(provider: str, env: Mapping[str, str]) -> str | None:
             server = Server.of(env)
             async with asyncio.timeout(LIMIT_S), server.client(None, LIMIT_S) as client:
                 response = await client.post(server.url, json={
-                    "model": server.model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1,
+                    "model": server.model, "messages": [{"role": "user", "content": "Hi"}],
                 })
                 response.raise_for_status()
                 Reply.of(response.json(), server)

@@ -345,8 +345,8 @@ answers without a gap can still confuse playback.
    **Use environment settings** clears the saved address and model and leaves the keys in the system keychain.
    With **Listen when the bar opens** on, the picked voice starts each time the bar opens.
 
-   **Test connection** sends “Hi” to the configured chat model and asks for one output token. The server may
-   charge for the request. For the other voices with a test, it opens a session and closes it.
+   **Test connection** sends “Hi” to the configured chat model. The server may charge for the request and its
+   short reply. For the other voices with a test, it opens a session and closes it.
    No test sends sound, a picture or a task.
 
    On macOS, an app opened from the Dock or Finder does not see variables you set in a terminal. Start it with them,
