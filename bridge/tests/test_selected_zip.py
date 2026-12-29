@@ -90,7 +90,7 @@ def test_refuse_an_unsafe_selection(chosen: Path, kind: str) -> None:
         return 45, entry
 
     assert not archive.archiver(chosen.parent, select)("", lambda: True)
-    assert not list(chosen.parent.glob("*.zip"))
+    assert set(chosen.parent.glob("*.zip")) <= {entry}  # Windows ignores case: docs.ZIP itself matches there
 
 
 def test_a_competing_archive_wins(chosen: Path) -> None:
