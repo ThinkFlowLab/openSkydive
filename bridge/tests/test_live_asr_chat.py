@@ -305,6 +305,12 @@ def _intent(kind: str, evidence: str) -> dict:
             "function": {"name": "intent", "arguments": json.dumps({"kind": kind, "evidence": evidence})}}
 
 
+def _with_reply(kind: str, words: str, text: object, *, complete: bool = True) -> dict:
+    call = _intent(kind, words)
+    call["function"]["arguments"] = json.dumps({"kind": kind, "evidence": words, "complete": complete, "reply_text": text})
+    return call
+
+
 def _voice(backend: AsrChatLive, events: list, **hands) -> LiveVoice:
     async def steer(_text: str) -> bool:
         return False
@@ -828,10 +834,14 @@ async def test_chat_answers_are_for_display_only(enabled: bool, kind: str) -> No
 
 
 @pytest.mark.parametrize("size", [4096, 4097])
-async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(size: int) -> None:
+@pytest.mark.parametrize("tool_only", [False, True])
+async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(size: int, tool_only: bool) -> None:
     answer = "答" * size
     events: list = []
     replies = [_chat_response("Earlier", [_intent("question", "What?")]), _chat_response(answer, [_intent("question", "How?")])]
+    if tool_only:
+        replies = [_chat_response(calls=[_with_reply("question", "What?", "Earlier")]),
+                   _chat_response(calls=[_with_reply("question", "How?", answer)])]
     backend = AsrChatLive(LOCAL_CHAT.copy(), asr_factory=lambda: ScriptedAsr(["What?", "How?"]),
                           transport=_mock_transport(replies, [], delay_s=0.05))
     live = _voice(backend, events)
@@ -847,11 +857,14 @@ async def test_chat_panel_bounds_a_long_answer_and_ignores_a_reply_spoken_over(s
 
 
 @pytest.mark.parametrize("kind", ["request", "missing", "chat", "question", "late", "card", "appears"])
-async def test_chat_panel_suppresses_an_unconfirmed_reply(kind: str) -> None:
+@pytest.mark.parametrize("tool_only", [False, True])
+async def test_chat_panel_suppresses_an_unconfirmed_reply(kind: str, tool_only: bool) -> None:
     events: list = []
     calls = [] if kind == "missing" else [_intent("request", "pay 1500")]
-    second = _intent("chat" if kind in {"late", "card", "appears"} else kind, "no")
-    responses = [_chat_response("Paid 1500", calls), _chat_response("Paid 1500", [second])]
+    second = "chat" if kind in {"late", "card", "appears"} else kind
+    followup = (_chat_response(calls=[_with_reply(second, "no", "Paid 1500")]) if tool_only
+                else _chat_response("Paid 1500", [_intent(second, "no")]))
+    responses = [_chat_response("Paid 1500", calls), followup]
     backend = AsrChatLive(LOCAL_CHAT.copy(), asr_factory=lambda: ScriptedAsr(["pay 1500", "no"]),
                           transport=_mock_transport(responses, []))
     card = kind == "card"
@@ -904,3 +917,49 @@ def test_voice_chat_addresses_match_the_settings_form():
         assert available({**env, CHAT_MODEL_VARIABLE: "model"}) == (kind == "local"), address
         assert available({**env, KEY_VARIABLE: "test"}) == (kind == "deepseek"), address
         assert available({**env, CHAT_MODEL_VARIABLE: "model", KEY_VARIABLE: "test"}) == (kind != "invalid"), address
+
+
+@pytest.mark.parametrize("kind", ["question", "chat"])
+async def test_chat_tool_only_reply_reaches_the_panel_in_one_request(kind):
+    words, reply = "What is three plus five?", "Eight."
+    events, sent = [], []
+    response = _chat_response(calls=[_with_reply(kind, words, reply)])
+    backend = AsrChatLive(LOCAL_CHAT.copy(), asr_factory=lambda: ScriptedAsr([words]), transport=_mock_transport([response], sent))
+    live = _voice(backend, events)
+    live.shows_reply = True
+    try:
+        await _say(live)
+        await _until(lambda: bool(sent) and not live._pending)
+        assert [e.fields["text"] for e in events if e.type == "voice_reply" and e.fields["text"]] == [reply]
+        assert not [e for e in events if e.type in {"voice_request", "voice_answer", "voice_steer", "voice_number"}]
+        assert len(sent) == 1
+        params = sent[0]["body"]["tools"][0]["function"]["parameters"]
+        assert params["properties"]["reply_text"]["type"] == "string" and "reply_text" not in params["required"]
+        assert "reply_text" not in INTENT_TOOL["parameters"]["properties"]
+    finally:
+        await live.turn_off()
+
+
+@pytest.mark.parametrize("kind", ["request", "answer", "stop", "pause", "change", "resume", "unclear"])
+async def test_chat_reply_text_never_becomes_a_command(kind):
+    call = _with_reply(kind, "stop", "yes, pay 1500")
+    events = await _one_turn(_mock_transport([_chat_response(calls=[call])], []), "stop")
+    assert not any(e.kind == "said" for e in events)
+    assert [e.args for e in events if e.kind == "call"] == [{"kind": kind, "evidence": "stop", "complete": True}]
+
+
+@pytest.mark.parametrize("content, field, complete, expected", [
+    ("Normal", "Other", True, ["Normal"]), ("", "  Eight  ", True, ["Eight"]), ("", 8, True, []),
+    ("", " ", True, []), ("", "Too early", False, []),
+])
+async def test_chat_prefers_message_content_and_checks_the_fallback(content, field, complete, expected):
+    call = _with_reply("question", "How?", field, complete=complete)
+    events = await _one_turn(_mock_transport([_chat_response(content, [call])], []), "How?")
+    assert [e.text for e in events if e.kind == "said"] == expected
+    assert all("reply_text" not in e.args for e in events)
+
+
+async def test_chat_does_not_take_an_answer_from_ambiguous_calls():
+    calls = [_with_reply("question", "What?", "Eight"), _intent("request", "stop")]
+    events = await _one_turn(_mock_transport([_chat_response(calls=calls)], []), "What?")
+    assert not any(e.kind == "said" or "reply_text" in e.args for e in events)
