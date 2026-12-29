@@ -183,7 +183,7 @@ class Reply:
             if call.name == INTENT:
                 reply = call.args.pop("reply_text", None)
                 if (not text and len(calls) == 1 and call.args.get("kind") in ("question", "chat")
-                        and call.args.get("complete", True) is True and isinstance(reply, str)):
+                        and call.args.get("complete") is True and isinstance(reply, str)):
                     text = reply.strip()
         said = [LiveEvent("said", text=text)] if text else []
         tokens = {name: _count(self.usage, name) for name in ("prompt_tokens", "completion_tokens")}

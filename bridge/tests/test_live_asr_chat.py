@@ -963,3 +963,18 @@ async def test_chat_does_not_take_an_answer_from_ambiguous_calls():
     calls = [_with_reply("question", "What?", "Eight"), _intent("request", "stop")]
     events = await _one_turn(_mock_transport([_chat_response(calls=calls)], []), "What?")
     assert not any(e.kind == "said" or "reply_text" in e.args for e in events)
+
+
+async def test_chat_reply_requires_an_explicitly_complete_intent_and_preserves_the_wire_message() -> None:
+    call = _intent("question", "How?")
+    original = json.dumps({"kind": "question", "evidence": "How?", "reply_text": "Too early"})
+    call["function"]["arguments"] = original
+    response = _chat_response(calls=[call])
+    message = response["choices"][0]["message"]
+    message["reasoning_content"] = "kept for the next turn"
+    reply = live_asr_chat.Reply.of(response, live_asr_chat.Server.of(LOCAL_CHAT))
+    events = reply.events()
+    assert not any(e.kind == "said" for e in events)
+    assert [e.args for e in events if e.kind == "call"] == [{"kind": "question", "evidence": "How?"}]
+    assert reply.message()["tool_calls"][0]["function"]["arguments"] == original
+    assert reply.message()["reasoning_content"] == "kept for the next turn"
