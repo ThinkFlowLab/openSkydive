@@ -245,6 +245,8 @@ Each patch's note says what it does in full. In short:
   run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
 - `0096-report-closed-apps-on-linux.patch`: on Linux the driver reports which apps have closed, as on macOS and Windows. The
   name of an app that was closed and started again then means the new one. Before, each read by that name failed.
+- `0097-open-and-read-menus-and-close-a-window-on-linux.patch`: `open_menu`, `read(menu_path=...)` and `close_window`
+  work on Linux, the last one on X11 only.
 
 ## Adding a patch
 

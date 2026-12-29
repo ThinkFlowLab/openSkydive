@@ -44,6 +44,11 @@ def test_a_member_of_a_group_takes_the_heading_s_role(tree):
     assert not asks(tree, 6) and not asks(tree, 7)
 
 
+def test_an_item_of_a_menu_read_by_its_path_has_its_name():
+    menu = 'App: "Notes".\nScope: application menu.\n3 menu File\n\t4 menu item Delete all\n\t5 menu item Open\n'
+    assert asks(menu, 4) and not asks(menu, 5)
+
+
 def test_the_heading_s_role_ends_where_the_indent_returns():
     assert not asks(GROUPED, 8)  # text after the group, at the heading's indent
     assert not asks(GROUPED, 9)  # no role, shallower than the heading
