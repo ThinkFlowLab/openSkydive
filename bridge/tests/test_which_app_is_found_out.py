@@ -18,11 +18,12 @@ from openskydive_bridge.plan_runner import PlanRun, Reply
 from openskydive_bridge.real_agent import RealAgent
 from openskydive_bridge.runs_commands import MAY_HAVE_MOVED, Apps
 from openskydive_bridge.runs_commands_windows import Process, Window, WindowsApps
+from openskydive_bridge.window_close import list_windows
 
 from .test_closed_last import CLOSED, OPENED, WRITE, _raw
 from .test_harmless_asks import Run
 from .test_ordered_tasks_ask_nothing import (
-    CALCULATOR, EVERY, FOLDER, LIST, SHELL, SUM, TASKS, TERMINAL, Desktop, app_answers, go)  # noqa: F401
+    CALCULATOR, CLOSE, EVERY, FOLDER, LIST, SHELL, SUM, TASKS, TERMINAL, Desktop, app_answers, go)  # noqa: F401
 from .test_runs_commands_windows import CONSOLE, DESKTOP, EXPLORER, GUI, NOTE, NOTEPAD, Fake
 from .test_session import Overlay, Scripted
 
@@ -85,7 +86,7 @@ async def test_each_task_goes_on_at_once_while_the_other_programs_take_30_second
         began = time.monotonic()
         assert await go(run, code, name) is None
         assert time.monotonic() - began < QUICK
-    assert run.questions == []
+    assert len(run.questions) == (name == CLOSE)
 
 
 @pytest.mark.usefixtures("no_front_keys")
@@ -151,7 +152,9 @@ async def test_a_number_of_the_task_before_is_looked_up_and_the_step_runs(comput
     run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
-    assert run.questions == [] and looks == [LIST] * (name != "open Notepad")  # before a close: which app it is
+    assert len(run.questions) == (name == CLOSE)
+    # Before a close: which app it is, then which windows it has.
+    assert looks == [LIST] * (name != "open Notepad") + [list_windows("计算器")] * (name == CLOSE)
 
 
 @pytest.mark.parametrize("told, answer", [

@@ -132,9 +132,13 @@ only Replace does not, as in find and replace. For a hard guarantee, turn on Set
 every click or keystroke*. With it on, every step that changes anything waits for you. On macOS and Windows, a save,
 submit or send that an edit request does not name asks as well.
 
-In both modes, “Close Calculator” or “关闭计算器” permits one direct close of that app. openSkydive asks
-before closing a different window, repeating the close or closing a window it cannot match to your request.
-The setting to ask before every step still applies.
+Normal mode closes a window without asking. If the app has several and you asked for one, it closes the one used
+last, leaves the others open and tells you how many are left. In Safe mode openSkydive asks before every close it
+recognises, and names the app and the window's title where it can tell them. That covers a direct close, the window's own
+close action, the shortcuts that close a window and, on all three systems, the close button of a title bar, which
+openSkydive knows by its role or by where it stands, not by its name. It can miss the button of an app that draws its own
+title bar. A step that does not show which action it does, or which button it presses while the app has such a close button,
+asks too, as it may close a window. Whether to save stays your answer in both modes.
 
 In Safe mode, openSkydive also asks before each step that uses a shortcut in
 [`RISKY_CHORDS`](../bridge/openskydive_bridge/chords.py). Examples include Ctrl+Enter to send, Cmd+W to close a tab,
@@ -418,8 +422,9 @@ Halves, the other screen and `put it back` go to the model there, and on Wayland
 In a browser `exit full screen` goes to the model too, because a video on the page can be what is full screen.
 
 On macOS and Windows, type `close Calculator` or `关闭计算器` with the app's displayed name.
-The local command asks before closing the app's only window. It checks the app and window again
-after confirmation. If the app asks whether to save changes, answer that question yourself.
+The local command closes the app's window, the one used last when it has several, and tells you how many are left. It
+does not ask. In Safe mode the agent does the step instead and asks first. If the app asks whether to save changes,
+answer that question yourself.
 
 On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开文档文件夹`.
 Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.

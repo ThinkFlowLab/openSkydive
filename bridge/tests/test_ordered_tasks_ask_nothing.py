@@ -1,4 +1,5 @@
-"""Eight harmless tasks a person gave on Windows (12-25), step by step: none may open a question.
+"""Eight harmless tasks a person gave on Windows (12-25), step by step: none may open a question,
+but the one before a window closes in Safe mode.
 
 They opened eight then. Each runs three ways: in the model's own code, through ``run_plan``, and with a real terminal
 open elsewhere. The apps are read by the reader the product uses, from made-up processes and windows.
@@ -55,6 +56,7 @@ def step(kind, title, **more):
     return {"kind": kind, "title": title, "expect": {"kind": "none"}, **more}
 
 
+CLOSE = "close Calculator"  # Safe mode, which these run in, asks before each window closes; Normal mode does not
 # The task: the model's own steps, then the app and the steps of a plan for it (None: no step kind does it).
 TASKS = {
     "work out 1+100": (
@@ -75,7 +77,7 @@ TASKS = {
         ["app = computer.app(1)\np = app.point((705, 512), window=1)\n"
          "r = app.click(at=p, options=ClickOption(count=2), window=1)"],
         ("explorer", [step("double_click", "打开 C 盘", element=5, label="本地磁盘 (C:)")])),
-    "close Calculator": (['computer.app(11).close_window(window=0)'], None),
+    CLOSE: (['computer.app(11).close_window(window=0)'], None),
     "make a folder and name it ABC": (
         ["app = computer.app(1)\np = app.point((800, 1000), window=1)\nprint(app.click(at=p, window=1).status)",
          'app = computer.app(1)\nprint(app.press_key("ctrl+shift+n", window=1).status)',
@@ -135,7 +137,7 @@ async def test_in_the_models_own_code(tmp_path, name, terminal, shows):
     run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, showing(code, shows), name) is None
-    assert run.questions == []
+    assert len(run.questions) == (name == CLOSE)
 
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
@@ -149,7 +151,7 @@ async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_pat
     run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
-    assert run.questions == []
+    assert len(run.questions) == (name == CLOSE)
 
 
 # --- one app under every name it has ----------------------------------------------------------------------------------

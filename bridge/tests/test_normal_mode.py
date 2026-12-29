@@ -125,9 +125,10 @@ async def closing(monkeypatch, code, answer, *, safe=False, before=()):
 
 @pytest.mark.parametrize("answer", ["might", None])
 @pytest.mark.parametrize("code", CLOSES)
-async def test_normal_mode_checks_unmatched_closes_independently_of_the_judge(monkeypatch, code, answer):
+async def test_normal_mode_closes_without_a_question_or_the_judge(monkeypatch, code, answer):
     asked, agent, judged = await closing(monkeypatch, code, answer)
-    assert asked == 1 and not agent.ran
+    # The last one goes through every window of the app, and nobody asked for all: the model is told so.
+    assert asked == 0 and len(agent.ran) == (code != CLOSES[-1])
     assert not any("next step" in question for question in judged)
 
 
@@ -188,7 +189,8 @@ async def test_normal_mode_asks_about_a_shortcut_only_where_it_deletes_for_good(
     monkeypatch.setattr(authorizer.sys, "platform", "darwin")  # Windows also asks for the keyboard: test_foreground_shortcut.py
     run = steps()
     code = f'computer.app("Notes").press_key("{chord}")'
-    assert await ran(run, "Go on", code)
+    every = chord == "super+alt+w"  # closes all windows of the app, which nobody asked for: the model is told, not the person asked
+    assert await ran(run, "Go on", code) is not every
     assert len(run.questions) == (chord in DELETE_FOR_GOOD) == await run.authorize.asks("Go on", code)
 
 

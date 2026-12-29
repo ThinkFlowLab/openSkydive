@@ -16,7 +16,8 @@ but receives no tools or task history and cannot execute commands. Only its play
 * **Content intents (request, change) run the user's words**, never the model's text. While a task runs, a new
   request waits and starts when it ends by itself (``_queued``); the ear's ``cancel_queued`` drops it.
 * **Anything else unclear takes the one default**: a running task stays paused, and the bar says why.
-* **The guards**: no words, nothing; a vague one (the ear's ``needs_which``) is asked about; a pause your hands, the
+* **The guards**: no words, nothing; a vague one (the ear's ``needs_which``) that names no app or window of this
+  computer is asked about; a pause your hands, the
   pause button or a question on screen made is never let go by voice; clicks still ask first.
 
 Rules for the turn-based providers:
@@ -39,7 +40,8 @@ Rules for the turn-based providers:
   spoken task or change runs with the transcript at once (the user's decision, 2026-12-21: voice never sends them to
   the mouse). Only a request that was cut off waits, for its rest (``_Half``).
 * **A vague instruction gets a question, not an action.** A task or a change the ear marks ``needs_which`` ("点它",
-  "click it") is not passed on: the model is asked to say a short question aloud instead (``CLARIFY``), and a running
+  "click it") is not passed on, unless the user's words name an app or a window of this computer, which the ear does not
+  see (``_named_here``): the model is asked to say a short question aloud instead (``CLARIFY``), and a running
   task stays paused: the user's answer goes to the task as any change, and the task goes on only when they say
   continue (or press Resume), as after any voice pause.
 * **The model can say no yes.** Its one tool is ``intent`` (``live_port``): what kind of thing the user said, with
@@ -90,7 +92,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import close_app, open_first
+from . import close_app, named_here, open_first
 from .live_port import (ANSWER, INSTRUCTIONS, INSTRUCTIONS_WITH_ANSWERS, INTENT, INTENT_TOOL, INTENTS, ONE_HEARING, PAUSE, REPLACED, RESUME,
                         DROPPED, START_TASK, STEER, STOP, TAKES_TEXT, LiveBackend, LiveEvent, SetupRefused,
                         as_legacy)
@@ -171,6 +173,8 @@ _WINDOW_ZH = {
     "voiceSaid.fileExplorer": "文件资源管理器",
     "voiceSaid.windowClosed": "已关闭{name}",
     "voiceSaid.windowClosedPaused": "已关闭{name}。任务仍暂停，说“继续”接着做",
+    "voiceSaid.latestWindowClosed": "已关闭最近用的{name}窗口，还剩 {count} 个窗口",
+    "voiceSaid.latestWindowClosedPaused": "已关闭最近用的{name}窗口，还剩 {count} 个窗口。任务仍暂停，说“继续”接着做",
     "voiceSaid.windowStillOpen": "{name}可能还没关上。请看看它是否在问你",
     "voiceSaid.windowStillOpenPaused": "{name}可能还没关上，任务已暂停。请看看它是否在问你，处理好后说“继续”",
     "voiceSaid.windowNotClosed": "没有关闭{name}。要关请再说一次",
@@ -457,6 +461,9 @@ class VoiceHands:
     # now and without a model (close_app.py). None here: such a sentence goes the usual way.
     find_window: Callable[[str, str], Awaitable[close_app.Found]] | None = None
     close_window: Callable[[close_app.Found, Callable[[], bool]], Awaitable[str]] | None = None
+    # Whether the user's words name an app or a window of this computer (named_here.py), given what of the
+    # sentence says which. None here: what the ear calls vague is asked about.
+    names_here: Callable[[str, named_here.Target], Awaitable[bool]] | None = None
     # The picture for this sentence, small (``voice_screen``), or None: taken at speech onset, sent at most once,
     # only once the sentence is the model's. None here: no picture ever.
     picture: Callable[[], Awaitable[bytes | None]] | None = None
@@ -581,6 +588,8 @@ class _Turn:
     asking: bool = False  # the model was asked to say an answer or a question back, in a reply of its own (``respond``)
     unsaid: bool = False  # that reply is owed, and no sound of it has come
     asked: bool = False  # it was too vague (``needs_which``): a running task stays held
+    which: bool = False  # the ear's own ``needs_which``, also when this computer knew better (``_named_here``)
+    found: str = ""  # what was found of the window it orders closed (``_close_asked``): close_app's word for it
     duplicate_paused: bool = False  # a retry already running or queued, not an undelivered change
     handed: bool = False  # it is on its way to the running task as a change, or arrived
     one_hearing: bool = False  # its words are this machine's recognizer's alone: no cloud transcript came
@@ -2839,11 +2848,14 @@ class LiveVoice:
             await self._answer(event, "ignored: the window is being closed")
             return
         if turn is not None and first:
+            turn.which = event.name == INTENT and bool(event.args.get("needs_which"))
             event = await self._close_asked(turn, event)
             if event is None:
                 return
         if turn is not None and first and self._stops_nothing(turn, event):
             event = replace(event, args={**event.args, "kind": "request"})
+        if turn is not None and first and turn.which:
+            event = await self._named_here(turn, event)
         if turn is not None and first and self._lets_go_on(event) and not turn.confirmed:
             turn.go_on, turn.called, turn.intent = event, True, dict(event.args)
             return
@@ -2890,10 +2902,10 @@ class LiveVoice:
         h, only, since, resumed = self._hands, event.args.get("only_close") is True, self._clock(), self._resumed
 
         def still() -> bool:
-            return (self.on and self._turns == turn.n and turn.task_epoch == self._task_epoch
-                    and resumed == self._resumed and " ".join(turn.heard).strip() == heard)
+            return resumed == self._resumed and self._as_heard(turn, heard)
 
         found = await h.find_window(heard, str(event.args.get("close_app") or "")[:80])
+        turn.found = found.what
         self._mark("live_close_found", turn=turn.n, what=found.what, only=only, ms=round(1000 * (self._clock() - since)))
         if found.what == close_app.CALLED_OFF or not still():
             # The task's model is not given it as a request: the user stopped, paused or went on speaking since.
@@ -2919,6 +2931,41 @@ class LiveVoice:
             return None
         return event
 
+    def _as_heard(self, turn: _Turn, heard: str) -> bool:
+        """Whether it is still the newest sentence, with the same words, in the same task: asked after a look at this
+        computer."""
+        return (self.on and self._turns == turn.n and turn.task_epoch == self._task_epoch
+                and " ".join(turn.heard).strip() == heard)
+
+    async def _named_here(self, turn: _Turn, event: LiveEvent) -> LiveEvent:
+        """An order to close, open or switch to an app or a window that the ear calls vague (``needs_which``) is not when the
+        user's words name one of this computer: the ear sees none of them. It then goes on as any request or change, and the
+        task's model, which sees the windows, finds the one meant or asks. Everything else about the sentence is checked as
+        ever. "点它", a name that only the ear gave, and which thing in an app is meant ("把那张照片删了") are asked about;
+        so is all that could not be looked up."""
+        args, h, heard = event.args, self._hands, " ".join(turn.heard).strip()
+        if (h.names_here is None or not heard or args.get("needs_instead")
+                or args.get("kind") not in ("request", "change", "unclear") or not self._as_heard(turn, heard)
+                or turn.found in (close_app.UNKNOWN, close_app.CALLED_OFF)):  # looked for a moment ago, in vain
+            return event
+        since, resumed = self._clock(), self._resumed
+        meant = named_here.target(heard, args)
+        # The close found it by the user's own words, or by the ear's name that is one of them: no second look. "Several" is
+        # no such proof: it is also said when a folder's name is only like the words, or not all windows could be read.
+        known = meant is not None and (turn.found == close_app.ONE or turn.found == close_app.MEANT and any(
+            named_here.in_words(heard, name) for name in meant.given))
+        looks = meant is not None and not known
+        named = known or looks and await h.names_here(heard, meant)
+        named = named and resumed == self._resumed and self._as_heard(turn, heard)
+        self._mark("live_which_checked", turn=turn.n, named=named, looked=looks,
+                   ms=round(1000 * (self._clock() - since)))
+        if not named:
+            return event
+        kind = args.get("kind")
+        if kind == "unclear":
+            kind = "change" if h.running() else "request"
+        return replace(event, args={**args, "kind": kind, "needs_which": False})
+
     def _stays_paused(self) -> bool:
         """Whether the task is paused now, the hold while the user speaks aside."""
         h = self._hands
@@ -2934,8 +2981,11 @@ class LiveVoice:
             if self._hands.running():
                 self._hands.pause()
         self._mark("live_window_closed", turn=turn.n, came=came, ms=round(1000 * (self._clock() - since)))
-        note = {close_app.CLOSED: "windowClosed", close_app.NOT_SENT: "windowNotClosed"}.get(came, "windowStillOpen")
-        self._alert(_in_words(Message("voiceSaid." + note + ("Paused" if self._stays_paused() else ""), name=found.name), heard))
+        paused = self._stays_paused()
+        note = "windowNotClosed" if came == close_app.NOT_SENT else "windowStillOpen"
+        said = (close_app.closed_message(found, paused) if came == close_app.CLOSED
+                else Message("voiceSaid." + note + ("Paused" if paused else ""), name=found.name))
+        self._alert(_in_words(said, heard))
 
     async def _after_the_first(self, turn: _Turn, event: LiveEvent) -> None:
         """A second call. A change, a request, a pause or a stop in the user's words cancels a yes that waits, and so does
@@ -3102,7 +3152,8 @@ class LiveVoice:
             # (A question back runs nothing, so it needs no grounding: "Klik it." for "Click it", live, 2026-12-22.)
             # The words the ear says it rests on were not said: nothing runs, and a running task stays paused.
             turn.intents.append(name)
-            self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=len(evidence), heard_len=len(heard),
+            self._mark("live_intent", intent=name, turn=turn.n, done=False, needs_which=turn.which,
+                       text_len=len(evidence), heard_len=len(heard),
                        quote_edits=vd.quote_edits(evidence, heard), quote_gap=vd.quote_gap(evidence, heard),
                        why=vd.NOT_GROUNDED)
             self._emit(Event("voice_intent", {"intent": name, "text": heard, "heard": heard, "done": False,
@@ -3159,8 +3210,8 @@ class LiveVoice:
                     turn.loss_told = turn.loss_told or bool(turn.question)
                     self._doubt(turn, heard)
                 turn.intents.append(name)
-                self._mark("live_intent", intent=name, turn=turn.n, done=False, text_len=0, heard_len=len(heard),
-                           why=vd.ECHO if echo else "too_short")
+                self._mark("live_intent", intent=name, turn=turn.n, done=False, needs_which=turn.which, text_len=0,
+                           heard_len=len(heard), why=vd.ECHO if echo else "too_short")
                 self._emit(Event("voice_intent", {"intent": name, "text": "", "heard": heard, "done": False,
                                                   "note": note}))
                 await self._answer(event, f"not done: {note}")
@@ -3242,7 +3293,8 @@ class LiveVoice:
         turn.intents.append(name)
         if done:
             turn.done.append(name)
-        self._mark("live_intent", intent=name, turn=turn.n, done=done, text_len=len(model_text), heard_len=len(heard),
+        self._mark("live_intent", intent=name, turn=turn.n, done=done, needs_which=turn.which, text_len=len(model_text),
+                   heard_len=len(heard),
                    **({} if done and note in ("", QUEUED, WAITS_FOR_NEXT) else {"why": self._why_asked(turn, note, said if question is None else heard)}),
                    **({"clarify": True} if question is not None else {}), **({"joined": True} if words != heard else {}),
                    # Which check, how and where: never the numbers, which may be an amount or an account.

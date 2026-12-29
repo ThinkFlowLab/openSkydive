@@ -18,18 +18,18 @@ async def test_trial_refuses_a_personal_desktop(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize("system,app", [("darwin", "Calculator"), ("win32", "Notepad")])
 @pytest.mark.parametrize("language", ["en", "zh"])
 @pytest.mark.parametrize("change", ["closed", "still_open", "different"])
-async def test_only_the_named_prompt_gets_a_reply(monkeypatch: pytest.MonkeyPatch, system: str, app: str, language: str, change: str) -> None:
+async def test_only_the_named_app_counts_as_closed(monkeypatch: pytest.MonkeyPatch, system: str, app: str, language: str, change: str) -> None:
     desk = Desk(("one", app.lower() if system == "win32" else app, 7, 3), came=change)
     told = ready(monkeypatch, desk, system)
     words = trial.request(system, language)
     assert words == ("close " if language == "en" else "关闭") + app
     try:
         if change == "closed":
-            await trial.confirm(told, app, words)
+            await trial.close(told, app, words)
         else:
             with pytest.raises(AssertionError):
-                await trial.confirm(told, "Other" if change == "different" else app, words)
-        assert desk.closes == int(change != "different")
+                await trial.close(told, "Other" if change == "different" else app, words)
+        assert desk.closes == 1
     finally:
         await told.session.close()
 
@@ -50,13 +50,11 @@ async def test_empty_list_proof_with_a_driver_notice(change: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("language", ["en", "zh"])
-async def test_similar_app_name_cannot_receive_confirmation(monkeypatch: pytest.MonkeyPatch, language: str) -> None:
-    desk = Desk(("one", "Notepad", 7, 3))
-    told = ready(monkeypatch, desk, "win32")
-    monkeypatch.setattr("openskydive_bridge.session.question_for", lambda title: "Close the window of “Notepad++”?")
+async def test_an_app_with_a_similar_name_is_not_closed(monkeypatch: pytest.MonkeyPatch, language: str) -> None:
+    told = ready(monkeypatch, desk := Desk(("one", "Notepad++", 7, 3)), "win32")
     try:
         with pytest.raises(AssertionError):
-            await trial.confirm(told, "Notepad", trial.request("win32", language))
+            await trial.close(told, "Notepad", trial.request("win32", language))
         assert desk.closes == 0
     finally:
         await told.session.close()
