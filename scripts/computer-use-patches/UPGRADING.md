@@ -151,5 +151,5 @@ Issue: the upstream issue that reports the problem.
 | `0105-click-in-open-menus-and-lists-on-linux` | Linux | `test_linux_popup_windows.py` | Keep: its tests fail without it | TODO |
 | `0106-go-on-typing-in-the-editor-that-opens` | Linux | `test_linux_typing_opens_an_editor.py` | Keep: its tests fail without it | TODO |
 | `0107-type-into-the-fields-of-gecko` | Linux | `test_linux_text_for_gecko.py` | Keep: its tests fail without it | TODO |
-| `0108-type-into-a-word-document-through-its-queue-on-windows` | Windows | `WindowKeyboardTests.cs` (`TextInADocument`); type into Word by hand | Keep: develop sends the text past Word's message loop | TODO |
+| `0108-type-into-a-word-document-through-its-queue-on-windows` | Windows | `WindowKeyboardTests.cs` (`TextInADocument`, `LinesInAList`, `PasteInADocument`); type into Word by hand | Keep: develop sends the text past Word's message loop | TODO |
 | `0109-fail-a-call-whose-shortcut-was-not-sent` | all; the refusal in Word on Windows | `test_unsent_keys.py`, `WindowKeyboardTests.cs` (`ShortcutsInADocument`) | Keep: its tests fail without it | TODO |

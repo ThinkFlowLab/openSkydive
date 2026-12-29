@@ -274,7 +274,8 @@ Each patch's note says what it does in full. In short:
   typed with the keyboard, because these versions accept a direct edit and drop it.
 - `0108-type-into-a-word-document-through-its-queue-on-windows.patch`: on Windows text typed into a Word document goes
   through the window's message queue, the only way Word takes it. The driver compares the text before the caret, and an action
-  whose text did not show fails and says what to do. A line break is the Enter key. Needs 0033, 0091, 0092 and 0102.
+  whose text did not show fails and says what to do. A line break is the Enter key, also in a list. A paste into the document
+  is refused and names type_text. Needs 0033, 0091, 0092 and 0102.
 - `0109-fail-a-call-whose-shortcut-was-not-sent.patch`: a call whose code caught the error of a refused shortcut fails with that
   error. On Windows a shortcut that Word would answer and drop is refused. Needs 0088 and 0108.
 
