@@ -178,6 +178,28 @@ async def test_a_read_cut_by_the_time_limit_says_so(monkeypatch):
 
 # ---- identity: role and name, never a value or a state ------------------------------------------------------------
 
+@pytest.mark.parametrize("role", [
+    "container", "container (clickable)", "button (focusable)", "full screen button",
+    "text field (text-input)", "menu item", "pop-up button",
+])
+async def test_empty_value_on_an_unnamed_control_survives_both_click_checks(role: str) -> None:
+    whole = f'{role} Actions: "AXShowMenu"'
+    single = f'{role} Value: "", Actions: "AXShowMenu"'
+    readings = iter([single, whole, 'button Pay, Actions: "AXShowMenu"'])
+
+    async def read(code: str) -> Reply:
+        return Reply(True, f"Element 5:\nTree: full\n5 {next(readings)}\n")
+
+    check = ElementCheck(read, lambda n: [whole], saw_element=lambda r: None, saw=lambda r: None,
+                         given_back=lambda: None)
+    target = Target("Browser", 5)
+    note, seen = await check.before([target])
+    assert note is None
+    assert seen[target] == [single]
+    assert await check.after(seen) is None
+    assert "Pay" in str(await check.after(seen))
+
+
 @pytest.mark.parametrize("before, now", [
     ('text field Value: "abc"', 'text field Value: "abcdef"'),  # no name: the value follows the role
     ('text field (focused) Value: ""', 'text field Value: "hello"'),
@@ -191,6 +213,14 @@ def test_a_field_whose_value_changed_is_the_same_element(before, now):
 
 
 @pytest.mark.parametrize("before, now", [
+    ('container Actions: "AXShowMenu"', 'container Value: "Pay", Actions: "AXShowMenu"'),
+    ('container Actions: "AXShowMenu"', 'container Value: "", Actions: "AXDelete"'),
+    ('container Actions: "AXShowMenu"', 'button Value: "", Actions: "AXShowMenu"'),
+    ('container Actions: "AXShowMenu"', 'container Pay, Value: "", Actions: "AXShowMenu"'),
+    ('button Pay Actions: "AXShowMenu"', 'button Pay Value: "", Actions: "AXShowMenu"'),
+    ('menu item Pay Actions: "AXShowMenu"', 'menu item Pay Value: "", Actions: "AXShowMenu"'),
+    ('pop-up button Actions: "AXShowMenu"', 'pop up button Value: "", Actions: "AXShowMenu"'),
+    ('container Actions: "Delete"', 'container Value: "", Actions: "Delete"'),
     ("button Beta", "button Pay +¥30"),
     ('text field Search, Value: "a"', 'text field Password, Value: "a"'),
     ("button Beta", "link Beta"),

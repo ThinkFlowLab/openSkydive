@@ -998,6 +998,16 @@ def _name_of(words: str) -> str:
     return " ".join(_role_and_name(identity(words))[1].casefold().split())
 
 
+def _ax_control(words: str) -> str:
+    # macOS can add an empty value before the actions when reading an unnamed control alone.
+    prefix, _, actions = words.partition(' Value: "", ')
+    if actions.startswith('Actions: "AX') and not _role_and_name(prefix.replace("-", " "))[1]:
+        return f"{prefix} {actions}"
+    return words
+
+
 def same_element(before: list[str], now: list[str]) -> bool:
     """Whether two reads show the same element: a role and name in common."""
-    return bool({identity(w) for w in before} & {identity(w) for w in now})
+    if {identity(w) for w in before} & {identity(w) for w in now}:
+        return True
+    return bool({_ax_control(w) for w in before} & {_ax_control(w) for w in now})
