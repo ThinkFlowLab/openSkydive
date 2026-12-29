@@ -150,8 +150,8 @@ def _past_the_trash(reading: Reading | None) -> bool:
         for site in reading.sites)
 
 
-# Letters and symbols by their category, but drawn as nothing: an empty Braille cell and the fillers of Hangul.
-_DRAWN_EMPTY = "\u2800\u3164\u115f\u1160\uffa0"
+# Letters and symbols by category that draw nothing: a Braille cell, fillers of Hangul, blank hieroglyphs, a notehead.
+_DRAWN_EMPTY = "\u2800\u3164\u115f\u1160\uffa0\U00013441\U00013442\U0001d159"
 
 
 def _shows(line: str) -> bool:
