@@ -59,10 +59,14 @@ def _is_loopback_host(host: str) -> bool:
 
 
 def normalize_api_base(raw: str) -> str:
-    parsed = urlsplit(raw.strip())
+    raw = raw.strip()
+    parsed = urlsplit(raw)
+    # Validate the port before the first request, as the Settings form does.
+    _ = parsed.port
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"{API_BASE_VARIABLE} must be an http:// (loopback only) or https:// URL with a host")
-    if "@" in parsed.netloc or parsed.query or parsed.fragment:
+    if ("@" in parsed.netloc or "%" in parsed.netloc or any(c in raw for c in "?#\\")
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in raw)):
         raise ValueError("Live chat API base must not include credentials, query parameters or fragments")
     if parsed.scheme == "http" and not _is_loopback_host(parsed.hostname):
         raise ValueError("Plaintext http:// is only allowed for loopback hosts; use https:// for remote servers")
@@ -92,7 +96,10 @@ class Server:
         loopback = _is_loopback_host(urlsplit(url).hostname)
         if not loopback and not said(KEY_VARIABLE):
             raise ValueError(f"{KEY_VARIABLE} is required for remote endpoints")
-        return cls(url, said(KEY_VARIABLE), said(CHAT_MODEL_VARIABLE) or DEFAULT_CHAT_MODEL,
+        model = said(CHAT_MODEL_VARIABLE)
+        if not model and urlsplit(url).hostname != "api.deepseek.com":
+            raise ValueError(f"{CHAT_MODEL_VARIABLE} is required for servers other than DeepSeek")
+        return cls(url, said(KEY_VARIABLE), model or DEFAULT_CHAT_MODEL,
                    said(VISION_VARIABLE).lower() not in ("0", "false", "no", "off"), loopback)
 
     def client(self, transport: httpx.AsyncBaseTransport | None, timeout_s: float) -> httpx.AsyncClient:

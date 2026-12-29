@@ -9,8 +9,7 @@ Limits: a Firefox window used last and then minimised is below the others, so ke
   Replacing the text of an element does not use keys and works as before.
 Default behaviour changed: yes, for input that was lost or reached another window than the one it was for: the call fails.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0066)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0066)
 Upstream: TODO
 Remove when: the driver itself keeps such keys out of the other window, or the browsers do.
 Test: tests/native/windows/IntentTests.cs, and openSkydive's qa/live/browser_keys.py on a Windows desktop.

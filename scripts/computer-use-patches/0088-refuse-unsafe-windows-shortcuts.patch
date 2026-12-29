@@ -1,26 +1,57 @@
 What: While the driver marked Ctrl as down, a test window received Ctrl+X in three overlapping typing cases and a plain
   key in three delayed delivery cases. Refuse these shortcuts before changing keyboard state.
+  The driver could also open the closed menus of the window in front, find the command with that shortcut and run it
+  (KeyboardPreparation.PrepareCommand). A host that asks before a shortcut was not told, so Ctrl+S could save a file with no
+  question. That route is switched off for shortcuts. The driver's direct lookup also finds no command in an open menu's popup.
+  A key for an app is refused when Windows does not report which window has the focus, also when the app has one window.
+  A handle opened with window_title is not covered: it still accepts a key without that report, as it did before.
 Default behaviour changed: the driver refuses a shortcut that would require posting a key with temporary
-  modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths.
+  modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths (0095 asks before such a
+  command runs in front).
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
-Remove when: the driver delivers modifiers and their key together or refuses the shortcut.
-Test: windows_keyboard_handoff.py --shortcuts
+Remove when: the driver delivers modifiers and their key together or refuses the shortcut, and a host can refuse the menu route.
+Test: windows_keyboard_handoff.py --shortcuts, windows_background_matrix.py wpf-lazy-menu, IntentTests (CheckNoMenuForAShortcut),
+  test_compat_d34_read_contracts.py (test_windows_document_without_focus_report_gets_no_app_key)
 
+diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
+index e5329db..666963f 100644
+--- a/computer_use_engine/interaction/read/views/windows_content.py
++++ b/computer_use_engine/interaction/read/views/windows_content.py
+@@ -121,17 +121,6 @@ class WindowsWindowSource(WindowSource):
+         # tree here would collect owned popups twice and confuse their pixel maps.
+         return False
+ 
+-    @staticmethod
+-    def input_member(directory, item):
+-        # The caller already proved that the tree or window image belongs
+-        # to this exact member. Its HWND does not depend on UIA availability.
+-        if directory.get("focusedWindow") is not None:
+-            return WindowSource.input_member(directory, item)
+-        return (
+-            item["nativeWindow"] and directory.get("rootDiscoveryComplete") is True and not directory["stopReasons"]
+-            and len(directory["surfaces"]) == 1
+-        )
+-
+     @staticmethod
+     def covers_member(controller, first, directory, item, view):
+         """Whether opening the application already read this exact window, in the scope a member read would use."""
 diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
 index c661df4..0bf6e10 100644
 --- a/computer_use_engine/session/real_keys.py
 +++ b/computer_use_engine/session/real_keys.py
-@@ -20,5 +20,5 @@ from computer_use.protocol.validation import normalize_key
-
+@@ -19,7 +19,7 @@ from typing import Any, Mapping
+ from computer_use.protocol.validation import normalize_key
+ 
  Permission = str | dict[str, str]
 -REVISION = 3
 +REVISION = 4
  META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
  FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
-@@ -87,3 +87,6 @@ def take(key: str) -> dict[str, bool | str]:
+ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sends it as metadata, never as an argument
+@@ -86,4 +86,7 @@ def take(key: str) -> dict[str, bool | str]:
+ 
  def intent_fields(platform: str, intent: Any) -> dict[str, bool]:
      """What a key press for an app or an element tells the Windows driver, which looks at the window itself."""
 -    return {"frontKeys": True} if _front and platform == "windows" and intent.kind == "key" else {}
@@ -32,13 +63,16 @@ diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_ad
 index 1cd31b4..62f237e 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
-@@ -29,5 +29,4 @@ namespace ComputerUse.Windows
+@@ -28,7 +28,6 @@ namespace ComputerUse.Windows
+         readonly bool key, queued, held, wheel;
          bool localEntry, skipBorrow;
          readonly bool accelerator;
 -        internal bool AcceleratorPosted { get; private set; }
          internal string ModifierDelivery { get; private set; }
          Native.POINT start;
-@@ -559,10 +558,6 @@ namespace ComputerUse.Windows
+         System.Drawing.Rectangle? anchor;
+@@ -558,12 +557,8 @@ namespace ComputerUse.Windows
+         {
              uint message = release ? up : down;
              int bits = release ? data | unchecked((int)0xc0000000) : data;
 -            if (!release && modifiers != 0)
@@ -51,7 +85,9 @@ index 1cd31b4..62f237e 100644
 +            if (!queued)
                  Emit(original, message, value, new IntPtr(bits), timeout);
              else if (!PostMessage(original.Handle, message, new IntPtr(value), new IntPtr(bits)))
-@@ -572,13 +567,4 @@ namespace ComputerUse.Windows
+             {
+@@ -571,15 +566,6 @@ namespace ComputerUse.Windows
+                 if (!release) pressed = false;
                  throw new DirectedNotSent("input_unavailable", "the original key queue rejected the message (Win32 " + error + ")");
              }
 -            else if (AcceleratorPosted)
@@ -64,8 +100,10 @@ index 1cd31b4..62f237e 100644
 -                Responsive(original, Math.Min(30, timeout - wait));
 -            }
          }
-
-@@ -878,4 +864,8 @@ namespace ComputerUse.Windows
+ 
+         int StateKey { get { return wheel ? 0 : key ? value : value == 16 ? 4 : value; } }
+@@ -877,6 +863,10 @@ namespace ComputerUse.Windows
+             }
              if (key)
              {
 +                // A posted key can outlive its modifiers, and concurrent typing can inherit them.
@@ -74,24 +112,84 @@ index 1cd31b4..62f237e 100644
 +                        "this window cannot receive the shortcut as one unit. The shortcut was not sent. Use its menu or button.");
                  if (Document && first) activation.Check();
                  if (first && queued)
+                 {
+diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+index 30ca7ea..9654bcc 100644
+--- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
+@@ -478,8 +478,8 @@ namespace ComputerUse.Windows
+                                 NativePaste.SendDirected(clipboard, operation, contract, r, result, preparation);
+                             else if (ForegroundChord.Needed(operation, contract, r))
+                                 SendForegroundChord(operation, contract, r, result, ForegroundChord.CheckedInput);
+-                            else NativeWindowKeyboard.Execute(operation, contract, r, result, preparation,
+-                                accelerator: trace.PrepareCommand(provider as INativeMenuAccelerator, contract));
++                            // The host asks before a shortcut. Running its command from a menu here would go past that question.
++                            else NativeWindowKeyboard.Execute(operation, contract, r, result, preparation);
+                         }
+                         finally { trace.Finish(result); }
+                     }
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowCommands.cs b/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
+index 776fe19..ffd08a2 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowCommands.cs
+@@ -11,7 +11,7 @@ namespace ComputerUse.Windows
+     internal sealed partial class NativeUiaKeyboard : INativeWindowCommands, INativeMenuAccelerator
+     {
+         // A shortcut advertised by web content is not a frame binding.
+-        static bool FrameControl(UiaElement element, Window frame, Request r, bool menuBar = false)
++        static bool FrameControl(UiaElement element, Window frame, Request r, bool menuBar = false, bool popupMenu = false)
+         {
+             bool menu = element != null && element.Native.CurrentControlType == ControlType.MenuItem.Id;
+             bool flyout = false;
+@@ -31,7 +31,7 @@ namespace ComputerUse.Windows
+                 var popup = Native.GetAncestor(handle, 2);
+                 // A XAML bar can be hosted on a child site of the frame.
+                 if (menuBar && popup == frame.Handle) continue;
+-                if (!flyout || !Native.IsWindowVisible(popup) || Native.GetWindow(popup, 4) != frame.Handle)
++                if (!popupMenu || !flyout || !Native.IsWindowVisible(popup) || Native.GetWindow(popup, 4) != frame.Handle)
+                     return false;
+             }
+             return false;
+@@ -287,7 +287,8 @@ namespace ComputerUse.Windows
+                 AutomationElement.AcceleratorKeyProperty.Id, accelerator));
+             var matches = UiaClient.Call(() => root.Native.FindAll((UIA.TreeScope)4, condition));
+             r.Check();
+-            if (matches == null || matches.Length == 0) return null;
++            // A shortcut that the host did not allow gets no command from an open menu.
++            if (matches == null || matches.Length == 0 || !menuOnly && matches.Length != 1) return null;
+             var element = UiaClient.Wrap(UiaClient.Call(() => matches.GetElement(0)));
+             // WPF can expose the same item through the frame and the open
+             // popup. Distinct objects with the same accelerator stay ambiguous.
+@@ -298,7 +299,7 @@ namespace ComputerUse.Windows
+                 if (element == null || peer == null || NativeReadStore.Runtime(element) != NativeReadStore.Runtime(peer) ||
+                     UiaClient.Call(() => UiaClient.Current.CompareElements(element.Native, peer.Native)) == 0) return null;
+             }
+-            if (element == null || !store.Within(element, window, r) || !FrameControl(element, window.Native, r)) return null;
++            if (element == null || !store.Within(element, window, r) || !FrameControl(element, window.Native, r, popupMenu: menuOnly)) return null;
+             var role = NativeUiaBoundary.Property(element, AutomationElement.ControlTypeProperty, r);
+             if (!Equals(role, ControlType.MenuItem) && (menuOnly || !Equals(role, ControlType.Button))) return null;
+             if (Equals(role, ControlType.MenuItem) && NativeMenuBarHit.UsesDesktopKeys(window.Native.Handle, element, r))
 diff --git a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
 index 26f0b2e..399da74 100644
 --- a/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
 +++ b/os_adapter/windows/Sources/Runtime/Directed/DirectedInputHost.cs
-@@ -212,5 +212,5 @@ namespace ComputerUse.Windows
+@@ -211,7 +211,7 @@ namespace ComputerUse.Windows
+                 }
                  if (cleanup != null && id == lastId) throw cleanup;
                  if (op == "press" && pair.ModifierDelivery != null)
 -                    return Wire.Obj("modifierDelivery", pair.ModifierDelivery, "posted", pair.AcceleratorPosted);
 +                    return Wire.Obj("modifierDelivery", pair.ModifierDelivery, "posted", false);
                  if (pair.PostedPoint) return Wire.Obj("point", true);
                  return true;
+             }
 diff --git a/tests/manual/fixtures/KeyboardFocusHandoff.cs b/tests/manual/fixtures/KeyboardFocusHandoff.cs
 index e872336..48a5f02 100644
 --- a/tests/manual/fixtures/KeyboardFocusHandoff.cs
 +++ b/tests/manual/fixtures/KeyboardFocusHandoff.cs
-@@ -114,7 +114,104 @@ namespace ComputerUse.Windows
+@@ -113,19 +113,115 @@ namespace ComputerUse.Windows
+             return actual;
          }
-
+ 
 +        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
 +        static extern bool PostLetter(IntPtr window, uint message, IntPtr value, IntPtr data);
 +
@@ -194,7 +292,8 @@ index e872336..48a5f02 100644
 +            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
              // The paired owner authenticates the executable as well as the
              // process. Run the same owner entry point from this test binary.
-@@ -123,8 +220,7 @@ namespace ComputerUse.Windows
+             if (args.Length == 2 && args[0] == "--directed-input-owner")
+             {
                  try
                  {
 -                    Console.InputEncoding = new System.Text.UTF8Encoding(false);
@@ -205,7 +304,9 @@ index e872336..48a5f02 100644
 +                    finally { StopObserver(); }
                  }
                  catch (Exception error)
-@@ -134,7 +230,10 @@ namespace ComputerUse.Windows
+                 {
+@@ -133,9 +229,12 @@ namespace ComputerUse.Windows
+                     return 2;
                  }
              }
 +            Console.WriteLine("Starting the keyboard test");
@@ -217,13 +318,15 @@ index e872336..48a5f02 100644
 +            app.DispatcherUnhandledException += (sender, e) => Console.Error.WriteLine(e.Exception);
              original = new TextBox {Text = "A"};
              neighbor = new TextBox {Text = "B"};
-@@ -147,4 +246,5 @@ namespace ComputerUse.Windows
+             original.PreviewKeyDown += (s,e) => { if (e.Key == Key.F8) Interlocked.Increment(ref originalKeys); };
+@@ -146,23 +245,30 @@ namespace ComputerUse.Windows
+             window = new System.Windows.Window {Title = "CUA keyboard handoff " + Guid.NewGuid().ToString("N"),
                  Width = 450, Height = 120, Content = panel };
              window.ContentRendered += delegate {
 +                Console.WriteLine("The test window opened");
                  handle = new WindowInteropHelper(window).Handle;
                  window.Activate();
-@@ -152,11 +252,14 @@ namespace ComputerUse.Windows
+                 var test = new Thread(() => {
                      try {
                          if (Native.GetForegroundWindow() != handle)
 -                            Native.Foreground(new NativeReadStore().RetainWindow(handle, R(), false).Native, true, R(), true);
@@ -241,7 +344,7 @@ index e872336..48a5f02 100644
 +                    } finally { window.Dispatcher.BeginInvoke(new Action(window.Close)); }
                  });
                  test.SetApartmentState(ApartmentState.MTA);
-@@ -164,4 +267,7 @@ namespace ComputerUse.Windows
+                 test.Start();
              };
              app.Run(window);
 +            Console.WriteLine("The test window closed");
@@ -249,18 +352,69 @@ index e872336..48a5f02 100644
 +            Console.WriteLine("The event observer stopped");
              return 0;
          }
+     }
+diff --git a/tests/manual/windows_background_matrix.py b/tests/manual/windows_background_matrix.py
+index ed61986..4dfea38 100644
+--- a/tests/manual/windows_background_matrix.py
++++ b/tests/manual/windows_background_matrix.py
+@@ -371,23 +371,17 @@ def lazy_menu(matrix):
+     wait_until(lambda: desktop()[0] == hwnd and editor.CurrentHasKeyboardFocus)
+     app = matrix.computer.app(window_title=matrix.title)
+     app.read(view="tree")
+-    matrix.call("navigation", lambda: app.press_key("ctrl+Left"))
+-    assert path.read_text().splitlines() == ["ready"]
+-    for chord in ("Ctrl+Shift+K", "Ctrl+S"):
++    # The commands exist only in closed menus. The host was not asked about them, so no menu opens and nothing runs.
++    for chord in ("ctrl+shift+k", "ctrl+s", "ctrl+j"):
+         assert desktop()[0] == hwnd
+-        matrix.call(
+-            chord, lambda key=chord: app.press_key(key.lower()),
+-            lambda key=chord: wait_until(lambda: "execute " + key in path.read_text().splitlines()),
+-            foreground_window=hwnd,
+-        )
+-    matrix.call("ambiguous", lambda: app.press_key("ctrl+j"), foreground_window=hwnd)
+-    events = path.read_text().splitlines()
+-    assert events[-4:] == ["open Workspace", "close Workspace", "open Tools", "close Tools"]
++        matrix.call(chord, lambda key=chord: app.press_key(key), refusal=True, foreground_window=hwnd)
++    assert path.read_text().splitlines() == ["ready"]
++    # The same with the menu open that has the command.
+     header = root.FindFirst(
+         uia.TreeScope_Descendants,
+         client.CreateAndCondition(
+             client.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_MenuItemControlTypeId),
+-            client.CreatePropertyCondition(uia.UIA_NamePropertyId, "Tools"),
++            client.CreatePropertyCondition(uia.UIA_NamePropertyId, "Workspace"),
+         ),
+     )
+     menu = header.GetCurrentPattern(uia.UIA_ExpandCollapsePatternId).QueryInterface(
+@@ -395,10 +389,8 @@ def lazy_menu(matrix):
+     )
+     menu.Expand()
+     wait_until(lambda: menu.CurrentExpandCollapseState == 1)
+-    matrix.call("already-open", lambda: app.press_key("ctrl+s"), foreground_window=hwnd)
+-    assert menu.CurrentExpandCollapseState == 1
+-    assert path.read_text().splitlines() == [*events, "open Tools"]
+-    assert [e for e in events if e.startswith("execute ")] == ["execute Ctrl+Shift+K", "execute Ctrl+S"]
++    matrix.call("open-menu", lambda: app.press_key("ctrl+s"), refusal=True, foreground_window=hwnd)
++    assert not [line for line in path.read_text().splitlines() if line.startswith("execute ")]
+ 
+ 
+ def wpf(matrix):
 diff --git a/tests/manual/windows_keyboard_handoff.py b/tests/manual/windows_keyboard_handoff.py
 index 07ba88a..4a99f05 100644
 --- a/tests/manual/windows_keyboard_handoff.py
 +++ b/tests/manual/windows_keyboard_handoff.py
-@@ -10,5 +10,5 @@ from pathlib import Path
-
-
+@@ -9,7 +9,7 @@ import subprocess
+ from pathlib import Path
+ 
+ 
 -def run(output):
 +def run(output: Path, shortcuts: bool) -> None:
      source_root = Path(__file__).resolve().parents[2]
      native = source_root / "os_adapter/windows"
-@@ -51,6 +51,15 @@ def run(output):
+     interop = native / ".build/Interop.NativeUIA.dll"
+@@ -50,8 +50,17 @@ def run(output):
+     subprocess.run([framework / "csc.exe", f"@{response}"], check=True)
      (output / interop.name).write_bytes(interop.read_bytes())
      report = output / "received.json"
 -    subprocess.run([executable, report], timeout=45, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -278,19 +432,168 @@ index 07ba88a..4a99f05 100644
 +        return
      changed_key, stable_key, changed_sequence, stable_sequence = cases
      assert changed_key["switches"] == 1 and changed_key["dispatch"] == "notDispatched", cases
-@@ -67,3 +76,5 @@ if __name__ == "__main__":
+     assert changed_key["originalKeys"] == changed_key["neighborKeys"] == 0, cases
+@@ -66,4 +75,6 @@ def run(output):
+ if __name__ == "__main__":
      parser = argparse.ArgumentParser(description=__doc__)
      parser.add_argument("output", type=Path)
 -    run(parser.parse_args().output.resolve())
 +    parser.add_argument("--shortcuts", action="store_true")
 +    args = parser.parse_args()
 +    run(args.output.resolve(), args.shortcuts)
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index aec4488..06265b1 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -477,86 +477,14 @@ namespace ComputerUse.Windows
+                 unit["unit"], "primitiveId", unit["id"], "foreground", false), request));
+         }
+ 
+-        static void CheckLazyAccelerator(bool missing)
++        static void CheckNoMenuForAShortcut()
+         {
+-            int closes = 0, invokes = 0;
+-            var keyboard = new Keyboard { Flyout = trace => {
+-                trace.Menu(true);
+-                trace.Acknowledge();
+-                trace.CloseFlyout = () => { trace.Menu(false); closes++; trace.Acknowledge(); };
+-                if (missing) return null;
+-                return () => { invokes++; throw new Failure("input_unavailable", "lost Invoke reply"); };
+-            } };
++            int asked = 0;
++            var keyboard = new Keyboard { Flyout = trace => { asked++; return () => { }; } };
+             var receiver = new WindowKeyboardTests();
+-            var receipt = RunLazyAccelerator(keyboard, new Request(CancellationToken.None, 5000), receiver);
+-            receiver.Expect(missing ? new uint[] { 0x100, 0x101 } : new uint[0]);
+-            var stages = Wire.Array(Wire.Object(receipt["impact"])["effects"]).Select(e => (string)Wire.Object(e)["stage"]);
+-            Require(closes == 1 && invokes == (missing ? 0 : 1) &&
+-                    Equals(receipt["dispatch"], missing ? "dispatched" : "unknown") &&
+-                    stages.SequenceEqual(missing ? new[] { "preparation", "cleanup", "input" }
+-                                                 : new[] { "preparation", "input", "cleanup" }),
+-                    "Close only our flyout before falling back, never replay a possibly invoked command");
+-        }
+-
+-        static void CheckMenuProbeFailure(Exception failure, bool expanded)
+-        {
+-            var receiver = new WindowKeyboardTests();
+-            int closes = 0;
+-            var keyboard = new Keyboard { Flyout = trace => {
+-                trace.Menu(true);
+-                trace.CloseFlyout = () => {
+-                    receiver.Expect();
+-                    trace.Menu(false);
+-                    closes++;
+-                    trace.Acknowledge();
+-                };
+-                if (expanded) trace.Acknowledge();
+-                throw failure; // Expand lost its reply, or reading the expanded state failed.
+-            } };
+-            var receipt = RunLazyAccelerator(keyboard, new Request(CancellationToken.None, 5000), receiver);
+-            Require(Equals(receipt["dispatch"], "dispatched") && receipt["errorCode"] == null && closes == 1,
+-                    "Optional menu preparation blocked the original shortcut: " + receipt["detail"]);
++            RunLazyAccelerator(keyboard, new Request(CancellationToken.None, 5000), receiver);
++            Require(asked == 0, "A shortcut that the host did not allow must not run its command from a menu");
+             receiver.Expect(0x100, 0x101);
+-            var effects = Wire.Array(Wire.Object(receipt["impact"])["effects"]).Select(Wire.Object).ToArray();
+-            Require(effects.Select(e => e["stage"]).SequenceEqual(new[] { "preparation", "cleanup", "input" }) &&
+-                    Equals(effects[0]["state"], expanded ? "invoked" : "possible"),
+-                    "Menu recovery must preserve the original expansion evidence");
+-        }
+-
+-        static void CheckMenuRecoveryStops()
+-        {
+-            var receiver = new WindowKeyboardTests();
+-            var request = new Request(CancellationToken.None, 5000);
+-            var keyboard = new Keyboard { Flyout = trace => {
+-                request.Deadline = Wire.Now;
+-                throw new TimeoutException();
+-            } };
+-            var receipt = RunLazyAccelerator(keyboard, request, receiver);
+-            Require(Equals(receipt["errorCode"], "deadline_exceeded"), "The request deadline beats a menu timeout");
+-            using (var cancel = new CancellationTokenSource())
+-            {
+-                keyboard.Flyout = trace => { cancel.Cancel(); throw new COMException("provider timed out"); };
+-                receipt = RunLazyAccelerator(keyboard, new Request(cancel.Token, 5000), receiver);
+-                Require(Equals(receipt["errorCode"], "cancelled"), "Menu recovery must honor cancellation");
+-            }
+-            foreach (var stop in new Failure[] { new InputTakenOver(), new NativeWindowEnded("frame replaced") })
+-            {
+-                keyboard.Flyout = trace => { throw stop; };
+-                receipt = RunLazyAccelerator(keyboard, new Request(CancellationToken.None, 5000), receiver);
+-                Require(Equals(receipt["errorCode"], stop.Code), "Menu recovery lost the original stop reason");
+-            }
+-            int closes = 0;
+-            keyboard.Flyout = trace => {
+-                trace.Menu(true);
+-                trace.Acknowledge();
+-                trace.CloseFlyout = () => { closes++; throw new COMException("collapse failed"); };
+-                trace.ReleaseFlyout();
+-                return null;
+-            };
+-            receipt = RunLazyAccelerator(keyboard, new Request(CancellationToken.None, 5000), receiver);
+-            Require(Equals(receipt["cleanup"], "unknown") && closes == 1,
+-                    "Never retry a failed collapse or send a key into an uncertain menu");
+-            receiver.Expect();
+         }
+ 
+         static void CheckIndependentEdit(string kind, Exception failedLookup, bool minimum = false)
+@@ -1923,14 +1851,7 @@ namespace ComputerUse.Windows
+             CheckPopup("left", null, true, "ControlType.Button");
+             CheckPopup("left", "observation_incomplete", false, "ControlType.Button");
+             CheckPopup("right", null, false, "ControlType.Button");
+-            CheckLazyAccelerator(true);
+-            CheckLazyAccelerator(false);
+-            CheckMenuProbeFailure(new COMException("provider timed out", unchecked((int)0x80131505)), false);
+-            CheckMenuProbeFailure(new System.Windows.Automation.ElementNotAvailableException(), true);
+-            CheckMenuProbeFailure(new COMException("gone", unchecked((int)0x80040201)), true);
+-            CheckMenuProbeFailure(new TimeoutException(), false);
+-            CheckMenuProbeFailure(new Failure("observation_unavailable", "menu query failed"), true);
+-            CheckMenuRecoveryStops();
++            CheckNoMenuForAShortcut();
+             CheckElementWheel(true, true);
+             CheckElementWheel(true, false);
+             CheckElementWheel(true, true, failMessage: 1);
+diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
+index 34fe4aa..28f3931 100644
+--- a/tests/regression/test_compat_d34_read_contracts.py
++++ b/tests/regression/test_compat_d34_read_contracts.py
+@@ -278,9 +278,7 @@ def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypat
+ 
+ @pytest.mark.parametrize("view", ["tree", "image", "both"])
+ @pytest.mark.parametrize("catalogue", ["one", "partial", "multiple"])
+-def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue, view, native_read, monkeypatch):
+-    from dataclasses import replace
+-
++def test_windows_document_without_focus_report_gets_no_app_key(catalogue, view, native_read, monkeypatch):
+     from computer_use.pipeline.core import Control
+ 
+     from regression.test_compat_dynamic_observation import pixels
+@@ -317,15 +315,10 @@ def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue,
+         assert state.input_context is None
+         observation_delivered(result)
+         key = controller.interfaces.keyboard(app, "press_key", {"key": "ctrl+shift+k"}, Control())
+-        if catalogue == "one":
++        # A host that asks before a shortcut relies on the refusal when Windows reports no focus.
++        with pytest.raises(ComputerUseError, match="no delivered input context"):
+             asyncio.run(key)
+-            dispatch.assert_awaited_once()
+-            assert dispatch.await_args.args[0].target == replace(member_target(state, doc), node=None)
+-            assert "Current window: unknown" not in result.text
+-        else:
+-            with pytest.raises(ComputerUseError, match="no delivered input context"):
+-                asyncio.run(key)
+-            dispatch.assert_not_awaited()
++        dispatch.assert_not_awaited()
+     finally:
+         set_observation_handler(None)
+ 
 diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
 index f89a71a..5f153c7 100644
 --- a/tests/unit_tests/test_real_keys.py
 +++ b/tests/unit_tests/test_real_keys.py
-@@ -304,2 +304,9 @@ def test_a_bound_shortcut_is_host_metadata() -> None:
-
+@@ -303,3 +303,10 @@ def test_a_bound_shortcut_is_host_metadata() -> None:
+             await host.close()
+ 
      asyncio.run(run())
 +
 +

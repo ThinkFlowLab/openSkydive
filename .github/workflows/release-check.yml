@@ -13,7 +13,7 @@ on:
         description: The commit to check. It must be on main. Empty is the newest one.
         type: string
       system:
-        description: Desktop for the six-task comparison. Instant always checks Windows and macOS.
+        description: Desktop for the six-task comparison. Instant commands and Windows keys are always checked.
         type: choice
         options: [linux, macos, windows, all]
         default: linux

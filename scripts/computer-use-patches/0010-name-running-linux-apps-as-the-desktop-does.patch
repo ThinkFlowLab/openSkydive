@@ -11,8 +11,7 @@ Default behaviour changed: Linux running apps can match these additional names i
   The driver keeps the existing process identity. It assigns no installed path or identifier based on a class.
   Applications launched through the server inherit the locale. Explicit McpConfig.env settings take precedence.
 Systems: Linux. The shared SDK checks for Linux before comparing X11 keys. Applied on all three.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (after patches 0002-0009)
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned driver preserves both Linux names and passes the desktop locale.
 Test: tests/unit_tests/test_linux_running_app_names.py passed 46 cases. Twelve reproduced class collisions.

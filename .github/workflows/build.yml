@@ -65,6 +65,13 @@ jobs:
       - name: Build the .deb
         if: runner.os == 'Linux'
         run: xvfb-run -a scripts/build-linux.sh
+      # The largest packages and folders of the agent runtime the installer bundles, in the run's summary.
+      - name: What takes space in the agent runtime
+        shell: bash
+        run: |
+          python=build/runtime/bin/python3
+          [ "$RUNNER_OS" != Windows ] || python=build/runtime/python.exe
+          "$python" -B -s scripts/runtime_sizes.py build/runtime --summary "$GITHUB_STEP_SUMMARY"
       # That feature installs an update without a click (qa/update/build-test-app.sh checks that this finds it).
       - name: The app is not the update test's
         shell: bash

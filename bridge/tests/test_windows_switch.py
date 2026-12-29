@@ -40,7 +40,7 @@ async def test_switch_uses_a_registered_name_or_executable_without_title_fallbac
     told.session.use_switch(app_switch.for_platform("win32"))
     await told.says(words)
     assert desktop.front == 33 and not told.planner.queries and told.kinds[-1] == "done"
-    assert desktop.calls == [("SetForegroundWindow", 33)]
+    assert not desktop.calls  # a new process asked
 
 
 @pytest.mark.parametrize("name", ["Work", "Not", "openSkydive", "ApplicationFrameHost", "Missing"])
@@ -107,12 +107,12 @@ def test_recheck_the_grant_after_listing_windows(desktop: Desktop, monkeypatch: 
 
 
 def test_replaced_process_during_switch_is_not_success(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> None:
-    def replace_process(handle: int) -> bool:
+    def replace_process(handle: int, front: int, wanted: foreground.Wanted) -> bool:
         desktop.pids[handle] += 1
         desktop.front = handle
         return True
 
-    monkeypatch.setattr(desktop, "SetForegroundWindow", replace_process)
+    monkeypatch.setattr(foreground.app_shower("win32"), "_ask", replace_process)
     resolve = app_switch.for_platform("win32")
     assert resolve
     show = resolve("Notes")
@@ -343,15 +343,12 @@ def test_no_window_in_front_for_a_moment_is_not_another_window(desktop: Desktop,
     """Windows has no foreground window while the focus changes hands."""
     desktop.pids[77] = 7
 
-    def slowly(window: int) -> bool:
+    def asks(target: int, front: int, wanted: foreground.Wanted) -> bool:
         desktop.front = between
-        return False
-
-    def asks(target: int, front: int, wanted: foreground.Wanted) -> None:
         if wanted():
             desktop.front = target
+        return True
 
-    monkeypatch.setattr(desktop, "SetForegroundWindow", slowly)
     view = foreground.app_shower("win32")
     assert isinstance(view, foreground.WindowsShow)
     monkeypatch.setattr(view, "_ask", asks)

@@ -16,8 +16,7 @@ What: on GNOME, Super, Super+A or Super+S opens the overview of the desktop shel
   Checked with GNOME 42 on Ubuntu 22.04.
 Default behaviour changed: yes, on Linux with GNOME. Input to a program closes an open overview first.
 Systems: Linux only.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit handles the overview upstream.
 Test: tests/regression/test_linux_shell_overview.py

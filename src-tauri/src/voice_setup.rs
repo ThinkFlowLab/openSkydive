@@ -36,15 +36,7 @@ pub fn needs(source: VoiceSource) -> &'static [&'static str] {
         VoiceSource::OpenAi | VoiceSource::GptLive => &["OPENAI_API_KEY"],
         VoiceSource::OpenRouter => &["OPENROUTER_API_KEY"],
         VoiceSource::Qwen => &crate::brain::NEEDS,
-        VoiceSource::AsrChat => &["OPENSKYDIVE_LIVE_BACKEND", "OPENSKYDIVE_LIVE_CHAT_API_BASE"],
-    }
-}
-
-/// The variables a voice takes and does without: a chat server on this computer may need no key.
-fn takes(source: VoiceSource) -> &'static [&'static str] {
-    match source {
-        VoiceSource::AsrChat => &["OPENSKYDIVE_LIVE_CHAT_API_KEY", "OPENSKYDIVE_LIVE_CHAT_MODEL", "OPENSKYDIVE_LIVE_CHAT_VISION"],
-        _ => &[],
+        VoiceSource::AsrChat => &[crate::voice_chat::BACKEND, crate::voice_chat::BASE],
     }
 }
 
@@ -71,6 +63,10 @@ pub fn in_use(settings: &Settings, shell: &dyn Fn(&str) -> Option<String>, vault
 
 /// Whether these variables hold everything the voice needs.
 fn has_all(source: VoiceSource, env: &[(String, String)]) -> bool {
+    if source == VoiceSource::AsrChat {
+        // resolve() returns all or nothing, with different requirements for local servers and DeepSeek.
+        return !env.is_empty();
+    }
     needs(source).iter().all(|name| env.iter().any(|(given, _)| given == name))
 }
 
@@ -105,9 +101,11 @@ pub fn credentials(
         return vec![];
     }
     let source = in_use(settings, shell, vault);
+    if source == VoiceSource::AsrChat {
+        return crate::voice_chat::resolve(settings, shell, vault).unwrap_or_default();
+    }
     needs(source)
         .iter()
-        .chain(takes(source))
         .filter_map(|name| settings.variable(name, &|name| keys::find_key(name, shell, vault)).map(|value| ((*name).into(), value)))
         .collect()
 }
@@ -138,6 +136,15 @@ pub fn key(
     shell: &dyn Fn(&str) -> Option<String>,
     vault: &dyn KeyVault,
 ) -> VoiceKey {
+    if source == VoiceSource::AsrChat {
+        let demo = settings.model.is_demo();
+        let (state, variables) = match crate::voice_chat::resolve(settings, shell, vault) {
+            Err(name) => (KeyState::Missing, vec![name]),
+            Ok(_) if in_use(settings, shell, vault) == source => (KeyState::Ready, needs(source).to_vec()),
+            Ok(_) => (KeyState::Found, needs(source).to_vec()),
+        };
+        return VoiceKey { state, variables, demo };
+    }
     let find = |name: &str| settings.variable(name, &|name| keys::find_key(name, shell, vault));
     let missing: Vec<&'static str> = needs(source).iter().copied().filter(|name| find(name).is_none()).collect();
     let task_key = key_variable(&settings.model.provider);

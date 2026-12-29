@@ -32,7 +32,8 @@ def test_a_profile_counts_from_the_end_of_the_sentence_and_accounts_for_every_se
         ("You", -2.5, 0.0), ("Brain", 1.5, 3.0), ("Hands", 3.0, 4.0), ("Brain", 4.5, 5.5)]
     assert run_profile.totals(run) == {
         "first_step_s": 3.0, "ended_s": 6.0, "brain_calls": 2, "actions": 1, "waiting_on_hearing_s": 1.5,
-        "waiting_on_brain_s": 2.5, "waiting_on_hands_s": 1.0, "waiting_on_between_steps_s": 1.0}
+        "waiting_on_brain_s": 2.5, "waiting_on_hands_s": 1.0, "waiting_on_between_steps_s": 1.0,
+        "model_calls": [{"start_s": 1.5, "s": 1.5}, {"start_s": 4.5, "s": 1.0}]}
 
 
 def test_hands_count_before_the_brain_and_work_before_the_end_of_the_sentence_is_not_waited_on():

@@ -8,7 +8,7 @@ import pytest
 
 from openskydive_bridge import live_gemini
 from openskydive_bridge.arbiter import user_input
-from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, Server
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, CHAT_MODEL_VARIABLE, Server
 from openskydive_bridge.live_asr_chat import Reply as ChatReply
 from openskydive_bridge.live_gemini import GeminiLive
 from openskydive_bridge.live_openai_realtime import OpenAIRealtime
@@ -361,7 +361,7 @@ async def from_a_socket(events):
 
 
 async def from_a_chat_server(calls):
-    server = Server.of({API_BASE_VARIABLE: "http://127.0.0.1:1/v1"})
+    server = Server.of({API_BASE_VARIABLE: "http://127.0.0.1:1/v1", CHAT_MODEL_VARIABLE: "local-vlm"})
     message = {"content": "", "tool_calls": [{"id": i, "function": {"name": "intent", "arguments": json.dumps(args)}}
                                              for i, args in calls]}
     return [LiveEvent("heard", text=ACK_THEN_CHANGE), *ChatReply.of({"choices": [{"message": message}]}, server).events()]
