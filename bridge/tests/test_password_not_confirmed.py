@@ -128,6 +128,7 @@ async def by_run_step(run, driver, code):
 
 
 async def by_the_brain(run, driver, code):
+    pytest.importorskip("openjiuwen")
     agent = RealAgent({})
     agent._authorize = run.authorize
     agent._worker.set_reset(driver.reset)
