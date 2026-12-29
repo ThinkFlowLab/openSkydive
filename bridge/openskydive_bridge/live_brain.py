@@ -387,8 +387,8 @@ FUSE_MOST = 4
 # run (STALE_IDS), and the first result after a reset says so (RENUMBERED_SAID). The brain only reacts: the rest of a
 # reply's actions, planned before, are dropped, and it lists the apps and looks again without a model call.
 RESET_DROPPED = ("Not run: the driver was reset after this action was planned (a pause, a stop or a call that ran too "
-                 "long), and it numbers the elements anew: a number from before now names another element. A new "
-                 "whole look follows; decide from it.")
+                 "long), and it numbers the elements anew: a number from before now names another element. Decide "
+                 "from a new look.")
 REACT_MOST = 2  # relooks in a row the brain makes for a reset, before an action of the model's goes through
 # A page that draws a control anew (a list after each tick) retires the number it had, and the driver refuses that number.
 _SENT = re.compile(r"^Action \[(?:dispatched|verified)\]", re.M)
@@ -1492,7 +1492,8 @@ def _named_tab(title: str, tree: str) -> str | None:
 def _as_titled(args: dict, tree: str) -> dict:
     """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
     one letter. Gemini names the right key far more often than it finds its number or its place."""
-    element = _titled_element(str(args.get("title") or "").strip(), args.get("element"), tree)
+    title = str(args.get("title") or "").strip()
+    element = _titled_element(title, args.get("element"), tree) or (None if args.get("element") is not None else _number_as_x(title, args.get("at"), tree))
     return args if element is None else {**{k: v for k, v in args.items() if k != "at"}, "element": int(element)}
 
 
@@ -1520,10 +1521,17 @@ def _titled_element(title: str, given: object, tree: str) -> str | None:
 
 def _lettered_key(title: str, given: object, tree: str) -> str | None:
     name = _TITLE_NAME.match(title)
-    if name is None or (given is not None and len(name[1]) > 1):
+    if name is None or name[1].lower() == "document" or (given is not None and len(name[1]) > 1):
         return None
     found = _control(tree, name[1])
     return found[0] if len(found) == 1 else None
+
+
+def _number_as_x(title: str, at: object, tree: str) -> str | None:
+    x = str(at[0]) if isinstance(at, (list, tuple)) and at else None
+    name = dict(_CONTROL_LINE.findall(tree)).get(x)
+    begins = name and re.match(rf"(?:{_VERB.pattern})?{re.escape(_said(name))}(?: |$)", _said(title))
+    return x if begins and _pressable(tree, name) == [x] else None
 
 
 def _as_said(text: str) -> str:
@@ -1756,6 +1764,7 @@ class LiveBrain:
         self._by_number: dict[str, str] = {}
         self._app_now: int | None = None  # the app of the latest call made that names one
         self._renumbered: set[str] = set()  # the whole looks made after a reset
+        self._used: dict[str, str | None] = {}
         self._redrawn: set[str] = set()  # the looks made after an app drew a control anew
         # app -> its latest whole tree as the model read it in this driver session: a new connection starts from a
         # record and the last picture, with no numbered tree unless the record's last read had one.
@@ -2129,7 +2138,7 @@ class LiveBrain:
                      and not (past_lists and self._names.get(str(m.get("tool_call_id"))) == "apps")), {})
         call_id, said = last.get("tool_call_id"), text_of(parts_of(last.get("content")))
         app = self._acting.get(self._groups.get(call_id, [call_id])[-1])
-        if (app is None or call_id in (self._reread, self._checking) or _TREE_WHOLE.search(said)
+        if (app is None or call_id in (self._reread, self._checking) or _TREE_WHOLE.search(said) or RENUMBERED_SAID in said
                 or "ComputerUseError" in said and not _paste_unsure(said) or not said or said.lstrip().startswith(("Not run", "Stopped", "Error"))
                 or any(m.get("role") == "user" and not _picture_message(m) for m in rest[len(self._sent):])):
             return None
@@ -2216,7 +2225,6 @@ class LiveBrain:
         same = [int(app) for app, known in _RUNNING_NAME.findall(listed) if known == name]
         sure = len(same) == 1 and same[0] in self._running
         if sure and RENUMBERED_SAID in text:
-            self._sizes.pop(same[0], None)
             self._looks.pop(same[0], None)
         elif sure and said:
             self._opened[call_id] = asked, name, "", []
@@ -2250,7 +2258,7 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._in_view, self._chosen, self._numbers, self._known, self._earlier):
+                         self._windows, self._in_view, self._chosen, self._numbers, self._known, self._earlier, self._sizes):
                 kept.clear()
 
     def _forget_windows(self) -> None:
@@ -2317,6 +2325,8 @@ class LiveBrain:
             _pixel(args.get("at"), self._sizes.get(app))
         except Refused:
             return None
+        if args["at"][0] == int(refused[1]):
+            return None
         click = self._own_call("click", {**args, "app": app})
         line = click["args"]["code"].split("\n")[1]
         self.by_number({line: re.sub(r"^app\.click\((.*?)(?:, )?at=.*", rf"app.element({refused[1]}).click(\1)", line)})
@@ -2331,12 +2341,22 @@ class LiveBrain:
         self._queue, self._handed = [], None
         if app is None:
             return None
-        listed = [] if self._unlisted else [self._own_call("apps", {})]
-        own = [*listed, self._own_call("look", {"app": app})]
-        self._renumbered.add(own[-1]["id"])
         self._banned.clear()
-        self._queue, self._handed = own[1:], own[0]["id"]
-        return own[0]
+        own = self._look_renumbered(app) if self._unlisted else self._own_call("apps", {})
+        self._handed, self._used[own["id"]] = own["id"], self._running.get(app, (None,))[0]
+        return own
+
+    def _look_renumbered(self, app: int) -> dict:
+        look = self._own_call("look", {"app": app})
+        self._renumbered.add(look["id"])
+        return look
+
+    def _look_by_name(self, last: dict | None) -> dict | None:
+        if (name := self._used.pop((last or {}).get("tool_call_id"), None)) is None:
+            return None
+        said = text_of(parts_of(last.get("content")))
+        apps = [int(n) for n, known, _ in _RUNNING_LINE.findall(said) if known == name]
+        return self._look_renumbered(apps[0]) if len(apps) == 1 and self._may_go_on(said) else None
 
     def _without_the_model(self, rest: list[dict], prints: list[str], signature: tuple) -> dict | None:
         new = rest[len(self._sent):]
@@ -2353,7 +2373,7 @@ class LiveBrain:
         steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
             return self._next_queued(None if steered else last)
-        if (again := None if steered else self._click_again(last) or self._click_at_point(last)) is not None:
+        if (again := None if steered else self._look_by_name(last) or self._click_again(last) or self._click_at_point(last)) is not None:
             self._handed = again["id"]
             return again
         if not self._start:
