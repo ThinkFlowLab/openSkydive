@@ -1,0 +1,281 @@
+What: on Linux the driver now says which apps have closed, as it does on macOS and (0059) on Windows. A name such as
+  "gnome-calculator" stays with the app it was first used for until that app is reported as closed. On Linux nothing
+  reported it. When an app was closed and started again while the worker lived on, its name still meant the closed one,
+  and each read failed with "The observed running application is no longer in the directory."
+  An app has closed when its process ended: the process number is gone, or belongs to a process with another start time.
+  An app that the listing still shows is not reported. An app whose process is unknown is not reported either.
+  Since 0057 the worker lives on between tasks. In the release check of 2026-12-28 on Linux, the first read failed in every
+  task after the first, in all three passes. The model then listed the apps: calc-long took 7.3 model calls, and 4.7
+  before 0057 was used on Linux.
+Default behaviour changed: no; the driver reports closed apps only to a client that asks for them, and the bundled client
+  asks at each computer.list_apps().
+Systems: Linux. The client's check of the answer (Python) is read on all three.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit reports closed apps on Linux.
+Test: tests/unit_tests/test_linux_ended_apps.py
+
+diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
+index 98d3df7..b20939c 100644
+--- a/computer_use_engine/protocol/directory.py
++++ b/computer_use_engine/protocol/directory.py
+@@ -226,12 +226,12 @@ def decode_directory(value):
+             raise ValueError("protocol: duplicate application lifetime")
+         if "endedApplications" in result:
+             ended = result["endedApplications"]
+-            # Windows lists the running windows; macOS lists installed applications too.
++            # Windows lists the running windows; macOS and Linux list installed applications too.
+             windows = result["platform"] == "windows"
+-            lifetime_scope = result["platform"] in ("macos", "windows") and not any(
++            lifetime_scope = result["platform"] in ("macos", "windows", "linux") and not any(
+                 key in result for key in ("path", "installation", "windowTitle", "launchSelector", "launchNamePart")
+             ) and result.get("scope") == ("runningWindows" if windows else None)
+-            prefix = "application:" if windows else "instance:"
++            prefix = "instance:" if result["platform"] == "macos" else "application:"
+             valid_instances = lifetime_scope and all(application.startswith(prefix) for application in ended)
+             if not valid_instances or len(set(ended)) != len(ended) or set(ended).intersection(identifiers):
+                 raise ValueError("protocol: conflicting ended application lifetime")
+diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
+index 651f299..dbcedb0 100644
+--- a/computer_use_engine/protocol/records.py
++++ b/computer_use_engine/protocol/records.py
+@@ -233,7 +233,8 @@ application hid its window, which app.reopen() shows again), "starting" (its
+ process started a moment ago and has no window yet) or "ended" (its last window
+ was closed; it needs a new start). Absent when the driver cannot tell.
+ endedApplications on an applications directory that asked for them: application
+-identities whose last window closed. No later window gets one of them again.
++identities whose last window closed (Windows) or whose process ended (macOS, Linux).
++No later window gets one of them again.
+ The existing query/schema determines the variant.
+ """
+ 
+diff --git a/os_adapter/linux/src/computer_use_linux/read/passes/collect_applications.py b/os_adapter/linux/src/computer_use_linux/read/passes/collect_applications.py
+index bbd9165..ea27474 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/passes/collect_applications.py
++++ b/os_adapter/linux/src/computer_use_linux/read/passes/collect_applications.py
+@@ -4,12 +4,12 @@
+ """QUERY/RESOURCE: collect_applications using only the named query service."""
+ 
+ 
+-def collect_applications(ctx, directory, window_summary=False):
+-    return directory.applications(ctx, window_summary=window_summary)
++def collect_applications(ctx, directory, window_summary=False, include_ended=False):
++    return directory.applications(ctx, window_summary=window_summary, include_ended=include_ended)
+ 
+ 
+ CONTRACT = {
+-    "input": ("ctx", "directory", "window_summary"),
++    "input": ("ctx", "directory", "window_summary", "include_ended"),
+     "output": "native result or original validation result",
+     "effects": ("QUERY", "RESOURCE"),
+     "borrows": ("ctx", "directory"),
+diff --git a/os_adapter/linux/src/computer_use_linux/read/pipeline.py b/os_adapter/linux/src/computer_use_linux/read/pipeline.py
+index bd7580c..d3ec326 100644
+--- a/os_adapter/linux/src/computer_use_linux/read/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/read/pipeline.py
+@@ -55,7 +55,10 @@ class NativeQueryPipeline:
+                 result = self.context.run(scope, ctx)
+             elif scope.directory:
+                 if scope.kind == "applications":
+-                    result = collect_applications(ctx, self.directory, scope.request.get("windowSummary", False))
++                    result = collect_applications(
++                        ctx, self.directory, scope.request.get("windowSummary", False),
++                        scope.request.get("includeEnded", False),
++                    )
+                 elif scope.kind == "surfaces":
+                     result = collect_surfaces(scope, ctx, self.directory)
+                 else:
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+index f68e6de..b5db660 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+@@ -42,6 +42,7 @@ CAPABILITIES = [
+     "nativeOperations",
+     "nativeDirectory",
+     "nativeApplicationWindowSummary",
++    "nativeApplicationLifetime",
+     "nativeObservationV1",
+     "nativeRelations",
+     "nativeNodePages",
+@@ -110,8 +111,9 @@ def query(value):
+     require(isinstance(value, dict), "Invalid inspect query.")
+     kind = value.get("kind")
+     if kind == "applications":
+-        fields(value, ("kind",), ("windowSummary",))
+-        require(value.get("windowSummary", True) is True, "windowSummary must be true when requested.")
++        fields(value, ("kind",), ("windowSummary", "includeEnded"))
++        for option in ("windowSummary", "includeEnded"):
++            require(value.get(option, True) is True, option + " must be true when requested.")
+     elif kind == "launch":
+         fields(value, ("kind",))
+     elif kind == "surfaces":
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index 8790fd8..54bf6eb 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -288,7 +288,16 @@ class NativeDirectory:
+             self.name_running(applications, members, records, ctx)
+         return DirectoryRead(applications, members, windows, list(dict.fromkeys(notes))[:128])
+ 
+-    def applications(self, ctx, *, window_summary=False):
++    def ended(self, applications, ctx):
++        """Every application ID whose process ended; an exited process can still be listed for a moment."""
++        result = []
++        for key, application in self.ids.items():
++            ctx.check()
++            if key[0] == "process" and application not in applications and process_birth(key[1]) != key[2]:
++                result.append(application)
++        return result
++
++    def applications(self, ctx, *, window_summary=False, include_ended=False):
+         start = int(now())
+         apps, _, windows, notes = self.discover(ctx, window_summary=window_summary)
+         if window_summary:
+@@ -300,6 +309,7 @@ class NativeDirectory:
+             observed=stamp(start),
+             stopReasons=notes,
+             applications=list(apps.values()),
++            **({"endedApplications": self.ended(apps, ctx)} if include_ended else {}),
+         )
+ 
+     def mark_closed(self, applications, windows, ctx):
+diff --git a/tests/unit_tests/test_linux_ended_apps.py b/tests/unit_tests/test_linux_ended_apps.py
+new file mode 100644
+index 0000000..dbabdfe
+--- /dev/null
++++ b/tests/unit_tests/test_linux_ended_apps.py
+@@ -0,0 +1,134 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""On Linux an app that was closed and started again is found by the name it had before."""
++
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
++
++import pytest
++from computer_use.client.computer import computer_for_controller
++from computer_use.client.factory import session_controller
++from computer_use.errors import ComputerUseError
++from computer_use.native.contracts import Binding, Cleanup, OpenedOperation
++from computer_use.native.lifecycle import CallLifecycle
++from computer_use.protocol.directory import decode_directory
++from computer_use.session import operations
++
++sys.path.insert(0, str(Path(__file__).parents[2] / "os_adapter" / "linux" / "src"))
++
++from computer_use_linux.contracts.protocol import Failure  # noqa: E402
++from computer_use_linux.runtime import native  # noqa: E402
++from computer_use_linux.windowing import native_directory  # noqa: E402
++from computer_use_linux.windowing.native_directory import NativeDirectory  # noqa: E402
++
++CTX = SimpleNamespace(check=lambda: None)
++
++
++class Processes:
++    """The desktop's one app: each start is a new process, and ``alive`` holds those that still run."""
++
++    def __init__(self, monkeypatch):
++        self.alive = {}
++        monkeypatch.setattr(native_directory, "process_birth", lambda pid: self.alive.get(pid, ""))
++        monkeypatch.setattr(native_directory, "process_executable", lambda pid, birth: None)
++        glib = SimpleNamespace(Error=OSError)
++        backend = SimpleNamespace(ax=SimpleNamespace(applications=lambda notes: [], glib=glib), installed=lambda: [])
++        self.directory = NativeDirectory(backend, None, "session")
++        monkeypatch.setattr(self.directory, "windows", lambda ctx, notes: [
++            SimpleNamespace(selector=f"window:{pid}", window=SimpleNamespace(
++                pid=pid, process_start=birth, app="fixture", wm_class=("fixture",), mapped=True, title="Fixture"))
++            for pid, birth in self.alive.items()])
++
++    def listed(self, **options):
++        return self.directory.applications(CTX, window_summary=True, **options)
++
++
++@pytest.fixture
++def processes(monkeypatch):
++    return Processes(monkeypatch)
++
++
++def test_the_driver_names_the_apps_whose_process_ended(processes):
++    processes.alive = {7: "first"}
++    first = processes.listed(include_ended=True)
++    assert first["endedApplications"] == []
++    old = first["applications"][0]["id"]
++
++    processes.alive = {7: "second"}  # Linux gives a process number again
++    again = processes.listed(include_ended=True)
++    assert again["endedApplications"] == [old]
++    assert [app["id"] for app in again["applications"]] != [old]
++    assert "endedApplications" not in processes.listed()
++    assert decode_directory(again)["endedApplications"] == [old]
++
++
++def test_an_app_that_the_directory_still_lists_has_not_ended(processes, monkeypatch):
++    processes.alive = {7: "first"}
++    processes.listed()
++    # An exited process keeps its window for a moment, until its parent collects it.
++    monkeypatch.setattr(native_directory, "process_birth", lambda pid: "")
++    assert processes.listed(include_ended=True)["endedApplications"] == []
++
++
++def test_the_driver_offers_the_question_and_checks_it():
++    assert "nativeApplicationLifetime" in native.CAPABILITIES
++    asked = {"kind": "applications", "windowSummary": True, "includeEnded": True}
++    assert native.query(asked) == asked
++    with pytest.raises(Failure):
++        native.query({"kind": "applications", "includeEnded": False})
++
++
++@pytest.mark.parametrize("ended", [["instance:1"], ["application:1", "application:1"], ["application:2"]])
++def test_the_protocol_takes_no_ended_app_that_contradicts_the_list(ended):
++    running = {"id": "application:2", "displayName": "Fixture", "isRunning": True, "path": None, "identifier": None}
++    with pytest.raises(ValueError):
++        decode_directory({"kind": "applications", "session": "session", "platform": "linux", "stopReasons": [],
++                          "observed": {"id": "observation", "startedAt": 1, "completedAt": 2},
++                          "applications": [running], "endedApplications": ended})
++
++
++class Port:
++    """The native connection of a worker that lives on between two tasks."""
++
++    platform = "linux"
++
++    def __init__(self, processes):
++        self.processes = processes
++        self.connection = SimpleNamespace(session="session", session_identity=(1, "session"), platform="linux",
++                                          capabilities=set(native.CAPABILITIES))
++        self.calls = CallLifecycle(self)
++        self.connect = AsyncMock(return_value=Binding("session", None, None, None))
++        self.asked_for = []
++
++    async def begin_read(self, target, timeout):
++        self.calls.check_begin("read", "read", target)
++        return OpenedOperation("read", target)
++
++    async def finish(self, _token):
++        return Cleanup.COMPLETE
++
++    async def directory(self, _token, _target, query, _timeout):
++        if query["kind"] == "applications":
++            return decode_directory(self.processes.listed(include_ended=query.get("includeEnded", False)))
++        self.asked_for.append(query["application"])
++        raise ComputerUseError({"code": "observation_unavailable", "target": "application", "effect": "none",
++                                "detail": "This test has no windows to read."})
++
++
++def test_the_name_means_the_app_that_runs_now(processes, monkeypatch, native_read):
++    monkeypatch.setattr(operations, "_guard", None)
++    port = Port(processes)
++    with computer_for_controller(session_controller(port)) as computer:
++        def read():
++            computer.list_apps()  # every task starts with this listing
++            with pytest.raises(ComputerUseError, match="no windows to read"):
++                computer.app("fixture").read(view="tree")
++            return port.asked_for[-1]
++
++        processes.alive = {7: "first"}
++        first = read()
++        assert read() == first
++        processes.alive = {8: "second"}
++        assert read() == processes.listed()["applications"][0]["id"] != first

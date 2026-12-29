@@ -32,8 +32,7 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
 Default behaviour changed: not in what a call gives: without closed= it gives what it gave, aliases too. On Linux every
   listing now also reads the processes as above, with or without closed=.
 Systems: Linux and Windows use it; on macOS closed= gives the running applications only. It is applied on all three.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit lists a named closed application on Linux and Windows.
 Test: tests/unit_tests/test_closed_apps_by_name.py, on both commits.

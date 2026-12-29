@@ -32,11 +32,6 @@ def git(*args: str, cwd: Path) -> str:
 
 
 class TheRealPatches(unittest.TestCase):
-    def test_each_platform_selects_its_shipped_driver(self):
-        for platform, key in (("win32", "ref"), ("darwin", "ref"), ("linux", "linux_ref")):
-            with self.subTest(platform):
-                self.assertEqual(cup.driver_ref(platform), REFS[key])
-
     def test_the_driver_includes_the_worker_cleanup_patch(self):
         # The bridge requires its leftover.py marker before opening a real connection.
         self.assertIn("0003-end-what-a-call-leaves-running.patch", [p.name for p in cup.patches()])
@@ -47,9 +42,22 @@ class TheRealPatches(unittest.TestCase):
             with self.subTest(patch.name):
                 for field in ("What:", "Default behaviour changed:", "Driver commit:", "Upstream:", "Remove when:"):
                     self.assertIn(field, note)
-                for key in ("ref", "linux_ref"):
-                    self.assertIn(REFS[key], note, "regenerate the patch when a driver pin moves")
+                self.assertIn(REFS["ref"], note, "check the patch against the new commit when the pin moves")
                 self.assertRegex(patch.name, r"^\d{4}-[a-z0-9.-]+\.patch$")
+
+    def test_upgrading_md_judges_every_patch_at_the_pinned_commit(self):
+        text = (cup.PATCHES / "UPGRADING.md").read_text(encoding="utf-8")
+        self.assertIn(f"Checked at `{REFS['ref']}`", text, "judge each patch again when the pin moves")
+        rows = {cells[0]: cells[1:] for cells in
+                ([cell.strip() for cell in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("| `"))}
+        self.assertEqual(sorted(rows), [f"`{p.stem}`" for p in cup.patches()], "one row for each patch")
+        for patch in cup.patches():
+            systems, test, verdict, issue = rows[f"`{patch.stem}`"]
+            with self.subTest(patch.name):
+                self.assertTrue(systems and test, "which systems, and which test shows that it is needed")
+                self.assertRegex(verdict, r"^(Keep|Unsure): .+")
+                upstream = re.search(r"^Upstream: (\S+)", patch.read_text(encoding="utf-8"), re.M)[1]
+                self.assertIn(upstream if upstream.startswith("https://") else "TODO", issue, "the link in the patch's note")
 
     def test_the_patches_have_unix_line_ends(self):
         # git apply reads the patch as it is: a CRLF patch would not match the driver's LF files.
@@ -63,7 +71,7 @@ class TheRealPatches(unittest.TestCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), cup.driver_ref())
         with cup.Checkout(checkout) as c:
             def said(what: str) -> list:
-                return [f"{p.name}: " + (what if p in c.patches() else "not for this commit") for p in cup.patches()]
+                return [f"{p.name}: {what}" for p in cup.patches()]
 
             self.assertEqual(c.apply(), said("applied"))
             self.assertEqual(c.apply(), said("already applied"))
@@ -179,24 +187,6 @@ class Mechanism(unittest.TestCase):
         self.assertIn("line eight\n", (self.repo / "a.py").read_text(encoding="utf-8"))
         self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: already applied"])
         self.assertFalse(self.own_changes())
-
-    def test_a_patch_is_left_out_only_on_the_commit_its_note_names(self):
-        self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))
-        self.add_patch("0002-b.patch", self.replace_in("line 8\n", "line eight\n"))
-        patch = self.patches / "0002-b.patch"
-        note = patch.read_text(encoding="utf-8")
-        write(patch, f"Not for: {git('rev-parse', 'HEAD', cwd=self.repo)} (it has no line eight).\n" + note)
-        self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: not for this commit"])
-        self.assertIn("line 8\n", (self.repo / "a.py").read_text(encoding="utf-8"))
-        self.assertEqual(self.run_apply(), ["0001-a.patch: already applied", "0002-b.patch: not for this commit"])
-        self.assertFalse(self.own_changes())
-        write(patch, f"Not for: {'0' * 40} (another commit).\n" + note)
-        self.assertEqual(self.run_apply(), ["0001-a.patch: applied", "0002-b.patch: applied"])
-
-    def test_only_the_note_can_leave_a_patch_out(self):
-        head = git("rev-parse", "HEAD", cwd=self.repo)
-        self.add_patch("0001-a.patch", self.replace_in("line 1\n", f"line one\nNot for: {head}\n"))
-        self.assertEqual(self.run_apply(), ["0001-a.patch: applied"])
 
     def test_a_patch_that_does_not_apply_is_named_with_gits_reason(self):
         self.add_patch("0001-a.patch", self.replace_in("line 1\n", "line one\n"))

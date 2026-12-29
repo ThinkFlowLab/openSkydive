@@ -2,11 +2,12 @@
 
 # Build the installers
 
-Installers use the same computer-use commit as local setup on each platform. Windows and macOS use
-`ref` in `scripts/computer-use.ref`. Linux uses `linux_ref` until the five desktop demos are recorded again
-with the new driver's prompts and tool descriptions. Both versions use the patches in
-`scripts/computer-use-patches` applied; a patch that does not apply stops the build. How to add a patch, and what
-to do when the pinned commit changes: [scripts/computer-use-patches/README.md](../scripts/computer-use-patches/README.md).
+Installers use the same computer-use commit as local setup on every platform: `ref` in `scripts/computer-use.ref`,
+with the patches in `scripts/computer-use-patches` applied. A patch that does not apply stops the build. How to add a
+patch: [README.md](../scripts/computer-use-patches/README.md). How to move to a newer commit:
+[UPGRADING.md](../scripts/computer-use-patches/UPGRADING.md). The agent's runtime build (`scripts/bundle-runtime.sh`,
+`scripts\bundle-runtime.ps1`) ends with a table of the runtime's 20 largest packages and folders
+(`scripts/runtime_sizes.py`), and a run of the Build installers workflow shows that table for each system in its summary.
 
 ## macOS app and DMG
 
@@ -134,8 +135,12 @@ Every release comparison also runs Instant commands in Chrome on Windows and mac
 These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.
 After each browser check, Instant Bench measures one cold command and 20 warm samples per action for five actions.
 The artifacts include the reports under `bench/`. Benchmark failures produce warnings.
-The system selector applies only to the six-task comparison. An Instant failure fails the release check.
-A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both Instant jobs. The paid comparison can still run.
+The `windows-keys` job checks shortcuts and pastes in Chrome, Edge and Firefox on Windows at the same commit, and shortcuts
+in Notepad and test windows.
+The system selector applies only to the six-task comparison. A failure in any of these three jobs fails the release check.
+A candidate without `qa/live/instant_browser.py` (including v0.3.3) fails both Instant jobs.
+A candidate without `bridge/tests/live_notepad_keys.py` or `bridge/tests/live_menu_command.py` (including v0.3.4) fails
+`windows-keys`. The paid comparison can still run in both cases.
 
 For a manual comparison run `gh workflow run release-check.yml --ref main`. Add `-f commit=<commit>` for an earlier
 commit or `-f items=calc` for one task.

@@ -37,8 +37,7 @@ Not covered: the list of a drop-down on a page, which a browser can show outside
 Systems: Linux. Applied on all three; Windows and macOS run the code they ran before.
 Depends on: patch 0013 (`settle_reported_requested`), patch 0032 (the wait for the answer to an action) and patch 0044,
   which makes that wait tell what it heard. Without 0044 nothing is told and the window is read after every click.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0026)
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0026)
 Upstream: TODO
 Remove when: the pinned commit lets a caller leave out the observation after one input.
 Test: tests/unit_tests/test_click_reported_linux.py, tests/regression/test_linux_explicit_actions.py. The time saved needs a Linux desktop.

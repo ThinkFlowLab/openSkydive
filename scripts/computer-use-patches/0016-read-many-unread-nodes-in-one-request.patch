@@ -20,8 +20,7 @@ Default behaviour changed: only how many requests a search by name sends. What i
   limit the refusal can name another reason than before; it stays a refusal.
 Systems: Python on all three; the native change is in the Windows driver only. An older Windows driver without the
   capability gets the same requests as before.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commits read several unread nodes in one request.
 Test: tests/unit_tests/test_fill_reads_in_batches.py (in this patch).

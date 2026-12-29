@@ -15,8 +15,7 @@ Default behaviour changed: no. Only explicit foreground preparation in a restric
 Systems: Python engine (all three) and the Windows C# helper. openSkydive passes click/read options on Windows
   (watch_click.QUICK_CLICK, watch_area.QUICK_CHECK) and App.press_key(..., observe="none") on macOS/Windows for
   its bridge-owned Instant fast path; the Authorizer refuses observe=/settle= in model and external driver code.
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (scripts/computer-use.ref).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (to be offered upstream by the maintainer). The upstream version may also document both
   options in interface_adapter/mcp/instructions.py; that hunk is left out here, so that the model is not taught
   options openSkydive refuses from its code.

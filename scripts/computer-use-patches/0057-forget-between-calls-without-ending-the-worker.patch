@@ -11,11 +11,8 @@ What: a host can have the worker forget between calls, instead of ending it with
   on an element that became another one.
 Default behaviour changed: no; nothing is forgotten unless a host asks. openSkydive asks at the end of a task that ended as
   usual, and resets after a stop, a pause or a failure.
-Systems: the MCP client, session and worker (Python); used on macOS and Windows.
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its server and runtime differ where this patch
-  changes them, and it was not tried there. That driver answers the request with an error, so openSkydive resets it at the end
-  of every task, as before).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0056)
+Systems: the MCP client, session and worker (Python); used on all three.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0056)
 Upstream: TODO
 Remove when: the pinned commit can drop a session's names without ending its worker.
 Test: tests/unit_tests/test_forget_between_calls.py

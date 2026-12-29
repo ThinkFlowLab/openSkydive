@@ -1,0 +1,330 @@
+What: on Linux three commands that the driver offers were refused.
+  1. element.open_menu() looks for an action named ShowMenu, as Qt has it. GTK 3 and LibreOffice name it "click". That
+  now counts for the role "menu", which only an entry with a submenu has. A menu item is a command and stays refused,
+  and so does a menu inside a web page, where a click can be anything, and a submenu that is not shown: a GTK 3 program
+  stops taking input after that click.
+  2. app.read(menu_path=[...]) passed the window on without its accessible root, which the search for menus needs.
+  3. app.close_window(window) sends the X11 window WM_DELETE_WINDOW, as its own close button does. Not
+  _NET_CLOSE_WINDOW: a window manager may end a program that does not support it. perform_action cannot send the
+  request.
+Needs: 0021, 0030, 0032, 0034 and 0080.
+Default behaviour changed: yes, the three commands work on Linux. The tool description still names macOS and Windows for
+  close_window: another text stops the recorded demos.
+Systems: Linux; close_window on X11 only. Windows uses the same menu read and is not tried; macOS does not use the root.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit opens and reads such menus and closes a window on Linux.
+Tests: tests/regression/test_linux_explicit_actions.py, tests/regression/test_close_window.py,
+  tests/regression/test_window_menu_discovery.py, tests/regression/background/test_linux_intent_contracts.py
+
+diff --git a/computer_use_engine/interaction/read/views/menus.py b/computer_use_engine/interaction/read/views/menus.py
+index 303c7c0d..5fdd268c 100644
+--- a/computer_use_engine/interaction/read/views/menus.py
++++ b/computer_use_engine/interaction/read/views/menus.py
+@@ -155,7 +155,7 @@ class InterfaceMenuPipeline:
+             selected = select_surface(instance.directory, ui._anchor or instance.anchor.root.root_window)
+             item = next(item for item in instance.members.values() if item["surface"] == selected.surface)
+             menu_window = WindowIdentity.of(item)
+-            target = Binding(instance.directory["session"], item["instance"], item["window"], item["surface"], None)
++            target = Binding(instance.directory["session"], item["instance"], item["window"], item["surface"], item["node"])
+             with controller.port.calls.claim(30000) as remaining:
+                 menu = await controller.reader.menus.collect(
+                     state.running.application, remaining, path=path, context=target,
+diff --git a/computer_use_engine/interaction/write/request/passes/resolve_window_close.py b/computer_use_engine/interaction/write/request/passes/resolve_window_close.py
+index 840812f4..1efc01d6 100644
+--- a/computer_use_engine/interaction/write/request/passes/resolve_window_close.py
++++ b/computer_use_engine/interaction/write/request/passes/resolve_window_close.py
+@@ -52,7 +52,7 @@ def create(*, controller):
+             return plan
+         native, owner = controller.port, plan.request.owner
+         platform = native.platform
+-        if platform not in ("macos", "windows"):
++        if platform not in ("macos", "windows") and "nativeWindowClose" not in native.capabilities:
+             raise local_failure("normal window close is unavailable on this platform", "input_unavailable")
+         target = plan.request.target
+         identity = WindowIdentity(target.root_window, target.surface, target.instance)
+@@ -93,6 +93,9 @@ def create(*, controller):
+         # The native action path checks WindowPattern on this exact root at dispatch.
+         if platform == "windows":
+             return replace(plan, target=root, mechanism=Intent("action", {"action": "Window.Close"}))
++        if platform == "linux":
++            request = {"action": "close window", "windowClose": True}
++            return replace(plan, target=root, mechanism=Intent("action", request))
+         async with native.calls.open(root, 30000) as lease:
+             button = await close_control(native, lease.token, root, lease.remaining)
+         bound = "nativeWindowCloseBinding" in native.capabilities
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/support.py b/os_adapter/linux/src/computer_use_linux/control/action/support.py
+index 990a81d3..eb26d03b 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/support.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/support.py
+@@ -16,7 +16,7 @@ def equivalent_action(kind, role, names):
+         "page tab",
+     )
+     if kind == "openMenu":
+-        order = ("showmenu", "show menu")
++        order = ("showmenu", "show menu", "click") if role == "menu" else ("showmenu", "show menu")
+     elif role in toggles:
+         order = ("click", "press", "toggle", "activate")
+     elif role in buttons:
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_action.py b/os_adapter/linux/src/computer_use_linux/control/native_action.py
+index a2e68c4b..8bf4c211 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_action.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_action.py
+@@ -11,6 +11,9 @@ from copy import deepcopy
+ 
+ from computer_use_linux.contracts.protocol import Failure, fields, integer, require, string
+ from computer_use_linux.control.action.list_choice import CHOOSE, is_list_item
++from computer_use_linux.control.action.passes.build_dispatch_receipt import build_dispatch_receipt
++from computer_use_linux.control.action.passes.mark_dispatch_in_flight import mark_dispatch_in_flight
++from computer_use_linux.control.action.passes.resolve_native_target import resolve_native_target
+ from computer_use_linux.control.action.support import action_matches, equivalent_action
+ from computer_use_linux.control.native_target import NativeTarget
+ 
+@@ -30,7 +33,7 @@ def action_intent(value):
+             "unsupported_operation",
+         )
+     elif kind == "action":
+-        p = fields(value["parameters"], ("action",))
++        p = fields(value["parameters"], ("action",), ("windowClose",))
+         require(len(string(p["action"])) <= 16384, "Native action name or description is too long.")
+     elif kind == "openMenu":
+         fields(value["parameters"], ())
+@@ -47,15 +50,29 @@ class NativeAction:
+     def execute(self, operation, command, ctx):
+         from .action.pipeline import NativeActionPipeline
+ 
++        if "windowClose" in operation.intent["parameters"]:
++            return self.close_window(operation, command, ctx)
+         return NativeActionPipeline(self.ax, self.target, self.facts).run(operation, command, ctx)
+ 
++    def close_window(self, operation, command, ctx):
++        target = resolve_native_target(operation, command).target
++        self.ax.begin(ctx)
++        window, _ = self.target.window(target, ctx)
++        self.target.b.desktop.request_close(window, lambda: mark_dispatch_in_flight(operation, ctx))
++        return build_dispatch_receipt(
++            target, "dispatched", "The window was asked to close; read to see whether it did.", None
++        )
++
+     def inspect(self, operation, target, within, ctx):
+         explicit = operation.intent["kind"] == "action"
+-        obj, _, _, role, enabled = self.target.read(target, within, ctx, include_role=not explicit)
++        obj, states, _, role, enabled = self.target.read(target, within, ctx, include_role=not explicit)
+         operation.bind(target, within, self.store)
+         # Named requests need the complete machine-readable name catalogue,
+         # not optional localized descriptions of unrelated actions.
+-        catalogue = self.facts.action_catalogue(obj, ctx, descriptions=not explicit)
++        if "windowClose" in operation.intent["parameters"]:
++            catalogue = {"state": "complete", "items": [{"name": operation.intent["parameters"]["action"]}]}
++        else:
++            catalogue = self.facts.action_catalogue(obj, ctx, descriptions=not explicit)
+         match_by = "name"
+         if explicit and catalogue["state"] == "complete":
+             requested = operation.intent["parameters"]["action"]
+@@ -73,6 +90,10 @@ class NativeAction:
+         if complete:
+             menu = operation.action_intent_offers and operation.intent["kind"] == "openMenu"
+             menu_name = equivalent_action("openMenu", role, [a["name"] for a in catalogue["items"]]) if menu else None
++            if menu_name and menu_name.casefold() == "click" and not (
++                states.contains(self.ax.atspi.StateType.SHOWING) and self.ax.outside_web_page(obj, ctx)
++            ):
++                menu_name = None
+             for action in catalogue["items"]:
+                 selected = dict(name=action["name"])
+                 if "description" in action and "descriptionStatus" not in action:
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+index b5db660a..57b4cfad 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
+@@ -215,7 +215,7 @@ class NativeExecution:
+             ["nativeCapture", "nativeCaptureKinds"] if getattr(backend.desktop, "can_capture", False) else []
+         )
+         if getattr(backend.desktop, "session_type", None) == "x11":
+-            self.capabilities.append("nativeFocusIntentV1")
++            self.capabilities += ["nativeFocusIntentV1", "nativeWindowClose"]
+         if getattr(backend.desktop, "can_input", False):
+             self.capabilities += [
+                 "nativeGlobalInput",
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index dfac9062..b20aa1f1 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -331,6 +331,15 @@ class X11:
+         context.setenv("QT_QPA_PLATFORM", "xcb")
+         context.unsetenv("WAYLAND_DISPLAY")
+ 
++    def request_close(self, instance, sent):
++        window, delete = self.native(self.validate(instance).key), self.atom("WM_DELETE_WINDOW")
++        if delete not in self.prop(window, "WM_PROTOCOLS", []):
++            raise Failure("The window takes no request to close.", "input_unavailable")
++        sent()
++        data = (32, [delete, self.xlib.CurrentTime, 0, 0, 0])
++        window.send_event(self.events.ClientMessage(window=window, client_type=self.atom("WM_PROTOCOLS"), data=data))
++        self.d.sync()
++
+     def require_focus(self, instance):
+         self.validate(instance)
+         if self.active() != instance.window.key or not self.focus_belongs(instance.window.key):
+diff --git a/tests/regression/background/test_linux_intent_contracts.py b/tests/regression/background/test_linux_intent_contracts.py
+index 85180c46..5a2708f5 100644
+--- a/tests/regression/background/test_linux_intent_contracts.py
++++ b/tests/regression/background/test_linux_intent_contracts.py
+@@ -53,9 +53,9 @@ def runtime(monkeypatch):
+ 
+ def test_x11_focus_is_independent_of_xtest(runtime):
+     x11 = runtime(xtest=False)
+-    assert "nativeFocusIntentV1" in x11.capabilities
++    assert {"nativeFocusIntentV1", "nativeWindowClose"} <= set(x11.capabilities)
+     assert "nativeKeyboardIntents" not in x11.capabilities
+-    assert "nativeFocusIntentV1" not in runtime("wayland", False).capabilities
++    assert not {"nativeFocusIntentV1", "nativeWindowClose"} & set(runtime("wayland", False).capabilities)
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -276,6 +276,25 @@ def test_linux_open_menu_declares_only_a_unique_menu_action(runtime, names, expe
+         assert operation.contracts[primitive["id"]]["usable"] == (primitive["action"]["name"] in expected)
+ 
+ 
++@pytest.mark.parametrize("role,showing,in_page,opens", [
++    ("menu", True, False, True), ("menu", False, False, False), ("menu", True, True, False), ("menu item", True, False, False),
++])
++def test_linux_open_menu_clicks_a_shown_menu_of_a_program_but_no_command(runtime, role, showing, in_page, opens):
++    from computer_use_linux.runtime.native_operation import NativeOperation
++
++    engine, target = runtime(xtest=False), element_binding()
++    operation = NativeOperation(
++        target, time.monotonic() + 1, {"kind": "openMenu", "parameters": {}}, writable=True, action_intent_offers=True
++    )
++    engine.action.ax.atspi = SimpleNamespace(StateType=SimpleNamespace(SHOWING="showing"))
++    states = SimpleNamespace(contains=lambda state: showing and state == "showing")
++    engine.action.target.read = Mock(return_value=(object(), states, [], role, True))
++    engine.action.ax.outside_web_page = Mock(return_value=not in_page)
++    engine.facts.action_catalogue = Mock(return_value={"state": "complete", "items": [{"name": "click"}]})
++    (offer,) = engine.action.inspect(operation, target, (), None)["primitives"]
++    assert (offer.get("satisfiesIntent"), offer["supported"]) == (("openMenu", "yes") if opens else (None, "no"))
++
++
+ def test_raw_click_cleans_up_held_button_after_x11_failure(runtime):
+     from computer_use_linux.contracts.protocol import Failure, Request
+     from computer_use_linux.system.x11 import X11
+diff --git a/tests/regression/test_close_window.py b/tests/regression/test_close_window.py
+index d5586d01..4e19b6cb 100644
+--- a/tests/regression/test_close_window.py
++++ b/tests/regression/test_close_window.py
+@@ -254,6 +254,22 @@ def test_windows_close_dispatches_once_to_exact_window_and_reports_observed_life
+     controller.interfaces.read.assert_awaited_once()
+ 
+ 
++def test_linux_close_asks_the_exact_window():
++    controller, app = setup()
++    owner = window_scope(controller, app, ref(app, "a"))
++    request = ExecuteAction(owner, Intent("closeWindow"), owner._window_identity)
++    controller.transport.platform = "linux"
++    controller.transport.capabilities = ("nativeWindowClose",)
++
++    async def refresh(_controller, owner):
++        adopt(controller, owner, directory({**surface("a"), "node": "root:a"}, surface("b"), focus="b"))
++
++    with patch("computer_use.interaction.write.request.passes.resolve_window_close.refresh", refresh):
++        plan = asyncio.run(create(controller=controller)(ActionPlan(request, target=request.target), None))
++    assert plan.target == ROOT and plan.request is request
++    assert plan.mechanism == Intent("action", {"action": "close window", "windowClose": True})
++
++
+ def test_unimplemented_platform_does_not_fall_back_to_global_close_shortcut():
+     controller, app = setup()
+     scope = window_scope(controller, app, ref(app, "a"))
+diff --git a/tests/regression/test_linux_explicit_actions.py b/tests/regression/test_linux_explicit_actions.py
+index 86c29946..5c91745d 100644
+--- a/tests/regression/test_linux_explicit_actions.py
++++ b/tests/regression/test_linux_explicit_actions.py
+@@ -166,8 +166,8 @@ def scene(native_modules):
+         backend, store, directory, native_modules.facts.NativeFacts(ax, store, "session")
+     )
+ 
+-    def prepare(request="activate", kind="action"):
+-        parameters = {"action": request} if kind == "action" else {}
++    def prepare(request="activate", kind="action", **more):
++        parameters = {"action": request, **more} if kind == "action" else {}
+         intent = native_modules.action.action_intent({"kind": kind, "parameters": parameters})
+         operation = native_modules.operation.NativeOperation(binding, ctx.deadline, intent, writable=True)
+         facts = unit.inspect(operation, binding, (), ctx)
+@@ -575,3 +575,44 @@ def test_a_question_that_fails_after_the_click_does_not_fail_the_click(inside, s
+ def test_parents_that_go_round_do_not_hold_the_click_up(inside, native_modules, monkeypatch):
+     monkeypatch.setattr(native_modules.accessibility, "PARENTS_SECONDS", 0.02)
+     assert inside("panel", "frame", ends="round") is False
++
++
++@pytest.fixture
++def desktop(scene):
++    x11 = importlib.import_module("computer_use_linux.system.x11").X11
++    d = x11.__new__(x11)
++    d.sent, d.protocols = [], ["WM_TAKE_FOCUS", "WM_DELETE_WINDOW"]
++    d.atom = lambda name: name
++    d.xlib = SimpleNamespace(CurrentTime=0)
++    d.events = SimpleNamespace(ClientMessage=lambda **message: message)
++    d.d = SimpleNamespace(sync=lambda: None)
++    d.prop = lambda *_: d.protocols
++    d.native = lambda key: SimpleNamespace(key=key, send_event=lambda event: d.sent.append((key, event)))
++    d.validate = scene.unit.target.b.desktop.validate
++    scene.unit.target.b.desktop = d
++    return d
++
++
++def test_only_the_named_window_is_asked_to_close(scene, desktop):
++    operation, (primitive,) = scene.prepare("close window", windowClose=True)
++    receipt, _ = scene.dispatch(operation, primitive)
++
++    assert receipt["dispatch"] == "dispatched" and operation.dispatched
++    ((key, message),) = desktop.sent
++    assert key == message["window"].key == "window"
++    assert message["client_type"] == "WM_PROTOCOLS" and message["data"] == (32, ["WM_DELETE_WINDOW", 0, 0, 0, 0])
++
++
++@pytest.mark.parametrize("question, code", [(True, "blocked_by_modal"), (False, "input_unavailable")])
++def test_a_window_with_a_question_or_without_the_request_is_left_open(scene, desktop, question, code):
++    operation, (primitive,) = scene.prepare("close window", windowClose=True)
++    scene.modal, desktop.protocols = question, ["WM_TAKE_FOCUS", *["WM_DELETE_WINDOW"] * question]
++
++    with pytest.raises(scene.failure) as refused:
++        scene.dispatch(operation, primitive)
++
++    assert refused.value.code == code and desktop.sent == []
++
++
++def test_a_named_action_does_not_close_a_window(scene):
++    assert scene.prepare("close window")[1] == []
+diff --git a/tests/regression/test_window_menu_discovery.py b/tests/regression/test_window_menu_discovery.py
+index 3249ab8e..9a671826 100644
+--- a/tests/regression/test_window_menu_discovery.py
++++ b/tests/regression/test_window_menu_discovery.py
+@@ -2,8 +2,14 @@
+ 
+ import asyncio
+ from dataclasses import replace
++from unittest.mock import AsyncMock
+ 
++import pytest
++from compat_application_fixtures import setup, surface
++from computer_use.interaction.read.acquisition.menus.model import MenuCollectionRequest
++from computer_use.interaction.read.acquisition.menus.passes.validate_window_menu_context import validate_window
+ from computer_use.interaction.read.acquisition.menus.query import MenuQuery, WindowMenus
++from computer_use.interaction.read.views.menus import InterfaceMenuPipeline
+ from computer_use.native.contracts import Binding
+ 
+ 
+@@ -100,3 +106,14 @@ def test_working_window_menu_discovery_skips_oversized_and_unavailable_branches(
+         ("parent", "menu", ("root",)),
+         ("role", "menu"),
+     ]
++
++
++def test_a_menu_read_looks_in_the_accessible_window():
++    controller, app = setup(surface("a"))
++    collect = controller.reader.menus.collect = AsyncMock(side_effect=LookupError)
++
++    with pytest.raises(LookupError):
++        asyncio.run(InterfaceMenuPipeline(controller).run(app, ["File"]))
++
++    request = MenuCollectionRequest("editor", collect.await_args.kwargs["context"])
++    assert validate_window(request, None).context.node == "node:a"

@@ -168,3 +168,12 @@ def test_on_windows_the_model_is_told_to_name_the_window_its_keys_go_to(monkeypa
 def test_on_windows_the_model_is_told_which_number_of_a_button_to_act_on(monkeypatch, platform, told):
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
     assert all((TEXT_INSIDE in mode_preamble(mode)) is told for mode in ("act", "dry", "guide"))
+
+
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+@pytest.mark.parametrize("platform", ["darwin", "win32", "linux"])
+def test_a_wait_is_short_and_ends_with_a_look_at_the_picture(monkeypatch, mode, platform):
+    monkeypatch.setattr("sys.platform", platform)
+    text = mode_preamble(mode)
+    assert "wait at most 10 seconds in one call, then look at the window's picture (view='image')" in text
+    assert "Never loop in code until a text appears" in text

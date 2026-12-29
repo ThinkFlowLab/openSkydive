@@ -95,6 +95,12 @@ def under_points(x: "ring.X", points: list[tuple[int, int]]) -> list[int | None]
     return found
 
 
+def under_all(x: "ring.X", points: list[tuple[int, int]], seconds: float) -> list[int | None]:
+    """``under_points`` once there is a window at every point, or as it is when the time is up."""
+    return (wait_for(lambda: found if all(found := under_points(x, points)) else None, seconds)
+            or under_points(x, points))
+
+
 def placed(windows: list[dict], width: int, height: int) -> list[tuple[bool, str]]:
     """Each strip sits at its edge of the screen, with its full length."""
     shown = sorted((w["rx"], w["ry"], w["width"], w["height"]) for w in windows
@@ -169,7 +175,7 @@ async def begin(mcp_file: Path, x: "ring.X", results: list) -> RemoteControl | N
 async def begin_and_check(mcp_file: Path, x: "ring.X") -> list[tuple[bool, str]]:
     results: list[tuple[bool, str]] = []
     _, width, height, _, _ = x.attrs(x.root)
-    before = under_points(x, middles(width, height))
+    before = under_all(x, middles(width, height), 20)  # xterm has just been started
     remote = await begin(mcp_file, x, results)
     if remote is None:
         return results

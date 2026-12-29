@@ -11,8 +11,7 @@ What stays: every other list item. File Explorer, classic, web and WPF items kee
  that did not before.
 Default behaviour changed: yes, see What.
 Systems: Windows only (C#); applied on macOS too, where nothing builds it.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit opens these rows with an ordinary click.
 Test: `tests/native/windows/IntentTests.cs` and `DirectedInputTests.cs` (in this patch).

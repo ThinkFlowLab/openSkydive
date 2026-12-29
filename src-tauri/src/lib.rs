@@ -47,6 +47,7 @@ pub mod timers;
 pub mod tracker;
 pub mod update;
 pub mod voice;
+pub mod voice_chat;
 pub mod voice_setup;
 
 pub use app::run;

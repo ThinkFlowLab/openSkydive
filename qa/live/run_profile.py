@@ -109,12 +109,14 @@ def profile(title: str, events: list[dict], logs: list[list[dict]], zero: float,
     return Profile(title, str(last["ev"].get("type", "none")), round(last["t"] - zero, 3), tuple(found))
 
 
-def totals(run: Profile) -> dict[str, float | int | None]:
+def totals(run: Profile) -> dict[str, float | int | None | list[dict[str, float]]]:
     parts = waiting(list(run.spans), run.ended_s)
     spent = {kind: round(sum(p.end - p.start for p in parts if p.kind == kind), 2)
              for kind in SPENT_ON}
     return {"first_step_s": run.first_step_s, "ended_s": run.ended_s, "brain_calls": len(run.of("Brain")),
-            "actions": len(run.of("Hands")), **{f"waiting_on_{k.lower().replace(' ', '_')}_s": v for k, v in spent.items()}}
+            "actions": len(run.of("Hands")),
+            "model_calls": [{"start_s": call.start, "s": round(call.end - call.start, 3)} for call in run.of("Brain")],
+            **{f"waiting_on_{k.lower().replace(' ', '_')}_s": v for k, v in spent.items()}}
 
 
 @dataclass(frozen=True)

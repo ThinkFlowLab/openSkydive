@@ -16,9 +16,7 @@ Default behaviour changed: yes, on Windows versions that announce that size: the
   without the border around it, comes from the compositor and no longer has the note about PrintWindow. PrintWindow is
   still used when the compositor cannot supply the window. What the host checks before an action is the same.
 Systems: Windows (native C#).
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0025, whose test for the
-  desktop's windows this patch uses).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0048)
 Upstream: TODO
 Remove when: the pinned commit captures a maximized window on Windows 10 build 19045 without the PrintWindow note.
 Test: tests/native/windows/CaptureSourceTests.cs (which part of the screen a frame shows, that a window changing size

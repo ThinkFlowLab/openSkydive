@@ -21,8 +21,7 @@ Known limits: a queue that accepted the messages does not prove what the list di
  reported as not confirmed, as in 0045. The desktop itself was not clicked for this measurement.
 Default behaviour changed: yes, see What.
 Systems: Windows only (C#); applied on macOS too, where nothing builds it.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0048)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; its older Windows driver lacks these files).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0048)
 Upstream: TODO
 Remove when: the pinned commit opens a covered desktop icon with Invoke.Invoke and with a double click.
 Test: tests/regression/test_windows_icon_view_open.py (Windows; both ways, with the driver's code), and
@@ -389,10 +388,10 @@ index 0000000..65bb86e
 +    assert text.startswith("opened 1 item 1\nreturned"), text
 diff --git a/tests/regression/windows_fixtures/icon_view.cs b/tests/regression/windows_fixtures/icon_view.cs
 new file mode 100644
-index 0000000..51af51b
+index 0000000..882238d
 --- /dev/null
 +++ b/tests/regression/windows_fixtures/icon_view.cs
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,218 @@
 +// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +// The Shell's real icon view, as on the desktop, in a window of this process on a Win32 desktop of its
 +// own that is never shown. Its request to open an item is counted and answered here, so nothing opens.
@@ -532,6 +531,8 @@ index 0000000..51af51b
 +                        while (error.InnerException != null) error = error.InnerException;
 +                        result = error.GetType().Name + ": " + error.Message;
 +                    }
++                    // The Shell asks to open a moment after the call. Then a second request, which would be wrong, has 300 ms.
++                    for (int i = 0; i < 100 && browser.Opened == 0; i++) Thread.Sleep(50);
 +                    Thread.Sleep(300);
 +                    System.IO.File.WriteAllText(output, "opened " + browser.Opened + " item " + browser.Item + "\n" + result, new UTF8Encoding(false));
 +                    Environment.Exit(0);
