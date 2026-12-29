@@ -94,9 +94,8 @@ export class PanelKeys {
     if (!event.repeat && !this.held.has(event.code) && MODIFIERS.some(([key]) => key === event.key)) {
       this.held.set(event.code, { key: event.key, pause: target.pausedUnasked });
     }
-    if (this.source.platform === "windows" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
-        boxKeeps(event.code === "KeyY" ? "Ctrl+Y" : `Ctrl+${event.code}`, event.target ?? null)) return;
     const pressed = forInputMethod(event) ? null : keysOf(event);
+    if (this.source.platform === "windows" && pressed !== null && boxKeeps(pressed.letter, event.target ?? null)) return;
     const intent = pressed === null ? null : routeKey(pressed, this.bindings, this.source.platform, target.current);
     if (intent === null) return;
     event.preventDefault();

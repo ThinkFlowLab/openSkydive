@@ -55,6 +55,20 @@ describe.each(["mac", "windows"] as const)("a default shortcut on %s", (platform
   });
 });
 
+describe("in a box with words on Windows, QWERTZ keeps the keys that edit the text", () => {
+  it.each([
+    ["Y, redo", "KeyZ", "y"],
+    ["Z, undo", "KeyY", "z"],
+  ])("%s", async (_, code, typed) => {
+    const box = document.createElement("textarea");
+    box.value = "change the file";
+    const event = key("windows", code, typed);
+    box.dispatchEvent(event);
+    expect(event.target).toBe(box);
+    expect(await does("windows", event, working)).toBeNull();
+  });
+});
+
 describe("a shortcut recorded by its letter acts on no second key whose US place has that name", () => {
   const asking = reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send it?", allow: "Send" });
 
