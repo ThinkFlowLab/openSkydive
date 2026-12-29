@@ -145,3 +145,4 @@ Issue: the upstream issue that reports the problem.
 | `0099-use-mimalloc-in-the-read-engine-on-windows` | Windows | `test_read_engine_notice.py` for its licences; measure a read by hand | Keep: develop uses the Windows heap | TODO |
 | `0100-start-the-picture-helper-ahead-on-windows` | Windows | `CaptureWorkerTests.cs` | Keep: develop starts the helper with the first picture | TODO |
 | `0101-keep-the-driver-at-full-speed-on-windows` | Windows | `FullSpeedTests.cs` | Keep: develop leaves the choice to Windows | TODO |
+| `0102-keep-the-line-breaks-of-typed-text-on-windows` | Windows | `WindowKeyboardTests.cs` (`RichEditorLineBreaks`) | Keep: develop sends a break to Notepad in a message that Notepad drops | TODO |

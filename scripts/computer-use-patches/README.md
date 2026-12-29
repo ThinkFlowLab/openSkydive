@@ -256,6 +256,8 @@ Each patch's note says what it does in full. In short:
   It captures nothing until it is asked.
 - `0101-keep-the-driver-at-full-speed-on-windows.patch`: on Windows 11 the driver asks Windows not to slow it down. After
   the first typed text its reads took about half as long again.
+- `0102-keep-the-line-breaks-of-typed-text-on-windows.patch`: on Windows typed text keeps its line breaks in Notepad and other
+  rich text editors. A break is inserted as text there, not as an Enter key, and never into a read-only editor.
 
 ## Adding a patch
 
