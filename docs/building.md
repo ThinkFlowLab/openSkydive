@@ -126,6 +126,9 @@ on the same OS and model. Reported cost includes the cold start. A lower success
 over 30% or a median increase of more than two model calls makes the comparison inconclusive. The job exits
 with an error for review. It never retries a task.
 
+The artifact `release-check-<system>` has `speed-profile.html`: where each version's seconds went, how long each kind of
+action took, and every step of each run. The last release has no timings in it until its results were saved with them.
+
 GitHub caches the warm results of each complete, valid six-task run, including the first run with no baseline.
 A missing or incompatible baseline leaves the comparison inconclusive. To establish a baseline after cache
 eviction or on first use, run the manual check for the previous release commit with all six tasks on each

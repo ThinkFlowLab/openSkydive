@@ -80,6 +80,16 @@ def test_a_call_and_an_action_cut_off_last_until_the_run_ended(tmp_path):
         {"kind": "list apps", "start_s": 55.0, "s": 5.0, "error": True}]}]
 
 
+def test_an_action_lasts_no_longer_than_its_call(tmp_path):
+    calls = _read(tmp_path, _line(10.0, "execution_start", title="", code="app.press_key('a')"),
+                  _line(12.0, "sdk_operation_start", operationId="a", operationType="UIKeyboard"),
+                  _line(13.0, "sdk_operation_start", operationId="b", operationType="DiscoverApps"),
+                  _line(15.0, "execution_end", durationMs=5000.0, isError=True),
+                  _line(15.1, "sdk_operation_start", operationId="c", operationType="DiscoverApps"),
+                  _line(20.0, "sdk_operation_end", operationId="b", operationType="DiscoverApps", durationMs=7000.0, status="ok"))
+    assert [(action["start_s"], action["s"]) for action in calls[0]["actions"]] == [(12.0, 3.0), (13.0, 2.0), (15.1, 0.0)]
+
+
 def test_only_the_runs_own_calls_are_kept_in_order_across_sessions_with_the_same_numbers(tmp_path):
     for name, at in (("b", 5.0), ("a", 9.0), ("c", -3.0), ("d", 61.0), ("e", 60.0), ("f", 0.0)):
         lines = [_line(at, "execution_start", title="", code="app.read()"),

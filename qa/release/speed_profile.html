@@ -1,0 +1,74 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>openSkydive speed profile</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#191919,#efefef);--mut:light-dark(#666,#a3a3a3);--line:light-dark(#e2e2e2,#3a3a3a);--b:light-dark(#257de0,#338ced);--h:light-dark(#f47230,#e76624);--g:light-dark(#00b894,#00a888);--e:light-dark(#f2a600,#d28e05);--bad:light-dark(#b3201f,#ff8b88)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Arial,sans-serif;overflow-x:clip}
+main{max-width:1120px;margin:auto;padding:32px 20px 64px}h1{font-size:clamp(30px,4.6vw,46px);line-height:1.07;margin:0 0 12px;font-weight:750;max-width:22ch}
+h2{font-size:23px;line-height:1.2;margin:48px 0 6px;border-top:3px solid var(--ink);padding-top:14px}p{margin:0 0 12px;max-width:70ch}.mut{color:var(--mut);font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 24px;margin:22px 0}.seg{display:flex;border:1px solid var(--ink)}
+button{font:inherit;font-weight:500;min-height:44px;padding:0 16px;border:0;background:none;color:inherit;cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--bg)}button:focus-visible{outline:3px solid var(--b);outline-offset:2px}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:22px}.kpi b{display:block;font-size:34px;line-height:1.15;font-weight:600}.kpi span{display:block;font-size:14px}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;margin:12px 0}.key i{display:inline-block;width:12px;height:12px;margin-right:6px;border-radius:2px}
+.row{display:grid;grid-template-columns:150px minmax(0,1fr) 62px;gap:10px;align-items:center;font-size:14px;margin:4px 0}.track{display:flex;gap:2px;height:20px}.track i{height:100%}.track i:last-child{border-radius:0 4px 4px 0}.row b{font-weight:600}.no{color:var(--bad)}
+
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:9px 14px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}.scroll{overflow-x:auto}.scroll table{min-width:640px}summary{cursor:pointer;min-height:44px;padding-top:12px}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;font-size:13px;display:none;max-width:260px;z-index:2}
+.wrap{flex-wrap:wrap}select{font:inherit;min-height:44px;max-width:100%;padding:0 10px;background:var(--bg);color:var(--ink);border:1px solid var(--ink)}
+.st{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr) 150px;gap:4px 14px;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px;align-items:center}.lane{position:relative;height:18px}.lane i{position:absolute;height:100%;min-width:2px;border-radius:2px}@media(max-width:640px){.st{grid-template-columns:minmax(0,1fr)}}
+em{font-style:normal;font-size:13px;font-weight:600;border:1px solid var(--ink);border-radius:3px;padding:1px 6px;margin:0 5px 3px 0;display:inline-block}h3{font-size:18px;margin:28px 0 4px}
+.row h3{margin:0}#bars h3{margin:22px 0 2px}td.r,th.r{text-align:right}</style></head><body><main>
+<h1>openSkydive speed profile</h1>
+<p id="about"></p>
+<div class="bar"><div class="seg wrap" id="ver"></div></div>
+<p id="gaps" class="mut"></p>
+<div class="kpi" id="kpi"></div>
+<h2>Where the time goes in each task</h2><p id="split"></p>
+<div class="key"><span><i style="background:var(--b)"></i>Model calls</span><span><i style="background:var(--h)"></i>Tool calls</span><span><i style="background:var(--g)"></i>Between steps</span><span><i style="background:var(--e)"></i>Before the first model call</span></div>
+<div id="bars"></div>
+<h2>How long one kind of action takes</h2><p>Median time of one action, from the driver's own log. The number of actions is in brackets.</p>
+<div class="scroll"><table id="kinds"></table></div>
+<h2>Every step of one run</h2>
+<p>Each row is one turn: the model decides, then the tools act. The tags name what the driver did. "Pause" is a wait that the agent wrote itself.</p>
+<div class="bar"><div class="seg wrap" id="task"></div><label>Run <select id="run"></select></label></div><p id="rs"></p><div id="steps"></div>
+<details><summary>All counted runs</summary><div class="scroll"><table id="all"></table></div></details>
+<p class="mut">Cold, paused and skipped runs are left out. Bars are means, because their parts add up; the medians beside them are of all counted runs. Tool seconds per step leave out export, where the tools mostly wait for the page.</p>
+</main><div id="tip"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>{
+const V=JSON.parse(document.getElementById("data").textContent),$=i=>document.getElementById(i),NONE="not recorded";
+const PARTS=[["brain_s","b","Model calls"],["hands_s","h","Tool calls"],["between_s","g","Between steps"],["hearing_s","e","Before the first model call"]];
+const sum=(a,f)=>a.reduce((s,x)=>s+f(x),0),med=a=>{a=[...a].sort((x,y)=>x-y);const m=a.length>>1;return a.length%2?a[m]:(a[m-1]+a[m])/2};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";"),secs=(n,d)=>Number.isFinite(n)?n.toFixed(d)+" s":NONE;
+const timed=a=>a.map(x=>x.timings).filter(Boolean),tasks=[...new Set(V.flatMap(v=>v.runs.map(r=>r.item)))];
+let at=Math.max(0,V.length-1),task=tasks[0],run=null;
+const seg=(id,names,cur)=>$(id).innerHTML=names.map((n,i)=>`<button aria-pressed="${i==cur}" data-i="${i}">${esc(n)}</button>`).join("");
+const right=a=>`${a.filter(r=>r.ok).length} of ${a.length}`;
+const KPI=[["Right runs",right],
+ ["Tool seconds per step",a=>{const t=timed(a.filter(r=>r.item!="export")).filter(t=>t.steps);return secs(sum(t,x=>x.hands_s)/sum(t,x=>x.steps),2)}],
+ ["Seconds per model call",a=>{const t=timed(a);return secs(sum(t,x=>x.brain_s)/sum(t,x=>x.model_calls),2)}],
+ ["First tool step starts",a=>secs(med(timed(a).map(t=>t.first_step_s).filter(s=>s!=null)),1)]];
+function bars(){const mean=(t,k)=>sum(t,x=>x[k])/t.length,all=V.flatMap(v=>tasks.map(n=>timed(v.runs.filter(r=>r.item==n)))).filter(t=>t.length);
+ const max=Math.max(...all.map(t=>sum(PARTS,([k])=>mean(t,k))));
+ $("bars").innerHTML=tasks.map(n=>`<h3>${esc(n)}</h3>`+V.map(v=>{const a=v.runs.filter(r=>r.item==n),t=timed(a);
+  const track=t.length?PARTS.map(([k,c,l])=>`<i style="width:${mean(t,k)/max*100}%;background:var(--${c})" data-tip="${l}: ${secs(mean(t,k),1)} on average"></i>`).join(""):`<span class="mut">${a.length?NONE:"no runs"}</span>`;
+  return `<div class="row"><span>${esc(v.name)}</span><div class="track">${track}</div><span><b>${a.length?secs(med(a.map(r=>r.wall_s)),0):""}</b><br><span class="${a.some(r=>!r.ok)?"no":"mut"}">${a.length?right(a):""}</span></span></div>`}).join("")).join("")}
+function kinds(){const k={};V.forEach((v,i)=>timed(v.runs).forEach(t=>t.actions.forEach(([name,s])=>((k[name]??=V.map(()=>[]))[i].push(s)))));const count=o=>sum(o,a=>a.length);
+ $("kinds").innerHTML=`<thead><tr><th class="name">Action</th>${V.map(v=>`<th class="r">${esc(v.name)}</th>`).join("")}</tr></thead><tbody>`+Object.entries(k).sort((a,b)=>count(b[1])-count(a[1])).map(([name,o])=>`<tr><td class="name">${esc(name)}</td>${o.map(a=>`<td class="r">${a.length?`${secs(med(a),2)} <span class="mut">(${a.length})</span>`:""}</td>`).join("")}</tr>`).join("")+"</tbody>"}
+function every(){$("all").innerHTML="<thead><tr>"+["Version","Task","Run","Result","Seconds","Model","Tools","Model calls","Steps"].map(h=>`<th>${h}</th>`).join("")+"</tr></thead><tbody>"+V.flatMap(v=>v.runs.map(r=>{const t=r.timings;return "<tr>"+[v.name,r.item,r.run,r.ok?"right":`wrong (${r.ending})`,r.wall_s,t?.brain_s,t?.hands_s,t?.model_calls,t?.steps].map(c=>`<td>${esc(c??NONE)}</td>`).join("")+"</tr>"})).join("")+"</tbody>"}
+function draw(){const now=V[at],base=V[0];seg("ver",V.map(v=>v.name),at);
+ $("kpi").innerHTML=KPI.map(([n,f])=>`<div><span>${n}</span><b>${now.runs.length?f(now.runs):"no runs"}</b><span class="mut">${at?`${esc(base.name)}: ${base.runs.length?f(base.runs):"no runs"}`:""}</span></div>`).join("");
+ const t=timed(now.runs),whole=sum(t,x=>sum(PARTS,([k])=>x[k]));$("split").textContent=t.length?`${now.name}: ${PARTS.map(([k,,l])=>`${Math.round(sum(t,x=>x[k])/whole*100)}% ${l.toLowerCase()}`).join(", ")}.`:`${now.name}: ${NONE}.`;steps()}
+function steps(){const q=V[at].runs.filter(r=>r.item==task);seg("task",tasks,tasks.indexOf(task));if(!q.includes(run))run=[...q].sort((a,b)=>a.wall_s-b.wall_s)[q.length>>1]??null;
+ $("run").innerHTML=q.map((r,i)=>`<option value="${i}"${r==run?" selected":""}>${i+1}: ${r.wall_s} s, ${r.ok?"right":"wrong"}</option>`).join("");
+ const t=run?.timings;$("rs").textContent=run?`${V[at].name}: ${run.wall_s} s, ${run.ok?"right":`wrong (${run.ending})`}. ${t?`${t.turns.length} rows.`:`Its steps were ${NONE}.`}`:"This version has no run of this task.";
+ const tool=r=>sum(r.tools,c=>c[1]),p=n=>n/run.wall_s*100,bar=(from,s,c,l)=>`<i style="left:${p(from)}%;width:${Math.min(p(s),100-p(from))}%;background:var(--${c})" data-tip="${l} ${secs(s,2)}, from ${secs(from,1)}"></i>`;
+ $("steps").innerHTML=(t?.turns??[]).map(r=>`<div class="st"><span>${r.kinds.map(k=>`<em>${esc(k)}</em>`).join("")}${r.kinds.length?"<br>":""}${esc(r.title)}${r.error?' <span class="no">error</span>':""}</span><div class="lane">${r.model_s?bar(r.start_s,r.model_s,"b","Model"):""}${r.tools.map(c=>bar(c[0],c[1],"h","Tools")).join("")}</div><span class="mut">model ${secs(r.model_s,1)}, tools ${secs(tool(r),1)}</span></div>`).join("")}
+const pick=(id,f)=>$(id).onclick=e=>{const i=e.target.dataset.i;if(i)f(+i)};
+pick("ver",i=>{at=i;draw()});pick("task",i=>{task=tasks[i];steps()});$("run").onchange=e=>{run=V[at].runs.filter(r=>r.item==task)[+e.target.value];steps()};
+const models=[...new Set(V.flatMap(v=>v.runs.map(r=>r.model)).filter(Boolean))],lost=V.map(v=>[v.name,v.runs.length-timed(v.runs).length]).filter(([,n])=>n),empty=V.filter(v=>!v.runs.length);
+$("about").textContent=`${V.map(v=>`${v.name}: ${v.runs.length} runs`).join(", ")}. Model: ${models.join(", ")||NONE}.`;
+$("gaps").textContent=[...empty.map(v=>`${v.name} has no saved timings to compare with.`),...lost.map(([n,c])=>`${n}: the times of ${c} runs could not be read.`)].join(" ");
+const tip=$("tip");addEventListener("pointermove",e=>{const t=e.target.dataset?.tip;tip.style.display=t?"block":"none";if(t){tip.textContent=t;tip.style.left=Math.min(e.clientX+12,innerWidth-220)+"px";tip.style.top=e.clientY+14+"px"}});
+if(V.length){bars();kinds();every();draw()}
+}</script></body></html>

@@ -122,7 +122,10 @@ def _calls(path: Path, ended: float) -> Iterator[_Call]:
             calls[number] = _Call(at, ended, does=methods(event["code"]))
         elif number in calls:
             _note(calls[number], at, event, ended)
-    yield from calls.values()
+    for call in calls.values():
+        for action in call.actions.values():
+            action.end = max(action.start, min(action.end, call.end))
+        yield call
 
 
 def _read(folder: Path, began: float, ended: float) -> list[dict]:

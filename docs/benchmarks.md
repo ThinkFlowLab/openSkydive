@@ -238,6 +238,10 @@ each action took. Both hold times and fixed words only. They are read from the r
 (`~/.computer-use/logs`, or where `COMPUTER_USE_LOG_DIR` says). That log also holds the code and text of the screen, so it is not
 copied to the results. `driver_calls` is `null` when it could not be read. Close other copies of openSkydive first:
 their calls during a run would be counted too.
+To compare versions, draw their speed profile:
+`bridge/.venv/bin/python qa/release/speed_profile.py --out profile.html main=DIR fix=DIR2`. The first version is the one that
+the others are compared with, and folders of one name are counted together. A folder may have
+runs of one agent only. The release check makes the same page.
 The run logs behind them are in the results folder (`<label>.logs`, or `logs/<sentence>` for the spoken tasks), or where `OPENSKYDIVE_RUN_LOGS` says;
 `scripts/run-times.py` takes that folder as its argument.
 

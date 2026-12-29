@@ -406,7 +406,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
   GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,
-  validity flags, elapsed seconds and model call counts. Anyone who can read the cache can read these measurements.
+  validity flags, elapsed seconds and model call counts, and each run's step titles, kinds of action and their times.
+  Anyone who can read the cache can read these. The downloadable `speed-profile.html` shows them for 14 days.
 - `release-installed` installs the tagged build on GitHub runners. It sends Calculator and a local test form to
   OpenRouter through the installed app. It uses a temporary settings folder with the microphone and task history off.
   The Mac runner grants the installed helper Accessibility and Screen Recording for the test. The app log and local
