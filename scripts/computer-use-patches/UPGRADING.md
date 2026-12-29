@@ -141,3 +141,7 @@ Issue: the upstream issue that reports the problem.
 | `0095-ask-before-a-published-command-in-front-on-windows` | Windows | `ForegroundChordTests.cs` (`MenuCommands`), `bridge/tests/live_menu_command.py` | Keep: develop still runs a published command in front without asking. Its menu route uses the same check, and 0088 switches it off | TODO |
 | `0096-report-closed-apps-on-linux` | Linux | `test_linux_ended_apps.py` | Keep: develop reports closed apps on macOS only, and 0059 adds Windows | TODO |
 | `0097-open-and-read-menus-and-close-a-window-on-linux` | Linux; the menu read also on Windows | `test_linux_explicit_actions.py` | Keep: its tests fail without it | TODO |
+| `0098-read-a-window-in-one-visit-on-windows` | Windows | `TreeBudgetTests.cs` for its time limits; compare the text of reads by hand | Keep: develop asks each element for its children, parent and handle | TODO |
+| `0099-use-mimalloc-in-the-read-engine-on-windows` | Windows | `test_read_engine_notice.py` for its licences; measure a read by hand | Keep: develop uses the Windows heap | TODO |
+| `0100-start-the-picture-helper-ahead-on-windows` | Windows | `CaptureWorkerTests.cs` | Keep: develop starts the helper with the first picture | TODO |
+| `0101-keep-the-driver-at-full-speed-on-windows` | Windows | `FullSpeedTests.cs` | Keep: develop leaves the choice to Windows | TODO |

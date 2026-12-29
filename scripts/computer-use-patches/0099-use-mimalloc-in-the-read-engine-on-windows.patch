@@ -1,0 +1,177 @@
+What: on Windows the read engine (Rust) spends less time on memory. It makes and drops many small values for each read, and
+  about half of its own time was spent in the Windows heap. It now uses the mimalloc allocator there. It is a new dependency:
+  mimalloc and libmimalloc-sys (MIT), and for the build cc, find-msvc-tools and shlex (MIT or Apache-2.0). Windows' own
+  segment heap was tried first and changed nothing. The licence file that is built with the engine now also has the
+  licences of C code in a crate's c_src folder, where Microsoft's MIT licence for mimalloc is.
+  Measured on one Windows 11 computer, one whole read, median of 12 before and 12 after, versions in turn: Notepad with 40
+  tabs 1,709 and 1,490 ms, Calculator 778 and 660 ms, a Wikipedia article in Chrome 5,645 and 4,375 ms.
+Default behaviour changed: no; the same text is given.
+Systems: Windows. The lock file changes on all three, but macOS and Linux do not build the new crates.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0098)
+Upstream: TODO
+Remove when: the pinned commit uses a faster allocator, or its read engine no longer copies each value.
+Test: tests/regression/test_read_engine_notice.py for the licences; the engine's own tests; the time by hand.
+
+diff --git a/computer_use_engine/interaction/read/accessibility/Cargo.lock b/computer_use_engine/interaction/read/accessibility/Cargo.lock
+index 7643644..81f5bab 100644
+--- a/computer_use_engine/interaction/read/accessibility/Cargo.lock
++++ b/computer_use_engine/interaction/read/accessibility/Cargo.lock
+@@ -11,6 +11,16 @@ dependencies = [
+  "generic-array",
+ ]
+ 
++[[package]]
++name = "cc"
++version = "1.16.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
++dependencies = [
++ "find-msvc-tools",
++ "shlex",
++]
++
+ [[package]]
+ name = "cfg-if"
+ version = "1.0.5"
+@@ -40,6 +50,7 @@ dependencies = [
+ name = "cu-accessibility-read"
+ version = "0.1.0"
+ dependencies = [
++ "mimalloc",
+  "pyo3",
+  "sha2",
+  "unicode-segmentation",
+@@ -55,6 +66,12 @@ dependencies = [
+  "crypto-common",
+ ]
+ 
++[[package]]
++name = "find-msvc-tools"
++version = "0.1.18"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
++
+ [[package]]
+ name = "generic-array"
+ version = "0.14.7"
+@@ -77,6 +94,24 @@ version = "0.2.191"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+ 
++[[package]]
++name = "libmimalloc-sys"
++version = "0.1.49"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
++dependencies = [
++ "cc",
++]
++
++[[package]]
++name = "mimalloc"
++version = "0.1.52"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
++dependencies = [
++ "libmimalloc-sys",
++]
++
+ [[package]]
+ name = "once_cell"
+ version = "1.21.4"
+@@ -175,6 +210,12 @@ dependencies = [
+  "digest",
+ ]
+ 
++[[package]]
++name = "shlex"
++version = "2.0.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
++
+ [[package]]
+ name = "syn"
+ version = "3.0.10"
+diff --git a/computer_use_engine/interaction/read/accessibility/Cargo.toml b/computer_use_engine/interaction/read/accessibility/Cargo.toml
+index 113ead9..213488d 100644
+--- a/computer_use_engine/interaction/read/accessibility/Cargo.toml
++++ b/computer_use_engine/interaction/read/accessibility/Cargo.toml
+@@ -13,3 +13,6 @@ crate-type = ["cdylib"]
+ pyo3 = { version = "=0.30.1", features = ["extension-module", "abi3-py311"] }
+ sha2 = "=0.10.9"
+ unicode-segmentation = "=1.13.3"
++
++[target.'cfg(windows)'.dependencies]
++mimalloc = { version = "=0.1.52", default-features = false }
+diff --git a/computer_use_engine/interaction/read/accessibility/src/lib.rs b/computer_use_engine/interaction/read/accessibility/src/lib.rs
+index 5b311b6..a885250 100644
+--- a/computer_use_engine/interaction/read/accessibility/src/lib.rs
++++ b/computer_use_engine/interaction/read/accessibility/src/lib.rs
+@@ -38,3 +38,8 @@ use pyo3::prelude::*;
+ fn _ax_read(module: &Bound<'_, PyModule>) -> PyResult<()> {
+     ffi::register(module)
+ }
++
++// A read makes and drops many small values, for which the Windows heap takes about half of the time of a large read.
++#[cfg(windows)]
++#[global_allocator]
++static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+diff --git a/scripts/read_engine_build.py b/scripts/read_engine_build.py
+index 1109750..ecda483 100644
+--- a/scripts/read_engine_build.py
++++ b/scripts/read_engine_build.py
+@@ -139,6 +139,16 @@ def read_copy(crate, name, digest):
+     return data.decode("utf-8")
+ 
+ 
++def _notice_files(directory, license_file):
++    """A crate's licence files, with those of the C code it compiles from its c_src folder."""
++    names = ("LICENSE", "COPYING", "COPYRIGHT", "NOTICE")
++    notices = {path for path in directory.iterdir() if path.is_file() and path.name.startswith(names)}
++    notices |= {path for path in directory.glob("c_src/**/*") if path.is_file() and path.name.startswith(names)}
++    if license_file:
++        notices.add(directory / license_file)
++    return sorted(notices)
++
++
+ def _read_engine_notice(crate, build, environment, toolchain, cargo):
+     def run(*command):
+         return subprocess.check_output(command, cwd=crate, env=environment, text=True, encoding="utf-8")
+@@ -164,17 +174,11 @@ def _read_engine_notice(crate, build, environment, toolchain, cargo):
+             continue
+         directory = Path(package["manifest_path"]).parent
+         owner = f"{package['name']} {package['version']} ({package['license'] or 'see license text'})"
+-        notices = {
+-            path
+-            for path in directory.iterdir()
+-            if path.is_file() and path.name.startswith(("LICENSE", "COPYING", "COPYRIGHT", "NOTICE"))
+-        }
+-        if package["license_file"]:
+-            notices.add(directory / package["license_file"])
++        notices = _notice_files(directory, package["license_file"])
+         if not notices:
+             raise ValueError(f"No upstream license file found for {owner}.")
+-        for path in sorted(notices):
+-            sections.append(section(owner, path.name, path.read_text(encoding="utf-8")))
++        for path in notices:
++            sections.append(section(owner, path.relative_to(directory).as_posix(), path.read_text(encoding="utf-8")))
+     return "\n".join(sections)
+ 
+ 
+diff --git a/tests/regression/test_read_engine_notice.py b/tests/regression/test_read_engine_notice.py
+new file mode 100644
+index 0000000..8d40be2
+--- /dev/null
++++ b/tests/regression/test_read_engine_notice.py
+@@ -0,0 +1,11 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++from computer_use_native_tools import read_engine_build
++
++
++def test_the_licences_include_the_c_code_that_a_crate_compiles(tmp_path):
++    for name in ("LICENSE.txt", "build.rs", "c_src/mimalloc/v3/LICENSE", "c_src/mimalloc/v3/readme.md"):
++        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
++        (tmp_path / name).write_text(name, encoding="utf-8")
++    found = {path.relative_to(tmp_path).as_posix() for path in read_engine_build._notice_files(tmp_path, None)}
++    assert found == {"LICENSE.txt", "c_src/mimalloc/v3/LICENSE"}

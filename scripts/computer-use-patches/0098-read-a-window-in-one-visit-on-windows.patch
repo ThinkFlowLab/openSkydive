@@ -1,0 +1,382 @@
+What: on Windows, reading a window asks its application once for all of its elements. The driver asked for the children of
+  each element separately, and for the parent and window handle of each one again. The parents and handles that came with
+  that one answer are used for the rest of the same read only. A click or a key still asks the application again before it
+  is sent. The request may take 800 ms, and no more than half of the time that the read has. An application that does not
+  answer in that time, or that gives an error, is read element by element as before; it is not asked for everything again
+  while its window has the same title. The time is given back, unless the host set the limit (0072). A read with less than
+  400 ms does not make the request. An element that can hold others and came without any is asked for its first child as
+  before.
+  Measured on one Windows 11 computer with patch 0099, one whole read, median of 12 before and 12 after, versions in turn:
+  Notepad with 40 tabs 1,490 and 1,256 ms, Calculator 660 and 590 ms, a Wikipedia article in Chrome 4,375 and 4,246 ms.
+  The text of the reads was the same in every pair in which the read was complete. The limit of half of the time was
+  added after these measurements; it changes nothing for a read that has all of its time.
+Default behaviour changed: no.
+Limits: a page with several thousand elements takes longer than 800 ms and is read as before.
+Systems: Windows (native C#).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0097)
+Upstream: TODO
+Remove when: the pinned commit reads a window's elements in one request.
+Test: tests/native/windows/TreeBudgetTests.cs for the time limits. The text of old and new reads of the same open windows
+  is compared by hand; that needs a desktop.
+
+diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
+index d2948e5..86412f7 100644
+--- a/os_adapter/windows/Sources/Objects/NativeStore.cs
++++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
+@@ -782,9 +782,12 @@ namespace ComputerUse.Windows
+         {
+             readonly NativeWindowRecord window;
+             readonly bool controlView;
+-            internal ObservationAncestry(NativeWindowRecord value, bool controlView = false)
++            readonly bool observed;
++            // observed: for reading only, what the same read has already seen of the window is not asked again.
++            internal ObservationAncestry(NativeWindowRecord value, bool controlView = false, bool observed = false)
+             {
+                 window = value;
++                this.observed = observed;
+                 this.controlView = controlView;
+             }
+             public string Identity(object element)
+@@ -793,7 +796,9 @@ namespace ComputerUse.Windows
+             }
+             public IntPtr Handle(object element)
+             {
+-                return new IntPtr(((UiaElement)element).Current.NativeWindowHandle);
++                var item = (UiaElement)element;
++                return observed && item.InTree ? new IntPtr(item.ObservedWindowHandle())
++                                               : new IntPtr(item.Current.NativeWindowHandle);
+             }
+             public bool Inside(IntPtr handle)
+             {
+@@ -804,7 +809,8 @@ namespace ComputerUse.Windows
+                 if (controlView)
+                     return UiaClient.Wrap(UiaClient.Call(() =>
+                         UiaClient.Current.ControlViewWalker.GetParentElement(((UiaElement)element).Native)));
+-                return UiaClient.Parent((UiaElement)element);
++                var item = (UiaElement)element;
++                return observed && item.InTree && item.Above != null ? item.Above : UiaClient.Parent(item);
+             }
+             public bool Desktop(object element)
+             {
+@@ -1002,7 +1008,8 @@ namespace ComputerUse.Windows
+                             : Native.Inside(source.Window.Native.Handle, handle)
+                                 ? new NativeObservationScope(NativeOwnershipState.Confirmed,
+                                                              "Native HWND belongs to the selected window.")
+-                                : ObserveScope(element, source.Window, r);
++                                : NativeObservationOwnership.Read(
++                                      element, new ObservationAncestry(source.Window, observed: true), r);
+             }
+             catch (Exception error)
+             {
+diff --git a/os_adapter/windows/Sources/Objects/NativeUiaClient.cs b/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
+index 235dad3..3db0859 100644
+--- a/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
++++ b/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
+@@ -145,6 +145,8 @@ namespace ComputerUse.Windows
+         // The parent and its window handle in one provider visit.
+         internal static UiaElement ParentWithHandle(UiaElement e)
+         {
++            if (e.InTree && e.Above != null)
++                return e.Above;
+             var cache = Cache(new[] { AutomationElement.NativeWindowHandleProperty.Id });
+             var parent = Wrap(Call(() => Current.RawViewWalker.GetParentElementBuildCache(e.Native, cache)));
+             if (parent != null)
+@@ -268,8 +270,22 @@ namespace ComputerUse.Windows
+         }
+     }
+ 
++    // Marks the elements of one window that came in a single visit. It is live only for the read that asked for them:
++    // input always asks the application again.
++    internal sealed class UiaTree
++    {
++        internal bool Live = true;
++    }
++
+     internal sealed class UiaElement
+     {
++        internal UiaTree Tree;
++        internal UiaElement Above;
++        internal bool Whole; // everything under it came along
++        internal bool InTree
++        {
++            get { return Tree != null && Tree.Live; }
++        }
+         internal readonly UIA.IUIAutomationElement Native;
+         internal NativeAccessibleReference Accessible;
+         internal UiaElement(UIA.IUIAutomationElement native)
+diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
+index d89ba91..27eab8f 100644
+--- a/os_adapter/windows/Sources/Read/NativeRead.cs
++++ b/os_adapter/windows/Sources/Read/NativeRead.cs
+@@ -100,6 +100,15 @@ namespace ComputerUse.Windows
+         readonly Dictionary<string, NativeNodeRecord> observedParents = new Dictionary<string, NativeNodeRecord>();
+         readonly NativeReadEvents events = new NativeReadEvents();
+         List<string> observationNotes;
++        const int SlowTrees = 64;
++        readonly Dictionary<string, string> slowTrees = new Dictionary<string, string>(); // surface: its title when its tree took too long
++        static string Title(IntPtr window)
++        {
++            var text = new StringBuilder(512);
++            Native.GetWindowText(window, text, text.Capacity);
++            return text.ToString();
++        }
++        UiaTree tree;
+         readonly Action<string> trace;
+         internal NativeReadBackend(string session, Action<string> trace = null,
+                                    NativeReadStore retainedStore = null)
+@@ -1256,6 +1265,25 @@ namespace ComputerUse.Windows
+             cache = new NativeReadCache(fields.Concat(properties), Check,
+                                         message => NativeReadStore.Note(observationNotes, message),
+                                         RecordCachedFailure);
++            if (rootPage == null && depthLimit > 1 && root.Element.Accessible == null)
++            {
++                double asked = Wire.Now;
++                cache.Observing = tree = new UiaTree();
++                string title = Title(root.Window.Native.Handle), slow;
++                int budget = slowTrees.TryGetValue(root.Surface, out slow) && slow == title ? 0
++                                                                                            : NativeTreeBudget.Ask(until - asked);
++                if (budget != 0)
++                {
++                    if (slowTrees.Count >= SlowTrees)
++                        slowTrees.Clear();
++                    slowTrees[root.Surface] = title; // until it has answered
++                    bool read = cache.ReadTree(root.Element, tree, budget, request.Check);
++                    if (read)
++                        slowTrees.Remove(root.Surface);
++                    until = Math.Min(Math.Min(request.ObservationDeadline, request.Deadline),
++                                     NativeTreeBudget.Until(until, asked, Wire.Now, read, query.ContainsKey("collectMs")));
++                }
++            }
+             if (rootPage != null)
+                 properties = new[] { pageProperty }.Concat(properties.Where(p => p != pageProperty)).ToArray();
+             var traversal = new NativeObservationTraversal(maximum, properties.Length);
+@@ -1826,6 +1854,20 @@ namespace ComputerUse.Windows
+         }
+ 
+         public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
++        {
++            tree = null;
++            try
++            {
++                return Read(target, query, r);
++            }
++            finally
++            {
++                if (tree != null)
++                    tree.Live = false;
++            }
++        }
++
++        object Read(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
+         {
+             request = r;
+             until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
+diff --git a/os_adapter/windows/Sources/Read/NativeReadCache.cs b/os_adapter/windows/Sources/Read/NativeReadCache.cs
+index c72610f..3f15edb 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadCache.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadCache.cs
+@@ -25,6 +25,8 @@ namespace ComputerUse.Windows
+         readonly Action<string, int, Exception> failedCachedRead;
+         readonly Dictionary<string, UiaElement> snapshots = new Dictionary<string, UiaElement>();
+         readonly HashSet<string> uncached = new HashSet<string>();
++        internal UiaTree Observing; // the read whose elements may answer for their parents and handles
++        readonly Dictionary<UiaElement, UiaElement> trees = new Dictionary<UiaElement, UiaElement>();
+         readonly Dictionary<string, UiaClient.Pattern[]> patterns = new Dictionary<string, UiaClient.Pattern[]>();
+         readonly NativeReadObjectKeys<UiaElement> keys;
+         string Key(UiaElement e)
+@@ -237,8 +239,79 @@ namespace ComputerUse.Windows
+             patterns[id] = result;
+             return result;
+         }
++        // Everything under the root in one visit to its application, instead of several for each element. False when
++        // the application does not answer in time or at all: each element is then asked as before. stopped throws only
++        // when the whole request is over: a read that is out of time still gives what it has.
++        internal bool ReadTree(UiaElement root, UiaTree tree, int milliseconds, Action stopped)
++        {
++            try
++            {
++                stopped();
++                var cache = elementCache.Clone();
++                cache.TreeScope = (UIA.TreeScope)7;
++                UiaElement read;
++                using (UiaClient.TransactionBudget(milliseconds))
++                    read = root.Snapshot(cache);
++                stopped();
++                read.Tree = tree;
++                read.Whole = true;
++                read.HandleObserved = true;
++                trees[root] = read;
++                string id = Key(root);
++                if (!snapshots.ContainsKey(id))
++                    snapshots[id] = read;
++                return true;
++            }
++            catch (Exception)
++            {
++                stopped();
++                return false;
++            }
++        }
++
++        // An element that can hold others and shows none is asked for its first child as well.
++        bool SurelyEmpty(UiaElement element)
++        {
++            object type = element.GetCachedPropertyValue(AutomationElement.ControlTypeProperty.Id, true, UnavailableArrayMember);
++            var control = type as ControlType;
++            return element.ObservedWindowHandle() == 0 &&
++                   (control == ControlType.Text || control == ControlType.Button || control == ControlType.Image ||
++                    control == ControlType.Hyperlink || control == ControlType.MenuItem || control == ControlType.Edit ||
++                    control == ControlType.CheckBox || control == ControlType.RadioButton || control == ControlType.Separator ||
++                    control == ControlType.ListItem || control == ControlType.TreeItem || control == ControlType.TabItem ||
++                    control == ControlType.Thumb || control == ControlType.ScrollBar);
++        }
++
++        NativeReadChildren TreeChildren(UiaElement parent)
++        {
++            UiaElement read;
++            if (!trees.TryGetValue(parent, out read))
++                read = parent;
++            if (!read.InTree || !read.Whole)
++                return null;
++            try
++            {
++                var children = read.ReadCachedChildren(UnavailableArrayMember);
++                check();
++                if (children == null || children.Length == 0)
++                    return SurelyEmpty(read) ? new NativeReadChildren(new UiaElement[0], true) : null;
++                foreach (var child in children)
++                    if (child != null)
++                        child.Whole = true;
++                return new NativeReadChildren(CachedChildren(parent, children), true);
++            }
++            catch (Exception)
++            {
++                check();
++                return null;
++            }
++        }
++
+         internal NativeReadChildren Children(UiaElement element)
+         {
++            var known = TreeChildren(element);
++            if (known != null)
++                return known;
+             var route = NativeReadChildRoutes.Inspect(
+                 () =>
+                 {
+@@ -267,13 +340,13 @@ namespace ComputerUse.Windows
+                     note("UIA children cache unavailable; bounded RawViewWalker used: " + error.Message);
+                 });
+             if (route.UseSnapshot)
+-                return new NativeReadChildren(CachedChildren(route.Cached), true);
++                return new NativeReadChildren(CachedChildren(element, route.Cached), true);
+             if (route.ConflictingEmptyCache)
+                 note(
+                     "UIA cached children were empty but RawViewWalker exposed a child; the walker relation is sampled separately and cache completeness is unknown.");
+             return new NativeReadChildren(WalkChildren(route.First), false, route.ConflictingEmptyCache);
+         }
+-        IEnumerable<UiaElement> CachedChildren(UiaElement[] children)
++        IEnumerable<UiaElement> CachedChildren(UiaElement parent, UiaElement[] children)
+         {
+             for (int i = 0; i < children.Length; i++)
+             {
+@@ -285,6 +358,8 @@ namespace ComputerUse.Windows
+                 {
+                     // This request always asks for the handle as well.
+                     child.HandleObserved = true;
++                    child.Tree = Observing;
++                    child.Above = parent;
+                     string id = Key(child);
+                     if (!snapshots.ContainsKey(id))
+                         snapshots[id] = child;
+diff --git a/os_adapter/windows/Sources/Read/NativeTreeBudget.cs b/os_adapter/windows/Sources/Read/NativeTreeBudget.cs
+new file mode 100644
+index 0000000..113cae9
+--- /dev/null
++++ b/os_adapter/windows/Sources/Read/NativeTreeBudget.cs
+@@ -0,0 +1,25 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++
++namespace ComputerUse.Windows
++{
++    // How long the request for a whole window may take, and what is left for asking each element after it.
++    internal static class NativeTreeBudget
++    {
++        const int WholeMs = 800, LeastMs = 200;
++
++        // Half of the time at most, as the application may not answer. 0: too little time, the request is not made.
++        internal static int Ask(double left)
++        {
++            int half = (int)Math.Min(WholeMs, left / 2);
++            return half < LeastMs ? 0 : half;
++        }
++
++        // A failed request gives its time back, unless the caller set the limit. An outline is always possible.
++        internal static double Until(double until, double asked, double now, bool read, bool limited)
++        {
++            return Math.Max(read || limited ? until : until + now - asked, now + LeastMs);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 88c62c0..14d0b1c 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1678,6 +1678,7 @@ namespace ComputerUse.Windows
+             PreviewHandoff.Check(true);
+             PreviewHandoff.Check(false, false);
+             CheckEditProtocolIdentity();
++            TreeBudgetTests.Run();
+             CheckSegmentedRangeContract();
+             CheckInputSettle();
+             CaptureSourceTests.Run();
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index 186ab04..ad40f33 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -33,6 +33,7 @@
+     <Compile Include="$(NativeSources)/Contracts/**/*.cs" />
+     <Compile Include="$(NativeSources)/Runtime/NativeWriteOperation.cs" />
+     <Compile Include="$(NativeSources)/Read/NativeReadSubscription.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeTreeBudget.cs" />
+     <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs;$(NativeSources)/Read/NativeWireMeter.cs" />
+     <Compile Include="$(NativeSources)/Capture/NativeCaptureGeometry.cs;$(NativeSources)/Capture/WindowPreview.cs" />
+     <Compile Include="$(NativeSources)/Control/Object/**/*.cs;$(NativeSources)/Control/Click/**/*.cs;$(NativeSources)/Control/SelectionInsert/**/*.cs;$(NativeSources)/Control/Keyboard/Preparation/**/*.cs;$(NativeSources)/Control/Keyboard/TextDispatch/**/*.cs;$(NativeSources)/Control/Keyboard/CharacterDispatch/**/*.cs" />
+diff --git a/tests/native/windows/TreeBudgetTests.cs b/tests/native/windows/TreeBudgetTests.cs
+new file mode 100644
+index 0000000..8115050
+--- /dev/null
++++ b/tests/native/windows/TreeBudgetTests.cs
+@@ -0,0 +1,30 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++
++namespace ComputerUse.Windows
++{
++    // The request for a whole window leaves time to read the window without it.
++    internal static class TreeBudgetTests
++    {
++        internal static void Run()
++        {
++            Require(NativeTreeBudget.Ask(2500) == 800, "a read with all of its time gives the request 800 ms");
++            Require(NativeTreeBudget.Ask(1000) == 500, "a shorter read keeps half of its time");
++            Require(NativeTreeBudget.Ask(400) == 200 && NativeTreeBudget.Ask(300) == 0 && NativeTreeBudget.Ask(-5) == 0,
++                    "a read with little or no time left does not make the request");
++            Require(NativeTreeBudget.Until(2500, 0, 800, false, false) == 3300, "a failed request gives its time back");
++            Require(NativeTreeBudget.Until(2500, 0, 800, true, false) == 2500, "a request that was answered does not");
++            Require(NativeTreeBudget.Until(1000, 0, 500, false, true) == 1000, "the limit of the caller stays");
++            Require(NativeTreeBudget.Until(1000, 0, 1400, false, true) == 1600 &&
++                    NativeTreeBudget.Until(1000, 0, 1400, true, true) == 1600,
++                    "an application that answers too late still leaves time for an outline");
++        }
++
++        static void Require(bool condition, string message)
++        {
++            if (!condition)
++                throw new InvalidOperationException(message);
++        }
++    }
++}
