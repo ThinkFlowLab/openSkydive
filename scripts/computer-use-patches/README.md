@@ -272,6 +272,8 @@ Each patch's note says what it does in full. In short:
   `0104-refuse-keys-that-an-open-menu-would-take.patch`.
 - `0107-type-into-the-fields-of-gecko.patch`: on Linux text for a field of Firefox or Thunderbird before version 161 is
   typed with the keyboard, because these versions accept a direct edit and drop it.
+- `0108-paste-without-a-clipboard-manager-and-keep-what-was-copied-on-linux.patch`: on Linux without a clipboard manager,
+  such as Ubuntu with GNOME, a paste is no longer refused when something was copied; a small process keeps it.
 
 ## Adding a patch
 
