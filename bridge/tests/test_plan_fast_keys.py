@@ -4,6 +4,7 @@ import pytest
 from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE
 from openskydive_bridge import driver_options, foreground
 from openskydive_bridge.plan_runner import PlanRun
+from openskydive_bridge.runs_commands import Apps, names
 
 from .test_always_ask import authorizer_for
 from .test_plan_runner import Calculator, plan
@@ -53,7 +54,7 @@ async def test_checked_final_key_keeps_approval_and_reads_result(text, monkeypat
     assert desktop.after >= 2
     [code] = [code for kind, code in desktop.log if kind == "act"]
     assert code.endswith('window=0, observe="none")')
-    authorizer, _, questions = authorizer_for(confirm=True)
+    authorizer, _, questions = authorizer_for(confirm=True, runs_commands=lambda: Apps(others=names(["Calculator"])))
     assert await authorizer("Press key", code, risky=True, quick=True) is None
     assert len(questions) == 1
     assert await authorizer("Press key", code) == BRIDGE_ONLY_NOTE

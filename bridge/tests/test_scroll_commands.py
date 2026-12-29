@@ -419,6 +419,7 @@ async def test_other_shortcuts_do_not_ask_what_has_the_keyboard(monkeypatch):
     await said.session.close()
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_the_look_at_the_keyboard_comes_after_the_bar_let_go_of_it(monkeypatch):
     order: list[str] = []
     looks = iter((True, True))

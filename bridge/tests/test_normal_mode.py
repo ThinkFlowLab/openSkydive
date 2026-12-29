@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from openskydive_bridge import authorizer, driver_patches
+from openskydive_bridge import authorizer, driver_patches, foreground
 from openskydive_bridge.arbiter import pause_button, resume_button
 from openskydive_bridge.authorizer import NAME_THE_FIELD, NOT_RUN, REPEAT_ENDED, THEIRS_TO_TYPE, WRITE_THE_KEY
 from openskydive_bridge.chords import DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS
@@ -406,7 +406,8 @@ def on(page: str, apps=CHAT) -> Steps:
     pytest.param(['app.element(4).press_key("cmd+v")'], id="the paste shortcut on Mac"),
     pytest.param(['app.element(4).click()', 'app.press_key("ctrl+v")'], id="the paste shortcut to the focus"),
 ])
-async def test_no_way_to_type_reaches_a_field_for_a_password_or_a_code(page, calls):
+async def test_no_way_to_type_reaches_a_field_for_a_password_or_a_code(page, calls, monkeypatch):
+    monkeypatch.setattr(foreground, "shortcut_window", lambda: ("Chat", "1:2"))
     run = on(page)
     *before, last = calls
     for code in before:

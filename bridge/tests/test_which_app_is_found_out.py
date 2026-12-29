@@ -88,6 +88,7 @@ async def test_each_task_goes_on_at_once_while_the_other_programs_take_30_second
     assert run.questions == []
 
 
+@pytest.mark.usefixtures("no_front_keys")
 @pytest.mark.parametrize("name", ["work out 1+100", "write 123", "make a folder and name it ABC"])
 async def test_a_plan_goes_on_too(computer, name):
     run = await listed(computer())
@@ -371,6 +372,7 @@ async def test_a_step_not_run_is_done_by_the_same_app_under_another_name_and_end
     assert run.step.not_done() is None
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_a_step_not_run_that_another_app_did_later_is_done(computer):
     code = 'a = computer.app("explorer")\na.element(9).click()\na.type_text("first\\nsecond\\n", window=1)'
     for later, done in (([("Write the note", 'computer.app(3).press_key("ctrl+v")')], True),  # the same title
