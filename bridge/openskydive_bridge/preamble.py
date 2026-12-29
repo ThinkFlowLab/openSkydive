@@ -119,11 +119,11 @@ _LANGUAGE = (
 _RESTART = " " + RESTART_PROMPT
 # The driver's own guide says to import SDK types from computer_use, which code_check.py refuses, and names
 # computer.list_windows as macOS-only for Windows alone (error retries 12-23).
-_CODE = (
-    " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there."
+_IMPORTS = f" Code may import only {', '.join(ALLOWED_MODULES)}; put import time before time.sleep."
+_CODE = " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there." + _IMPORTS
+_PRIVATE_WAIT = (
     " Private mode blocks imports. To wait for text in the shared app, use"
     " app.read(view='tree', until_text='Ready', timeout_ms=2000) with the text you expect."
-    f" Outside Private mode, code may import only {', '.join(ALLOWED_MODULES)}. In that case put import time before time.sleep."
 )
 # A page can draw its text as a picture. Code that looped until a read had the text "100%" then ran to the limit of 60 s,
 # while the download was ready after 15 s (release check of 12-28).
@@ -201,11 +201,18 @@ def with_preamble(mode: str, text: str, request: str | None = None, *, language:
     return f"{mode_preamble(mode, language_of(text if request is None else request))}\n\n{text}"
 
 
+def private_preamble(request: str) -> str:
+    """Apply the one-app rules to the generated header, leaving the user's text intact."""
+    header, separator, task = request.partition("\n\n")
+    return header.replace(_IMPORTS, _PRIVATE_WAIT) + separator + task
+
+
 def split_request(mode: str, text: str) -> tuple[str, str | None, str] | None:
     """(what comes before this mode's preamble in ``text``, the language its rule names if any, the request after it),
     whichever language rule it ends with; None when the preamble is not there."""
     head = mode_preamble(mode).removesuffix(_LANGUAGE)
-    at = text.find(head)
+    at, head = min(((pos, variant) for variant in (head, private_preamble(head))
+                    if (pos := text.find(variant)) >= 0), default=(-1, ""))
     rule = _EITHER_RULE.match(text, at + len(head)) if at >= 0 else None
     if rule is None or not text.startswith("\n\n", rule.end()):
         return None

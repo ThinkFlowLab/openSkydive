@@ -33,7 +33,7 @@ from .languages import language as picked_language
 from .messages import Message
 from .password_fields import without_passwords
 from .page_focus import PageFocus
-from .preamble import with_preamble
+from .preamble import private_preamble, with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
 from .openjiuwen_shapes import AgentFailed
@@ -1042,6 +1042,8 @@ class Session:
         """What the agent gets for ``text``: the mode, the notes for its apps and the scope around it."""
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
                                 language=_language_name(command))
+        if isinstance(self._scope, OneApp):
+            request = private_preamble(request)
         return self._scope.instructions(request)
 
     def _say_model(self) -> None:
