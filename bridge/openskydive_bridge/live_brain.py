@@ -309,6 +309,7 @@ _UNSENT = re.compile(r"^ComputerUseError: paste \[[^\]\n]*\]: [^\n]*(?:paste was
 _NOT_TAKEN = re.compile(rf"^ComputerUseError: [^\n]*{NOT_CONFIRMED}", re.M)
 _FAILED_STEP = re.compile(r"^ComputerUseError: (\w+) \[", re.M)
 _FAILED_AT = re.compile(r"^ComputerUseError: [^\n\[]*\[[^\]\n]*?Element (\d+)", re.M)
+_NO_DELIVERY = re.compile(r"^ComputerUseError: click \[[^\]\n]*?Element (\d+)[^\]\n]*\]: No click delivery", re.M)
 _TYPING = {"typeText", "replace"}
 _INPUTS = _TYPING | {"insert", "paste", "key", "pressKey", "click", "scroll", "drag", "focus", "action", "openMenu"}
 _NO_KEYS = re.compile(r"^ComputerUseError: [^\n]*(?:current keyboard layout|full replacement requires a concrete input control)", re.I | re.M)
@@ -365,6 +366,7 @@ FUSED_FAILED = "Stopped: see the result of the last action of this group, and ch
 GROUP_DONE = "Done; the picture after the last action of this reply shows the result."
 GIVEN = {"click": "That control's number was gone, so nothing was clicked. It was found again by its name and clicked once "
                   "(done for you):",
+         "point": "Nothing was clicked by that control's number, so a click at your point was tried, once (done for you):",
          "apps": "The running apps (listed for you):",
          "look": "A look at app {app} (read for you), its picture below:"}
 OPENED_AS = "The app you opened is app {app} ({name}). Use this number for it."
@@ -1460,6 +1462,7 @@ _FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )
 _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
+_TAB_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\([ *]\) )?tab (?:item (?=\())?(?:\([^)\n]*\) )*\"?([^,|(\n\"]+?)(?= - Memory usage - |[,|(\n\"]|$)", re.M)
 _TICKED = re.compile(r"^\[[^\]]*\] ")
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
 # What a title may say after a control's name and still mean that control, not one row's: "Archive selected emails".
@@ -1486,6 +1489,12 @@ def _named_control(title: str, tree: str) -> tuple[str, str] | None:
     return (next(iter(found[longest])), longest) if len(found[longest]) == 1 else None
 
 
+def _named_tab(title: str, tree: str) -> str | None:
+    said = _said(_VERB.sub("", title))
+    numbers = {number for number, listed in _TAB_LINE.findall(tree) if f"{_said(listed)} tab" == said}
+    return numbers.pop() if len(numbers) == 1 and not _pressable(tree, said) else None
+
+
 def _as_titled(args: dict, tree: str) -> dict:
     """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
     one letter. Gemini names the right key far more often than it finds its number or its place."""
@@ -1503,6 +1512,8 @@ def _titled_element(title: str, given: object, tree: str) -> str | None:
         if name and len(matches) == 1 and re.search(
                 rf"(?:^|\|)[+~\t ]*{matches[0]} (?:\[[^\]]*\] )?(?:tick box|check ?box) ", tree, re.I | re.M):
             return matches[0]
+    if given is None and (tab := _named_tab(title, tree)) is not None:
+        return tab
     if (operator := _operator(title, tree)) is not None:
         return operator
     if (named := _named_control(title, tree)) is not None:
@@ -1713,6 +1724,7 @@ class LiveBrain:
         self._after_wait: dict[str, str] = {}  # the last of such reads -> what the model is told of it
         self._pictured: dict[int, str] = {}  # app -> the picture of its window that the model saw last
         self._unrun: dict[str, str] = {}  # call id -> why it was not run, said when the model is next asked
+        self._asked: set[str] = set()
         self._own: set[str] = set()  # calls the brain made itself (the apps list and look at the start)
         self._members: dict[str, list[str]] = {}  # one call for several actions -> their ids, in order
         self._groups: dict[str, list[str]] = {}
@@ -2305,6 +2317,23 @@ class LiveBrain:
         self._cut = click["id"] if self._cut is not None else None
         return click
 
+    def _click_at_point(self, last: dict | None) -> dict | None:
+        call_id, said = (last or {}).get("tool_call_id"), text_of(parts_of((last or {}).get("content")))
+        args, app = self._args.get(call_id, {}), self._acting.get(call_id)
+        refused, key = _NO_DELIVERY.search(said), (self._windows.get(app, 0), _action_key({"name": "click", "args": args}))
+        if (args.get("element") is not None or call_id != self._handed or call_id in self._own | self._asked
+                or len(self._sequence.get(app, ())) != 1 or refused is None or "\nTree: " in said or not did_nothing(said)
+                or key in self._missed_points.get(app, {})):
+            return None
+        try:
+            _pixel(args.get("at"), self._sizes.get(app))
+        except Refused:
+            return None
+        click = self._own_call("click", {**args, "app": app})
+        line = click["args"]["code"].split("\n")[1]
+        self.by_number({line: re.sub(r"^app\.click\((.*?)(?:, )?at=.*", rf"app.element({refused[1]}).click(\1)", line)})
+        return self._note_click(app, click)
+
     def _after_reset(self, app: int | None) -> dict | None:
         """The driver session changed: no call of the reply planned before it runs (their numbers name other elements
         now), and the next ones are the apps and a whole look at the app last acted on, made without a model call."""
@@ -2336,7 +2365,7 @@ class LiveBrain:
         steered = any(m.get("role") == "user" and not _picture_message(m) for m in new)
         if self._queue:
             return self._next_queued(None if steered else last)
-        if (again := None if steered else self._click_again(last)) is not None:
+        if (again := None if steered else self._click_again(last) or self._click_at_point(last)) is not None:
             self._handed = again["id"]
             return again
         if not self._start:
@@ -2403,7 +2432,7 @@ class LiveBrain:
             self._acting[call_id] = args["app"]
             self._app_now = args["app"]
         return self._plainly({"id": call_id, "name": COMPUTER_USE,
-                              "args": in_language(translate(name, args, None, window=self._windows.get(args.get("app"), 0)), self._chinese)})
+                              "args": in_language(translate(name, args, self._sizes.get(args.get("app")), window=self._windows.get(args.get("app"), 0)), self._chinese)})
 
     async def _open_with(self, signature: tuple, users: list[dict], prints: list[str]) -> None:
         self._clean = False
@@ -2459,6 +2488,7 @@ class LiveBrain:
                     held = c
                     break
                 group.append(c)
+                self._asked.update([c["id"]] if asks else [])
                 if asks or ends_group(c["name"], c["args"]) or self._windows.get(self._app_of(c), 0) is None:
                     break
             calls, refusals = [], []
@@ -3279,7 +3309,7 @@ class LiveBrain:
         if call_id in self._later:
             return self._after_wait.get(call_id, AFTER_CLICK.format(seconds=self._later[call_id]))
         why = (RENUMBERED + "\n" if call_id in self._renumbered else "") + (REDRAWN + "\n" if call_id in self._redrawn else "")
-        return why + GIVEN[name].format(app=app)
+        return why + GIVEN["point" if self._args[call_id].get("at") is not None else name].format(app=app)
 
     def _listed(self, call_id: str, text: str) -> str:
         """The list of apps as the model may have it: without the windows' titles when an earlier run left it

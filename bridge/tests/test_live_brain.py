@@ -4120,6 +4120,88 @@ def test_after_text_sent_in_two_parts_no_click_is_guessed_to_have_failed(on_linu
     assert b._retired_click("c0", put + gone.format(7))["element"] == 7
 
 
+REFUSED = ("ComputerUseError: click [Window 0 / Element 8 / Native control]: No click delivery can satisfy the original target and requested "
+           "semantics. the current hit does not confirm the original element and has no window preparation route\nEffect: none")
+
+
+def after_a_refused_click(said=REFUSED, tree="Window 0\nTree: full\n0 window Book\n\t8 button Report", more=(), calls=None, **args):
+    clicked = {"app": 1, "title": "Click Report", "at": [100, 90], **args}
+    b = gemini([[act(1, "look", app=1)], calls or [act(2, "click", **clicked)], [act(3, "click", **clicked)], [act(4, "look", app=1)]])
+    b.judged = []
+    b.by_number = b.judged.append
+    history = [SYSTEM, {"role": "user", "content": "Go on"}]
+    ask(b, history)
+    history += result("c1", tree, png(1000, 1000))
+    first = ask(b, history).calls[0]
+    history += result(first["id"], said) + list(more)
+    return b, history, first["args"]["code"], ask(b, history).calls[0]
+
+
+@pytest.mark.parametrize("more, how", [({"calls": [act(2, "steps", app=1, actions=[
+    {"do": "click", "title": "Click Report", "at": [100, 90]}])]}, "app.click(at="), ({"app": "1", "double": True}, "app.click(ClickOption(count=2), at="),
+                                       ({"title": "Right-click Report", "right": True}, 'app.click(ClickOption(button="right"), at=')])
+def test_a_click_whose_number_the_driver_refused_is_made_at_the_point_of_the_model(more, how):
+    b, history, first, again = after_a_refused_click(**more)
+    line = f"{how}app.point((100, 90), window=0))"
+    assert "element(8)" in first and "point(" not in first
+    assert again["id"].startswith("osk_click") and line in again["args"]["code"] and b.judged[-1][line] in first
+    assert again["args"]["title"] == more.get("title", "Click Report") and b._clicked_number == {1: ""}
+    history += result(again["id"], "Action [dispatched]: #1 Window 0 / click. Sent.\nWindow 0\nTree: unchanged", png(1000, 1001))
+    assert unanswered(b, history, png(1000, 1001)).calls[0]["id"] == "c3"
+    told = [s[-1] for s in sent() if s[0] in ("output", "text")]
+    assert any(REFUSED in said for said in told) and sum(live_brain.GIVEN["point"] in said for said in told) == 1
+
+
+def test_a_click_is_made_at_the_point_only_once():
+    b, history, _, _ = after_a_refused_click()
+    assert ask(b, history).calls[0]["id"] == "c4"
+    b, history, _, again = after_a_refused_click()
+    assert ask(b, history + result(again["id"], REFUSED)).calls[0]["id"] == "c4"
+    b, history, _, again = after_a_refused_click()
+    history += result(again["id"], "Action [dispatched]: #1 Window 0 / click. Sent.\nWindow 0\nTree: unchanged", png(1000, 1000))
+    assert "element(8)" in unanswered(b, history, png(1000, 1000)).calls[0]["args"]["code"]
+    assert ask(b, history + result("c3", REFUSED)).calls[0]["id"] == "c4"
+
+
+@pytest.mark.parametrize("more", [
+    {"said": REFUSED.replace("none", "possible")}, {"said": REFUSED + "\n\nWindow 0: \"Book\"\nTree: full\n0 window Book"},
+    {"said": "ComputerUseError: click [Window 0 / Element 8 / desktop]: The native control no longer belongs to the selected working window.\nEffect: none"},
+    {"element": 8}, {"at": [1200, 90]}, {"tree": "Window 0\nTree: full\n0 window Book\n\t8 button Report, Delete all"},
+    {"more": [{"role": "user", "content": "Stop, use the other one"}]},
+    {"calls": [act(2, "steps", app=1, actions=[{"do": "click", "title": "Click Report", "at": [100, 90]}, {"do": "key", "key": "Tab"}])]}])
+def test_a_refused_click_goes_back_to_the_model_otherwise(more):
+    _, _, first, again = after_a_refused_click(**more)
+    assert "element(8)" in first and not again["id"].startswith("osk_click")
+
+
+def test_a_second_click_of_one_reply_that_the_driver_refused_is_not_made_at_the_point():
+    clicks = act(2, "steps", app=1, actions=[{"do": "click", "title": "Click Report", "at": [100, 90]}] * 2)
+    b, history, _, again = after_a_refused_click("Action [dispatched]: #1 Window 0 / Element 8 / click. Sent.", calls=[clicks])
+    assert "element(8)" in again["args"]["code"]
+    assert not ask(b, history + result(again["id"], REFUSED)).calls[0]["id"].startswith("osk_click")
+
+
+def named_by(title, tree, given=None):
+    return live_brain._as_titled({"title": title, "at": [1, 1], "element": given}, tree).get("element")
+
+
+@pytest.mark.parametrize("system, three, one", [("linux", 272, 266), ("macos", 100, 96), ("windows", 282, 276)])
+def test_a_tab_that_the_title_names_is_found_in_the_list_of_each_system(system, three, one):
+    tree = (Path(__file__).parent / f"fixtures/controls/{system}.txt").read_text(encoding="utf-8")
+    twin = f"{tree}\n\t900 button Three"
+    assert named_by("Click Three tab", tree) == named_by("Switch to Three tab", twin) == three and named_by("Click One tab", tree) == one
+    assert named_by("Click Three tab", twin, 900) == 900
+
+
+@pytest.mark.parametrize("title, given, number", [
+    ("Click Shopping Cart tab", None, 9), ("Click Shopping Cart tab close button", None, None), ("Click Shopping Cart tab close button", 8, 8),
+    ("Click New tab", None, 7), ("Click item list tab", None, 6), ("Click Notes tab", None, None)])
+def test_only_a_title_that_is_the_name_of_one_tab_goes_to_it(title, given, number):
+    tree = ("0 window Shop\n\t4 ( ) tab Notes\n\t5 ( ) tab Notes\n\t6 ( ) tab item list\n\t7 button New Tab\n\t8 button Close\n"
+            "\t9 (*) tab (selected) Shopping Cart\n\t10 ( ) tab New")
+    assert named_by(title, tree, given) == number
+
+
 def test_text_with_a_new_line_ends_its_group():
     assert live_brain.ends_group("type", {"text": "ls\n", "title": "List"})
     assert not live_brain.ends_group("type", {"text": "ls", "title": "List"})
