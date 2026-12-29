@@ -120,8 +120,10 @@ _RESTART = " " + RESTART_PROMPT
 # The driver's own guide says to import SDK types from computer_use, which code_check.py refuses, and names
 # computer.list_windows as macOS-only for Windows alone (error retries 12-23).
 _CODE = (
-    " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there. Code may import "
-    f"only {', '.join(ALLOWED_MODULES)}; put import time before time.sleep."
+    " Import nothing from computer_use: computer, ClickOption and ComputerUseError are already there."
+    " Private mode blocks imports. To wait for text in the shared app, use"
+    " app.read(view='tree', until_text='Ready', timeout_ms=2000) with the text you expect."
+    f" Outside Private mode, code may import only {', '.join(ALLOWED_MODULES)}. In that case put import time before time.sleep."
 )
 # A page can draw its text as a picture. Code that looped until a read had the text "100%" then ran to the limit of 60 s,
 # while the download was ready after 15 s (release check of 12-28).

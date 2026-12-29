@@ -1,7 +1,8 @@
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
-from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, with_preamble
+from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, split_request, with_preamble
+from openskydive_bridge.scope import OneApp
 
 
 def test_acting_asks_for_titles_that_name_risky_actions():
@@ -148,6 +149,19 @@ def test_the_model_is_told_what_its_code_may_import(mode):
     text = mode_preamble(mode)
     assert "Import nothing from computer_use" in text and "import time before time.sleep" in text
     assert all(module in text for module in ALLOWED_MODULES if "." not in module)
+
+
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+def test_private_wait_example_passes_the_shared_app_check(mode: str) -> None:
+    scope = OneApp("Mail")
+    request = scope.instructions(with_preamble(mode, "Wait for new mail"))
+    assert "Outside Private mode, code may import only" in request
+    example = "app.read(view='tree', until_text='Ready', timeout_ms=2000)"
+    assert example in request
+    assert scope.refusal(f'app = computer.app("Mail")\n{example}') is None
+    assert scope.refusal("import time\ntime.sleep(2)") is not None
+    parts = split_request(mode, request)
+    assert parts is not None and parts[2] == "Wait for new mail"
 
 
 @pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", True), ("win32", True)))
