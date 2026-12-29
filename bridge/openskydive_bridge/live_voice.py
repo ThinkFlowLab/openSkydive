@@ -911,6 +911,7 @@ class LiveVoice:
         # ``_start_queue_head`` start it; once a task begins (``forget``) the queue is that task's, for ``task_ended``.
         self._behind_start = False
         self._behind_guide = False  # the queue waits until the user is through a guide (``wait_for_guide``)
+        self._held_behind_guide = ""  # the request given back for that guide which begins held
         self._started_words = ""
         self._began_words = ""  # the words of the task that began last (``held_at_start``)
         self._word_paused: _Turn | None = None  # a holding word in it paused the task, and no sentence has ended since
@@ -1519,14 +1520,20 @@ class LiveVoice:
 
     def wait_for_guide(self, on: bool) -> None:
         """The bridge is done with a guide before the user is: the app gives the queue's request back while they go
-        through the pointers (``on``), and has it start once they are."""
+        through the pointers (``on``), and has it start once they are, held if it was to begin held."""
         if on and self.on and self._starting():
-            self._queued.insert(0, self._started_words)
+            words, hold = self._started_words, self._hold_start
+            self._held_behind_guide = words if hold is not None and hold[0].strip() == words.strip() else ""
+            self._queued.insert(0, words)
             self._started_at, self._behind_guide = None, True
             self._say_queue()
         elif not on and self._behind_guide:
             self._behind_guide, self._behind_start = False, True
-            self._start_queue_head()
+            held = self._queued[:1] == [self._held_behind_guide]
+            if self._start_queue_head() and held:
+                self._next_held = True
+                self._hold_started()
+                self._next_held = False
 
     def _alert(self, text: str) -> None:
         """What voice could not pass on, on the bar for a few seconds (the panel's note row went unseen, v8.1 test)."""

@@ -844,7 +844,9 @@ function addGuide(state: OverlayState, mark: GuideMark): OverlayState {
 }
 
 function finish(state: OverlayState, summary: string): OverlayState {
-  if (state.phase === "guiding") return { ...state, message: summary || GUIDE_FINISHED };
+  // A run that ends while its guide is paused leaves nothing to resume.
+  const guiding = state.phase === "guiding" || (state.phase === "paused" && state.resumeTo === "guiding");
+  if (guiding) return { ...state, phase: "guiding", message: summary || GUIDE_FINISHED };
   return ended({ ...state, phase: "done", message: summary, detail: "" });
 }
 

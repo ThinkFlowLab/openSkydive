@@ -164,6 +164,17 @@ describe("pause, confirm and undo", () => {
     expect(state.phase).toBe("working");
   });
 
+  it("ends a task that finishes while it is paused", () => {
+    const state = run(
+      [
+        { type: "paused", task: "t1", reason: "Paused", resumable: true },
+        { type: "done", task: "t1", summary: "Saved", steps: 1 },
+      ],
+      working(),
+    );
+    expect(state).toMatchObject({ phase: "done", message: "Saved", guide: null });
+  });
+
   it("asks before a risky action", () => {
     const state = reduce(working(), { type: "confirm", task: "t1", id: "c1", question: "Send this reply to Mara?", allow: "Send" });
     expect(state).toMatchObject({ phase: "confirm", confirm: { id: "c1", question: "Send this reply to Mara?", allow: "Send" } });
@@ -487,6 +498,27 @@ describe("guide mode", () => {
     const paused = run([mark(1, "Click Export, top right"), { type: "paused", task: "t1", reason: "Paused", resumable: true }], submitted("guide"));
     expect(paused.phase).toBe("paused");
     expect(reduce(paused, { type: "resumed", task: "t1" }).phase).toBe("guiding");
+  });
+
+  describe("when the agent finishes while the guide is paused", () => {
+    const paused = { type: "paused", task: "t1", reason: "Paused", resumable: true } as const;
+    const finished = (summary: string): OverlayState => run([paused, { type: "done", task: "t1", summary, steps: 0 }], guided());
+
+    it("keeps the pointers on screen with the summary", () => {
+      const state = finished("That's how you export");
+      expect(state).toMatchObject({ phase: "guiding", message: "That's how you export", guide: { title: "Click Export, top right" } });
+      expect(state.guides.map((guide) => guide.title)).toEqual(["Click Export, top right", "Then choose PDF"]);
+    });
+
+    it("walks through the remaining pointers, then ends with the summary", () => {
+      const second = reduce(finished("That's how you export"), { type: "ui/guideNext" });
+      expect(second).toMatchObject({ phase: "guiding", guide: { title: "Then choose PDF" } });
+      expect(reduce(second, { type: "ui/guideNext" })).toMatchObject({ phase: "done", guide: null, message: "That's how you export" });
+    });
+
+    it("says the guide is finished, not why it was paused, when the agent gave no summary", () => {
+      expect(finished("")).toMatchObject({ phase: "guiding", message: "Guide finished" });
+    });
   });
 });
 

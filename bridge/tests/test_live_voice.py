@@ -2004,6 +2004,30 @@ async def test_a_wait_with_nothing_on_its_way_or_with_voice_off_changes_nothing(
     await app.session.close()
 
 
+@pytest.mark.parametrize("paused", [True, False])
+async def test_a_request_behind_a_paused_guide_begins_held_once_the_user_is_through_it(paused):
+    agent = _Answers()
+    app = await _queued(agent)
+    if paused:
+        await app.send("pause", task="t1")
+    agent.finish.set()  # the guide's run ends, paused or not
+    for _ in range(50):
+        if app.of("voice_request"):
+            break
+        await asyncio.sleep(0.01)
+    app.live._clock = _Clock()
+    app.live._started_at = app.live._clock()
+    await app.send("voice_queue_wait", on=True)
+    app.live._clock.now += live_voice.START_WAIT_S + 1  # going through the pointers takes longer than a start may
+    await app.send("voice_queue_wait", on=False)
+    assert _requests(app) == [FIRST, FIRST]
+    before = len(app.of("paused"))
+    await app.send("follow_up", task="t1", text=FIRST, mode="guide", previous_request="Export this report", previous_summary="Done")
+    await asyncio.sleep(0.05)
+    assert len(app.of("paused")) - before == (1 if paused else 0)
+    await app.session.close()
+
+
 async def test_a_change_said_while_a_task_runs_still_steers():
     agent = Steerable([("Reading", "app.read()")] * 3, step_delay=SLOW)
     app = App(agent)
