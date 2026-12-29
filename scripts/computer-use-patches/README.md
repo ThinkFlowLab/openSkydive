@@ -266,6 +266,10 @@ Each patch's note says what it does in full. In short:
 - `0105-click-in-open-menus-and-lists-on-linux.patch`: on Linux an open menu or list is part of its window, also when it
   opens again, and its items can be clicked by point. Items of GTK 3 popup windows can also be clicked by number.
   Needs 0021 and 0085.
+- `0106-go-on-typing-in-the-editor-that-opens.patch`: on Linux text typed into a sheet goes on in the cell editor that
+  its first character opens, and text, a key or a paste for a paragraph of Writer without the caret leaves the text of
+  the others alone. Needs `0079-apply-a-number-typed-into-a-number-field.patch` and
+  `0104-refuse-keys-that-an-open-menu-would-take.patch`.
 
 ## Adding a patch
 

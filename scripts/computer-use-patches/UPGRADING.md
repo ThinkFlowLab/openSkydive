@@ -149,3 +149,4 @@ Issue: the upstream issue that reports the problem.
 | `0103-say-whether-a-password-field-took-every-character-on-windows` | Windows | `WindowKeyboardTests.cs` (`SecretTextTaken`) | Keep: develop's receipt does not say it | TODO |
 | `0104-refuse-keys-that-an-open-menu-would-take` | Linux | `test_linux_keys_with_an_open_menu.py` | Keep: its tests fail without it | TODO |
 | `0105-click-in-open-menus-and-lists-on-linux` | Linux | `test_linux_popup_windows.py` | Keep: its tests fail without it | TODO |
+| `0106-go-on-typing-in-the-editor-that-opens` | Linux | `test_linux_typing_opens_an_editor.py` | Keep: its tests fail without it | TODO |
