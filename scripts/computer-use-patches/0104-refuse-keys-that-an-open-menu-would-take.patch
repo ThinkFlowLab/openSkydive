@@ -1,0 +1,198 @@
+What: on Linux, keys sent by element number while a menu is open.
+  While a menu of the program was open, a key for another element could go to the menu and run its selected item, and
+  was reported as sent. Keys for any element but a menu or a menu item are now refused then, before every key and,
+  except in Firefox and Chrome, before the focus moves: "An open menu would take the keys". Those two close the open
+  list of a `<select>` when the focus moves to another control, so there the focus moves first. A menu is a shown
+  window that the window manager does not manage, of the same process, and of the type MENU, DROPDOWN_MENU or
+  POPUP_MENU. GTK 4 gives the type MENU also to a panel with a text field and to a tooltip, so its programs are left
+  out.
+Default behaviour changed: yes, on Linux, for keys, typed text and pasted text that name an element.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit refuses such keys.
+Test: tests/regression/test_linux_keys_with_an_open_menu.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
+index 9848e2c6..6a1883db 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
+@@ -29,6 +29,9 @@ def keyboard_intent(value):
+     return deepcopy(value)
+ 
+ 
++MENU_ROLES = frozenset(("menu", "menu bar", "popup menu", "menu item", "check menu item", "radio menu item"))
++
++
+ class NativeKeyboard:
+     requires_editable = False
+ 
+@@ -165,6 +168,16 @@ class NativeKeyboard:
+             "The original keyboard target role or enabled state changed.",
+             "input_unavailable",
+         )
++        if r["obj"] is not None and contract["unit"] != "prepare_receiver" and r["role"] not in MENU_ROLES:
++            require(
++                not self.desktop.menu_open(r["window"].pid)
++                or self.ax._gtk4(r["obj"])
++                or not r["ready"]
++                and self.target.call("Accessible", "get_toolkit_name", r["obj"]) in ("Gecko", "Chromium"),
++                "An open menu would take the keys. Close it with Escape sent to this window by its number (window=). "
++                "If that is refused, click an empty place in the window.",
++                "input_unavailable",
++            )
+         return r
+ 
+     def continuous_guard(self, contract, ctx, sequence):
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index dfac9062..413a0549 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -231,6 +231,19 @@ class X11:
+         )
+         return focus.id
+ 
++    def menu_open(self, pid):
++        menus = {self.atom("_NET_WM_WINDOW_TYPE_" + kind) for kind in ("MENU", "DROPDOWN_MENU", "POPUP_MENU")}
++        for window in self.root.query_tree().children:
++            try:
++                attrs = window.get_attributes()
++                if attrs.override_redirect and attrs.map_state == self.xlib.IsViewable:
++                    kinds = self.prop(window, "_NET_WM_WINDOW_TYPE", [])
++                    if menus & set(kinds) and pid in self.prop(window, "_NET_WM_PID", []):
++                        return True
++            except self.bad_window_error:
++                continue
++        return False
++
+     def prepare(self, instance, ctx, pointer=False):
+         if not self.can_input:
+             raise Failure(
+diff --git a/tests/regression/test_linux_keys_with_an_open_menu.py b/tests/regression/test_linux_keys_with_an_open_menu.py
+new file mode 100644
+index 00000000..fb413a67
+--- /dev/null
++++ b/tests/regression/test_linux_keys_with_an_open_menu.py
+@@ -0,0 +1,122 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++@pytest.fixture
++def load():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        yield lambda name: importlib.import_module("computer_use_linux." + name)
++
++
++def keyboard(load, *, sends="key_sequence", **facts):
++    keys = object.__new__(load("control.native_keyboard").NativeKeyboard)
++    window = SimpleNamespace(pid=7)
++    receiver = dict(role="text", enabled=True, obj="field", ready=True, window=window)
++    receiver.update(facts)
++    keys.receiver = lambda *args, **kwargs: receiver
++    keys.desktop = SimpleNamespace(open=True)
++    keys.desktop.menu_open = lambda pid: pid == 7 and keys.desktop.open
++    keys.ax = SimpleNamespace(_gtk4=lambda obj: False)
++    return keys, dict(target={}, within=(), role=receiver["role"], unit=sends)
++
++
++def test_keys_for_an_element_are_refused_while_a_menu_is_open(load):
++    keys, contract = keyboard(load)
++    with pytest.raises(load("contracts.protocol").Failure, match="open menu would take the keys") as refused:
++        keys.guard(contract, None)
++    assert refused.value.code == "input_unavailable"
++    keys.desktop.open = False
++    assert keys.guard(contract, None)["obj"] == "field"
++
++
++def test_a_button_is_an_element_too(load):
++    keys, contract = keyboard(load, role="push button menu")
++    with pytest.raises(load("contracts.protocol").Failure, match="open menu"):
++        keys.guard(contract, None)
++
++
++def test_a_panel_or_a_tooltip_of_gtk4_does_not_stop_the_keys(load):
++    keys, contract = keyboard(load)
++    keys.ax._gtk4 = lambda obj: obj == "field"
++    assert keys.guard(contract, None)["ready"]
++
++
++@pytest.mark.parametrize("toolkit, sent", (("Gecko", True), ("Chromium", True), ("gtk", False)))
++def test_a_list_that_a_browser_closes_when_the_focus_moves_does_not_stop_the_keys(load, toolkit, sent):
++    keys, contract = keyboard(load, ready=False, route=True, can_grab=True)
++    receiver = keys.receiver()
++
++    def call(interface, method, obj):
++        if method == "get_toolkit_name":
++            return toolkit
++        receiver["ready"], keys.desktop.open = True, False
++
++    keys.target = SimpleNamespace(call=call)
++    keys.desktop.require_idle_input = lambda: None
++    context = SimpleNamespace(deadline=0, sent=lambda: None)
++    if sent:
++        assert keys.prepare(None, contract, False, context, [])
++    else:
++        with pytest.raises(load("contracts.protocol").Failure, match="open menu"):
++            keys.prepare(None, contract, False, context, [])
++
++
++def test_a_menu_that_opens_between_the_keys_stops_them(load):
++    keys, contract = keyboard(load)
++    sequence = SimpleNamespace(validate=lambda: None)
++    keys.desktop.open = False
++    keys.continuous_guard(contract, None, sequence)
++    keys.desktop.open = True
++    with pytest.raises(load("contracts.protocol").Failure, match="open menu"):
++        keys.continuous_guard(contract, None, sequence)
++
++
++MENU = ("menu", "menu bar", "popup menu", "menu item", "check menu item", "radio menu item")
++
++
++@pytest.mark.parametrize("facts", ({"obj": None}, {"sends": "prepare_receiver"}, *({"role": role} for role in MENU)))
++def test_keys_for_the_window_or_the_menu_and_focus_alone_are_not_refused(load, facts):
++    keys, contract = keyboard(load, **facts)
++    assert keys.guard(contract, None)["ready"]
++
++
++class Window:
++    def __init__(self, kind, override=True, shown=True, gone=False, pid=7):
++        self.kind, self.gone, self.pid = kind, gone, pid
++        self.attributes = SimpleNamespace(override_redirect=override, map_state=2 if shown else 0)
++
++    def get_attributes(self):
++        if self.gone:
++            raise LookupError
++        return self.attributes
++
++
++@pytest.mark.parametrize(
++    "windows, menu",
++    (
++        ([Window("MENU")], True),
++        ([Window("POPUP_MENU", pid=8)], False),
++        ([Window(None), Window("TOOLTIP"), Window("COMBO"), Window("DROPDOWN_MENU")], True),
++        ([Window(None), Window("TOOLTIP"), Window("COMBO"), Window("NORMAL")], False),
++        ([Window("POPUP_MENU", override=False), Window("POPUP_MENU", shown=False)], False),
++        ([Window("POPUP_MENU", gone=True), Window("POPUP_MENU")], True),
++    ),
++)
++def test_a_menu_is_a_shown_unmanaged_window_that_says_so(load, windows, menu):
++    x11 = object.__new__(load("system.x11").X11)
++    x11.xlib, x11.bad_window_error = SimpleNamespace(IsViewable=2), LookupError
++    x11.root = SimpleNamespace(query_tree=lambda: SimpleNamespace(children=windows))
++    x11.atom = lambda name: name
++    kind = "_NET_WM_WINDOW_TYPE"
++    x11.prop = lambda window, name, default: (
++        [window.kind and kind + "_" + window.kind] if name == kind else [window.pid]
++    )
++    assert x11.menu_open(7) is menu

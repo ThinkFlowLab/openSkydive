@@ -261,6 +261,8 @@ Each patch's note says what it does in full. In short:
 - `0103-say-whether-a-password-field-took-every-character-on-windows.patch`: on Windows, the receipt for text typed into
   a password field says whether the field took every character, or that it cannot be told. The driver counts the
   signs that the field shows and reads no password; the number is in no receipt. Needs 0092 and 0093.
+- `0104-refuse-keys-that-an-open-menu-would-take.patch`: on Linux keys sent by element number are refused while a menu of
+  the program is open. Such a key could run the selected item of the menu.
 
 ## Adding a patch
 

@@ -147,3 +147,4 @@ Issue: the upstream issue that reports the problem.
 | `0101-keep-the-driver-at-full-speed-on-windows` | Windows | `FullSpeedTests.cs` | Keep: develop leaves the choice to Windows | TODO |
 | `0102-keep-the-line-breaks-of-typed-text-on-windows` | Windows | `WindowKeyboardTests.cs` (`RichEditorLineBreaks`) | Keep: develop sends a break to Notepad in a message that Notepad drops | TODO |
 | `0103-say-whether-a-password-field-took-every-character-on-windows` | Windows | `WindowKeyboardTests.cs` (`SecretTextTaken`) | Keep: develop's receipt does not say it | TODO |
+| `0104-refuse-keys-that-an-open-menu-would-take` | Linux | `test_linux_keys_with_an_open_menu.py` | Keep: its tests fail without it | TODO |
