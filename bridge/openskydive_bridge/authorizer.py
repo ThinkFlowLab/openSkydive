@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
@@ -149,15 +150,24 @@ def _past_the_trash(reading: Reading | None) -> bool:
         for site in reading.sites)
 
 
+# Letters and symbols by their category, but drawn as nothing: an empty Braille cell and the fillers of Hangul.
+_DRAWN_EMPTY = "\u2800\u3164\u115f\u1160\uffa0"
+
+
+def _shows(line: str) -> bool:
+    """Whether a person sees anything of this line. An accent, a space or a control character alone does not count."""
+    return any(unicodedata.category(c)[0] not in "CMZ" and c not in _DRAWN_EMPTY for c in line)
+
+
 def _all_told(command: Found, reading: Reading) -> bool:
     """Whether all that a step runs as a command can be read in the step itself, so that the model's word on it is about
     that command: every input goes there, once and in order, its text is written out, and it is more than a key alone
-    or an empty first line, which run what stands there already."""
+    or a first line that shows nothing, which run what stands there already."""
     if not all(site.method in TYPES and _shown(site) is not None for site in command.sites):
         return False
     typed = next((site.text or "" for site in command.sites if site.method != "press_key"), "")
     return (command.question is not None and not command.unsure and not command.more and _straight(reading)
-            and re.match(r"[^\S\r\n]*\S", typed) is not None)
+            and _shows(re.split(r"[\r\n]", typed)[0]))
 
 
 @ahead

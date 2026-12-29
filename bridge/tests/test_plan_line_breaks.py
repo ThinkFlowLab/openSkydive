@@ -180,3 +180,25 @@ async def test_harmless_lines_do_not_run_what_stands_at_the_prompt_unasked(text,
     allow, _, questions = authorizer_for(confirm=True)
     await allow("Type", step_code("cmd", typed(text)), harmless=True)
     assert bool(questions) is asked
+
+
+# A zero-width space, a byte order mark, a direction mark, a soft hyphen, a tag, a variation selector, an accent on
+# nothing, an unassigned character, an empty Braille cell and the four fillers of Hangul.
+@pytest.mark.parametrize("unseen", ["\u200b", "\ufeff", "\u200e", "\u00ad", "\U000e0041", "\ufe0f", "\u0301", "\u0378",
+                                    "\u2800", "\u3164", "\u115f", "\u1160", "\uffa0", " \u200b\u2800 "], ids=ascii)
+async def test_text_that_nobody_sees_does_not_run_what_stands_at_the_prompt_unasked(unseen):
+    in_window = Step("type", "Type", Expect(), window=0, text=unseen)
+    steps = ([replace(in_window, text=f"{unseen}\n")], [replace(in_window, text=f"{unseen}\r\ndir")],
+             [in_window, Step("key", "Go on", Expect(), window=0, text="return")])
+    for sent in steps:
+        allow, _, questions = authorizer_for(confirm=True)
+        for step in sent:
+            await allow(step.title, step_code("cmd", step), harmless=True)
+        assert len(questions) == 1, sent
+
+
+@pytest.mark.parametrize("text", ["\u200bdir", "e\u0301cho", "echo \u4f60\u597d", "\u4f60\u597d", "\U0001f600", ".", "dir\u200b\n"], ids=ascii)
+async def test_a_harmless_command_that_shows_is_not_asked_about(text):
+    allow, _, questions = authorizer_for(confirm=True)
+    await allow("Type", step_code("cmd", typed(text)), harmless=True)
+    assert not questions

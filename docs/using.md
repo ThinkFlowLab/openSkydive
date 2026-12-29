@@ -146,7 +146,8 @@ while its terminal pane is open), Script Editor and Automator on macOS, and the 
 Windows. The question shows the whole typed command, and **Allow** stays greyed out until all of it was on screen. For text from
 the clipboard, a dropped file or a Run button, it says that it cannot show what would run. It does not ask again for the
 Enter right after a typed command that you allowed, in the same place, nor for the later clicks of repeated clicking
-that you agreed to.
+that you agreed to. Safe mode always asks about text whose first line is empty or invisible, because it may run what already
+stands there.
 
 Which app a step means, openSkydive finds out by itself. It lists the apps again when the step gives a number of an
 earlier list, and reads an app that is not in any list, which opens it if it is closed. On Windows it waits only for
