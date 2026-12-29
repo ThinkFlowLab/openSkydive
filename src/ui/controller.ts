@@ -121,7 +121,7 @@ const takesCard = (state: OverlayState): boolean => RESTS.includes(state.phase) 
 
 /** Whether the person dismisses the card about the settings or sends a request from it; another agent's request does neither. */
 const leavesCard = (state: OverlayState, input: OverlayInput): boolean =>
-  onCard(state) && (input.type === "ui/dismiss" || (input.type === "ui/submit" && input.fromAgent !== true));
+  onCard(state) && (input.type === "ui/dismiss" || input.type === "ui/submit") && input.fromAgent !== true;
 
 /** What a follow-up tells the agent about the task before it: the last turn kept. */
 function recap(state: OverlayState): { previous_request: string; previous_summary: string } {
@@ -302,7 +302,7 @@ export class Controller {
       case "setPreferences":
         return this.setPreferences(intent.chosen);
       case "dismiss":
-        return this.apply({ type: "ui/dismiss" });
+        return this.apply({ type: "ui/dismiss", fromAgent: intent.remote === true });
       case "retry":
         return this.retry();
       case "openPane":

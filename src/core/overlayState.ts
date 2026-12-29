@@ -437,7 +437,7 @@ export type UiAction =
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
-  | { type: "ui/dismiss" }
+  | { type: "ui/dismiss"; fromAgent?: boolean }
   | MicAction
   | KeptChoice
   | AskAction

@@ -927,16 +927,31 @@ describe("settings that could not be read", () => {
     expect((await dismissed()).phase).toBe("idle");
   });
 
-  it("come back after another agent's task took their place, and not after the person sent a request from them", async () => {
-    untold = ["Told."];
-    await controller.tellUnreadSettings();
-    controller.handle({ type: "submit", text: "From an agent", remote: "r1" });
-    expect(last().phase).toBe("thinking");
-    transport.deliver(done);
-    expect(await dismissed()).toMatchObject({ ...card, detail: "Told." });
-    controller.handle({ type: "submit", text: "Mine" });
-    transport.deliver(done);
-    expect((await dismissed()).phase).toBe("idle");
+  describe.each(["run_task", "drive"] as const)("after another agent's %s took their place", (type) => {
+    const agentsTask = async (): Promise<OverlayState> => {
+      const request = { type, text: "From an agent", mode: "act", request: "r1" } as const;
+      for (const intent of routeRemote(request, controller.current, false)) controller.handle(intent);
+      await settle();
+      expect(last()).toMatchObject({ phase: "thinking", request: "From an agent" });
+      transport.deliver(done);
+      return dismissed();
+    };
+    beforeEach(async () => {
+      untold = ["Told."];
+      await controller.tellUnreadSettings();
+      expect(await agentsTask()).toMatchObject({ ...card, detail: "Told." });
+    });
+
+    it("come back until the person dismisses them", async () => {
+      expect((await dismissed()).phase).toBe("idle");
+      expect((await agentsTask()).phase).toBe("idle");
+    });
+
+    it("come back until the person sends a request from them", async () => {
+      controller.handle({ type: "submit", text: "Mine" });
+      transport.deliver(done);
+      expect((await dismissed()).phase).toBe("idle");
+    });
   });
 
   it.each([

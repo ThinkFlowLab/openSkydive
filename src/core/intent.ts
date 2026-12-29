@@ -66,7 +66,8 @@ export type Intent =
   | { type: "guideNext" }
   /** The settings changed: the view a task goes to, and what the agent may see. */
   | { type: "setPreferences"; chosen: Chosen }
-  | { type: "dismiss" }
+  /** `remote`: another agent's request clears the bar for its task. */
+  | { type: "dismiss"; remote?: true }
   /** Opens the Settings window on a pane. */
   | { type: "openPane"; pane: Pane }
   /** Opens the first-run setup / permissions wizard. */

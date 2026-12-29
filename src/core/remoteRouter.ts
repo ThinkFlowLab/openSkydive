@@ -33,7 +33,7 @@ export function routeRemote(request: RemoteRequest, state: OverlayState, atKeybo
     case "drive": {
       const remote = request.request;
       if (isRunning(state.phase) || (atKeyboard && boxInUse(state))) return remote === undefined ? [] : [{ type: "declineRemote", request: remote }];
-      return [{ type: "dismiss" }, { type: "open", remote: true }, startOf(request)];
+      return [{ type: "dismiss", remote: true }, { type: "open", remote: true }, startOf(request)];
     }
     case "stop":
       return [{ type: "stop" }];
