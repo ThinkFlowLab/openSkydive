@@ -258,7 +258,7 @@ def test_waiting_ends_with_what_is_missing():
     world = World(fixed)
     with pytest.raises(SystemExit, match="nothing opened"):
         world.desk.until(lambda: None, "nothing opened")
-    assert world.at == 40.0 and world.desk.until(lambda: "it", "x") == "it"
+    assert world.at == 120.0 and world.desk.until(lambda: "it", "x") == "it"
 
 
 def test_a_held_key_is_let_go_and_only_then_is_the_next_place_tried():

@@ -434,9 +434,9 @@ class ElementLabels:
         A read of one element (``element``, or a part of the result ``without_element_reads`` leaves out) gives its words
         only: it shows nothing around the element, so it does not say whether the element is still an item of a menu."""
         text = _text(result)
-        if "Tree:" not in text:
-            return
         tree = _read_tree(text)
+        if tree is None:
+            return
         if element and tree.element is not None:  # what it is now, not what an earlier task saw
             for table in (self._earlier.words, self._earlier.risky):
                 table.pop(tree.element, None)
@@ -923,7 +923,7 @@ def apps_read(text: str) -> frozenset[str]:
 
 @ahead
 def _read_tree(text: str) -> _Tree | None:
-    if "Tree:" not in text:
+    if "Tree:" not in text and "Scope: application menu." not in text:
         return None
     apps = apps_read(text)
     try:

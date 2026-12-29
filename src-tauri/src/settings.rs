@@ -201,6 +201,11 @@ pub struct Settings {
     /// The voice the person picked; none until they do, and then their keys decide (`voice_setup::in_use`).
     #[serde(deserialize_with = "picked_voice")]
     pub voice_source: Option<VoiceSource>,
+    /// Local ASR + Chat only. The matching key lives in the system keychain.
+    #[serde(deserialize_with = "known_or_default")]
+    pub voice_chat_address: Option<String>,
+    #[serde(deserialize_with = "known_or_default")]
+    pub voice_chat_model: Option<String>,
     /// Where the person left cloud voice's switch, for the voice in use; none until they click it.
     pub voice_on: Option<bool>,
     /// The picture boxes the person ticked, for each provider.
@@ -328,6 +333,8 @@ impl Default for Settings {
             pause_on_input: true,
             voice_approvals: true,
             voice_source: None,
+            voice_chat_address: None,
+            voice_chat_model: None,
             voice_on: None,
             voice_pictures: BTreeMap::new(),
             language: Language::Auto,
@@ -412,6 +419,8 @@ impl Settings {
             setup_seen: self.setup_seen || before.setup_seen,
             mode: before.mode,
             voice_on: before.voice_on,
+            voice_chat_address: before.voice_chat_address.clone(),
+            voice_chat_model: before.voice_chat_model.clone(),
             voice_pictures: before.voice_pictures.clone(),
             last_version: before.last_version.clone(),
             ..self
@@ -497,6 +506,8 @@ impl Settings {
         let reached = |now: &Settings| (now.model.clone(), now.custom_address.clone(), now.server_addresses.clone(), now.qwen_workspace.clone());
         reached(self) != reached(after)
             || (self.brain(), self.voice_source) != (after.brain(), after.voice_source)
+            || (after.voice_source == Some(VoiceSource::AsrChat)
+                && (self.voice_chat_address != after.voice_chat_address || self.voice_chat_model != after.voice_chat_model))
             || self.confirm_risky != after.confirm_risky
             || self.confirm_all != after.confirm_all
             || self.pause_on_input != after.pause_on_input

@@ -7,7 +7,7 @@ brings your app back at the edges of the task (see its docstring). Only macOS ca
 apps forward here; elsewhere nothing is read or brought back.
 
 In Act mode a task's app is brought forward, so you can see the agent work (in Background mode it is not), by
-the name computer-use gives it (``app_shower``): macOS opens the running app's bundle as the Dock does
+the name computer-use gives it (``app_shower``): macOS activates the running app through Launch Services
 (``MacShow``), Windows restores and raises its window (``WindowsShow``). Neither sends a key or a click, so it
 is no input of anyone's for hands_off to count. Elsewhere nothing is brought forward.
 
@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable, Protocol, TypeVar, runtime_checkable
 
-from . import driver_patches
+from . import driver_patches, mac_activation
 from .window_app import names_of_window
 
 log = logging.getLogger(__name__)
@@ -65,12 +65,11 @@ class Foreground(Protocol):
 
 
 class MacForeground:
-    """Reads the front app from Launch Services and brings one forward the way the Dock does.
+    """Reads the front app from Launch Services and brings one forward through it (``mac_activation``).
 
-    ``open -a`` goes through Launch Services, as clicking the app in the Dock would; an app with
-    no window open may open one. ``NSRunningApplication activateWithOptions:`` was tried first:
+    ``NSRunningApplication activateWithOptions:`` was tried first:
     from the bridge, a background process, it returned YES and left the other app in front
-    (macOS 26). Neither needs a permission: no Accessibility, no Automation and no Apple events.
+    (macOS 26). Neither needs a permission: no Accessibility and no Automation.
     """
 
     def front(self) -> int | None:
@@ -93,10 +92,10 @@ class MacForeground:
             path = _value(_BUNDLE.search(_lsappinfo("info", "-only", "bundlepath", asn))) if asn else None
             if path is None:
                 return False  # it has quit, or has no bundle to open
-            opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
+            mac_activation.bring_back(path)
         except (OSError, subprocess.SubprocessError):
             return False
-        return opened.returncode == 0
+        return True
 
     def name(self, app: int) -> str | None:
         try:
@@ -315,18 +314,18 @@ def running_bundle(listing: str, name: str) -> str | None:
 
 
 class MacShow:
-    """Brings a running app forward by opening its bundle, as clicking it in the Dock does: macOS switches to the
-    Space its window is on and shows a minimized window again. An app that is not running is not started here."""
+    """Brings a running app forward (``mac_activation``): macOS switches to the Space its window is on, shows a hidden
+    app again, and a minimized window when the app shows no other. An app that is not running is not started here."""
 
     def __call__(self, name: str, titles: tuple[str, ...] = (), wanted: Wanted = lambda: True) -> bool:
         try:
             path = running_bundle(_lsappinfo("list"), name)
             if path is None or not wanted():
                 return False
-            opened = subprocess.run(["/usr/bin/open", "-a", path], capture_output=True, timeout=_TIMEOUT)
+            mac_activation.bring_forward(path, wanted, mac_activation.FIRST_SCRIPT_S)
         except (OSError, subprocess.SubprocessError):
             return False
-        return opened.returncode == 0
+        return True  # also when no longer wanted: the app may be in front, and the caller then brings yours back
 
 
 Window = tuple[int, str, str]  # the window, its title, its program's file name without .exe
@@ -411,20 +410,23 @@ def _helper_command(target: int, front: int) -> list[str] | None:
     return [python, "-I", "-S", str(Path(__file__).with_name("windows_activation.py")), str(target), str(front)]
 
 
-
-def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
+def ask_a_new_process(target: int, front: int, wanted: Wanted) -> bool:
     """Let a process that has just started ask Windows, as the driver does. It is ended after ``_HELPER_SECONDS``, and
-    as soon as the window is not wanted, so that it cannot bring the window forward later."""
+    as soon as the window is not wanted, so that it cannot bring the window forward later.
+
+    Whether one was started. What Windows answered is not said: only the window in front tells."""
+    started = False
     try:
         command = _helper_command(target, front)
         if command is None:
             log.info("The driver cannot bring a window forward for the bridge (patch 0075 is not there)")
-            return
+            return False
         if not wanted():
-            return
+            return False
         until = time.monotonic() + _HELPER_SECONDS
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+            started = True
             try:
                 while (still := wanted()) and time.monotonic() < until:
                     try:
@@ -432,13 +434,14 @@ def ask_a_new_process(target: int, front: int, wanted: Wanted) -> None:
                     except subprocess.TimeoutExpired:
                         continue
                     log.info("A new process asked for the window: %s", said.decode("ascii", "replace").strip()[:40])
-                    return
+                    return True
                 log.info("A new process was ended before it had asked for the window: %s",
                          "it took too long" if still else "the window is no longer wanted")
             finally:
                 process.kill()  # nothing for one that has ended
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as error:
         log.info("A new process could not ask for the window: %s", type(error).__name__)
+    return started
 
 
 _HELPER_SECONDS = 1.0
@@ -449,16 +452,19 @@ _SETTLE_SECONDS = 0.3  # Windows may show a granted window in front a moment aft
 class WindowsShow:
     """Restores the app's window if it is minimized and makes it the foreground window (user32, through ctypes).
 
-    Windows lets a process that has not had the last input take the foreground only in some cases. When
-    ``SetForegroundWindow`` is refused, ``ask`` has a process that has just started make the call, with the same
-    foreground check as the driver. Joining the input of the window in front (``AttachThreadInput``) does not
-    do: Windows denies it for a Store app such as Settings or Calculator. No key or click is sent, and nothing is
-    asked when another window came forward since, as the person may have gone there, or once ``wanted`` says no.
+    Windows lets a process that has not had the last input take the foreground only in some cases, so ``ask`` has a
+    process that has just started call ``SetForegroundWindow``, with the same foreground check as the driver. The bridge
+    does not try first: a call that Windows refuses can tell other programs that the window is in front before it is, and
+    they are not told again once it is, so that the window's own app may go on as if it were covered. The bridge calls
+    only where no process could be started; after one that was, what it did is not known, and nothing more is tried.
+    Joining the input of the window in front (``AttachThreadInput``) does not do: Windows denies it for a Store app such
+    as Settings or Calculator. No key or click is sent, and nothing is asked when another window came forward since, as
+    the person may have gone there, or once ``wanted`` says no.
     ``windows`` lists the top-level windows, front-most first (given for tests, as the others are).
     """
 
     def __init__(self, user32=None, kernel32=None, windows: Callable[[], list[Window]] | None = None,
-                 ask: Callable[[int, int, Wanted], None] = ask_a_new_process,
+                 ask: Callable[[int, int, Wanted], bool] = ask_a_new_process,
                  names_of: Callable[[int], tuple[str, ...]] = names_of_window):
         self._user32 = user32 if user32 is not None else _user32()
         self._kernel32 = kernel32 if kernel32 is not None else _kernel32()
@@ -547,17 +553,17 @@ class WindowsShow:
             before = u.GetForegroundWindow() or 0
             if not self._restore(window, wanted):
                 return False
-            granted = u.SetForegroundWindow(window)
-            front = self._settled(window, before, wanted) if granted else u.GetForegroundWindow() or 0
+            front = u.GetForegroundWindow() or 0
             if front == window:
                 return True
             if before and front and front != before:
                 log.info("Another window came forward, so the task's window stays behind")
                 return False
-            if not wanted():
-                log.info("The task's window is no longer wanted in front, so it is not asked for again")
-                return False
-            self._ask(window, front, wanted)
+            if not self._ask(window, front, wanted):
+                if (u.GetForegroundWindow() or 0) not in (0, front) or not wanted():
+                    log.info("The task's window is no longer wanted in front, or another one came: it is not asked for")
+                    return False
+                u.SetForegroundWindow(window)
             return self._settled(window, front, wanted) == window
         except (OSError, AttributeError, ValueError, TypeError):
             return False

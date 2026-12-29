@@ -38,7 +38,7 @@ const box = document.querySelector('textarea'), name = location.hash.slice(1);
 box.focus();
 setInterval(() => { document.title = `${name}: ${box.value}|${box.selectionStart}-${box.selectionEnd}|`; }, 50);
 </script>"""
-OPENS_WITHIN_S = 40.0
+OPENS_WITHIN_S = 120.0  # Edge took 36 s on a hosted runner
 SETTLES_IN_S = 0.8
 MANY, FEW = 20, 3
 NOT_SENT = "Effect: none"

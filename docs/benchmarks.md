@@ -232,6 +232,12 @@ end of the sentence, or the moment a typed task was sent. "Hearing" is the time 
 "Between steps" is time after it in which neither the model nor a tool call runs, or a tool call that had not ended
 when the run did.
 `python qa/live/run_profile.py DIR` collects a folder's profiles on one page.
+In `runs.jsonl`, a run's `profile` has `model_calls`, each call's start and length, and the run has `driver_calls`, for the live tasks
+and the comparison demo: what each call to the driver did, such as an accessibility read, a screenshot or a click, and how long
+each action took. Both hold times and fixed words only. They are read from the run log and from the driver's own log
+(`~/.computer-use/logs`, or where `COMPUTER_USE_LOG_DIR` says). That log also holds the code and text of the screen, so it is not
+copied to the results. `driver_calls` is `null` when it could not be read. Close other copies of openSkydive first:
+their calls during a run would be counted too.
 The run logs behind them are in the results folder (`<label>.logs`, or `logs/<sentence>` for the spoken tasks), or where `OPENSKYDIVE_RUN_LOGS` says;
 `scripts/run-times.py` takes that folder as its argument.
 

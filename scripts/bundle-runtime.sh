@@ -79,3 +79,5 @@ PYTHONPATH="$ROOT/bridge" "$RUNTIME/bin/python3" -B -s "$ROOT/scripts/check_left
   "${left_out[@]}" "$RUNTIME/lib/python3.12/site-packages"
 PYTHONPATH="$ROOT/bridge" "$RUNTIME/bin/python3" -B -s "$ROOT/scripts/check_runtime.py"
 echo "Runtime: $RUNTIME ($(du -sh "$RUNTIME" | cut -f1))"
+# The largest packages and folders of the runtime as it ships, with its bytecode.
+"$RUNTIME/bin/python3" -B -s "$ROOT/scripts/runtime_sizes.py" "$RUNTIME"

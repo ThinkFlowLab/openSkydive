@@ -1799,6 +1799,9 @@
     },
     "voice": {
       "noAnswer": "助手运行环境没有响应。请重新安装 openSkydive，或在源码目录中运行 scripts/start.sh。",
+      "chatAddress": "请使用 HTTPS 或本机 HTTP 地址，不要包含登录信息、查询参数或片段。",
+      "chatModel": "请输入此服务器的聊天模型名称。",
+      "chatKey": "请输入此服务器的聊天密钥。",
       "setUpFirst": "请先配置此语音。",
       "downloading": "语音模型正在下载。",
       "notStarted": "无法开始下载：{error}",

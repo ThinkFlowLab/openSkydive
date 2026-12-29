@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, CHAT_MODEL_VARIABLE, AsrChatLive
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import CLARIFY_EN, CLARIFY_ZH
 from openskydive_bridge.messages import Message
@@ -148,7 +148,7 @@ async def local_chat(*sentences):
     app = App()
     asr = ScriptedAsr([words for words, _ in sentences])
     transport = _mock_transport([reply for _, reply in sentences], [])
-    app.live.providers = {"asr-chat": lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:1/v1"},
+    app.live.providers = {"asr-chat": lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:1/v1", CHAT_MODEL_VARIABLE: "local-vlm"},
                                                           asr_factory=lambda: asr, transport=transport)}
     await app.send("set_live_voice", on=True, voice_provider="asr-chat")
     return app

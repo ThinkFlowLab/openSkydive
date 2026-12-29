@@ -9,125 +9,125 @@ Reported input window: unknown
 Window 0: "Other - Google Chrome" (outside read scope); window=0
 Tree: full
 AX: collected; Image: not requested.
-0 window Two - Google Chrome, Value: ￼, Secondary Actions: doDefault, showContextMenu
-	1 container Value: ￼￼, Secondary Actions: doDefault, showContextMenu
-		2 container Value: ￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-			3 button Minimize, Secondary Actions: showContextMenu | 4 button Maximize, Secondary Actions: showContextMenu
-			5 button (hidden) Restore, Value: "", Secondary Actions: showContextMenu
-			6 button Close, Secondary Actions: showContextMenu
-			7 static text (hidden) Untitled - Google Chrome, Value: "", Secondary Actions: doDefault, showContextMenu
-			8 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-				9 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				10 container Value: ￼￼￼, Secondary Actions: doDefault, showContextMenu
-					Toolbar: 11 toolbar Selected children: 0, Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
+0 window Two - Google Chrome, Value: ￼, Secondary Actions: "doDefault", "showContextMenu"
+	1 container Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
+		2 container Value: ￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+			3 button Minimize, Secondary Actions: "showContextMenu" | 4 button Maximize, Secondary Actions: "showContextMenu"
+			5 button (hidden) Restore, Value: "", Secondary Actions: "showContextMenu"
+			6 button Close, Secondary Actions: "showContextMenu"
+			7 static text (hidden) Untitled - Google Chrome, Value: "", Secondary Actions: "doDefault", "showContextMenu"
+			8 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+				9 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				10 container Value: ￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+					Toolbar: 11 toolbar Selected children: 0, Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
 						12 button (disabled) Back
 							Description: "Press to go back, context menu to see history"
 						13 button (disabled) Forward
 							Description: "Press to go forward, context menu to see history"
-						14 button Reload, Description: Reload this page, Secondary Actions: showContextMenu
-						15 button (hidden) Home, Description: Open the home page, Value: "", Secondary Actions: showContextMenu
-						16 button (hidden) Open tab in split view, Value: "", Secondary Actions: open, showContextMenu
-						17 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-							18 button (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							19 button View site information, Value: ￼, Secondary Actions: showContextMenu
-								20 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							21 text field (text-input) Address and search bar, Placeholder: Search Google or type a URL, Value: 127.0.0.1:37859/Two, Secondary Actions: activate, showContextMenu
-							44 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-								101 button Bookmark this tab, Value: ￼, Secondary Actions: showContextMenu
-									102 unknown (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						114 button You, Value: Sign in to Chrome?, Secondary Actions: showContextMenu
-						115 button (hidden) Hidden toolbar buttons, Value: "", Secondary Actions: open, showContextMenu
-						116 button Chrome, Description: Customize and control Google Chrome, Secondary Actions: open, showContextMenu
-					Toolbar: 117 toolbar (hidden) Bookmarks, Selected children: 0, Value: ￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-						118 button (hidden) Apps, Description: Show apps, Value: "", Secondary Actions: showContextMenu
-						119 button (hidden) Managed bookmarks, Value: "", Secondary Actions: open, showContextMenu
-						Toolbar: 120 toolbar (hidden) Saved Tab Groups, Selected children: 0, Value: ￼, Secondary Actions: doDefault, showContextMenu
-							121 button (hidden) Tab groups, Value: "", Secondary Actions: open, showContextMenu
-						122 separator (hidden) Separator, Value: "", Secondary Actions: doDefault, showContextMenu
-						123 button (hidden) Menu containing hidden bookmarks, Description: Hidden bookmarks, Value: "", Secondary Actions: open, showContextMenu
-						124 button (hidden) All Bookmarks, Value: "", Secondary Actions: open, showContextMenu
-						125 separator (hidden) Separator, Value: "", Secondary Actions: doDefault, showContextMenu
-					126 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				127 container Value: ￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-					128 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					129 container Value: ￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-						130 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							131 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						132 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						133 container Value: "", Secondary Actions: doDefault, showContextMenu
-						Region: 134 web area (reports focus) Two, Document text: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: doDefault, scrollBackward, 6 more actions (details: element 134)
-							135 container Value: Two, Secondary Actions: clickAncestor, showContextMenu
-								136 static text Two, Secondary Actions: clickAncestor, showContextMenu
-							137 container Value: ￼￼￼￼￼￼, Secondary Actions: clickAncestor, showContextMenu
-								138 button Count up, Secondary Actions: showContextMenu | 139 button Delete draft, Secondary Actions: showContextMenu | 140 button Twin, Secondary Actions: showContextMenu | 141 button Twin, Secondary Actions: showContextMenu | 142 button (disabled) Locked
-								143 link More news, Secondary Actions: jump, showContextMenu
-									144 static text Secondary Actions: clickAncestor, showContextMenu
-							145 container Value: ￼￼￼, Secondary Actions: clickAncestor, showContextMenu
-								146 check box (off) Rush order, Value: "", Secondary Actions: check, showContextMenu | 147 check box (on) Gift wrap, Value: "", Secondary Actions: showContextMenu, uncheck | 148 text field Secret code, Protected: true, Value: <unavailable>, Secondary Actions: activate, showContextMenu
-							149 unknown Value: 1, Secondary Actions: clickAncestor, showContextMenu
-								150 static text 1, Secondary Actions: clickAncestor, showContextMenu
-							151 unknown Value: 2, Secondary Actions: clickAncestor, showContextMenu
-								152 static text 2, Secondary Actions: clickAncestor, showContextMenu
-							153 unknown Value: 3, Secondary Actions: clickAncestor, showContextMenu
-								154 static text 3, Secondary Actions: clickAncestor, showContextMenu
-							155 unknown Value: 4, Secondary Actions: clickAncestor, showContextMenu
-								156 static text 4, Secondary Actions: clickAncestor, showContextMenu
-						240 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						241 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					242 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-						243 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-							244 static text (hidden) Create split view, Value: "", Secondary Actions: doDefault, showContextMenu
-					245 container Value: "", Secondary Actions: doDefault, showContextMenu
-					246 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					247 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					248 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					249 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				250 container (hidden) Infobar Container, Value: ￼, Secondary Actions: doDefault, showContextMenu
-					251 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				252 container (hidden) Value: ￼￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-					253 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					254 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					255 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					256 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					257 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				258 container (hidden) Value: ￼￼, Secondary Actions: doDefault, showContextMenu
-					259 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					260 slider (hidden) Side Panel Resize Handle (draggable), Maximum: 0.0, Small step: 0.0, Value: "", Range value: 0.0, Secondary Actions: doDefault, showContextMenu
-				261 container Value: ￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-					263 button Tab search, Secondary Actions: open, showContextMenu [262 container Value: ￼, Secondary Actions: doDefault, showContextMenu]
-					264 container Value: ￼￼, Secondary Actions: doDefault, showContextMenu
-						Region: 265 tab group Selected children: 1, Value: ￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-							266 tab (selectable) One, Value: ￼￼, Secondary Actions: doDefault, showContextMenu
+						14 button Reload, Description: Reload this page, Secondary Actions: "showContextMenu"
+						15 button (hidden) Home, Description: Open the home page, Value: "", Secondary Actions: "showContextMenu"
+						16 button (hidden) Open tab in split view, Value: "", Secondary Actions: "open", "showContextMenu"
+						17 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+							18 button (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+							19 button View site information, Value: ￼, Secondary Actions: "showContextMenu"
+								20 unknown (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+							21 text field (text-input) Address and search bar, Placeholder: Search Google or type a URL, Value: 127.0.0.1:37859/Two, Secondary Actions: "activate", "showContextMenu"
+							44 container Value: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+								101 button Bookmark this tab, Value: ￼, Secondary Actions: "showContextMenu"
+									102 unknown (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						114 button You, Value: Sign in to Chrome?, Secondary Actions: "showContextMenu"
+						115 button (hidden) Hidden toolbar buttons, Value: "", Secondary Actions: "open", "showContextMenu"
+						116 button Chrome, Description: Customize and control Google Chrome, Secondary Actions: "open", "showContextMenu"
+					Toolbar: 117 toolbar (hidden) Bookmarks, Selected children: 0, Value: ￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+						118 button (hidden) Apps, Description: Show apps, Value: "", Secondary Actions: "showContextMenu"
+						119 button (hidden) Managed bookmarks, Value: "", Secondary Actions: "open", "showContextMenu"
+						Toolbar: 120 toolbar (hidden) Saved Tab Groups, Selected children: 0, Value: ￼, Secondary Actions: "doDefault", "showContextMenu"
+							121 button (hidden) Tab groups, Value: "", Secondary Actions: "open", "showContextMenu"
+						122 separator (hidden) Separator, Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						123 button (hidden) Menu containing hidden bookmarks, Description: Hidden bookmarks, Value: "", Secondary Actions: "open", "showContextMenu"
+						124 button (hidden) All Bookmarks, Value: "", Secondary Actions: "open", "showContextMenu"
+						125 separator (hidden) Separator, Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					126 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				127 container Value: ￼￼￼￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+					128 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					129 container Value: ￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+						130 container (hidden) Value: ￼, Secondary Actions: "doDefault", "showContextMenu"
+							131 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						132 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						133 container Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						Region: 134 web area (reports focus) Two, Document text: ￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼￼, Secondary Actions: "doDefault", "scrollBackward", 6 more actions (details: element 134)
+							135 container Value: Two, Secondary Actions: "clickAncestor", "showContextMenu"
+								136 static text Two, Secondary Actions: "clickAncestor", "showContextMenu"
+							137 container Value: ￼￼￼￼￼￼, Secondary Actions: "clickAncestor", "showContextMenu"
+								138 button Count up, Secondary Actions: "showContextMenu" | 139 button Delete draft, Secondary Actions: "showContextMenu" | 140 button Twin, Secondary Actions: "showContextMenu" | 141 button Twin, Secondary Actions: "showContextMenu" | 142 button (disabled) Locked
+								143 link More news, Secondary Actions: "jump", "showContextMenu"
+									144 static text Secondary Actions: "clickAncestor", "showContextMenu"
+							145 container Value: ￼￼￼, Secondary Actions: "clickAncestor", "showContextMenu"
+								146 check box (off) Rush order, Value: "", Secondary Actions: "check", "showContextMenu" | 147 check box (on) Gift wrap, Value: "", Secondary Actions: "showContextMenu", "uncheck" | 148 text field Secret code, Protected: true, Value: <unavailable>, Secondary Actions: "activate", "showContextMenu"
+							149 unknown Value: 1, Secondary Actions: "clickAncestor", "showContextMenu"
+								150 static text 1, Secondary Actions: "clickAncestor", "showContextMenu"
+							151 unknown Value: 2, Secondary Actions: "clickAncestor", "showContextMenu"
+								152 static text 2, Secondary Actions: "clickAncestor", "showContextMenu"
+							153 unknown Value: 3, Secondary Actions: "clickAncestor", "showContextMenu"
+								154 static text 3, Secondary Actions: "clickAncestor", "showContextMenu"
+							155 unknown Value: 4, Secondary Actions: "clickAncestor", "showContextMenu"
+								156 static text 4, Secondary Actions: "clickAncestor", "showContextMenu"
+						240 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						241 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					242 container (hidden) Value: ￼, Secondary Actions: "doDefault", "showContextMenu"
+						243 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+							244 static text (hidden) Create split view, Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					245 container Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					246 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					247 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					248 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					249 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				250 container (hidden) Infobar Container, Value: ￼, Secondary Actions: "doDefault", "showContextMenu"
+					251 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				252 container (hidden) Value: ￼￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+					253 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					254 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					255 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					256 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					257 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				258 container (hidden) Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
+					259 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					260 slider (hidden) Side Panel Resize Handle (draggable), Maximum: 0.0, Small step: 0.0, Value: "", Range value: 0.0, Secondary Actions: "doDefault", "showContextMenu"
+				261 container Value: ￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+					263 button Tab search, Secondary Actions: "open", "showContextMenu" [262 container Value: ￼, Secondary Actions: "doDefault", "showContextMenu"]
+					264 container Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
+						Region: 265 tab group Selected children: 1, Value: ￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+							266 tab (selectable) One, Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
 								267 button (disabled, hidden) Mute tab, Value: ""
-								268 button Close, Secondary Actions: showContextMenu
-							269 tab (selected) Two - Memory usage - 37.2 MB, Value: ￼￼, Secondary Actions: doDefault, showContextMenu
+								268 button Close, Secondary Actions: "showContextMenu"
+							269 tab (selected) Two - Memory usage - 37.2 MB, Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
 								270 button (disabled, hidden) Mute tab, Value: ""
-								271 button Close, Secondary Actions: showContextMenu
-							272 tab (focusable) Three, Value: ￼￼, Secondary Actions: doDefault, showContextMenu
+								271 button Close, Secondary Actions: "showContextMenu"
+							272 tab (focusable) Three, Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
 								273 button (disabled, hidden) Mute tab, Value: ""
-								274 button Close, Secondary Actions: showContextMenu
-							275 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						276 container Value: "", Secondary Actions: doDefault, showContextMenu
-					277 button New Tab, Description: New tab, Secondary Actions: showContextMenu | 278 container Value: "", Secondary Actions: doDefault, showContextMenu
-				279 container (hidden) Value: ￼￼￼￼, Secondary Actions: doDefault, showContextMenu
-					280 container (hidden) Value: ￼￼, Secondary Actions: doDefault, showContextMenu
+								274 button Close, Secondary Actions: "showContextMenu"
+							275 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						276 container Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					277 button New Tab, Description: New tab, Secondary Actions: "showContextMenu" | 278 container Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				279 container (hidden) Value: ￼￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+					280 container (hidden) Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
 						281 button (disabled, hidden) Collapse tabs (Ctrl+Shift+L), Value: ""
-						282 container (hidden) Value: ￼￼, Secondary Actions: doDefault, showContextMenu
-							283 button (hidden) Tab groups, Value: "", Secondary Actions: open, showContextMenu
-							284 button (hidden) Tab search, Value: "", Secondary Actions: showContextMenu
-					285 container (hidden) Value: ￼￼￼, Secondary Actions: doDefault, showContextMenu
-						286 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-						287 container (hidden) Value: ￼, Secondary Actions: doDefault, showContextMenu
-							288 button (hidden) New tab, Value: "", Secondary Actions: showContextMenu
-						289 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-					290 slider (hidden) Vertical Tab Strip Resize Handle (Draggable), Maximum: 0.0, Small step: 0.0, Value: "", Range value: 0.0, Secondary Actions: doDefault, showContextMenu
-					291 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				292 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				293 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				294 container Value: "", Secondary Actions: doDefault, showContextMenu
-				295 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-				296 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
-		297 container (hidden) Value: "", Secondary Actions: doDefault, showContextMenu
+						282 container (hidden) Value: ￼￼, Secondary Actions: "doDefault", "showContextMenu"
+							283 button (hidden) Tab groups, Value: "", Secondary Actions: "open", "showContextMenu"
+							284 button (hidden) Tab search, Value: "", Secondary Actions: "showContextMenu"
+					285 container (hidden) Value: ￼￼￼, Secondary Actions: "doDefault", "showContextMenu"
+						286 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+						287 container (hidden) Value: ￼, Secondary Actions: "doDefault", "showContextMenu"
+							288 button (hidden) New tab, Value: "", Secondary Actions: "showContextMenu"
+						289 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+					290 slider (hidden) Vertical Tab Strip Resize Handle (Draggable), Maximum: 0.0, Small step: 0.0, Value: "", Range value: 0.0, Secondary Actions: "doDefault", "showContextMenu"
+					291 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				292 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				293 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				294 container Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				295 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+				296 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
+		297 container (hidden) Value: "", Secondary Actions: "doDefault", "showContextMenu"
 Text selection [134] (complete; 0 ranges): none
 Selected children of 265: 269
 Window bounds of element 0 (reported geometry): outside: 153–206; intersect edge: 151, 152, 239; unknown: 5, 7, 15, 16, 18, 20, 22–43, 45–100, 102–105, 107–113…

@@ -49,8 +49,7 @@ What: on Windows a folder or a Settings page opens by a fixed name.
 Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
   and the read that opens it waits for its elements.
 Systems: Windows. The macOS and Linux drivers behave as before.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0071)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it changes the Windows driver, which that commit is not used for)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0071)
 Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
 Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs;
@@ -93,7 +92,7 @@ index 4220fb2927d90f48f3e1689ad92740da4c392ee0..f56ead827870ba2dcef6a980e4895762
          if isinstance(shown, dict):
              shown.pop("_ask_first", None)
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 15629ae73b9559c83ae7f2796b8ee744d6aaaab8..b3f18c58ac60183a0fb37fc907f9b5498bd33e5c 100644
+index 2c25441648709fb4386a8c22bf7f13e7bc540698..a1fc70087ed4823c91c2e723d9c86ffb9a3b0ea0 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -37,6 +37,7 @@ from computer_use.interaction.agent.requests import (
@@ -104,7 +103,7 @@ index 15629ae73b9559c83ae7f2796b8ee744d6aaaab8..b3f18c58ac60183a0fb37fc907f9b549
  from computer_use.session import ask_first
  from computer_use.protocol.captures import discard_visual_text
  from computer_use.protocol.primitives import nonempty
-@@ -260,7 +261,8 @@ class Computer:
+@@ -305,7 +306,8 @@ class Computer:
          if app is not None and isinstance(selector, str):
              running = self._controller.state(app).running
              if running is not None:
@@ -616,12 +615,12 @@ index 79bfdd68842d015733559a5ab1658a5271e290ca..5832fa2ea590dc48f1871dca4d54e243
      )
  
 diff --git a/computer_use_engine/interaction/read/views/source.py b/computer_use_engine/interaction/read/views/source.py
-index 3bf54bfee0700c5eeb29ee839eb7b13042960987..141178ba33779c1ecf315391f8693cd4e2ecb371 100644
+index d7b3f54024fda71256de78c15924a1860bb703d0..b871d7fe6c5c5eea904906e52351ee715c684c37 100644
 --- a/computer_use_engine/interaction/read/views/source.py
 +++ b/computer_use_engine/interaction/read/views/source.py
-@@ -33,6 +33,10 @@ class WindowSource:
-     def read_app_root(plan, directory, item, anchor, view):
-         return True
+@@ -37,6 +37,10 @@ class WindowSource:
+     def input_member(directory, item):
+         return directory.get("focusedWindow") == item["window"]
  
 +    @staticmethod
 +    def covers_member(controller, first, directory, item, view):
@@ -647,7 +646,7 @@ index 72d728809ac0419fede7d49dfe6eda263a2586ca..8c8bbe3dfb2216321ffafefc89f8dd8f
          if initial_app_root:
              initial = False
 diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
-index 39a0055783b7a82b3a9e7a577fca9bf753a518a7..666963ff7fc4564c898fdc28c3c769221cbdc3bb 100644
+index 07afced8b48712e277fb548db80e6fc3b5e993ed..e5329dbd2d7cddcaee0c17758ce6c15cf5a44612 100644
 --- a/computer_use_engine/interaction/read/views/windows_content.py
 +++ b/computer_use_engine/interaction/read/views/windows_content.py
 @@ -11,6 +11,7 @@ from computer_use.diagnostics import local_failure
@@ -666,9 +665,9 @@ index 39a0055783b7a82b3a9e7a577fca9bf753a518a7..666963ff7fc4564c898fdc28c3c76922
  
  from .source import WindowSource
  
-@@ -119,6 +121,21 @@ class WindowsWindowSource(WindowSource):
-         # tree here would collect owned popups twice and confuse their pixel maps.
-         return False
+@@ -130,6 +132,21 @@ class WindowsWindowSource(WindowSource):
+             and len(directory["surfaces"]) == 1
+         )
  
 +    @staticmethod
 +    def covers_member(controller, first, directory, item, view):
@@ -942,7 +941,7 @@ index ef829d64727fb36980bb76910d2cc123640e2a7c..2af24554fcc3cb02a5f39abdf1ce3515
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 56e11722e1c7ee316e703d3092902051aa9300c8..e0d15bc6c80a7b6678f2080c2864bd0a8c8f592e 100644
+index b7cbb01c3c40425178e9f2c094007add3df99bf8..0cca3ff1d64debd42c01d8867afe5e8ce8980e1e 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -15,7 +15,7 @@ from computer_use.session import ask_first
@@ -954,7 +953,7 @@ index 56e11722e1c7ee316e703d3092902051aa9300c8..e0d15bc6c80a7b6678f2080c2864bd0a
  from computer_use.session.operations import env_milliseconds
  
  from . import between_calls
-@@ -498,6 +498,7 @@ class ExecutionSession:
+@@ -503,6 +503,7 @@ class ExecutionSession:
                          **element_baseline.message_fields(),
                          **agreed_paste.message_fields(),
                          **real_keys.message_fields(),
@@ -1774,7 +1773,7 @@ index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index cf8970178f0572ee72813c274e46a0ba34d7d7f8..adcf84f3d8137fdf057aa33af1d865cb7be36929 100644
+index f35d84db1cb89ca169fbbb37c3a842f6e25f78e1..db795bd7732f3e815e21aee4e79f7bdda249e28a 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
 @@ -138,6 +138,35 @@ namespace ComputerUse.Windows
@@ -1813,7 +1812,7 @@ index cf8970178f0572ee72813c274e46a0ba34d7d7f8..adcf84f3d8137fdf057aa33af1d865cb
          }
  
          static void Require(bool condition, string message)
-@@ -1604,6 +1633,7 @@ namespace ComputerUse.Windows
+@@ -1708,6 +1737,7 @@ namespace ComputerUse.Windows
              HeldDragTests.Run();
              AppHeldDragTests.Run();
              ShellWindowTests.Run();

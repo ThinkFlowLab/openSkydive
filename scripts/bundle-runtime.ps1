@@ -87,3 +87,5 @@ try {
 }
 finally { $env:PYTHONPATH = $userPath }
 Write-Host "Runtime: $Runtime"
+# The largest packages and folders of the runtime as it ships, with its bytecode.
+& "$Runtime\python.exe" -B -s "$PSScriptRoot\runtime_sizes.py" $Runtime; Run "Measuring the runtime"

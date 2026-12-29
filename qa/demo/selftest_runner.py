@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import json
 import os
 import subprocess
@@ -93,6 +94,12 @@ def unit():
           "control_skip: calculator controls never need the editor")
     sys.path.insert(0, str(Path(run_demo.__file__).resolve().parents[1] / "live"))
     import bridge_task
+    mac = '2 text Basic\n3 text Description: Input, Value: (123+456)×7−89\n4 text Description: Input, Value: {}\n5 button 7'
+    spec = importlib.util.spec_from_file_location("bridge_task_on_a_mac", bridge_task.__file__)  # run_demo replaces it on Linux
+    own = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(own)
+    check([own.calc_display(mac.format(value)) for value in ('"3,964"', "84", '""')] == ["3,964", "84", ""],
+          "calculator on a Mac: the driver quotes a value with a comma")
     if sys.platform == "darwin":
         check(bool(run_demo.control_skip(run_demo.ITEMS["edit"], bridge_task)),
               "control_skip: on macOS (no editor set) the default and full presets skip edit")

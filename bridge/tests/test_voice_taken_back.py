@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.arbiter import user_input
-from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, CHAT_MODEL_VARIABLE, AsrChatLive
 from openskydive_bridge.live_voice import NOTHING_RUNS_ZH, START_WAIT_S
 from openskydive_bridge.voice_decide import CANCEL_QUEUED, DEFAULT, NOTHING, PAUSE, State, decide
 
@@ -491,7 +491,7 @@ def test_the_table_for_words_that_ask_for_nothing(kind, state, action):
 @pytest.mark.parametrize("kind, sent", [("cancel_queued", 0), ("unclear", 1)])
 async def test_with_local_asr_and_chat_a_request_taken_back_does_not_run(kind, sent):
     replies = [_chat_response(calls=[_intent("request", ASKED)]), _chat_response(calls=[_intent(kind, "算了")])]
-    app = idle_app(backend=lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"},
+    app = idle_app(backend=lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1", CHAT_MODEL_VARIABLE: "local-vlm"},
                                                asr_factory=lambda: ScriptedAsr([ASKED, "算了"]),
                                                transport=_mock_transport(replies, [], delay_s=0.05)))
     await app.voice_on()

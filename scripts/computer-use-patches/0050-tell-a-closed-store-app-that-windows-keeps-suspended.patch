@@ -5,11 +5,9 @@ What: computer.list_apps(closed="Calculator") finds a closed Store app that Wind
   virtual desktop. The last is asked for because a minimized Store app is suspended too, and the directory does not list a
   window on another desktop; the empty frame a closed one leaves behind is on none (IVirtualDesktopManager).
   A suspension that cannot be read counts as at work, and windows that cannot be read within 0.5 s count as open.
-  It is a patch of its own because the Linux driver commit needs patch 0011 as it is.
 Default behaviour changed: not without closed=. With it, a suspended Store app with no window is given as closed.
 Systems: Windows only.
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; only the lookup on Windows changes).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0049)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0049)
 Upstream: TODO
 Remove when: patch 0011 is removed.
 Test: tests/unit_tests/test_closed_apps_by_name.py.
