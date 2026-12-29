@@ -127,3 +127,35 @@ async def test_a_check_that_found_the_text_needs_no_word_about_the_field():
 async def test_a_failed_check_also_says_that_the_field_did_not_change():
     outcome = await runner(Typing(NO_CHANGE))(plan(typed({"kind": "tree_text", "text": "text 12"})))
     assert not outcome.complete and "; no change was seen in the field" in outcome.text
+
+
+class Refusing(Calculator):
+    """A Calculator whose driver answers a type or key step with this error."""
+
+    def __init__(self, said: str):
+        super().__init__()
+        self.said = said
+
+    async def act(self, title, code, **options):
+        if "type_text" not in code and "press_key" not in code:
+            return await super().act(title, code, **options)
+        self.log.append(("act", code))
+        return Reply(False, self.said)
+
+
+@pytest.mark.parametrize("step, said, kind", [
+    (typed({"kind": "none"}), "ComputerUseError: insert [Window 0 / _WwG]: the document shows no change before its caret, so it may not "
+     "hold the text; read the document before you type again.\nEffect: possible", "driver"),
+    ({"kind": "key", "title": "Go to the end", "text": "ctrl+end", "expect": {"kind": "none"}},
+     "ComputerUseError: key [Window 0 / Original keyboard target]: this window cannot receive the shortcut as one unit. "
+     "The shortcut was not sent. Use its menu or button.\nEffect: none", "shortcut_not_sent"),
+])
+async def test_a_step_the_driver_refused_ends_the_plan_with_its_reason_and_is_recorded_by_its_kind(step, said, kind):
+    desktop = Refusing(said)
+    outcome = await runner(desktop)(plan(step, press(9, "7")))
+    assert not outcome.complete and "Steps after 1 were not run." in outcome.text
+    assert said.partition(": ")[2].splitlines()[0] in outcome.text
+    [record] = [record for record in outcome.records if record.get("result") == "failed"]
+    assert record["error"] == kind
+    assert "_WwG" not in str(record)  # the record is for the run log, which keeps no words of an error
+    assert sum(done == "act" for done, _ in desktop.log) == 1

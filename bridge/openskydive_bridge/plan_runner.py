@@ -70,6 +70,7 @@ from .authorizer import NOT_RUN
 from . import driver_options
 from .chords import unreadable_chord
 from .element_labels import NOT_READ, own_words, same_element as _same, tree_labels
+from .error_kind import error_kind
 from .gate import risky_element, risky_words
 from .id_ledger import UNREAD, WINDOW_FOR_STEP
 from .pixel_check import KIND as REGION_CHANGE
@@ -654,7 +655,7 @@ class PlanRun:
         self._since_look.append(step)
         self._ran.append(step)
         if not reply.ok:
-            record["result"] = "failed"
+            record.update(result="failed", error=error_kind({"error": reply.text}))
             hint = ""
             if step.kind == "key" and step.text and unreadable_chord(step.text):
                 hint = (f" (the driver did not take the key {step.text!r} as written: name it with the driver's key "

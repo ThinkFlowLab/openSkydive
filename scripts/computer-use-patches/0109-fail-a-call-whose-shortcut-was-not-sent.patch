@@ -1,0 +1,333 @@
+What: a shortcut that never reached a window could look like a success, in two ways.
+  1. On Windows, Ctrl+End and other shortcuts with a navigation key are sent to a window behind another one while the
+     driver marks Ctrl as held. Word answers such a message and does nothing with it (see 0108), and the receipt said
+     that the key was dispatched. For Word they are now refused like Ctrl+S, with the reason and "The shortcut was not
+     sent".
+  2. On every system, code that caught the error of a refused shortcut ended as a call that went well, with no word of
+     it: "Completed (no output)". Now such a call fails with that error. It names the shortcut and says that the code
+     went on, and it keeps its output. A shortcut that the same call sent after all is no failure, and neither is a
+     plain key, such as an Escape that the code can do without.
+Default behaviour changed: yes, as above. No key is sent that was not sent before.
+Systems: 1 on Windows, 2 on all three.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0088 and 0108.
+Remove when: the pinned commit reports both itself.
+Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
+
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 72badc4..23ee056 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -44,6 +44,7 @@ from computer_use.protocol.primitives import nonempty
+ from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
+ from computer_use.session import events
+ from computer_use.session import real_keys
++from computer_use.session import unsent_keys
+ from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
+ from computer_use.session.events import drag_result_completed
+ from computer_use.session.operations import operation
+@@ -408,6 +409,7 @@ class Computer:
+         return self._global_input("insert", {"text": text})
+ 
+     @synchronous
++    @unsent_keys.noted
+     def press_key(self, key):
+         return self._global_input("key", {"key": _key(key, self._controller)})
+ 
+@@ -1151,6 +1153,7 @@ class App:
+ 
+     @_on_bound_app
+     @synchronous
++    @unsent_keys.noted
+     def press_key(self, key, *, window=None, observe="default"):
+         _window(window)
+         if observe not in ("default", "none"):
+@@ -1323,6 +1326,7 @@ class Element:
+         return self._act("paste", dict(text=text))
+ 
+     @synchronous
++    @unsent_keys.noted
+     def press_key(self, key):
+         return self._act("key", {"key": _key(key, self._controller)})
+ 
+diff --git a/computer_use_engine/session/unsent_keys.py b/computer_use_engine/session/unsent_keys.py
+new file mode 100644
+index 0000000..546742c
+--- /dev/null
++++ b/computer_use_engine/session/unsent_keys.py
+@@ -0,0 +1,43 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""The shortcuts of the call under way that were not sent. Its code can catch that error, and the call then looks like one that did it all."""
++
++from __future__ import annotations
++
++from functools import wraps
++from typing import Any, Awaitable, Callable
++
++from computer_use.errors import ComputerUseError
++
++_unsent: dict[str, ComputerUseError] = {}  # in the worker: by shortcut, until the same one is sent
++
++
++def run_started() -> None:
++    _unsent.clear()
++
++
++def first() -> tuple[str, ComputerUseError] | None:
++    return next(iter(_unsent.items()), None)
++
++
++def went_on(key: str) -> str:
++    return f"{key} was not sent. The code went on after this error: what it did before and after it stands."
++
++
++def noted(press: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
++    """Around a ``press_key(self, key)``. A plain key is left out: code often tries one, such as Escape, that it can do without."""
++
++    @wraps(press)
++    async def pressed(self: object, key: object, **options: object) -> Any:  # what the method returns
++        shortcut = isinstance(key, str) and "+" in key[:-1]
++        try:
++            result = await press(self, key, **options)
++        except ComputerUseError as error:
++            if shortcut and error.effect == "none":
++                _unsent.setdefault(key, error)
++            raise
++        if shortcut:
++            _unsent.pop(key, None)
++        return result
++
++    return pressed
+diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index 127deff..271d386 100644
+--- a/interface_adapter/mcp/runtime.py
++++ b/interface_adapter/mcp/runtime.py
+@@ -58,6 +58,7 @@ from computer_use.json import utf8
+ from computer_use.native.preview import latest_preview_sink
+ from computer_use.session.events import observation_delivered
+ from computer_use.session import ask_first
++from computer_use.session import unsent_keys
+ from computer_use.session.images import presented_capture
+ from computer_use.session.observation import (
+     CapturedObservationText,
+@@ -1002,7 +1003,8 @@ class Runtime:
+             f"\nUse the attached image (Image {pending_image}, Window {pending_window}) in the next computer_use call."
+         )
+ 
+-    async def finish(self, error: BaseException | None = None):
++    async def finish(self, error: BaseException | None = None, *, unsent: str | None = None):
++        """``unsent``: the shortcut whose error this is, which the code caught."""
+         run = _runs.get()
+         if run is None or not run["active"] or run["phase"] != "code":
+             return
+@@ -1077,6 +1079,8 @@ class Runtime:
+                     f"Use its menu elements in Window {error.observed_menu_window}. Exact opener unconfirmed."
+                 )
+             hints = menu_hint + point_hint
++            if unsent is not None:
++                hints += "\n" + unsent_keys.went_on(unsent)
+             verification = getattr(error, "experience_verification", None)
+             if isinstance(verification, dict):
+                 result["_meta"]["computer-use"]["verification"] = verification
+@@ -1336,6 +1340,7 @@ class Runtime:
+             cancellation=ExecutionCancellation() if cancellation is None else cancellation,
+         )
+         ask_first.run_started(message.get("askFirst"))
++        unsent_keys.run_started()
+         run["cancellation"].track_executor(self.executor)
+         scope = application_activity_scope.set(message.get("activityScope"))
+         token = _runs.set(run)
+@@ -1366,6 +1371,8 @@ class Runtime:
+                     raise
+             except BaseException as error:
+                 return await self.finish(error)
++            if script_error is None and (caught := unsent_keys.first()) is not None:
++                return await self.finish(caught[1], unsent=caught[0])
+             return await self.finish(script_error)
+         finally:
+             real_keys.run_ended()
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index e30630b..0143624 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -338,7 +338,7 @@ namespace ComputerUse.Windows
+                 if (op.Original["node"] != null)
+                     throw new Failure("input_unavailable", "the window has no local keyboard receiver for the requested key");
+             }
+-            else if (shortcuts != null && key != null && key.EditorModifiers)
++            else if (shortcuts != null && key != null && key.EditorModifiers && !QueueOnly(receiver))
+             {
+                 try
+                 {
+@@ -366,6 +366,13 @@ namespace ComputerUse.Windows
+             return receiver.ResolveKey(chord[0].Code, r);
+         }
+ 
++        // A shortcut sent to such a window would be reported as sent and lost.
++        static bool QueueOnly(INativeWindowKeyboardReceiver receiver)
++        {
++            var window = receiver as INativeWindowQueuedText;
++            return window != null && window.QueueOnly;
++        }
++
+         // Use a separate reservation to keep Ctrl out of the payload. A
+         // possibly delivered DOWN always owes an UP on the original HWND,
+         // including when the user takes over before the next character.
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 1f77bd5..bb5d721 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -116,6 +116,26 @@ namespace ComputerUse.Windows
+             foreach (string said in new[] { DocumentBody.NoCaret, DocumentBody.NoReplacement, DocumentBody.NotTaken })
+                 Check(said.Contains("click") && said.Contains("type_text"));
+         }
++        // A document drops a shortcut that is sent to it, so none is made into one. The unsent chord is reserved as a
++        // whole, which DirectedPair refuses with the reason.
++        static void ShortcutsInADocument()
++        {
++            foreach (string chord in new[] { "ctrl+End", "ctrl+Home", "shift+Down", "ctrl+shift+Right", "ctrl+z", "ctrl+s" })
++            foreach (bool app in new[] { true, false })
++            {
++                var key = EditorChord.From(NativeKeys.Chord(chord));
++                var document = new WindowKeyboardTests { documentText = _ => "", synchronousNavigation = true };
++                document.Dispatch("key", chord, app);
++                Check(document.reserved != null && document.reserved.Accelerator && document.reserved.Code == key.Code &&
++                      document.reserved.Modifiers == key.Modifiers);
++            }
++            // A plain key goes through the queue.
++            var enter = new WindowKeyboardTests { documentText = _ => "", synchronousNavigation = true };
++            enter.Dispatch("key", "Return", true);
++            enter.Expect(0x100, 0x101);
++            Check(enter.queued.All(q => q) && !enter.reserved.Accelerator);
++        }
++
+         // What a document's failure has to say, and whether it did.
+         string lost;
+         bool wasLost;
+@@ -488,6 +508,7 @@ namespace ComputerUse.Windows
+             Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
+             QueuedCharacters();
+             TextInADocument();
++            ShortcutsInADocument();
+             KeyWithoutEffect();
+             TextWithoutEffect();
+             SecretTextTaken();
+diff --git a/tests/unit_tests/test_unsent_keys.py b/tests/unit_tests/test_unsent_keys.py
+new file mode 100644
+index 0000000..ce12438
+--- /dev/null
++++ b/tests/unit_tests/test_unsent_keys.py
+@@ -0,0 +1,111 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++"""A shortcut that was not sent makes its call fail, also when the call's code catches the error."""
++
++import asyncio
++
++import pytest
++from computer_use.client.computer import computer_for_controller
++from computer_use.diagnostics import local_failure
++from computer_use.interaction.agent.requests import UIKeyboard
++from computer_use.interaction.requests import ComputerInput
++from computer_use.session import ask_first, operations
++from computer_use_mcp.runtime import Runtime
++from regression.compatibility.test_public_sync_sdk import Controller
++
++REFUSED = "this window cannot receive the shortcut as one unit. The shortcut was not sent."
++APP = 'app = computer.app("Word")\n'
++CAUGHT = APP + 'try:\n    app.press_key("ctrl+End", window=3)\nexcept Exception:\n    pass\n'
++
++
++class Refusing(Controller):
++    """Refuses the first presses of the chords it is given, so many times each."""
++
++    def __init__(self, refusals):
++        super().__init__()
++        self.refusals = dict(refusals)
++        self.pressed = []
++
++    async def run(self, request):
++        if isinstance(request, UIKeyboard):
++            key = request.parameters["key"]
++        elif isinstance(request, ComputerInput):
++            key = request.intent.parameters["key"]
++        else:
++            return await super().run(request)
++        if self.refusals.get(key, 0):
++            self.refusals[key] -= 1
++            raise local_failure(REFUSED, "input_unavailable")
++        self.pressed.append(key)
++        return None
++
++
++@pytest.fixture(autouse=True)
++def no_guard(monkeypatch):
++    monkeypatch.setattr(operations, "_guard", None)  # a host's guard another test left
++    ask_first.run_started(None)
++
++
++def runs(*steps, refusals):
++    """The keys pressed and the result of each of these consecutive calls to one worker."""
++    controller = Refusing(refusals)
++
++    async def run():
++        results = []
++        runtime = Runtime(lambda _event: None)
++        with computer_for_controller(controller) as computer:
++            runtime.task_namespace.update(computer=computer)
++            try:
++                for number, code in enumerate(steps, 1):
++                    results.append(await runtime.execute({"code": code, "executionId": number}))
++            finally:
++                await runtime.close()
++        return results
++
++    return controller.pressed, asyncio.run(run())
++
++
++def said(result):
++    return "\n".join(block.get("text", "") for block in result["content"])
++
++
++@pytest.mark.parametrize("press", ('app.press_key("ctrl+End", window=3)', 'computer.press_key("ctrl+End")'))
++def test_a_caught_refusal_fails_the_call_with_its_reason(press):
++    code = CAUGHT.replace('app.press_key("ctrl+End", window=3)', press) + 'print("after it")'
++    _, [result] = runs(code, refusals={"ctrl+End": 1})
++    assert result.get("isError") is True
++    assert REFUSED in said(result) and "ctrl+End was not sent" in said(result) and "The code went on" in said(result)
++    assert "after it" in said(result)
++
++
++def test_an_uncaught_refusal_does_not_say_that_the_code_went_on():
++    _, [result] = runs(APP + 'app.press_key("ctrl+End", window=3)\nprint("after it")', refusals={"ctrl+End": 1})
++    assert result.get("isError") is True and REFUSED in said(result)
++    assert "The code went on" not in said(result) and "after it" not in said(result)
++
++
++def test_another_error_of_the_call_stays_its_error():
++    _, [result] = runs(CAUGHT + 'raise ValueError("mine")', refusals={"ctrl+End": 1})
++    assert "ValueError: mine" in said(result) and "The code went on" not in said(result)
++
++
++def test_the_same_shortcut_sent_after_a_refusal_is_no_failure():
++    code = APP + ('for _ in range(2):\n    try:\n        app.press_key("ctrl+s", window=3)\n        break\n'
++                  '    except Exception:\n        pass')
++    pressed, [result] = runs(code, refusals={"ctrl+s": 1})
++    assert pressed == ["ctrl+s"] and not result.get("isError")
++
++
++def test_another_key_that_was_sent_does_not_hide_the_refusal():
++    pressed, [result] = runs(CAUGHT + 'app.press_key("Page_Down", window=3)', refusals={"ctrl+End": 1})
++    assert pressed == ["Page_Down"] and result.get("isError") is True
++
++
++def test_a_plain_key_that_the_code_can_do_without_is_no_failure():
++    _, [result] = runs(CAUGHT.replace("ctrl+End", "Escape"), refusals={"Escape": 1})
++    assert not result.get("isError")
++
++
++def test_the_next_call_starts_clean():
++    _, [first, second] = runs(CAUGHT, 'print("fine")', refusals={"ctrl+End": 1})
++    assert first.get("isError") is True and not second.get("isError") and "ctrl+End" not in said(second)

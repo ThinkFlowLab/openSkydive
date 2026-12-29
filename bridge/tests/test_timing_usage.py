@@ -9,6 +9,7 @@ pytest.importorskip("openjiuwen")
 
 from openjiuwen.core.foundation.llm.schema.message import AssistantMessage, UsageMetadata  # noqa: E402
 
+from openskydive_bridge.authorizer import SHORTCUT_REFUSED  # noqa: E402
 from openskydive_bridge.jiuwen_rails import TimingRail  # noqa: E402
 from openskydive_bridge.run_log import RunLog  # noqa: E402
 
@@ -55,6 +56,15 @@ async def test_a_model_call_with_no_usage_logs_its_time_only(tmp_path):
     ("ComputerUseError: this backend does not provide a metadata-only visible window catalogue", "unsupported"),
     ("Not run: this code names an element number, and no read of its app", "stale_number"),
     ("Not run: the user chose Skip. Do something else, or finish.", "not_run"),
+    ("ComputerUseError: key [Window 0 / secret]: this window cannot receive the shortcut as one unit. The shortcut was not sent. "
+     "Use its menu or button.\nEffect: none", "shortcut_not_sent"),
+    ("ComputerUseError: key [Window 0 / secret]: this window cannot receive Ctrl, Alt, Shift or Win now, so the shortcut was not sent; "
+     "try again", "shortcut_not_sent"),
+    ("ComputerUseError: key [Window 0 / secret]: real keys go only to a browser or a Windows app that is in front; the key was not sent",
+     "shortcut_not_sent"),
+    (SHORTCUT_REFUSED, "shortcut_not_sent"),
+    ("ComputerUseError: insert [Window 0 / secret]: the document shows no change before its caret", "driver"),
+    ("ComputerUseError: insert [Window 0 / secret]: the control changed\nThe shortcut was not sent.", "driver"),
     ("something secret", "other")))
 async def test_a_failed_tool_call_logs_the_kind_of_its_error_and_none_of_its_words(tmp_path, said, kind):
     log = RunLog.start(tmp_path)
