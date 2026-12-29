@@ -3439,7 +3439,7 @@ def test_replacing_text_needs_the_field_it_is_in():
     assert "app.type_text(\"new\")" in live_brain.translate("type", {**typed, "replace": False}, None)["code"]
 
 
-def test_text_of_several_lines_is_pasted_as_the_driver_types_one():
+def test_text_of_several_lines_is_pasted_as_the_driver_types_one(on_linux):
     def code(**more):
         return live_brain.translate("type", {"app": 1, "title": "Write it", **more}, None)["code"]
 
