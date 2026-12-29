@@ -263,6 +263,9 @@ Each patch's note says what it does in full. In short:
   signs that the field shows and reads no password; the number is in no receipt. Needs 0092 and 0093.
 - `0104-refuse-keys-that-an-open-menu-would-take.patch`: on Linux keys sent by element number are refused while a menu of
   the program is open. Such a key could run the selected item of the menu.
+- `0105-click-in-open-menus-and-lists-on-linux.patch`: on Linux an open menu or list is part of its window, also when it
+  opens again, and its items can be clicked by point. Items of GTK 3 popup windows can also be clicked by number.
+  Needs 0021 and 0085.
 
 ## Adding a patch
 

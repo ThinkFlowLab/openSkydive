@@ -1,0 +1,302 @@
+What: on Linux, items of an open menu, list or right-click menu could often not be clicked. Four causes:
+  1. GTK and Qt open a menu again in the X11 window it used before. The driver had given that window up for good, so
+  from the second time on the menu was in neither the window list nor the picture. A menu is now given up when it is
+  hidden, and gets a new number when it opens again.
+  2. A menu that names no listed parent (GIMP's right-click menu, a list on a page in Chrome) was a window of its own.
+  It now belongs to the active window if both have the same process and its type is menu, dropdown menu, popup menu
+  or combo. If the program has several windows, that can be another one than the one that opened it.
+  3. A GTK 3 menu's accessible window has no name, so it was never tied to its X11 window, which has the program's name.
+  Its process and place are now enough, also when it opens again after GTK 3 reported it as destroyed. An item of a
+  GTK 3 list names the list in the main window as its parent; it now also belongs to the popup that lists its menu.
+  4. A window that only takes input, such as GTK's, has no picture ("BadMatch"). It is no longer listed.
+Default behaviour changed: yes, on Linux. The picture shows the window with its open menu.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0021 and 0085.
+Remove when: the pinned commit reads and clicks such menus upstream.
+Test: tests/regression/test_linux_popup_windows.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_target.py b/os_adapter/linux/src/computer_use_linux/control/native_target.py
+index 6df65715..a32c7cb5 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_target.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_target.py
+@@ -87,6 +87,11 @@ class NativeTarget:
+         twins = [w for w in self.b.desktop.windows(ctx=ctx, notes=notes) if (w.pid, w.title) == (native.pid, title)]
+         return not notes and len(twins) == 1
+ 
++    def listed_by_popup(self, native, root, seen):
++        return getattr(native, "override_redirect", False) and any(
++            self.ax.native_key(child) in seen for child in self.ax.children(root, 16, [])
++        )
++
+     def validate_scope(self, target, within, ctx):
+         """Recheck the bound object's window and ancestor boundary.
+ 
+@@ -119,7 +124,9 @@ class NativeTarget:
+             current = self.call("Accessible", "get_parent", current)
+         else:
+             raise Failure("The native parent path exceeded its verification budget.", "input_unavailable")
+-        if self.ax.native_key(root) not in seen and not (required <= seen and self.same_window(native, root, last, ctx)):
++        if self.ax.native_key(root) not in seen and not (
++            required <= seen and (self.listed_by_popup(native, root, seen) or self.same_window(native, root, last, ctx))
++        ):
+             raise Failure("The native control no longer belongs to the selected working window.", "stale_target")
+         return obj
+ 
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index f0a55547..ea1b22e9 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -773,7 +773,7 @@ class NativeAccessibility:
+                     except self.glib.Error:
+                         unread = True  # Its place still counts, as for any other toolkit; space() refuses input.
+                 bounds = (window.rect, window.frame_rect)
+-                if rect and title == window.title:
++                if rect and (title == window.title or window.override_redirect and not title):
+                     for bound in bounds:
+                         if bound and all(abs(a - c) <= 3 for a, c in zip(rect, bound)):
+                             matches.append(obj)
+@@ -784,6 +784,8 @@ class NativeAccessibility:
+         if gtk4:
+             # An unread root could be the twin; place cannot tell GTK4 windows apart.
+             return None if matches or unread or not window.rect else self._gtk4_window(window, gtk4)
++        if len(matches) == 1 and window.override_redirect:
++            self.dead.pop(self.native_key(matches[0]), None)
+         return matches[0] if len(matches) == 1 else None
+ 
+     def close(self):
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index dfac9062..0fae8b79 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -26,6 +26,7 @@ class X11:
+     can_capture = True
+     can_app_drag = True
+     notes = []
++    popups = frozenset()
+     _resource_version = _RESOURCE_UNQUERIED
+ 
+     def __init__(self, retire, *, allow_global_input=False):
+@@ -76,6 +77,9 @@ class X11:
+             if event.type == self.xlib.DestroyNotify:
+                 self.retire(event.window.id)
+                 self.watched.discard(event.window.id)
++                self.popups -= {event.window.id}
++            elif event.type == self.xlib.UnmapNotify and event.window.id in self.popups:
++                self.retire(event.window.id)
+             elif event.type == self.xlib.MappingNotify:
+                 self.d.refresh_keyboard_mapping(event)
+ 
+@@ -155,6 +159,7 @@ class X11:
+                     if (
+                         (managed is None or attrs.override_redirect)
+                         and attrs.map_state == self.xlib.IsViewable
++                        and attrs.win_class != self.xlib.InputOnly
+                         and w.id not in ids
+                     )
+                     else False
+@@ -164,7 +169,8 @@ class X11:
+             except Exception as error:
+                 gap(notes, "X11 popup metadata unavailable: " + str(error))
+                 continue
+-        result = []
++        result, menus = [], []
++        kinds = {self.atom("_NET_WM_WINDOW_TYPE_" + kind) for kind in ("MENU", "DROPDOWN_MENU", "POPUP_MENU", "COMBO")}
+         if len(ids) > 1024:
+             gap(notes, "X11 directory limited to 1024 windows.")
+         for xid in ids[:1024]:
+@@ -173,10 +179,20 @@ class X11:
+             try:
+                 item = self.info(int(xid))
+                 if item.rect[2] > 1 and item.rect[3] > 1:
++                    if item.override_redirect and kinds & set(
++                        self.prop(self.native(item.key), "_NET_WM_WINDOW_TYPE", [])
++                    ):
++                        self.popups |= {item.key}
++                        menus.append(item)
+                     result.append(item)
+             except Exception as error:
+                 gap(notes, "X11 window metadata unavailable: " + str(error))
+                 self.retire(int(xid))
++        listed = {item.key: item for item in result}
++        owner = listed.get(self.active())
++        for item in menus:
++            if owner and item.pid and item.pid == owner.pid and item.transient not in listed:
++                item.transient = owner.key
+         return result
+ 
+     def validate(self, instance):
+diff --git a/tests/regression/test_linux_popup_windows.py b/tests/regression/test_linux_popup_windows.py
+new file mode 100644
+index 00000000..443b18c8
+--- /dev/null
++++ b/tests/regression/test_linux_popup_windows.py
+@@ -0,0 +1,167 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++RECT = (10, 20, 200, 300)
++MENU = {"override_redirect": True, "kind": "POPUP_MENU"}
++
++
++@pytest.fixture
++def load():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        yield lambda name: importlib.import_module("computer_use_linux." + name)
++
++
++@pytest.fixture
++def screen(load):
++    window = load("objects.registry").Window
++    kinds, shown, events, retired = {}, {}, [], []
++
++    def show(key, kind=None, drawn=True, **change):
++        kinds[key] = [f"_NET_WM_WINDOW_TYPE_{kind}"]
++        facts = {"title": "", "app": "app", "pid": 7, "rect": RECT, "mapped": True}
++        item = window(key, **{**facts, **change})
++        attributes = SimpleNamespace(
++            override_redirect=item.override_redirect, map_state="viewable", win_class="drawn" if drawn else "input"
++        )
++        shown[key] = SimpleNamespace(id=key, item=item, get_attributes=lambda: attributes)
++
++    def prop(owner, name, default=None):
++        if name == "_NET_CLIENT_LIST_STACKING":
++            return [key for key in shown if not shown[key].item.override_redirect]
++        return kinds[owner] if name == "_NET_WM_WINDOW_TYPE" else default
++
++    x11 = object.__new__(load("system.x11").X11)
++    vars(x11).update(
++        xlib=SimpleNamespace(
++            IsViewable="viewable", InputOnly="input", DestroyNotify="destroy", UnmapNotify="unmap", MappingNotify="keys"
++        ),
++        d=SimpleNamespace(pending_events=lambda: len(events), next_event=lambda: events.pop(0)),
++        root=SimpleNamespace(query_tree=lambda: SimpleNamespace(children=list(shown.values()))),
++        prop=prop,
++        info=lambda key: shown[key].item,
++        native=lambda key: key,
++        atom=lambda name: name,
++        active=lambda: 1 if 1 in shown else None,
++        retire=retired.append,
++        watched=set(),
++    )
++
++    def tell(kind, key):
++        events.append(SimpleNamespace(type=kind, window=SimpleNamespace(id=key)))
++
++    show(1)
++    return SimpleNamespace(show=show, shown=shown, tell=tell, retired=retired, windows=x11.windows)
++
++
++@pytest.mark.parametrize(
++    "change, parent",
++    [
++        *(({"kind": kind}, 1) for kind in ("MENU", "DROPDOWN_MENU", "POPUP_MENU", "COMBO")),
++        ({"transient": 99}, 1),
++        ({"transient": 2}, 2),
++        ({"pid": 8}, None),
++        ({"kind": "TOOLTIP"}, None),
++        ({"override_redirect": False}, None),
++    ],
++)
++def test_a_menu_that_names_no_listed_parent_belongs_to_the_active_window_of_its_program(screen, change, parent):
++    screen.show(2)
++    screen.show(3, **{**MENU, **change})
++    assert [item.transient for item in screen.windows()] == [None, None, parent]
++
++
++def test_a_popup_of_an_unknown_program_is_left_alone(screen):
++    screen.show(1, pid=0)
++    screen.show(2, **{**MENU, "pid": 0})
++    assert [item.transient for item in screen.windows()] == [None, None]
++
++
++def test_a_menu_without_an_active_window_is_left_alone(screen):
++    screen.shown.clear()
++    screen.show(2, **MENU)
++    assert [item.transient for item in screen.windows()] == [None]
++
++
++def test_a_window_that_only_takes_input_is_not_listed(screen):
++    screen.show(2, drawn=False, **MENU)
++    assert [item.key for item in screen.windows()] == [1]
++
++
++def test_a_hidden_menu_is_closed_and_a_hidden_program_window_is_not(screen):
++    screen.show(2, **MENU)
++    screen.windows()
++    screen.tell("unmap", 1)
++    screen.tell("unmap", 2)
++    screen.windows()
++    assert screen.retired == [2]
++
++
++def test_a_program_window_may_get_the_number_of_a_menu_that_is_gone(screen):
++    screen.show(2, **MENU)
++    screen.windows()
++    screen.tell("destroy", 2)
++    screen.show(2)
++    screen.windows()
++    screen.tell("unmap", 2)
++    screen.windows()
++    assert screen.retired == [2]
++
++
++@pytest.mark.parametrize(
++    "override_redirect, name, found, live",
++    [(True, "", True, True), (False, "", False, False), (True, "Other", False, False), (False, "Program", True, False)],
++)
++def test_a_popup_finds_its_unnamed_accessible_window_also_when_it_opens_again(
++    load, override_redirect, name, found, live
++):
++    ax = SimpleNamespace(
++        atspi=SimpleNamespace(Accessible=SimpleNamespace(get_name=lambda _: name)),
++        glib=SimpleNamespace(Error=OSError),
++        call=lambda method, *args: method(*args),
++        rect=lambda _: RECT,
++        native_key=str,
++        dead={"root": "root"},
++    )
++    window = SimpleNamespace(pid=7, title="Program", rect=RECT, frame_rect=None, override_redirect=override_redirect)
++    match = load("objects.native_accessibility").NativeAccessibility.matching_window
++    assert (match(ax, window, [("root", 7, "app")]) == "root") is found
++    assert ("root" in ax.dead) is not live
++
++
++@pytest.mark.parametrize(
++    "override_redirect, listed, within, accepted",
++    [
++        (True, ["menu"], "menu", True),
++        (False, ["menu"], "menu", False),
++        (True, ["another menu"], "menu", False),
++        (True, ["menu"], "another menu", False),
++    ],
++)
++def test_an_item_of_an_open_list_belongs_to_the_popup_that_lists_its_menu(
++    load, override_redirect, listed, within, accepted
++):
++    parents = {"item": "menu", "menu": "combo", "combo": "frame"}
++    target = object.__new__(load("control.native_target").NativeTarget)
++    target.ax = SimpleNamespace(
++        live=lambda _: None,
++        native_key=str,
++        call=lambda method, *args: method(*args),
++        children=lambda *_: listed,
++        atspi=SimpleNamespace(Accessible=SimpleNamespace(get_parent=parents.get)),
++    )
++    target.store = SimpleNamespace(get=lambda ref, _: SimpleNamespace(obj=ref))
++    target.window = lambda *_: (None, SimpleNamespace(accessible="popup", override_redirect=override_redirect))
++    request = {"node": "item", "surface": "s"}
++    if accepted:
++        assert target.validate_scope(request, (within,), None) == "item"
++    else:
++        with pytest.raises(load("contracts.protocol").Failure, match="no longer belongs"):
++            target.validate_scope(request, (within,), None)
