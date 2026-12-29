@@ -135,19 +135,49 @@ fn wav_file() -> Option<PathBuf> {
 
 /// The system recogniser for `locale`, and whether it runs on this Mac.
 fn recognizer(locale: &str) -> Result<(Retained<SFSpeechRecognizer>, bool), Said> {
-    let id = NSString::from_str(locale);
-    // SAFETY: plain object creation and property reads.
-    unsafe {
-        let locale_object = NSLocale::localeWithLocaleIdentifier(&id);
-        let Some(recognizer) = SFSpeechRecognizer::initWithLocale(SFSpeechRecognizer::alloc(), &locale_object) else {
-            return Err(said!("core.dictation.noLanguage", locale = locale));
-        };
-        let on_device = recognizer.supportsOnDeviceRecognition();
-        if !on_device && !SEND_AUDIO_TO_APPLE {
-            return Err(said!("core.dictation.notOnThisMac", locale = locale));
-        }
-        Ok((recognizer, on_device))
+    let asked = recognizer_for(locale);
+    let found = match asked {
+        Some((_, true)) => asked,
+        _ => same_language(locale, &supported_locales())
+            .iter()
+            .find_map(|other| recognizer_for(other).filter(|(_, on_device)| *on_device))
+            .or(asked),
+    };
+    match found {
+        Some((recognizer, on_device)) if on_device || SEND_AUDIO_TO_APPLE => Ok((recognizer, on_device)),
+        Some(_) => Err(said!("core.dictation.notOnThisMac", locale = locale)),
+        None => Err(said!("core.dictation.noLanguage", locale = locale)),
     }
+}
+
+fn recognizer_for(locale: &str) -> Option<(Retained<SFSpeechRecognizer>, bool)> {
+    // SAFETY: plain object creation and a property read.
+    unsafe {
+        let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(locale));
+        let recognizer = SFSpeechRecognizer::initWithLocale(SFSpeechRecognizer::alloc(), &locale)?;
+        let on_device = recognizer.supportsOnDeviceRecognition();
+        Some((recognizer, on_device))
+    }
+}
+
+fn supported_locales() -> Vec<String> {
+    // SAFETY: a class method that returns the locales the system can recognise.
+    unsafe { SFSpeechRecognizer::supportedLocales() }.iter().map(|locale| locale.localeIdentifier().to_string()).collect()
+}
+
+/// The locales to try when this Mac cannot recognise `locale` itself: the same language, in its usual region first.
+/// The web view gives en-GB for a Mac set to English (Thailand), and that Mac has English (US) only. Never another
+/// language, which would write down words the person did not say. None for Chinese, whose regions speak differently.
+fn same_language(locale: &str, supported: &[String]) -> Vec<String> {
+    let language_of = |tag: &str| tag.split(['-', '_']).next().unwrap_or_default().to_lowercase();
+    let language = language_of(locale);
+    if language.is_empty() || language == "zh" || language == "yue" {
+        return Vec::new();
+    }
+    let mut others: Vec<String> = supported.iter().filter(|tag| language_of(tag) == language).cloned().collect();
+    others.sort();
+    others.insert(0, language);
+    others
 }
 
 pub(crate) fn microphone_check() -> crate::doctor::Line {
@@ -612,6 +642,15 @@ fn duplex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_region_gives_way_to_the_same_language_only() {
+        let supported = ["th-TH", "en-US", "en-AU", "zh-TW", "zh-CN"].map(String::from);
+        assert_eq!(same_language("en-GB", &supported), ["en", "en-AU", "en-US"]);
+        assert_eq!(same_language("th_TH", &supported), ["th", "th-TH"]);
+        assert!(same_language("zh-CN", &supported).is_empty());
+        assert!(same_language("", &supported).is_empty());
+    }
 
     #[test]
     fn an_exception_from_the_system_is_an_error_with_its_reason() {
