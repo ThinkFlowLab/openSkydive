@@ -897,6 +897,8 @@ class RealAgent:
                     and getattr(outcome, "success", True) is False and UNREAD.search(_content(outcome))):
                 where = f"\n{WINDOW_FOR_KEYS}" if sys.platform == "win32" else ""
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
+            if not plan_step and isinstance(code, str):
+                self._note_refused_shortcut(code, outcome)
             not_in_front = getattr(self._authorize, "not_in_front", None)
             if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
                 _with_note(outcome, behind, after=True)
@@ -987,6 +989,12 @@ class RealAgent:
         if not self.ledger.stale(code):
             return PLANNED_BEFORE
         return STALE_IDS + await self._read_again(code, READ_FOR_YOU)
+
+    def _note_refused_shortcut(self, code: str, outcome: Any) -> None:
+        refused = getattr(self._authorize, "shortcut_refused", None)
+        if refused is None or _FOR_THE_BRIDGE.get() or getattr(outcome, "success", True) is not False:
+            return
+        _with_note(outcome, refused(code, _content(outcome)), after=True)
 
     async def _read_again(self, code: str, said: str) -> str:
         """After a call refused for its numbers (``STALE_IDS``) or for a window not read yet (``UNREAD``): ``said`` and

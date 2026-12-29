@@ -519,8 +519,8 @@ PLAN_TYPE_HINT = ("A type step cut short may have typed only part of its text: r
 
 
 def types_text(code: str) -> bool:
-    """Whether a run_plan step's code types text (plan_steps.step_code writes ``.type_text(...)`` for a type step)."""
-    return ".type_text(" in (code or "")
+    """Whether a run_plan step's code types text (plan_steps.step_code writes ``.type_text(...)`` or ``.paste(...)`` for a type step)."""
+    return any(call in (code or "") for call in (".type_text(", ".paste("))
 
 
 def _type_hint(code: str) -> str:

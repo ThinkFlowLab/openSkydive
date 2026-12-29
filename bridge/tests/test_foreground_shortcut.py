@@ -9,9 +9,11 @@ import pytest
 
 from openskydive_bridge import authorizer, foreground
 from openskydive_bridge.arbiter import pause_button, resume_button
+from openskydive_bridge.chords import _NOT_APPROVED, SHORTCUT_ALONE, refused_with_other_code
 from openskydive_bridge.gate import Gate
 from openskydive_bridge.scope import OneApp
 from openskydive_bridge.driver import _key_options
+from openskydive_bridge.plan_steps import read_plan, step_code
 
 from openskydive_bridge.runs_commands import UNREAD, Apps, Kind, names
 from openskydive_bridge.runs_commands_fixed import WINDOWS_OTHER_SCREENS, WINDOWS_TERMINAL_WINDOWS, WINDOWS_TERMINALS
@@ -121,6 +123,69 @@ async def test_checked_plan_save_still_needs_its_own_permission(windows):
     assert await allow("Save", code, quick=True) is None
     assert len(questions) == 1 and "Ctrl+S" in questions[0]
     assert allow.front_keys(code) == {"chord": "ctrl+s", "window": "17:33"}
+
+
+@pytest.mark.parametrize("code, told", [
+    ('app = computer.app("N")\napp.click(at=(1, 2))\napp.press_key("ctrl+a", window=w)', True),
+    ('app = computer.app("N")\nfield = app.element(5)\nfield.press_key("ctrl+a")', False),
+    ('app = computer.app("N")\nfor f in [app.element(5)]:\n    f.press_key("ctrl+a")', False),
+    ('app = computer.app("N")\nfield = app.element(5)\nfield.click()\napp.press_key("ctrl+a", window=0)', True)])
+def test_only_a_press_on_the_app_gets_the_advice(code, told):
+    """The driver takes the user's yes for a press on the app, not for one on an element."""
+    assert refused_with_other_code(code, _NOT_APPROVED) == (SHORTCUT_ALONE if told else None)
+
+
+@pytest.fixture
+def breaks_allowed(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.plan_steps.sys.platform", "win32")
+
+
+async def test_the_plan_for_a_new_text_file_can_get_each_of_its_shortcuts_approved(windows, breaks_allowed):
+    """(Windows 12-28) In one call Ctrl+N, the text and Ctrl+S get no permission: the driver refused them, and the file took 74 s."""
+    windows.return_value = ("notepad", "17:33")
+    tree = ('Window 0: "Untitled - Notepad", App: "Notepad"; window=0\nTree: full\n0 window Untitled - Notepad\n'
+            "\t2 document (text-input, reports focus) Text editor")
+    changes = {"kind": "screen_change"}
+    plan = read_plan({"app": "Notepad", "steps": [
+        {"kind": "key", "title": "Open a new tab", "text": "ctrl+n", "window": 0, "expect": changes},
+        {"kind": "type", "title": "Type the text", "text": "hello world", "window": 0, "expect": {"kind": "none"}},
+        {"kind": "key", "title": "Save the file", "text": "ctrl+s", "window": 0, "expect": changes}]}, tree)
+    assert not plan.cut and [step.risk() for step in plan.steps] == [None, None, None]
+    allow, _, questions = authorizer_for()
+    granted = []
+    for step in plan.steps:
+        code = step_code("Notepad", step)
+        assert await allow(step.title, code) is None
+        granted.append(_key_options(allow, code).get("front_keys"))
+    assert granted == [{"chord": "ctrl+n", "window": "17:33"}, None, {"chord": "ctrl+s", "window": "17:33"}]
+    assert len(questions) == 2 and "Ctrl+N" in questions[0] and "Ctrl+S" in questions[1]
+    lines = read_plan({"app": "Notepad", "steps": [
+        {"kind": "key", "title": "Open a new tab", "text": "ctrl+n", "window": 0, "expect": changes},
+        {"kind": "type", "title": "Type the text", "text": "\n".join(f"line {n}" for n in range(20)), "window": 0,
+         "expect": changes},
+        {"kind": "key", "title": "Save the file", "text": "ctrl+s", "window": 0, "expect": changes}]}, tree)
+    assert not lines.cut and [step.risk() for step in lines.steps] == [None, None, None]
+    together = "\n".join(step_code("Notepad", step) for step in plan.steps)
+    assert await allow("Create the file", together) is None
+    assert not isinstance(_key_options(allow, together).get("front_keys"), dict) and len(questions) == 2
+
+
+@pytest.mark.parametrize("where", ["act", "one app", "background input", "asks only to take over", "macOS"])
+async def test_a_refused_shortcut_is_offered_again_only_where_the_user_can_be_asked(windows, monkeypatch, where):
+    allow, _, _ = authorizer_for()
+    match where:
+        case "one app":
+            allow._gate = Gate("act", OneApp("Chrome"), confirm=False)
+        case "background input":
+            monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", "1")
+        case "asks only to take over":
+            allow._hands_only_taking_over = True
+        case "macOS":
+            monkeypatch.setattr(authorizer.sys, "platform", "darwin")
+    said = "this window cannot receive the shortcut as one unit. The shortcut was not sent. Use its menu or button."
+    assert allow.shortcut_refused(f"import time\n{CODE}", said) == (SHORTCUT_ALONE if where == "act" else None)
+    # a press on an element is not asked about, also when it stands alone
+    assert allow.shortcut_refused('import time\ncomputer.app("Chrome").element(5).press_key("ctrl+s")', said) is None
 
 
 async def test_a_bar_that_keeps_focus_prevents_input(windows, monkeypatch):

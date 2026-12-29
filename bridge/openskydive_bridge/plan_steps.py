@@ -16,6 +16,7 @@ import json
 import os
 import math
 import re
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import wraps
@@ -41,12 +42,17 @@ MAX_WAIT = 10.0
 # a cut step has typed only part of its text; 200 characters leave 75 ms a character. Not measured on a desktop: the
 # driver's typing speed per system is not known here (review of #159, N2).
 MAX_TYPE_CHARS = 200
+MAX_PASTE_CHARS = 4000  # text of several lines, which goes in at once
 
 
 def type_length(text: str) -> int:
     """How long a type step's text is against MAX_TYPE_CHARS: in UTF-16 units, so an emoji or another character outside
     the Basic Multilingual Plane counts as two, as a driver that sends one key event per UTF-16 unit types it."""
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _most_chars(text: str) -> int:
+    return MAX_PASTE_CHARS if breaks_a_line(text) else MAX_TYPE_CHARS
 
 
 def has_lone_surrogate(text: str) -> bool:
@@ -58,9 +64,24 @@ LONE_SURROGATE = "type text holds a lone UTF-16 surrogate (half of an emoji's pa
 
 
 def too_long(number: int, text: str) -> str:
-    return (f"step {number} types {type_length(text)} characters, more than one step may type ({MAX_TYPE_CHARS}): "
+    return (f"step {number} types {type_length(text)} characters, more than one step may type ({_most_chars(text)}): "
             "split it into several type steps, in order")
 MAX_PAGES = 10.0
+_BREAKS = re.compile(r"[\r\n]")
+
+
+def breaks_a_line(text: str | None) -> bool:
+    """Whether this text has several lines. It is pasted: the driver's type_text loses line breaks in Notepad."""
+    return _BREAKS.search(text or "") is not None
+
+
+def text_rule(platform: str) -> str:
+    """What a type step's text may hold, for the model. Several lines in one step were tried on Windows only."""
+    line = f"one line of text, at most {MAX_TYPE_CHARS} characters (more in several type steps)"
+    if platform != "win32":
+        return line
+    return (f"{line}; or text of several lines with its line breaks and no tabs, at most {MAX_PASTE_CHARS} characters, "
+            "which is pasted: check it with screen_change")
 
 STEP_SCHEMA = {
     "type": "object",
@@ -77,8 +98,8 @@ STEP_SCHEMA = {
             "type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
             "description": "Instead of `element`: a point in the app's latest screenshot, in its pixels.",
         },
-        "text": {"type": "string", "description": f"type: one line of text, at most {MAX_TYPE_CHARS} characters (more "
-                                                   "in several type steps). key: a key or chord such as 'cmd+a'."},
+        "text": {"type": "string", "description": f"type: {text_rule(sys.platform)}. "
+                                                   "key: a key or chord such as 'cmd+a'."},
         "direction": {"type": "string", "enum": list(DIRECTIONS)},
         "pages": {"type": "number", "description": f"scroll: pages, at most {MAX_PAGES:g}; default 1."},
         "seconds": {"type": "number", "description": f"wait: seconds, at most {MAX_WAIT:g}."},
@@ -487,10 +508,20 @@ def entered(steps) -> tuple[list[str], list[str]]:
             runs.append(run)
             run = ""
         if step.kind == "type" and step.text and visible(step.text).strip():
-            typed.append(visible(step.text).strip())
+            typed += _as_shown(visible(step.text).strip())
     if run:
         runs.append(run)
     return typed, runs
+
+
+def _as_shown(text: str) -> list[str]:
+    """A typed text as a tree may show it: several lines each alone, or together with any sign for the line break."""
+    if not breaks_a_line(text):
+        return [text]
+    written = re.split(r"\r\n?|\n", text)
+    lines = [line.strip() for line in written]
+    signs = ("\r\n", "\n", "\r", "\\r\\n", "\\n", "\\r", " ")
+    return [*filter(None, lines), *(sign.join(each) for sign in signs for each in (written, lines))]
 
 
 def _hide_input(words: str, typed: list[str], runs: list[str]) -> str:
@@ -827,6 +858,8 @@ def is_entry(step: Step) -> bool:
 
 
 def _entered(step: Step) -> str:
+    if breaks_a_line(step.text):
+        return ""  # no tree shows it as it was entered, and a terminal runs it
     return (step.text or "") if step.kind == "type" else _pressed(step) if step.kind == "key" else ""
 
 
@@ -1055,7 +1088,9 @@ def focus_may_be_secret(tree: str | None, since: list) -> bool:
         return False
     focus: int | None = reported_focus(tree)
     for step in since:
-        if step.kind in ("click", "double_click", "type") and step.element is not None:
+        if step.kind == "type" and breaks_a_line(step.text):
+            focus = None
+        elif step.kind in ("click", "double_click", "type") and step.element is not None:
             focus = step.element
         elif step.kind in ("click", "double_click") or (
                 step.kind == "key" and (may_open_a_window(step) or _key_name(step) in ("tab", "shift+tab"))):
@@ -1214,7 +1249,7 @@ def clicked_field(steps) -> Step | None:
     for step in reversed(steps):
         if step.kind in ("click", "double_click"):
             return step if step.element is not None and typed <= {step.element} else None
-        if step.kind == "type":
+        if step.kind == "type" and not breaks_a_line(step.text):
             typed.add(step.element)
         elif step.kind != "wait":
             return None
@@ -1410,13 +1445,15 @@ def read_step(data: object, tree: str | None) -> Step:
                           "point has one; use tree_text or screen_change")
     if kind in ("type", "key") and not text:
         raise InvalidStep(f"{kind} needs text")
-    if kind == "type" and any(ord(c) < 32 for c in data["text"]):
+    if kind == "type" and breaks_a_line(text) and sys.platform != "win32":
         raise InvalidStep("type text must be one line; press Return with a key step")
+    if kind == "type" and any(ord(c) < 32 for c in _BREAKS.sub("", data["text"])):
+        raise InvalidStep("type text takes no control characters; press Tab or Escape with a key step")
     if kind == "type" and has_lone_surrogate(data["text"]):
         raise InvalidStep(LONE_SURROGATE + ": send the whole character")
-    if kind == "type" and type_length(data["text"]) > MAX_TYPE_CHARS:
+    if kind == "type" and type_length(data["text"]) > _most_chars(data["text"]):
         raise InvalidStep(f"type text is {type_length(data['text'])} characters, more than one step may type "
-                          f"({MAX_TYPE_CHARS}): split it into several type steps, in order")
+                          f"({_most_chars(data['text'])}): split it into several type steps, in order")
     if kind == "scroll" and direction not in DIRECTIONS:
         raise InvalidStep(f"scroll needs direction, one of {list(DIRECTIONS)}")
     pages = _number(data, "pages") or 1.0
@@ -1450,6 +1487,13 @@ def read_step(data: object, tree: str | None) -> Step:
         risky = True  # the user's policy: a password is typed only after the user said yes (gate.py)
     return Step(kind, title, expect, element, label, at, text, direction, pages, seconds, risky,
                 data.get("risky") is False and not risky, window, corrected)
+
+
+def _unsaid_check(typed: str) -> dict[str, str]:
+    """The check of a step written without one: a text of several lines stands in no tree as it was typed."""
+    if not typed.strip():
+        return {"kind": "none"}
+    return {"kind": "screen_change"} if breaks_a_line(typed) else {"kind": "tree_text", "text": typed}
 
 
 def _expect(data: object) -> Expect:
@@ -1535,8 +1579,10 @@ _PRESSES = frozenset({"return", "space", "escape"})  # press the focused or defa
 
 def may_open_a_window(step: Step) -> bool:
     """A step that can open a dialog or move the focus out of the window: a click; Return, Space or
-    Escape; a chord not known to only edit or move (cmd+o). A letter, a digit, Tab or an arrow stays
-    where it is, and so does typing (its text is one line)."""
+    Escape; a chord not known to only edit or move (cmd+o); text of several lines, which a terminal runs. A letter,
+    a digit, Tab or an arrow stays where it is, and so does typing one line."""
+    if step.kind == "type":
+        return breaks_a_line(step.text)
     if step.kind in ("click", "double_click"):
         return True
     if step.kind != "key":
@@ -1592,7 +1638,7 @@ _PLAN_ENDS = frozenset({"done", "summary"})
 
 def read_plan(data: object, tree: str | None) -> Plan:
     """The plan in a tool input: every step is checked; the valid ones before the first invalid one run, except that a
-    type step longer than MAX_TYPE_CHARS anywhere in the plan stops all of it."""
+    type step with more text than one may have, anywhere in the plan, stops all of it."""
     if isinstance(data, str):
         try:
             data = json.loads(data)
@@ -1619,7 +1665,7 @@ def read_plan(data: object, tree: str | None) -> Plan:
             continue
         if has_lone_surrogate(item["text"]):
             raise InvalidStep(f"step {number}: {LONE_SURROGATE}: send the whole character; nothing was run")
-        if type_length(item["text"]) > MAX_TYPE_CHARS:
+        if type_length(item["text"]) > _most_chars(item["text"]):
             raise InvalidStep(f"{too_long(number, item['text'])}; nothing was run")
     steps, cut = [], ""
     unsaid: list[tuple[int, InvalidStep]] = []  # the steps with no `expect` at all
@@ -1631,8 +1677,7 @@ def read_plan(data: object, tree: str | None) -> Plan:
                 except InvalidStep as error:
                     unsaid.append((number, error))
                 own = item.get("text") if item.get("kind") == "type" else None
-                item = item | {"expect": {"kind": "tree_text", "text": own} if isinstance(own, str) and own.strip()
-                               else {"kind": "none"}}
+                item = item | {"expect": _unsaid_check(own if isinstance(own, str) else "")}
             step = read_step(item, tree)
             if unchecked_then_focus(steps, step):
                 raise InvalidStep(
@@ -1694,7 +1739,8 @@ def step_code(app: Selector, step: Step, *, quick: str = "") -> str | None:
             option = "ClickOption(count=2)"
             return f"{target}.click({option})" if step.element is not None else f"{target}.click({option}, {_at(step)})"
         case "type":
-            return f"{target}.type_text({json.dumps(step.text, ensure_ascii=False)}{window})"
+            enter = "paste" if breaks_a_line(step.text) else "type_text"
+            return f"{target}.{enter}({json.dumps(step.text, ensure_ascii=False)}{window})"
         case "key":
             observation = f", {quick}" if quick else ""
             return f"{target}.press_key({json.dumps(step.text, ensure_ascii=False)}{window}{observation})"

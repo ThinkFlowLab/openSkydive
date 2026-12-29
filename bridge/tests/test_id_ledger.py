@@ -11,11 +11,13 @@ import pytest
 
 from openskydive_bridge import live_brain
 from openskydive_bridge.app_bindings import Bindings
+from openskydive_bridge.chords import SHORTCUT_ALONE
 from openskydive_bridge.id_ledger import (_GIVE_TREE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD_READ,
                                           WINDOW_FOR_KEYS, IdLedger, apps_of,
                                           planning)
-from openskydive_bridge.real_agent import RealAgent
+from openskydive_bridge.real_agent import _FOR_THE_BRIDGE, RealAgent
 
+from .test_always_ask import authorizer_for
 from .test_live_brain import ENV, SYSTEM, TOOLS, FakeWire, result
 
 TARGET = ["1", "2", "3", "4", "×", "5", "6", "7", "8", "="]  # 1234 × 5678 =
@@ -713,6 +715,51 @@ async def test_the_read_after_unread_input_says_on_windows_that_the_keys_need_th
     agent.ledger.plan()
     out = await toolkit.call("computer_use", {"title": "t", "code": KEY})
     assert (WINDOW_FOR_KEYS in out.data["content"]) is told and UNREAD_READ in out.data["content"]
+
+
+REFUSED = ("ComputerUseError: key [Window 0 / Original keyboard target]: this window cannot receive the shortcut as one unit. "
+           "The shortcut was not sent. Use its menu or button.\nEffect: none")
+ALONE = 'computer.app("Calculator").press_key("ctrl+s", window=0)'
+
+
+@pytest.mark.parametrize("code, error, success, told", [
+    (f"import time\n{ALONE}", REFUSED, False, True), (f"{ALONE}\n{ALONE}", REFUSED, False, True),
+    (f"w = 0\n{ALONE}".replace("window=0", "window=w"), REFUSED, False, True),
+    (ALONE.replace("window=0", "window=w"), REFUSED, False, True),  # not asked about until the number is written out
+    ('key = "ctrl+s"\ncomputer.app("N").press_key(key, window=0)', REFUSED, False, False),
+    (f"import time\n{ALONE}".replace("ctrl+s", "alt+tab"), REFUSED, False, False),  # never asked about, also alone
+    (f"print(1)\n{ALONE}", REFUSED, True, False),  # words a call that ended well printed
+    (ALONE, REFUSED, False, False),  # it was asked about, and pressing it alone again helps nothing
+    (f"import time\n{ALONE}", "ComputerUseError: a key is held. The shortcut was not sent.\nEffect: none", False, False)])
+async def test_a_shortcut_refused_beside_other_code_says_how_it_can_be_approved(monkeypatch, code, error, success, told):
+    """(Windows 12-28) Told only to use the menu, the model took 9 to 12 rounds to save a file."""
+    driver = LookingDriver()
+    agent, toolkit, _ = await looking(driver)
+
+    monkeypatch.setattr("openskydive_bridge.authorizer.sys.platform", "win32")
+    agent._authorize = authorizer_for()[0]
+
+    async def refuse(name, inputs):
+        return SimpleNamespace(data={"content": error}, error=error, success=success)
+
+    toolkit = SimpleNamespace(call=refuse, connection=SimpleNamespace(call=driver.connection_call))
+    agent._refresh_apps(toolkit)
+    agent.ledger.plan()
+    out = await toolkit.call("computer_use", {"title": "t", "code": code})
+    assert (SHORTCUT_ALONE in out.data["content"].partition(error)[2]) is told and error in out.data["content"]
+
+
+async def test_the_bridges_own_refused_shortcut_gets_no_advice_for_the_model(monkeypatch):
+    monkeypatch.setattr("openskydive_bridge.authorizer.sys.platform", "win32")
+    agent, _ = agent_with(LookingDriver())
+    agent._authorize = authorizer_for()[0]
+    outcome = SimpleNamespace(data={"content": REFUSED}, success=False)
+    token = _FOR_THE_BRIDGE.set(True)
+    try:
+        agent._note_refused_shortcut(f"import time\n{ALONE}", outcome)
+    finally:
+        _FOR_THE_BRIDGE.reset(token)
+    assert outcome.data["content"] == REFUSED
 
 
 async def test_an_input_whose_effect_is_not_none_gets_no_read():

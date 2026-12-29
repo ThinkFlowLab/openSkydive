@@ -84,6 +84,7 @@ from .plan_steps import (
     why_not_into,
     InvalidStep,
     app_name,
+    breaks_a_line,
     goes_to_focus,
     count_shown,
     has_toggle_role,
@@ -499,6 +500,9 @@ class PlanRun:
         step, into = await self._into_clicked(step)
         if into is not None:
             self._rest = (step, *self._rest[1:])  # it names an element by number now: a reset of the driver ends that
+        if breaks_a_line(step.text) and (self._screen_changed or any(moves_the_focus(s) for s in self._since)):
+            # In a terminal it may answer a question that nobody saw when the step was said to be harmless.
+            step = replace(step, harmless=False)
         why = step.risk()
         if why is None and into is not None and await aside(is_secret_field, self._tree or "", step.element):
             why = "types into a password field"

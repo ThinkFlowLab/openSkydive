@@ -15,7 +15,8 @@ from uuid import uuid4
 from . import driver_patches, foreground
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .chords import (
-    DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS, Pressed, app_shortcut, deletes_in_finder, normalize_chord, read_keys, shown_chord,
+    DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS, Pressed, app_shortcut, deletes_in_finder, normalize_chord, read_keys,
+    refused_with_other_code, shown_chord,
 )
 from .confirmation import PLAIN_ALLOW, STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
 from .foreground import Foreground, Shower, Wanted, while_wanted
@@ -150,11 +151,13 @@ def _past_the_trash(reading: Reading | None) -> bool:
 
 def _all_told(command: Found, reading: Reading) -> bool:
     """Whether all that a step runs as a command can be read in the step itself, so that the model's word on it is about
-    that command: every input goes there, once and in order, its text is written out, and it is more than a key alone,
-    which runs what stands there already."""
+    that command: every input goes there, once and in order, its text is written out, and it is more than a key alone
+    or an empty first line, which run what stands there already."""
+    if not all(site.method in TYPES and _shown(site) is not None for site in command.sites):
+        return False
+    typed = next((site.text or "" for site in command.sites if site.method != "press_key"), "")
     return (command.question is not None and not command.unsure and not command.more and _straight(reading)
-            and all(site.method in TYPES and _shown(site) is not None for site in command.sites)
-            and any(site.method != "press_key" for site in command.sites))
+            and re.match(r"[^\S\r\n]*\S", typed) is not None)
 
 
 @ahead
@@ -1047,6 +1050,12 @@ class Authorizer:
         if self._moment != moment:
             return INTERRUPTED
         return SHORTCUT_WITHHELD if withheld else _Shortcut(chord, window)
+
+    def shortcut_refused(self, code: str, said: str) -> str | None:
+        """What the model is told of a shortcut the driver refused; None where this run asks about none."""
+        if not self._gate.allows_foreground_shortcut or not self._allows_front(code):
+            return None
+        return refused_with_other_code(code, said)
 
     async def _withheld(self, program: str) -> bool:
         """Whether this program gets no shortcut, whoever agreed. Yes too when it cannot be told in time what it is."""
