@@ -82,7 +82,7 @@ async def test_local_timer_lifecycle(tmp_path: Path) -> None:
     assert not path.exists() and not trial.planner.queries and not trial.desktop.calls
 
 
-@pytest.mark.parametrize("words", ["remind me in zero hundred seconds to ", "三四万秒后提醒我", "半小时后提醒我", "请在 20 分钟后 提醒 我", "remind me in 8 days to "])
+@pytest.mark.parametrize("words", ["remind me in zero hundred seconds to ", "三四万秒后提醒我", "几分钟后提醒我", "请在 20 分钟后 提醒 我", "remind me in 8 days to "])
 async def test_invalid_reminder_stays_local(tmp_path: Path, words: str) -> None:
     trial = Told()
     path = tmp_path / "timers.json"
@@ -90,6 +90,23 @@ async def test_invalid_reminder_stays_local(tmp_path: Path, words: str) -> None:
     await trial.says(words + SECRET)
     assert not path.exists() and not trial.planner.queries
     assert SECRET not in repr(trial._events)
+
+
+@pytest.mark.parametrize("words,seconds,answer", [
+    ("remind me in an hour to ", 3600, "Reminder set."), ("remind me in 2 hrs to ", 7200, "Reminder set."),
+    ("两个小时后提醒我", 7200, "已设置提醒。"), ("半小时后提醒我", 1800, "已设置提醒。"),
+])
+async def test_everyday_duration_saves_a_reminder_without_the_model(tmp_path: Path, words: str, seconds: int, answer: str) -> None:
+    trial = Told()
+    path = tmp_path / "timers.json"
+    trial.session.use_timers(path)
+    before = datetime.now().timestamp()
+    await trial.says(words + SECRET)
+    after = datetime.now().timestamp()
+    assert trial.said == [answer] and not trial.planner.queries
+    entry, = timer_file.load(path).timers
+    assert entry.kind == "reminder" and entry.text == SECRET and SECRET not in repr(trial._events)
+    assert entry.due is not None and before <= entry.due - seconds <= after + 1
 
 
 async def test_unreadable_schedule_stays_intact(tmp_path: Path) -> None:
