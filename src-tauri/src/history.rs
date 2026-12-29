@@ -132,10 +132,11 @@ impl History {
 
     /// The most recent entries, newest first.
     pub fn list(&self, limit: usize) -> Vec<HistoryEntry> {
-        let text = fs::read_to_string(&self.path).unwrap_or_default();
-        text.lines()
+        let bytes = fs::read(&self.path).unwrap_or_default();
+        bytes
+            .split(|byte| *byte == b'\n')
             .rev()
-            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter_map(|line| serde_json::from_slice(line).ok())
             .take(limit)
             .collect()
     }
@@ -202,6 +203,18 @@ mod tests {
         writeln!(file, "garbage").unwrap();
         history.append(&entry(2, "also good")).unwrap();
         assert_eq!(history.list(10).len(), 2);
+    }
+
+    #[test]
+    fn skips_a_line_that_is_no_utf_8() {
+        let (_dir, history) = history();
+        history.append(&entry(1, "first")).unwrap();
+        history.append(&entry(2, "second")).unwrap();
+        let mut file = OpenOptions::new().append(true).open(&history.path).unwrap();
+        file.write_all(&[0xE6, 0x89, 0x0A]).unwrap();
+        history.append(&entry(3, "third")).unwrap();
+        let requests: Vec<_> = history.list(10).into_iter().map(|e| e.request).collect();
+        assert_eq!(requests, ["third", "second", "first"]);
     }
 
     #[test]
