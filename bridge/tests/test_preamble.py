@@ -1,7 +1,7 @@
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
-from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, with_preamble
+from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, split_request, with_preamble
 
 
 def test_acting_asks_for_titles_that_name_risky_actions():
@@ -49,6 +49,11 @@ def test_an_unknown_mode_is_an_error():
 
 def test_the_preamble_goes_before_the_request():
     assert with_preamble("guide", "Export this report") == mode_preamble("guide", "Latin") + "\n\nExport this report"
+
+
+def test_split_request_requires_a_matching_mode_preamble() -> None:
+    assert split_request("guide", with_preamble("act", "Show the inbox")) is None
+    assert split_request("act", "Show the inbox") is None
 
 
 def test_a_request_to_act_gets_the_title_rule_first():

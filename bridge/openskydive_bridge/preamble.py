@@ -211,9 +211,12 @@ def split_request(mode: str, text: str) -> tuple[str, str | None, str] | None:
     """(what comes before this mode's preamble in ``text``, the language its rule names if any, the request after it),
     whichever language rule it ends with; None when the preamble is not there."""
     head = mode_preamble(mode).removesuffix(_LANGUAGE)
-    at, head = min(((pos, variant) for variant in (head, private_preamble(head))
-                    if (pos := text.find(variant)) >= 0), default=(-1, ""))
-    rule = _EITHER_RULE.match(text, at + len(head)) if at >= 0 else None
+    variants = (head, private_preamble(head))
+    first = min(((pos, variant) for variant in variants if (pos := text.find(variant)) >= 0), default=None)
+    if first is None:
+        return None
+    at, head = first
+    rule = _EITHER_RULE.match(text, at + len(head))
     if rule is None or not text.startswith("\n\n", rule.end()):
         return None
     return text[:at], next((name for name in rule.groups() if name is not None), None), text[rule.end() + 2:]
