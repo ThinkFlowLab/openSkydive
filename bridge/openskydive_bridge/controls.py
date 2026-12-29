@@ -47,6 +47,7 @@ _OUTLINE = re.compile(r", Outline level: \d+(?=, |$)")  # macOS, of a heading
 _FIELD = re.compile(r", [A-Z][A-Za-z ()-]*: ")
 _UNAVAILABLE = re.compile(r"(?:^|, )Click: unavailable\b")
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+_ACTIONS = re.compile(rf"(?<=, Secondary Actions: ){_QUOTED.pattern}(?:, {_QUOTED.pattern})*")
 _MARKS = {"x": "on", "X": "on", " ": "off", "-": "mixed"}
 _OFF = frozenset({"disabled", "reported disabled", "hidden"})
 _DROPPED = re.compile(r"""['"‘’“”«»「」『』.,:;!…·、。()\[\]{}\s]""")
@@ -112,8 +113,18 @@ def _control(number: int, words: str) -> Control | None:
                    kind == "link" and _JUMPS.search(fields) is not None, _OFFSCREEN.search(fields) is not None)
 
 
+def _bare(quoted: re.Match[str]) -> str:
+    name = quoted[0][1:-1]
+    return name if name.isidentifier() else quoted[0]
+
+
+def _blanked(text: str) -> str:
+    """The words without what is in quotes, except the names of actions: the driver quotes those too."""
+    return _QUOTED.sub('""', _ACTIONS.sub(lambda names: _QUOTED.sub(_bare, names[0]), text))
+
+
 def _fields(rest: str) -> str:
-    fields = _QUOTED.sub('""', rest)
+    fields = _blanked(rest)
     if start := _ATTRIBUTES.search(fields):
         return fields[:start.start()] + own_words(fields[start.start():])
     return fields
@@ -191,7 +202,7 @@ def _incomplete(words: str) -> bool:
         return False
     label = line["name"] or ""
     rest = _fields(label)
-    omitted = _QUOTED.sub('""', label)[len(rest):]
+    omitted = _blanked(label)[len(rest):]
     if _UNAVAILABLE.search(omitted) or _JUMPS.search(omitted):
         return True
     field = _FIELD.search(rest)

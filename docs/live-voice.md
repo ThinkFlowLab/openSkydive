@@ -439,11 +439,12 @@ desktop agent still uses its own model and sharing settings.
   everything the bridge sends or logs.
 - The `live` extra: `pip install -e "bridge[live]"` (`websockets`, `httpx`, and `python-socks` for a SOCKS proxy). Gemini, Qwen and
   OpenAI Realtime connect through the proxy set on the computer, SOCKS first, then HTTPS.
-- Local ASR + Chat (`voice_provider` `asr-chat`, opt-in): requires `OPENSKYDIVE_LIVE_BACKEND=asr-chat`,
-  `OPENSKYDIVE_LIVE_CHAT_API_BASE` (`https://` for remote servers, or `http://` for loopback hosts like Ollama/vLLM),
-  `OPENSKYDIVE_LIVE_CHAT_API_KEY` (required for remote servers; scrubbed from logs), and optionally
-  `OPENSKYDIVE_LIVE_CHAT_MODEL` (default `deepseek-flash`) and `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames
-  (for a model that takes no pictures).
+- Local ASR + Chat (`voice_provider` `asr-chat`, opt-in) uses the saved chat address and model.
+  The system keychain keeps a separate chat key for each address. Changing servers never copies a key.
+  With no saved address, set `OPENSKYDIVE_LIVE_BACKEND=asr-chat`, `OPENSKYDIVE_LIVE_CHAT_API_BASE`,
+  `OPENSKYDIVE_LIVE_CHAT_MODEL` and, for a remote server, `OPENSKYDIVE_LIVE_CHAT_API_KEY` before launch.
+  Only `api.deepseek.com` has a default model (`deepseek-flash`). Use HTTPS for remote servers.
+  HTTP also works on loopback. Set `OPENSKYDIVE_LIVE_CHAT_VISION=0` to disable frames.
   Audio stays on this machine via the X-ASR model already required below; the transcript goes to
   `/chat/completions`, with what [privacy.md](privacy.md) lists. It is picked in **Settings → Voice** and turned on
   with the microphone. If you leave it on, it starts with the bar. The panel displays the latest answer as plain text under

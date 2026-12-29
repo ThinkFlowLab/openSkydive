@@ -19,14 +19,13 @@ Default behaviour changed: yes, typing into a named field that has no focus now 
  A password field, or a field that does not say whether it is one, gets no focus and is refused as before. Its whole
  text can still be replaced when it takes a value.
 Systems: Windows only (C#). Needs 0092.
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; nothing here runs on Linux).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit gives a named field the focus before it types.
 Test: tests/native/windows/FocusFirstTests.cs
 
 diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
-index 4cbc7f2..ef7fd20 100644
+index eaba0d9..7125e29 100644
 --- a/docs/windows-directed-input.md
 +++ b/docs/windows-directed-input.md
 @@ -63,6 +63,8 @@ Python transport ── begin 能力协商 ── Windows 常驻驱动（本次
@@ -39,7 +38,7 @@ index 4cbc7f2..ef7fd20 100644
  
  每次输入的 `attempts[].cleanup` 保留原生执行当时的清理结果。写后观察结束时，前台恢复情况由 `actual.foreground_restoration` 表示。如果这一步无法确认，错误和操作事件还会单列 `scope_cleanup = unknown`。即使两处清理结果不同，已经派发的动作也不应重发。
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index a0b473f..3e50e4d 100644
+index c14c7cd..745d3e0 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -267,6 +267,20 @@ namespace ComputerUse.Windows
@@ -214,10 +213,10 @@ index 3f06b00..8d9b86e 100644
                      result["input"] = keyboardFacts["input"];
                      if (keyboardFacts.ContainsKey("addressIssue")) result["addressIssue"] = keyboardFacts["addressIssue"];
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index f3ad523..611f804 100644
+index 9654bcc..a2e57ee 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-@@ -465,6 +465,16 @@ namespace ComputerUse.Windows
+@@ -470,6 +470,16 @@ namespace ComputerUse.Windows
                          var trace = new KeyboardPreparation(operation, r, preparation);
                          try
                          {
@@ -367,10 +366,10 @@ index 96b25c1..89a154d 100644
                  if (!Native.Inside(root.Handle, recipient.Handle) || (LocalFocusRequired && !QueueMatches()))
                      throw new Failure("input_unavailable", "the original window's local keyboard recipient changed");
 diff --git a/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs b/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs
-index 629680d..6f97e3f 100644
+index 5a529bb..06343ad 100644
 --- a/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs
 +++ b/os_adapter/windows/Sources/Control/VirtualInput/KeyboardOffer.cs
-@@ -47,6 +47,12 @@ namespace ComputerUse.Windows
+@@ -55,6 +55,12 @@ namespace ComputerUse.Windows
  
          internal void CheckOwnership() { op.CheckOwnership(); }
  
@@ -380,10 +379,10 @@ index 629680d..6f97e3f 100644
 +            op.FocusGiven = true;
 +        }
 +
-         internal void Include(Dictionary<string, object> result)
+         internal Action PrepareCommand(INativeMenuAccelerator provider, NativeInputContract contract)
          {
-             if (Effects.Count == 0) return;
-@@ -70,7 +76,7 @@ namespace ComputerUse.Windows
+             if (provider == null || !contract.AppMessageLoopKey || contract.WindowCommand != null ||
+@@ -120,7 +126,7 @@ namespace ComputerUse.Windows
              request.Effect = true;
              if (last == null && !preparation.Contains("local keyboard receiver")) preparation.Add("local keyboard receiver");
              last = Wire.Obj("stage", cleanup ? "cleanup" : "preparation", "device", "focus",
@@ -723,10 +722,10 @@ index 0000000..066b453
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 2e516ff..3ce3d1b 100644
+index b31be3a..99484fe 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1667,6 +1667,7 @@ namespace ComputerUse.Windows
+@@ -1700,6 +1700,7 @@ namespace ComputerUse.Windows
              WindowKeyboardTests.Run();
              ForegroundChordTests.Run();
              ForegroundActivationTests.Run();

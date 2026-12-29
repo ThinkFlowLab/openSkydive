@@ -29,6 +29,7 @@ from win_clipboard import held_key  # noqa: E402
 
 BEGINS, TYPED = "begin ", "x"
 NOT_SENT = "Effect: none"
+OUT_OF_TIME = "observation budget exhausted"
 ROUNDS, BUSY_ROUNDS = 21, 8
 BUSY_FOR_S = 1.5
 MESSAGES_ONLY, GENERIC, KEYBOARD, ALSO_BEHIND, WM_INPUT, RAW_INPUT = -3, 1, 6, 0x100, 0xFF, 0x10000003
@@ -133,7 +134,12 @@ class Notepad:
                      if program.casefold() == "notepad" and self.file.stem in title), None)
 
     def _row(self) -> object | None:
-        rows = self._computer.list_windows(app_name="notepad").windows
+        try:
+            rows = self._computer.list_windows(app_name="notepad").windows
+        except Exception as error:  # noqa: BLE001 - the driver's own class is imported on Windows only
+            if OUT_OF_TIME not in str(error):
+                raise
+            return None
         return next((row for row in rows if self.file.stem in (row.title or "")), None)
 
     def _editor(self) -> int | None:

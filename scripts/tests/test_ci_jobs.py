@@ -13,7 +13,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "ci_jobs.py"
 EVERY_JOB = {"actionlint", "overlay", "overlay-macos", "overlay-windows", "core", "core-windows", "bridge",
              "bridge-jiuwen", "bridge-macos", "bridge-linux-stream", "bridge-windows", "linux-remote-start", "qa-demo",
-             "ui-linux-smoke", "driver-patches", "demo-replay"}
+             "ui-linux-smoke", "driver-patches", "driver-patches-macos", "demo-replay"}
 OVERLAY = {"overlay", "overlay-macos", "overlay-windows"}
 APP = {"linux-remote-start", "ui-linux-smoke"}
 BRIDGE = {"bridge", "bridge-jiuwen", "bridge-macos", "bridge-linux-stream", "bridge-windows"}
@@ -104,7 +104,9 @@ class CiJobsTest(unittest.TestCase):
             "scripts/run-times.py": CORE,
             "scripts/ci_driver_tests.py": CORE | {"bridge", "bridge-jiuwen"},
             "scripts/sign-mac.sh": CORE | {"bridge-macos"},
-            "scripts/computer-use.ref": CORE | {"bridge-windows", "bridge-jiuwen", "driver-patches", "linux-remote-start", "demo-replay"},
+            "scripts/ci_patch_tests.py": CORE | {"driver-patches", "driver-patches-macos"},
+            "scripts/computer-use.ref": CORE | {"bridge-windows", "bridge-jiuwen", "driver-patches", "driver-patches-macos",
+                                               "linux-remote-start", "demo-replay"},
         }
         for path, jobs in cases.items():
             with self.subTest(path):

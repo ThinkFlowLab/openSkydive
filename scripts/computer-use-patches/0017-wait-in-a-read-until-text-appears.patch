@@ -30,8 +30,7 @@ What: `app.read(until_text="Example Domain", timeout_ms=5000)` reads the app aga
 Default behaviour changed: no. A read without until_text is the same single read. The tool description gains three
   comment lines, two arguments and one sentence, on every system, and loses the sentence on time.sleep where it is.
 Systems: macOS, Windows and Linux (the shared SDK and MCP server; no native code).
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commits have it upstream.
 Checked: tests/regression/test_read_until_text.py (in this patch) on both commits.

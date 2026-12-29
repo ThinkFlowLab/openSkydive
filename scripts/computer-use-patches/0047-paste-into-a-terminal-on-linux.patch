@@ -13,8 +13,7 @@ A control that is a terminal but does not say so still gets Ctrl+V, as before.
 Default behaviour changed: on Linux only. A paste into a terminal of one line arrives; of several lines it is refused
 unless the host gave the agreed text; so are control characters.
 Systems: Linux. The client, server and worker only pass the text on; other systems ignore it.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commits paste into terminals and refuse lines that nobody agreed to.
 Test: tests/regression/test_linux_paste_into_a_terminal.py (fails without the patch, passes with it).

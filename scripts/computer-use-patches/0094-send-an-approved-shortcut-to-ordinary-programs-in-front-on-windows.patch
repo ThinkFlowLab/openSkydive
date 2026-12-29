@@ -9,8 +9,7 @@ What: a host can approve one shortcut for one window (patch 0087). The driver th
 Default behaviour changed: no. The host must name the window for this one call. A chord named without a window still goes
   to a browser or a Windows app only.
 Systems: Windows. The revision number in the Python client is read on all three.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0087, 0088 and 0093)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (no Windows directed keyboard)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0087, 0088 and 0093)
 Upstream: TODO
 Remove when: the driver sends an approved shortcut to ordinary programs and keeps it from these.
 Test: OrdinaryWindow in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj), and

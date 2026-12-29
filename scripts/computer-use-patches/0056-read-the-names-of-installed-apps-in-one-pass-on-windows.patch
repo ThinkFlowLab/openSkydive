@@ -7,9 +7,7 @@ What: on Windows, looking up which installed applications have a text in their n
   Shell.Application's.
 Default behaviour changed: no; the same entries are given.
 Systems: Windows (native C#).
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Linux driver commit; it leaves out 0049, next to whose tests this
-  patch adds its own).
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0055)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0055)
 Upstream: TODO
 Remove when: the pinned commit reads the names of the launch entries in one pass.
 Test: tests/native/windows/LaunchNameTests.cs

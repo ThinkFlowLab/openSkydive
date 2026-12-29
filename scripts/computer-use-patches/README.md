@@ -1,14 +1,9 @@
 # Patches to the computer-use driver
 
-Run `python3 scripts/computer_use_patches.py ref` from the repository root to see the computer-use
-commit for this platform. Windows and macOS use `ref` in `scripts/computer-use.ref`. Linux setup, builds
-and CI use `linux_ref` until the [desktop demos](../../qa/demo/README.md) have been recorded with the new
-prompts and tool descriptions. Keep each patch compatible with both commits and list both in its note. Only a
-patch to code that one commit does not have at all may be left out there: its note says `Not for:`, the full
-commit and why, and setup prints that it left the patch out.
-
-When a pinned commit needs a
-change that upstream does not have yet, the change lives here as a patch, and is offered upstream too.
+`scripts/computer-use.ref` pins one computer-use commit for macOS, Windows and Linux. When it needs a change that
+upstream does not have yet, the change lives here as a patch and is reported upstream as an issue.
+[UPGRADING.md](UPGRADING.md) says, for each patch, whether the pinned commit still needs it and which test shows that,
+and how to move to a newer commit.
 
 Every setup and runtime build applies the `*.patch` files here in name order, with `git apply`, through
 `scripts/computer_use_patches.py`: `setup-agent.sh` and `bundle-runtime.sh` (macOS, Linux), `setup-agent.ps1` and
@@ -144,16 +139,16 @@ Each patch's note says what it does in full. In short:
   the installed applications in one pass over Windows' list. Nothing is kept between lookups.
 - `0057-forget-between-calls-without-ending-the-worker.patch`: a host can have the worker drop the names its code left, and the
   record of what the model was shown, and keep the process and its numbers. openSkydive does so at the end of a task that
-  ended as usual, and resets after a stop, a pause or a failure. Not for the Linux driver commit.
+  ended as usual, and resets after a stop, a pause or a failure.
 - `0058-build-without-downloading-the-unicode-tables.patch`: the build takes the Unicode tables and three license texts from
   the driver's own files, checked by their SHA-256, and not from two servers that sometimes answered 503.
 - `0059-open-a-closed-app-again-by-its-name-on-windows.patch`: on Windows an app that was closed opens again by its name. The
   driver reports ended applications at each listing, as on macOS, and a read of an app without a window says whether it is
-  hidden, just starting or closed. `app.reopen()` is named only when it can work. Not for the Linux driver commit.
+  hidden, just starting or closed. `app.reopen()` is named only when it can work.
 - `0060-give-long-changes-as-the-window.patch`: changes that would be longer than the whole window are given as the whole
   window.
 - `0060-read-what-changed-after-an-action.patch`: the tool's text and its example read what changed after an action, and not
-  the whole window every time. Not for the Linux commit, whose text does not have that example.
+  the whole window every time.
 - `0061-read-a-list-of-icons-without-the-fallback.patch`: a list of plain items set out in rows and columns, such as the
   Windows desktop, is read as a list. Its layout was refused and the raw facts printed, more than a reply may hold.
 - `0062-say-when-a-key-changed-nothing-in-a-uwp-window.patch`: a UWP window accepts the messages of a key it does nothing with,
@@ -181,7 +176,7 @@ Each patch's note says what it does in full. In short:
   its host allows it, which Background mode never does.
 - `0070-find-an-app-at-once-on-windows.patch`: on Windows the names of the installed apps are read once when the driver starts
   and kept for 60 seconds, so opening an app by its name no longer reads them up to three times. A match is checked with the
-  system first. Not for the Linux driver commit.
+  system first.
 - `0071-check-shortcuts-before-dispatch.patch`: the host lists unapproved shortcuts for each call. The driver
   checks each shortcut before dispatch, including keys that the model code computes at runtime.
 - `0072-open-a-folder-or-settings-page-by-a-fixed-name-on-windows.patch`: `computer.app("place:downloads")` opens a folder
@@ -189,20 +184,17 @@ Each patch's note says what it does in full. In short:
   address. Whatever is opened, its window is enough: the driver no longer waits for a call to Windows that can hang for
   many seconds. The read that opens a window waits for its elements, as 0012 does on Linux, and a window closed earlier
   no longer empties that read. It reads that window once, no longer twice, but looks again while
-  only the window's frame is there. A caller can say how long a read may take, and gets what was read by then. Not for
-  the Linux driver commit.
+  only the window's frame is there. A caller can say how long a read may take, and gets what was read by then.
 - `0073-wait-for-a-paste-from-an-empty-clipboard-on-windows.patch` gives a browser time to read a Windows
   paste when the clipboard started empty. A newer copy ends the wait.
 - `0074-find-an-app-by-its-name-in-another-language-on-windows.patch`: a Chinese Windows shows Calculator under its Chinese
   name only. An app is also found by the name that its own files give it in another language. The driver has no list of names.
-  Not for the Linux driver commit.
 - `0075-bring-a-window-forward-without-a-key-on-windows.patch`: brings a window to the front without a key event, which
   a host took for the person's own and paused. When Windows refuses, a short process of the driver makes
-  the call. The fallback that pressed Escape on a hidden window in front is gone. Not for the
-  Linux driver commit.
+  the call. The fallback that pressed Escape on a hidden window in front is gone.
 - `0076-make-each-repeated-record-of-a-read-once-on-windows.patch`: on Windows a read makes a record that many elements
   share (a missing pattern, an empty relation, the list of fields) once, with its JSON, and uses it at every place. The
-  reply and the point where a long read stops stay the same. Not for the Linux driver commit.
+  reply and the point where a long read stops stay the same.
 - `0077-identify-an-unread-window-parent-on-linux.patch` reports when the parent of the requested node
   is the only unread object. The desktop helper requests this detail with `COMPUTER_USE_UNREAD_PARENT=1`.
   Model requests and reads with missing descendants retain the general warning.
@@ -228,28 +220,31 @@ Each patch's note says what it does in full. In short:
 - `0087-bind-a-windows-shortcut-to-its-approved-window.patch`: a host can authorize one shortcut for one foreground
   window. A different process ID or window handle stops the press.
 - `0088-refuse-unsafe-windows-shortcuts.patch`: Windows refuses shortcuts that would post a key with temporary
-  modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. Needs 0087.
+  modifiers. Ctrl and Alt shortcuts require a separate permission to use the keyboard. It also
+  keeps the driver from opening an app's closed menus to run the command of a shortcut that nobody was asked about, and from taking that command from an open one, and
+  refuses a key for an app when Windows does not report the focus. Needs 0087.
 - `0089-leave-empty-store-app-frames-out-of-the-windows.patch`: on Windows a Store app such as Calculator can show an empty
   frame before its real window. That frame is no window of the app when the app also has another one, and opening an app
-  waits up to a second for the content. Not for the Linux driver commit.
+  waits up to a second for the content.
 - `0090-close-a-window-after-its-menu-or-a-title-bar-click.patch`: on Windows a window in the background closes also
   after its menu was opened, and a click on its close, minimize, maximize or help button does what the button does.
 - `0091-type-each-character-with-a-key-press-on-windows.patch`: on Windows, each character sent straight to a window
   comes with a key press. Chromium dropped all characters that followed a key it had handled itself. Text that goes
-  through a window's message queue is sent as before. Not for the Linux driver commit.
+  through a window's message queue is sent as before.
 - `0092-say-whether-the-field-took-the-text-on-windows.patch`: on Windows, the receipt for typed text says when the field
   did not change, or that this cannot be told. Only the length and the selection are compared. Nothing is typed again.
-  Needs 0091. Not for the Linux driver commit.
+  Needs 0091.
 - `0093-focus-the-named-field-before-typing-on-windows.patch`: on Windows, text and keys for a named text field reach
   it without a click first. When the field has no focus and its window is in front, the driver gives it the focus,
   checks that the focus is there, and checks again before every character. Otherwise nothing is typed. A password field
-  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092. Not for the Linux driver
-  commit.
+  gets no focus. A field that takes its whole text at once is replaced without it. Needs 0092.
 - `0094-send-an-approved-shortcut-to-ordinary-programs-in-front-on-windows.patch`: a shortcut that the host approved for one
   window also reaches Notepad and other ordinary desktop programs. Before, only a browser or a Windows app got it. Consoles,
   remote desktops, virtual machines, Windows prompts and windows that cannot be identified get none. Needs 0087.
 - `0095-ask-before-a-published-command-in-front-on-windows.patch`: without an approval, a shortcut with Ctrl, Alt or Win does not
   run the button or menu item behind it in the window in front. Windows at the back keep it. Needs 0094.
+- `0096-report-closed-apps-on-linux.patch`: on Linux the driver reports which apps have closed, as on macOS and Windows. The
+  name of an app that was closed and started again then means the new one. Before, each read by that name failed.
 
 ## Adding a patch
 
@@ -257,37 +252,23 @@ Each patch's note says what it does in full. In short:
 2. `git diff > scripts/computer-use-patches/NNNN-short-name.patch` (the next number; LF line ends). For a new
    file, `git add -N` it first.
 3. Above the first `diff --git` line, write the note (git apply skips it), in English and so that it can serve as
-   the upstream pull request's description: what happens, numbers measured, that the default does not change:
+   the upstream issue's description: what happens, numbers measured, that the default does not change:
 
    ```
    What: what it fixes or adds, and for whom.
    Default behaviour changed: no (or what changes, and why that is safe).
    Systems: which systems use the files it changes; it is applied on all three.
    Driver commit: <the full commit in scripts/computer-use.ref>
-   Upstream: the issue or pull request that carries it (TODO until there is one).
+   Upstream: the link of the issue that reports it (TODO until there is one).
    Remove when: the pinned commit has it upstream (or what else makes it unneeded).
    ```
 
 4. Raise `SETUP_VERSION` in `scripts/start.sh`, so that development setups apply it. Each one then runs
    `scripts/setup-agent.sh` again, which also rebuilds the native helper: say so in the pull request, since on macOS
    the rebuilt helper may need Accessibility and Screen Recording granted again.
-5. `python3 -m unittest discover -s scripts/tests -p 'test_computer_use_*.py'`. CI's `driver-patches` job fetches
-   the pinned commit and checks that every patch applies to it, on Ubuntu and Windows.
+5. Add its row to the table in [UPGRADING.md](UPGRADING.md).
+6. `python3 -m unittest discover -s scripts/tests -p 'test_computer_use_*.py'`. CI's `driver-patches` job fetches
+   the pinned commit, checks that every patch applies to it, and runs the tests that the patches add or change.
 
 Patches should not change the same lines as each other: each is checked on its own on a checkout that has edits of
 its own.
-
-## Moving to another driver commit
-
-1. Change `ref` in `scripts/computer-use.ref` and raise `SETUP_VERSION` in `scripts/start.sh`.
-2. For each patch: if upstream now has the change, delete the patch. Otherwise apply it to the new commit
-   (`git apply -3` helps), make it again from `git diff`, keep its note, and set its `Driver commit:` line to the
-   new commit.
-   Setup tells the two apart: a patch upstream already has stops it with "already in computer-use …: upstream has
-   this change. Delete the patch"; one that no longer applies names the commit it was made for. Upstream may fix
-   the same thing another way (develop made the Swift property `private(set)`), and then the patch only stops
-   applying: read the change upstream before you make it again.
-3. Check what openSkydive reads from the driver's output against the new commit: the bridge parses read results
-   and captions as text (`point_check.parse`, `window_frames`, `app_selector`). Run the live tests
-   (`scripts/test-live.sh`) on each system.
-4. Run the tests above; CI's `driver-patches` job checks the result against the new commit.
