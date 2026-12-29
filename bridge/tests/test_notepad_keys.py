@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.live_notepad_keys import BEGINS, TRIALS, Came, Round, faults, told, unproven
+from tests.live_notepad_keys import BEGINS, TRIALS, Came, Notepad, Round, faults, told, unproven
 
 BEFORE = BEGINS + "b"
 REFUSED = "error: the shortcut was not sent\nEffect: none"
@@ -25,6 +25,21 @@ def test_a_whole_shortcut_and_a_refusal_have_no_fault(came, arrives):
 ))
 def test_what_went_wrong_is_said(came, arrives, said):
     assert any(said in fault for fault in faults(came, BEFORE, arrives))
+
+
+@pytest.mark.parametrize("error, waits", (("bounded UIA observation budget exhausted", True), ("the driver ended", False)))
+def test_only_a_listing_that_ran_out_of_time_is_asked_for_again(tmp_path, error, waits):
+    class Slow:
+        def list_windows(self, app_name: str) -> None:
+            raise RuntimeError(f"inspect [request]: {error}")
+
+    note = Notepad.__new__(Notepad)
+    note.file, note._computer = tmp_path / "a.txt", Slow()
+    if waits:
+        assert note._row() is None
+    else:
+        with pytest.raises(RuntimeError, match=error):
+            note._row()
 
 
 def rounds(*moments: tuple[float | None, bool]) -> list[Round]:

@@ -449,7 +449,7 @@ _QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
 _RUNNING_NAME = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)")
 _RUNNING_LINE = re.compile(r"app=(\d+) '([^'\n]*)' \(running\)[^\n]*?· [1-9]\d* windows?([^\n]*)")
 _DATA_URL = re.compile(r"^data:(image/[a-z0-9.+-]+);base64,(.*)$", re.S | re.I)
-_BOILER = re.compile(r",? ?Secondary Actions: (?:doDefault, )?showContextMenu|Value: ￼+,? ?|￼")
+_BOILER = re.compile(r",? ?Secondary Actions: (?:\"?doDefault\"?, )?\"?showContextMenu\"?|Value: ￼+,? ?|￼")
 _EMPTY_VALUE = re.compile("Value: ￼+,? ?|￼")
 _NUMBERED = re.compile(rf"^([+~ ]?)(\t*)((?:[A-Za-z ]+: )?\d{{1,{MAX_DIGITS}}} .*)$")
 _HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:alert|application|browser|button|cell|check ?box|close button|code|color well|column|"
@@ -458,7 +458,7 @@ _HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:aler
                      r"progress indicator|radio button|row|row header|ruler|scroll area|scroll ?bar|section|separator|sheet|slider|spinner|"
                      r"split button|split group|static text|switch|tab|tab group|table|text|text area|text field|time field|toggle button|toolbar|tree|"
                      r"tree item|unknown|value indicator|web area|window) \((?=(?:[^()\n]*, )?hidden(?:, |\)))[^()\n]*\)(?=[ ,]|$)")
-_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |,|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
+_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |[,\]]|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
                     r" \[name: \"(?:[^\"\\]|\\.)*\"\])*")
 _NONE_SELECTED = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?Selected children: 0(?=,|$)")
 _IN_MENU = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:menu|menu item|separator)\b(?! button)")
@@ -470,7 +470,7 @@ _BARE = re.compile(r"^\d+ (?:container|filler|panel|section|unknown|separator(?:
 _ELEMENTS = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|( \| ++)(?=(?:[A-Za-z ]+: )?\d{1,20} )")
 _INSIDE = re.compile(r"\"(?:[^\"\\]|\\.?)*(?:\"|$)|((?<! )  +| > | ?; | \[)(?=\d+(?:[ \]]|$))")
 _SHARED = re.compile(r"(?m)^\t*(?P<label>[A-Za-z][A-Za-z ]*) \[elements? (?P<numbers>\d[^\]\n]*)\]: (?P<fact>.+)$")
-_IDLE = re.compile(r"(?:(?:<unavailable>|showContextMenu|clickAncestor|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
+_IDLE = re.compile(r"(?:(?:<unavailable>|\"?showContextMenu\"?|\"?clickAncestor\"?|[^,\[\"]* \[name: \"(?:showContextMenu|click ancestor|SetFocus|AXShowMenu|AXScroll\w*)\"\])"
                    r"(?:, |$))+")
 _ALIKE = re.compile(r"^(\t*)(?:(?:Elements|Items) \[.*\]:$|(Outline|(?:Visual |Visible )?[Rr]ecords)\b.*:)")
 _READ_NOTES = re.compile(r"^[+~ ]?\t*(?:Element \d+: )?(?:Children: (?:total unknown|0/\d+ read); partial: |Inspect subtree: app\.element\(|"

@@ -23,8 +23,7 @@ Default behaviour changed: yes, on Windows. The fallback that opened the system 
   closed it with Escape is gone (NativeForegroundRecovery.cs), because it sent keys too. Only pointer actions used it.
   In that rare state such an action can now fail where it went through before.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0001 to 0073)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (the Windows driver there lacks the files that patch 0072 needs)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0001 to 0073)
 Upstream: TODO (not yet sent to openJiuwen/computer-use).
 Remove when: the pinned driver commit brings windows forward without key events.
 Test: tests/native/windows/ForegroundActivationTests.cs (run by IntentTests).

@@ -14,8 +14,7 @@ Limits: a key the user presses in that window during the shortcut joins it, as C
   50 to 110 ms, and for at most the 4 s of the reservation if the driver stalls. If the input process ends during a shortcut
   and another window has come to the front, its recovery does nothing, and the modifier may stay marked.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0063)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no queue state for directed input)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0063)
 Upstream: TODO
 Remove when: the driver gives a shortcut to the window in front its modifiers.
 Test: by hand on Windows 11 with Notepad in front: Ctrl+S saved 0 of 2 times before and 4 of 4 after, when the check

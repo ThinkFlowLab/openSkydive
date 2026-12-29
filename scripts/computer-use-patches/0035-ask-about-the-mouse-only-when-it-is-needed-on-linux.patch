@@ -10,8 +10,7 @@ Default behaviour changed: no other click is sent. The diagnostics of a click by
   window is the right one, allowed, and not blocked by a dialog is checked as before, when the click is prepared and again
   right before it is sent. A control hidden behind another window was not refused before either when its action was ready.
 Systems: Linux only (os_adapter/linux); applied on all three.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit collects the mouse route only when it can be taken.
 Test: tests/regression/test_linux_click_leaves_out_pointer.py (fails on the pinned commit, passes with the patch).

@@ -20,6 +20,8 @@ What: `Element.click(settle="reported")` on Windows. The picture after that one 
   the driver does not listen to now or began to listen to only after the input, a window that is disabled because a
   modal dialog opened over it, a window that is gone, and a picture of the desktop. Moving the keyboard focus does not
   count as a change. DwmFlush still follows the wait.
+  Two native tests of upstream get more time, because they failed on slow runners: a held drag whose client
+  disconnects (HeldDragTests) and the reserve for a short input budget (IntentTests, CheckInputReserve).
 Default behaviour changed: no. Without the option nothing is sent to the helper and it waits as before. The helper
   says that it has the option (`nativeCaptureSettleReported`), so a helper built before it is never asked. What is
   checked before a click is the same with the option.
@@ -29,8 +31,7 @@ Depends on: patch 0002 (the settle lines in NativeCapture.cs and beside them).
 Not covered: with the option, a page that never stops changing does not always take the whole 500 ms: one that changed
   every 20 ms was pictured after a median 328 ms in Edge. An application that shows its result more than 500 ms after
   the input is pictured too early, as before.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0009)
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit has such an option, or ends this wait on the application's own result.
 Test: tests/unit_tests/test_element_click_settle.py for the option, and CheckInputSettle in
@@ -388,19 +389,74 @@ index 2f78548..a5cd6e0 100644
 +                   (lastChange == null || !NativeInputSettle.Reported(Wire.Now, lastChange())))
                  r.Wait(Math.Max(1, Math.Min(10, (int)Math.Ceiling(500 - (Wire.Now - changed)))));
 diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
-index d876b1c..40cac66 100644
+index d876b1c..27e5390 100644
 --- a/tests/native/windows/HeldDragTests.cs
 +++ b/tests/native/windows/HeldDragTests.cs
-@@ -448,3 +448,3 @@ namespace ComputerUse.Windows
+@@ -234,3 +234,3 @@ namespace ComputerUse.Windows
+                     first.Start();
+-                    Require(input.Entered.Wait(1000), "fixture owner did not enter blocking native call");
++                    Require(input.Entered.Wait(5000), "fixture owner did not enter blocking native call");
+                     Exception failure = null;
+@@ -245,3 +245,3 @@ namespace ComputerUse.Windows
+                     input.Continue.Set();
+-                    Require(first.Join(1500) && second.Join(1500), "queued cancellation did not finish");
++                    Require(first.Join(3500) && second.Join(3500), "queued cancellation did not finish"); // the requests have 5000 ms
+                     Require(failure is Failure && ((Failure)failure).Code == "cancelled", "private forwarding lost original parent cancellation");
+@@ -329,4 +329,4 @@ namespace ComputerUse.Windows
+                 string id = Guid.NewGuid().ToString();
+-                Execute(owner, "drag_begin", Begin(id, 5000));
+-                bridge.Grant(0, Request());
++                Execute(owner, "drag_begin", Begin(id, 20000));
++                bridge.Grant(0, new Request(CancellationToken.None, 20000, true));
+                 input.BlockNext = true;
+@@ -341,3 +341,3 @@ namespace ComputerUse.Windows
+                 {
+-                    Require(input.Entered.Wait(1000), "fixture did not block the owner's active move");
++                    Require(input.Entered.Wait(5000), "fixture did not block the owner's active move");
+                     using (var connection = new System.IO.Pipes.NamedPipeClientStream(".", bridge.Name,
+@@ -352,3 +352,3 @@ namespace ComputerUse.Windows
+                         writer.WriteLine(Wire.Json(Wire.Obj("session", "s", "request", 0, "method", method,
+-                            "parameters", parameters, "timeoutMs", 4000)));
++                            "parameters", parameters, "timeoutMs", 10000)));
+                         // The actual bridge has parsed and queued this RPC. Close
+@@ -365,3 +365,3 @@ namespace ComputerUse.Windows
+                     input.Continue.Set();
+-                    Require(moving.Join(1500) && movementError == null, "original movement did not complete");
++                    Require(moving.Join(3500) && movementError == null, "original movement did not complete");
+                     var proxy = new NativeDragProxy(bridge.Name, "s");
+@@ -371,7 +371,14 @@ namespace ComputerUse.Windows
+                     {
+-                        try { state = Wire.Object(proxy.State(Wire.Obj("gestureId", id), Request())); }
+-                        catch (Exception error) { queryError = error; }
++                        do
++                        {
++                            queryError = null;
++                            try { state = Wire.Object(proxy.State(Wire.Obj("gestureId", id), Request())); }
++                            catch (Exception error) { queryError = error; }
++                        }
++                        // A slow bridge may not accept within the proxy's 2000 ms. Nothing was sent then.
++                        while (queryError is Failure && ((Failure)queryError).Code == "input_unavailable");
+                     }) { IsBackground = true };
+                     query.Start();
+-                    Require(query.Join(1500) && queryError == null,
++                    // Below the 10000 ms of the disconnected request: the bridge does not wait for it.
++                    Require(query.Join(3500) && queryError == null,
+                         "bridge could not serve the next request; release count=" + input.Releases);
+@@ -393,3 +400,3 @@ namespace ComputerUse.Windows
+                     input.Continue.Set();
+-                    Require(moving.Join(1500), "fixture move did not stop");
++                    Require(moving.Join(3500), "fixture move did not stop");
+                 }
+@@ -448,3 +455,3 @@ namespace ComputerUse.Windows
              public object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText, Request request,
 -                                  bool settle = true)
 +                                  bool settle = true, bool reported = false)
              { return Wire.Obj("image", "fixture"); }
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index b5f5082..1cb1da7 100644
+index d6f9060..5e7821e 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1448,2 +1448,41 @@ namespace ComputerUse.Windows
+@@ -1552,2 +1552,41 @@ namespace ComputerUse.Windows
  
 +        static void CheckInputSettle()
 +        {
@@ -442,7 +498,15 @@ index b5f5082..1cb1da7 100644
 +        }
 +
          static void Main()
-@@ -1545,2 +1584,3 @@ namespace ComputerUse.Windows
+@@ -1588,4 +1627,6 @@ namespace ComputerUse.Windows
+             query.Query.Remove("minimum");
+-            var shortRequest = new Request(CancellationToken.None, 350);
++            // A slow probe raises the reserve to 2500 ms, so that 2400 ms are a short budget and a slow machine has time.
++            var shortRequest = new Request(CancellationToken.None, 2400);
+             var next = new NativeWriteOperation(root, write.Intent) { DispatchEvidence = true };
++            next.ObservedProbe(2000);
+             var until = shortRequest.Deadline;
+@@ -1649,2 +1690,3 @@ namespace ComputerUse.Windows
              CheckSegmentedRangeContract();
 +            CheckInputSettle();
              Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&

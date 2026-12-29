@@ -451,7 +451,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --quiet -e ".[dev]" numpy
+      # test_stdin_reader.py shows that the old reader hangs while numpy loads. With numpy 2.6 it does not hang.
+      - run: python -m pip install --quiet -e ".[dev]" "numpy<2.6"
       - run: ../scripts/build-screen-stream-win.ps1
       - run: >-
           python -m pytest -q tests/test_windows_reliability.py tests/test_voice_p0.py tests/test_task_boundaries.py
@@ -460,7 +461,7 @@ jobs:
           tests/test_end_to_end.py::test_chinese_text_and_a_chinese_user_folder_path_come_back_whole_without_pythonioencoding
 
   # Every patch in scripts/computer-use-patches applies to the commit scripts/computer-use.ref pins, and a second run
-  # finds it applied. On Windows also build and exercise the patched driver, without live desktop input.
+  # finds it applied. Then the tests of the patches run on the patched driver, without live desktop input.
   driver-patches:
     needs: changes
     if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"driver-patches"') }}
@@ -469,7 +470,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -487,15 +488,19 @@ jobs:
         env:
           OPENSKYDIVE_CU_CHECKOUT: ${{ runner.temp }}/computer-use
       # The patch tests restore the checkout. Build from the same patch series the installer uses.
+      - name: Install the patched driver and build its screen reader
+        shell: bash
+        run: |
+          python scripts/computer_use_patches.py apply "$RUNNER_TEMP/computer-use"
+          python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common filelock python-xlib==0.33
+          cd "$RUNNER_TEMP/computer-use"
+          python -c "from pathlib import Path; from computer_use_native_tools.read_engine_build import build_read_engine; build_read_engine(Path.cwd())"
       - name: Build the Windows driver and check the bridge input policy
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          python scripts/computer_use_patches.py apply "$RUNNER_TEMP/computer-use"
-          python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common
           python -c "from computer_use_native_tools.native import build_windows; build_windows()"
           python -m pytest -q -rs bridge/tests/test_background_input.py
-      # The bridge tests that need this commit: bridge-jiuwen has Linux's older one.
       - name: Check the bridge against the pinned driver's own code
         if: runner.os == 'Windows'
         shell: bash
@@ -516,19 +521,54 @@ jobs:
             tests/unit_tests/test_windows_foreground_click.py \
             tests/unit_tests/test_windows_background_operations.py \
             tests/unit_tests/test_windows_background_keyboard.py \
-            tests/unit_tests/test_capture_settle_scope.py \
-            tests/unit_tests/test_click_observe_none.py \
-            tests/unit_tests/test_element_click_settle.py \
-            tests/unit_tests/test_real_keys.py \
-            tests/unit_tests/test_prestart_python_worker.py \
-            tests/unit_tests/test_closed_apps_by_name.py \
             tests/regression/test_windows_native_build.py \
-            tests/regression/test_windows_closed_apps.py \
-            tests/regression/test_windows_close_window.py \
             tests/regression/test_windows_input_guard.py \
             tests/regression/test_windows_virtual_input.py \
-            tests/regression/test_windows_worker_input.py \
-            tests/regression/compatibility/test_worker_job_strays.py
+            tests/regression/test_windows_worker_input.py
+      - name: Install what the Linux driver's tests need
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0
+      # In a process of its own: after these tests, the Windows input tests above fail.
+      - name: Run the tests that the patches add or change
+        shell: bash
+        run: |
+          python scripts/ci_patch_tests.py | tr -d '\r' >"$RUNNER_TEMP/patch-tests"
+          cd "$RUNNER_TEMP/computer-use"
+          desktop=()
+          [ "$RUNNER_OS" != Linux ] || desktop=(xvfb-run -a dbus-run-session --)
+          "${desktop[@]}" python -m pytest -o addopts= -o asyncio_mode=auto -q -rfs $(cat "$RUNNER_TEMP/patch-tests")
+
+  # The same on macOS without the Linux driver's tests, and with the Swift test of the patch that changes the app catalog. Only for a change to the driver.
+  driver-patches-macos:
+    needs: changes
+    if: ${{ !cancelled() && !contains(needs.changes.outputs.skip, '"driver-patches-macos"') }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the patched driver and build its screen reader
+        run: |
+          repo="$(sed -n 's/^repo=//p' scripts/computer-use.ref)"
+          git init -q "$RUNNER_TEMP/computer-use"
+          git -C "$RUNNER_TEMP/computer-use" fetch -q --depth 1 "$repo" "$(python scripts/computer_use_patches.py ref)"
+          git -C "$RUNNER_TEMP/computer-use" checkout -q FETCH_HEAD
+          python scripts/computer_use_patches.py apply "$RUNNER_TEMP/computer-use"
+          python -m pip install --quiet -e "bridge[dev]" -e "$RUNNER_TEMP/computer-use[agent]" opentelemetry-exporter-otlp-proto-common filelock python-xlib==0.33
+          cd "$RUNNER_TEMP/computer-use"
+          python -c "from pathlib import Path; from computer_use_native_tools.read_engine_build import build_read_engine; build_read_engine(Path.cwd())"
+      - name: Run the patches' tests that are not for Linux
+        run: |
+          python scripts/ci_patch_tests.py >"$RUNNER_TEMP/patch-tests"
+          cd "$RUNNER_TEMP/computer-use"
+          python -m pytest -o addopts= -o asyncio_mode=auto -q -rfs $(cat "$RUNNER_TEMP/patch-tests")
+      - name: Run the Swift test of the app catalog
+        working-directory: ${{ runner.temp }}/computer-use/os_adapter/macos
+        run: swift test --filter ApplicationCatalogLocalizedName
 
   demo-replay:
     needs: changes

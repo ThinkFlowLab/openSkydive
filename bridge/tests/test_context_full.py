@@ -126,9 +126,8 @@ async def _after_a_plan(window: int | None) -> tuple[str, str, list[int]]:
 
 
 async def test_a_full_conversation_keeps_a_plan_s_steps_and_drops_its_old_tree():
-    # The size of the prompt and the tools depends on the driver's commit, and Linux is pinned to another one than macOS
-    # and Windows: a fixed window can have room for the plan's tree on one of them. This one ends just before the request
-    # that has the plan's report and the first read.
+    # The size of the prompt and the tools depends on the driver's commit, so a fixed window could have room for the
+    # plan's tree. This one ends just before the request that has the plan's report and the first read.
     _, _, sizes = await _after_a_plan(None)
     first, last, _ = await _after_a_plan(sizes[2] - 1)
     steps, _, tree = first.partition("The app now:")

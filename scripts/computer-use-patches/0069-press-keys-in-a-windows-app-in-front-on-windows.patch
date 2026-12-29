@@ -20,8 +20,7 @@ Limits: only while the app is in front with no menu open, and only when the host
   controls in a window of another class (WinUI 3, XAML islands) are not covered.
 Default behaviour changed: no. It needs the host's word with the call.
 Systems: Windows.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c (after patches 0002-0068)
-Not for: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a (it has no window-directed keyboard on Windows)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0068)
 Upstream: TODO
 Remove when: the driver itself sends such a window keys that it takes.
 Test: tests/native/windows/ForegroundChordTests.cs (WindowsAppInFront, WindowsAppKeepsItsMessages, WindowsAppLosesTheFront),
@@ -164,7 +163,7 @@ index 29707ae..ce4e520 100644
 +    """What a key press for an app or an element tells the Windows driver, which looks at the window itself."""
 +    return {"frontKeys": True} if _front and platform == "windows" and intent.kind == "key" else {}
 diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
-index fea03dc..4cbc7f2 100644
+index 77f48a4..eaba0d9 100644
 --- a/docs/windows-directed-input.md
 +++ b/docs/windows-directed-input.md
 @@ -1,6 +1,8 @@
@@ -287,10 +286,10 @@ index b7fd0e8..165a37b 100644
      }
  
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index 47f22c9..bc41e68 100644
+index 2394342..bf5d989 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-@@ -147,8 +147,9 @@ namespace ComputerUse.Windows
+@@ -152,8 +152,9 @@ namespace ComputerUse.Windows
                  Wire.Keys(p, "");
              else if (kind == "key")
              {
@@ -302,7 +301,7 @@ index 47f22c9..bc41e68 100644
                  NativeKeys.Chord(Wire.Str(p, "key"));
              }
              else if (SupportsText && (kind == "insert" || kind == "replace"))
-@@ -349,7 +350,7 @@ namespace ComputerUse.Windows
+@@ -354,7 +355,7 @@ namespace ComputerUse.Windows
  
          // Sent once, and only while the original window stays in front.
          static void SendForegroundChord(NativeWriteOperation operation, NativeInputContract contract,
@@ -311,7 +310,7 @@ index 47f22c9..bc41e68 100644
          {
              var events = NativeKeys.Chord(Wire.Str(Wire.Object(operation.Intent["parameters"]), "key"));
              Exception stopped = null;
-@@ -377,7 +378,7 @@ namespace ComputerUse.Windows
+@@ -382,7 +383,7 @@ namespace ComputerUse.Windows
                                       unknown, stopped, operation.Cleanup != "complete");
                  if (dispatch != "notDispatched")
                      result["impact"] = Wire.Obj("coverage", "complete", "effects", new[] {
@@ -320,7 +319,7 @@ index 47f22c9..bc41e68 100644
                                   "state", unknown ? "possible" : "invoked") },
                          "foregroundChanged", "unknown", "clipboardRestoration", "notUsed");
                  if (operation.DispatchEvidence) r.SystemInput.Include(result);
-@@ -447,7 +448,7 @@ namespace ComputerUse.Windows
+@@ -452,7 +453,7 @@ namespace ComputerUse.Windows
                          !restore && contract.WindowKeyboard == null && contract.WindowCommand == null)
                          throw new Failure("input_unavailable", "object keyboard input requires a window-directed contract");
                      if (restore) contract.VirtualKeyboard.Prepare(operation, r, result, preparation);
@@ -329,15 +328,15 @@ index 47f22c9..bc41e68 100644
                      else
                      {
                          var trace = new KeyboardPreparation(operation, r, preparation);
-@@ -459,6 +460,8 @@ namespace ComputerUse.Windows
+@@ -464,6 +465,8 @@ namespace ComputerUse.Windows
                                                                                  contract.AppMessageLoopKey, r, trace);
                              if (contract.Unit == "clipboard_paste")
                                  NativePaste.SendDirected(clipboard, operation, contract, r, result, preparation);
 +                            else if (ForegroundChord.Needed(operation, contract, r))
 +                                SendForegroundChord(operation, contract, r, result, ForegroundChord.CheckedInput);
-                             else NativeWindowKeyboard.Execute(operation, contract, r, result, preparation);
+                             else NativeWindowKeyboard.Execute(operation, contract, r, result, preparation,
+                                 accelerator: trace.PrepareCommand(provider as INativeMenuAccelerator, contract));
                          }
-                         finally { trace.Include(result); }
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 index 9d7be4e..9aeabe5 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs

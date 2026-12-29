@@ -1,0 +1,52 @@
+# Tries our driver patches on the newest commit of computer-use's develop branch, weekly, and keeps one issue about it.
+# It never changes the pin (scripts/computer-use.ref): scripts/computer-use-patches/UPGRADING.md says how a person does.
+name: driver-develop
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  driver-develop:
+    if: github.repository == 'ThinkFlowLab/openSkydive' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Try the patches on develop
+        run: |
+          repo="$(sed -n 's/^repo=//p' scripts/computer-use.ref)"
+          git clone -q --branch develop "$repo" "$RUNNER_TEMP/computer-use"
+          python3 scripts/driver_develop.py "$RUNNER_TEMP/computer-use" >"$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Open the issue, or update the one that is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: The computer-use driver has newer commits on develop
+        run: |
+          number="$(gh issue list --state open --author 'app/github-actions' --limit 200 --json number,title \
+            --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          if [ ! -s "$RUNNER_TEMP/report.md" ]; then
+            [ -z "$number" ] || gh issue close "$number" --comment "The pin is the newest commit on develop."
+          elif [ -n "$number" ]; then
+            newest="$(git -C "$RUNNER_TEMP/computer-use" rev-parse HEAD)"
+            before="$(gh issue view "$number" --json body --jq .body)"
+            gh issue edit "$number" --body-file "$RUNNER_TEMP/report.md"
+            # An edit tells nobody; a comment does.
+            [[ "$before" == *"$newest"* ]] || gh issue comment "$number" --body "develop is now at $newest. The description has the new report."
+          else
+            gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/report.md"
+          fi

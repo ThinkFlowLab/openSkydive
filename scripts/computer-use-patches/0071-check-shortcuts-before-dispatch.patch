@@ -3,10 +3,9 @@ What: A host can list unapproved shortcuts in computer-use-ask-first request met
   A blocked shortcut returns Effect: none. This also covers a key computed during execution.
 Default behaviour changed: no. The host supplies the list per call.
 Systems: all.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c
-Linux driver commit: 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
-Remove when: both pinned drivers check host restrictions at dispatch.
+Remove when: the pinned driver checks host restrictions at dispatch.
 Test: tests/unit_tests/test_ask_first.py
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py

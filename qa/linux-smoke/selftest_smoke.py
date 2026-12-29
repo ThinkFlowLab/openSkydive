@@ -231,6 +231,11 @@ def main():
     fake.at = (5, 5)
     smoke.under_points(fake, smoke.middles(W, H))
     check("the pointer is put back", fake.at == (5, 5))
+    opens = iter([0] * 6)  # a slow machine: nothing is under the first six looks
+    before = smoke.under_all(FakeX(lambda x, y: next(opens, xterm)), smoke.middles(W, H), 20)
+    check("a window that opens late is waited for", before == [xterm] * 4, f"{before}")
+    before = smoke.under_all(FakeX(lambda x, y: 0), smoke.middles(W, H), 0.1)
+    check("no window at all is still found out", before == [0] * 4, f"{before}")
     vanishing()
     check("a task begun on the idle app that is answered passes", all(ok for ok, _ in begin_results(0)))
     check("a task begun on the idle app with no answer fails, even when it begins once the bar is called up",

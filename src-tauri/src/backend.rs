@@ -117,6 +117,10 @@ impl Invocation {
 
     pub(crate) fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
+        // Do not let an absent optional value (especially a key) come back from the parent process.
+        for name in crate::voice_chat::VARIABLES {
+            command.env_remove(name);
+        }
         command
             .args(&self.args)
             .current_dir(&self.cwd)

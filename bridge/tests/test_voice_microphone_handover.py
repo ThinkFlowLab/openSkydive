@@ -9,7 +9,7 @@ from array import array
 import pytest
 
 from openskydive_bridge import local_words
-from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, AsrChatLive
+from openskydive_bridge.live_asr_chat import API_BASE_VARIABLE, CHAT_MODEL_VARIABLE, AsrChatLive
 from openskydive_bridge.live_port import LiveEvent
 from openskydive_bridge.live_voice import CUT_CHAIN_S, HANDOVER_GAP_S, START_MISSED_EN, START_MISSED_ZH, UNDELIVERED_EN, says_again
 from openskydive_bridge.speech_detect import SpeechDetector
@@ -366,7 +366,7 @@ async def test_the_local_ear_with_a_chat_server_gets_only_the_sentence_heard_fro
     asr, asked = ScriptedAsr([WHOLE]), []
     intent = {"id": "c1", "function": {"name": "intent", "arguments": json.dumps({"kind": "request", "evidence": WHOLE})}}
     transport = _mock_transport([_chat_response(calls=[intent])], asked)
-    app = await opened(TAIL, backend=lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1"},
+    app = await opened(TAIL, backend=lambda: AsrChatLive({API_BASE_VARIABLE: "http://127.0.0.1:8000/v1", CHAT_MODEL_VARIABLE: "local-vlm"},
                                                          asr_factory=lambda: asr, transport=transport))
     await hears(app, *SENTENCE)
     assert (asr.chunks, asked, requests(app), alerts(app)) == ([], [], [], [START_MISSED_EN])

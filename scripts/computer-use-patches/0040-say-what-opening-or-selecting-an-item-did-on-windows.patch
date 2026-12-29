@@ -19,7 +19,7 @@ What: on Windows three results now say what a caller needs for its next step.
 Default behaviour changed: the texts, yes. The look at other applications is off unless the host sets the variable;
   a host that limits its model to one application must leave it off. The bridge sets it to 0 in Private mode.
 Systems: Windows. The shared Python code tests for it; macOS and Linux are unchanged.
-Driver commit: a42ba925ad758566959737faf4af3d5f4f3e957c; also applies to 8f79c0b750aa7549c15d9632d83467f9c7c5ea9a
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Remove when: the pinned commit says these things in its results upstream.
 Test: tests/regression/test_windows_open_receipts.py.
