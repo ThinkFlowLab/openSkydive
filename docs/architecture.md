@@ -114,7 +114,8 @@ own connection.
   The model can still repeat a click if the page responds later or an unlisted control changes appearance on hover.
 - It runs only on Gemini Live. It is not available on Linux and is off in Private mode.
 - A reply is billed for the whole conversation so far: about $0.018 at 24,000 text tokens and $0.075 at 100,000. The
-  bridge shortens the conversation past 110,000 tokens, and actions stop at $3 until the agent restarts.
+  bridge goes on in a new conversation past about 50,000 tokens, shortens one past 110,000, and actions stop at $3 until the
+  agent restarts.
 
 ## What we measured
 

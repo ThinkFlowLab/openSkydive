@@ -506,10 +506,11 @@ desktop agent still uses its own model and sharing settings.
   `wss://`, or `ws://` on this computer. It is given the key. Unset, Google's own server is used.
   The app does not look this variable up in your login shell, as it does the key: it counts only when the app itself (or a
   bridge you run on its own) is started with it. **Test connection** and the connection tests in **Check setup** use it too, but do not say which server answered.
-- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 100000; a value that is no number is the default) counts only when
+- `OPENSKYDIVE_LIVE_REOPEN_AT` (20000 to 100000, default 50000; a value that is no number is the default) counts only when
   the app is started with it, too. It is the context in tokens past which a streaming task goes
-  on in a new conversation, from a record of its steps, with earlier results only in short. Each reply is billed for the whole
-  conversation, but each new one adds a note and the record: a value too low for the windows of a task costs more, not less.
+  on in a new conversation, from a record of its steps, with earlier results only in short. One that begins long goes on for
+  15000 tokens more, up to 100000. Each reply is billed for the whole conversation, but each new one begins with the
+  record: a value too low for the windows of a task costs more, not less.
 - Required in the app, for short commands on this machine: the `local-words` extra (`sherpa-onnx`, `numpy`) and the X-ASR
   160 ms Chinese and English streaming model (open weights, Apache-2.0) in
   `~/.cache/openskydive/voice/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-int8-2026-06-05/`, or a

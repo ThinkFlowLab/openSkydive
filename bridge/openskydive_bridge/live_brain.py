@@ -57,6 +57,7 @@ from . import code_loop, first_look, live_gemini, live_qwen, preamble
 from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
+from .closed_last import _GONE
 from .confirmation import STEERED_NOTE
 from .element_labels import _HEADER_START, _HOSTED_MENU, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
@@ -264,13 +265,6 @@ NO_EFFECT = ("This picture is the same as the one before your click at a point: 
              "element number.")
 WORKED = " Your clicks at points that did change the picture in this app before: {points}."
 UNMOVED = "This picture is the same as the one before the scroll: the content did not move, so it ends here."
-NOTE = ("Stop acting for a moment. In words only, with no tool call, write a short progress note for yourself: "
-        "which parts of the task are done (name the items), which remain, what you tried that did not work and must not be "
-        "repeated (where you pointed, what happened), and what the screen showed that you must remember. The conversation "
-        "will continue from this note and the latest picture.")
-YOUR_NOTE = "Your progress note, written at this point of the record:"
-OLDER_NOTE = "A progress note of yours from earlier in this conversation:"
-MEMO_KEEP = 3000
 # The agent's mode line before a request speaks to a model that writes driver code; the brain says it its way.
 _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will not run, they are recorded as "
                              "the plan. Plan every step with an action, then finish with a one-line summary."),
@@ -375,8 +369,8 @@ OPENED_UNSURE = ("It is not certain which of these is the app you opened, or its
                  "call apps again if it is not in it, and call look before you act in it.")
 _OPENED_APP = re.compile(r'^(?:App: |Window \d+[^\n]*?, App: )"((?:[^"\\]|\\.)*)"', re.M)
 AFTER_CLICK = "The window at least {seconds:g} s after that click (read for you):"
-WENT_BACK = ("The window at least {seconds:g} s after that click (read for you) looks as it did before the click again. The last "
-             "picture given for it was taken in between and shows how it looked for a moment:")
+AS_BEFORE = "The window at least {seconds:g} s after that click (read for you) looks as it did before the click again."
+WENT_BACK = AS_BEFORE + " The last picture given for it was taken in between and shows how it looked for a moment:"
 # A run that ended before the model was told of the look at its start: what that look showed stays here (``run_over``).
 KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this computer while the person is still speaking. "
              "If their words so far ask for something in this app, call look. Otherwise call listen.")
@@ -975,8 +969,8 @@ LOOK = "app.read(view=\"both\", full=True)"
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
 _TREE_ROW = re.compile(r"^[~+ -]?(?:\t|\d+ ).*", re.M)
 _FIRST_LISTED = re.compile(r"^[ \t]*\d+ [^\n]*", re.M)
-STORED_TREE = ("The record's last read shows no whole tree. The tree of app {app}, as you got it in its latest whole read "
-               "in this driver session (labels and values may have changed since; the element numbers still hold):")
+STORED_TREE = ("The tree of app {app}, as you got it in its latest whole read in this driver session (labels and values may "
+               "have changed since; the element numbers still hold):")
 
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
@@ -1570,7 +1564,7 @@ def _task_messages(messages: list[dict]) -> list[dict]:
 
 
 def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dict] | None = None,
-          memo: str = "", noted: int = 0, groups: Mapping[str, list[str]] | None = None) -> tuple[str, list[str]]:
+          groups: Mapping[str, list[str]] | None = None) -> tuple[str, list[str]]:
     """A history the connection never saw, as one record: the request in full, earlier steps in short, the last
     result in full (slimmed) with its last picture. A new connection starts from this, not every old picture."""
     lines: list[str] = [EARLIER]
@@ -1579,8 +1573,6 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
     results = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
     last_result = results[-1] if results else -1
     for i, m in enumerate(messages):
-        if memo and i == noted:
-            lines += [YOUR_NOTE if noted else OLDER_NOTE, memo]
         role = m.get("role")
         parts = parts_of(m.get("content"))
         text = text_of(parts)
@@ -1607,8 +1599,6 @@ def recap(messages: list[dict], names: dict[str, str], actions: Mapping[str, dic
             lines.append(f"[user] {text[:6000]}")
         if pictures_of(parts) and i >= last_result and not _CROP.search(text):
             picture = pictures_of(parts)[-1:]
-    if memo and noted >= len(messages):
-        lines += [YOUR_NOTE, memo]
     return "\n".join(_shortened_steps(lines, steps)), picture
 
 
@@ -1709,12 +1699,12 @@ class LiveBrain:
         self._windowed: set[int] | None = None  # apps the last apps list showed running with a window
         self._running: dict[int, tuple[str, list[str]]] = {}  # running apps with a window: name, window titles
         self._opened: dict[str, tuple[str, str, str, list[str]]] = {}
-        self._warned: set[int] = set()  # apps without a window the model was told about once
+        self._warned: set[object] = set()  # apps without a window, and an unscrolled list, that the model was told about
         self._reread: str | None = None
         self._dropped = False
         self._checking: str | None = None
-        self._memo = ""  # the model's own progress note, written before a grown connection is closed
-        self._noted: list[str] = []
+        self._remarks: dict[str, str] = {}
+        self._hints: dict[str, str] = {}
         self._clean = True
         self._cut: str | None = None
         self._queue: list[dict] = []  # the rest of a reply's group of actions, as calls, handed out one per ask
@@ -1733,7 +1723,7 @@ class LiveBrain:
         self._lines: dict[str, list[str]] = {}  # a steps call's id -> what its actions did so far
         self._answered: set[str] = set()  # steps calls already answered
         self._kept_ids: set[str] = set()  # looks the model never got: a record leaves them out
-        self._kept_trees: set[int | None] = set()  # apps whose stored tree is from such a look
+        self._kept_trees: set[int | None] = set()  # apps whose stored tree is from such a look, or whose window closed
         self._untitled: set[str] = set()  # lists of apps given without their window titles
         self._own_given: set[str] = set()  # the brain's own calls whose results the model was told of
         self._started = False
@@ -1747,9 +1737,9 @@ class LiveBrain:
         self._asked_anew = False
         self._compared = False
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
-        self._bulk_warned = False
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._objected: list[str] = []  # why a finish was sent back so far in this task
+        self._told_before: set[object] = set()
         self._request = ""  # all that the person said in this task
         self._shown_app: int | None = None
         self._last_result = ""  # the newest result's text, which a final answer is held against
@@ -1836,8 +1826,9 @@ class LiveBrain:
         size = picture_size(b64)
         if whole and size and app is not None:
             self._sizes[app] = size
-            said = self._judge(b64, app)
+            said = self._judge(b64, app) or self._remarks.get(b64)
             if said is not None:
+                self._remarks[b64] = said
                 await self._wire.text(said)
 
     def _judge(self, b64: str, app: int) -> str | None:
@@ -1895,18 +1886,12 @@ class LiveBrain:
         worked = self._worked.get(app)
         return NO_EFFECT + (WORKED.format(points=", ".join(json.dumps([round(v) for v in p]) for p in worked)) if worked else "")
 
-    async def _write_memo(self, new: list[dict]) -> None:
-        """Before a grown connection closes, the model's own note of where the task stands (after the latest
-        results, given on this connection first), for the next connection to start from."""
+    async def _take_in(self, new: list[dict]) -> None:
+        self._clean = False
         try:
-            self._clean = False
             await self._send_new(new, opening=False)
-            await self._wire.text(NOTE)
-            reply = await self._reply()
-            if reply.text:
-                self._memo, self._noted = _cut(reply.text, MEMO_KEEP), [fingerprint(m) for m in self._rest]
         except Exception as error:  # noqa: BLE001 - the record alone still lets the task go on
-            self._note({"memo_failed": type(error).__name__})
+            self._note({"take_in_failed": type(error).__name__})
 
     async def _reply(self) -> Reply:
         if self.plan is not None:
@@ -1964,7 +1949,7 @@ class LiveBrain:
             self._note({"reopen": {"context": self._context, "pictures": self._pictures}})
             aim = self._to_look_at(rest)
             if self._clean and prints[:len(self._sent)] == self._sent:
-                await self._write_memo(rest[len(self._sent):])
+                await self._take_in(rest[len(self._sent):])
             if aim is not None:
                 look = self._look_first(aim)
                 self._reread = look["id"]
@@ -2006,6 +1991,8 @@ class LiveBrain:
             reply = await self._actions(await self._ask_to_compare(rest))
         reply.ms = int((self._clock() - started) * 1000)
         self._clean, self._dropped = True, False
+        self._remarks.clear()
+        self._hints.clear()
         self.calls += 1
         if reply.text and not reply.calls:
             self._said.append(reply.text)
@@ -2120,6 +2107,7 @@ class LiveBrain:
             pictured = self._later.get(str(self._prior_result(new, new[waited[-1]])), SETTLE)
             again = self._judge(self._pictured[app], app) == SAME_AGAIN  # the window is as it was
             self._after_wait = {last: (DONE_BEFORE if again else "") + WENT_BACK.format(seconds=pictured)}
+            self._hints[last] = (DONE_BEFORE if again else "") + AS_BEFORE.format(seconds=pictured)
         return looks
 
     def _keep_list(self, new: list[dict]) -> None:
@@ -2267,9 +2255,9 @@ class LiveBrain:
 
     def _forget_windows(self) -> None:
         self._earlier.update(self._trees_given)
-        self._memo, self._queue = "", []
+        self._queue = []
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                     self._in_view, self._chosen, self._sizes, self._looks):
+                     self._in_view, self._chosen, self._sizes, self._looks, self._unrun, self._hints, self._remarks):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
@@ -2405,7 +2393,7 @@ class LiveBrain:
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._missed_points, self._banned, self._told, self._outcomes, self._sequence,
-                     self._failed, self._objected, self._no_such):
+                     self._failed, self._objected, self._told_before, self._no_such):
             kept.clear()
         self._missed, self._again, self._acted = False, None, False
 
@@ -2513,10 +2501,10 @@ class LiveBrain:
                 group = []
             for i, c in enumerate(group):
                 app = self._app_of(c)
-                if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and not self._bulk_warned
+                if (c["name"] in ACTIONS and not self._ever_scrolled and self._picked >= 2 and NOT_SCROLLED not in self._warned
                         and "scroll" in self._last_result.lower() and BULK.search(str(c["args"].get("title") or ""))
                         and not (i == 0 and self._in_open_menu(c))):
-                    self._bulk_warned = True
+                    self._warned.add(NOT_SCROLLED)
                     refusals.append((c, NOT_SCROLLED))
                     continue
                 failed = self._failed.get(_action_key(c))
@@ -2673,7 +2661,7 @@ class LiveBrain:
         return is_right(last) and went_through(text) and self._app_of({"args": last}) == self._app_of(call)
 
     async def _objection(self, answer: str) -> str | None:
-        """Why this finish is sent back, each reason at most once in a task."""
+        """Why this finish is sent back, each reason at most once in a task, and once more after a move."""
         if self.calls == 0:
             return None
         besides = await self._besides_no_such_app(answer)
@@ -3037,7 +3025,9 @@ class LiveBrain:
     async def _send_new(self, new: list[dict], opening: bool) -> None:
         """What the connection has not seen: outputs for its actions (each with its picture), then any user
         message; on a new connection with history before it, that history as a record first."""
+        self._hints.update({n: f"[you: {self._names.get(n)}] {self._args.get(n, {}).get('title', '')} [result] {why}" for n, why in self._unrun.items()})
         if opening:
+            self._unrun.clear()
             i = len(new)
             while i > 0 and new[i - 1].get("role") == "user" and not _picture_message(new[i - 1]):
                 i -= 1
@@ -3045,10 +3035,12 @@ class LiveBrain:
             history, opened = await self._without_opened_list(history)
             history = self._with_the_look(history)
             if history:
-                covered = len(self._noted) if [fingerprint(m) for m in new[:len(self._noted)]] == self._noted else 0
-                noted = len(self._as_given(new[:min(covered, i)]))
-                record, picture = await on_a_thread(recap, history, self._names, self._args, self._memo, noted, self._groups)
-                await self._wire.text(record + self._no_list())
+                record, picture = await on_a_thread(recap, history, self._names, self._args, self._groups)
+                await self._wire.text("\n".join([record, *self._hints.values()]) + self._no_list())
+                told = {*self._objected, *self._warned}
+                self._objected = [why for why in self._objected if why in self._told_before]
+                self._warned &= self._told_before
+                self._told_before |= told
                 last_id = next((m.get("tool_call_id") for m in reversed(history) if m.get("role") == "tool"), None)
                 last_app = self._acting.get(self._groups.get(last_id, [last_id])[-1])
                 last = next((text_of(parts_of(m.get("content"))) for m in reversed(history) if m.get("role") == "tool"),
@@ -3056,6 +3048,11 @@ class LiveBrain:
                 # The record's last result is in it in full, but may show no whole tree.
                 await read_ahead(last)
                 self._labels.saw(last)
+                others = [tree for app in self._trees if app != last_app and (tree := await self._stored_tree(app, "")) is not None]
+                for tree in others:
+                    most = self._wire.reopen_at // 10 // len(others)
+                    start = tree if len(tree) <= most else tree[:most].rpartition("\n")[0]
+                    await self._wire.text(tree if start == tree else f"{start}\n{CUT_REST.format(left=len(tree) - len(start))}")
                 stored = await self._stored_tree(last_app, last, self._args.get(last_id, {}).get("part"))
                 if stored is not None:
                     await self._wire.text(stored)
@@ -3164,6 +3161,8 @@ class LiveBrain:
         if name not in ("look", "apps", "wait", "open", WATCH):
             self._acted = went_through(text) or closed_after(text)
         self._acted = self._acted or _paste_unsure(text)
+        if any(gone.search(text) for gone in (_APP_CLOSED, _WINDOW_GONE, _HAS_CLOSED, _GONE)):
+            self._kept_trees.add(app)
         if self._closed_the_app(group or [call_id], text):
             text = APP_CLOSED
             self._chosen.pop(app, None)
@@ -3174,15 +3173,17 @@ class LiveBrain:
             self._list(text)
         self._note_window(name, app, text)
         quiet = call_id in self._quiet
+        told = await aside(self._of_paste, [call_id] if group is None else group, text)
+        if told:
+            self._hints[call_id] = told
         parent = self._parent.get(call_id)
         if parent is not None:  # one action of a steps call: the call is answered once, at its last action
             if quiet:  # a later action of the group answers the call
                 said = "done." if went_through(text) and not _TREE_WHOLE.search(text) else (slim(text) or "(no output)")
-                self._lines.setdefault(parent, []).append(await aside(self._of_paste, [call_id] if group is None else group, text)
-                                                          + self._line(call_id, said))
+                self._lines.setdefault(parent, []).append(told + self._line(call_id, said))
                 return app
             lines = self._lines.pop(parent, []) + [self._line(call_id, slim(text) or "(no output)")]
-            await self._wire.output(parent, await aside(self._of_paste, [call_id] if group is None else group, text) + "\n".join(lines + self._unrun_lines(parent)))
+            await self._wire.output(parent, told + "\n".join(lines + self._unrun_lines(parent)))
             self._answered.add(parent)
         elif call_id in self._own:  # no call of the model's to answer: said as the start's reads
             pictures = await self._own_result(call_id, name, app, text, pictures)
@@ -3192,7 +3193,7 @@ class LiveBrain:
             await self._wire.output(call_id, GROUP_DONE)
         else:
             part = self._args.get(call_id, {}).get("part") if name == "look" else None
-            await self._wire.output(call_id, await aside(self._of_paste, [call_id] if group is None else group, text) + self._app_number(name, app)
+            await self._wire.output(call_id, told + self._app_number(name, app)
                                     + (slim(text, part) or "(no output)") + _other_windows(text))
         await self._keep_tree(app, text, self._args.get(call_id, {}).get("part"))
         self._kept_trees.update({app} if call_id in self._kept_ids else ())
@@ -3364,6 +3365,8 @@ class LiveBrain:
             self._unlisted = not said.startswith((STEERED_NOTE, INTERRUPTED))
             return
         self._windowed = {int(n) for n, _, w in _APP_LINE.findall(text) if int(w) > 0}
+        if _APP_LINE.search(text):
+            self._kept_trees |= self._trees.keys() - self._windowed
         self._running = {int(n): (name, re.findall(r"'([^'\n]*)'", titles))
                          for n, name, titles in _RUNNING_LINE.findall(text)}
 

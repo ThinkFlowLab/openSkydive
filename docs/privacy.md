@@ -112,7 +112,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
   turned on by `OPENSKYDIVE_BRAIN=gemini-live` instead. The session that Cloud voice opens with Google then also chooses
   the desktop actions. When a task starts, Google gets the list of running apps. For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
-  picture switches of Cloud voice do not limit these screenshots. A typed task opens the session too, without microphone
+  picture switches of Cloud voice do not limit these screenshots. A long task goes on in a new session, which is given a record
+  of this conversation again: your requests, the steps with the text they typed, the start of each result, the last window with its picture and
+  the controls of other windows it has read. A typed task opens the session too, without microphone
   audio. Only your own speech can start, change, stop or approve a task: the bridge refuses these calls when they come
   from a turn about the screen. The actions stop at `OPENSKYDIVE_BRAIN_CAP_USD`, and the voice has the hourly limit
   described below. If Google returns no transcript of a sentence that asks for something, nothing starts and
