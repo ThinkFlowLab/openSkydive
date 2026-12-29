@@ -270,6 +270,8 @@ Each patch's note says what it does in full. In short:
   its first character opens, and text, a key or a paste for a paragraph of Writer without the caret leaves the text of
   the others alone. Needs `0079-apply-a-number-typed-into-a-number-field.patch` and
   `0104-refuse-keys-that-an-open-menu-would-take.patch`.
+- `0107-type-into-the-fields-of-gecko.patch`: on Linux text for a field of Firefox or Thunderbird before version 161 is
+  typed with the keyboard, because these versions accept a direct edit and drop it.
 
 ## Adding a patch
 
