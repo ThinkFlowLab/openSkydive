@@ -59,7 +59,9 @@ Chrome while the Windows harness opens the page in Edge, and the export runs wer
 On 28–29 December 2026, the [desktop test harness](../qa/demo/README.md#on-the-desktop) ran two sets of
 tasks on one Mac with [bridge `b3c9a5a`](https://github.com/ThinkFlowLab/openSkydive/commit/b3c9a5a097179c1ba8047eb43e63be070ce28462)
 and `qwen/qwen4-35b-a3b` through OpenRouter. The harness approved confirmation prompts automatically.
-Each cell counts successful attempts out of valid runs after warm-up. The first run after each restart is excluded.
+Both sets used seed 12. The totals exclude the warm-up run (run 0) for each task in each block.
+The three-task set had four blocks with three counted runs per task. The four-task set had five blocks
+with two counted runs per task.
 
 | Task set | Export | Inbox | Whiteboard | Form | Total |
 | --- | --- | --- | --- | --- | --- |
