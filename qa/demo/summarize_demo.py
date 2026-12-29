@@ -19,7 +19,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROLES = {"demo": "演示任务", "fast": "为快模型设计的任务（是否调用、是否更快更准）", "weak": "快模型弱项场景",
-         "control": "对照（不该有差别）"}
+         "report": "用户报告过的任务（真实软件）", "control": "对照（不该有差别）"}
 
 
 def med(xs):
@@ -381,7 +381,7 @@ def markdown(s, items) -> str:
     by_item = defaultdict(list)
     for c in s["configs"]:
         by_item[c["item"]].append(c)
-    for role in ("demo", "fast", "weak", "control"):
+    for role in ("demo", "fast", "weak", "report", "control"):
         its = [i for i in items if by_item[i] and by_item[i][0].get("role") == role]
         if not its:
             continue

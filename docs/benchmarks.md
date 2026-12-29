@@ -13,6 +13,7 @@ machine and the model. A number not measured is not given. Raw results and recor
 | Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline recorded with v1 | yes | no | no |
 | Spoken tasks | [`qa/live/spoken.py`](../qa/live/spoken.py) | nine spoken sentences through cloud voice: tasks done, and nothing started that was not asked for | not run yet | no | no |
 | Comparison demo | [`qa/demo/`](../qa/demo/README.md) | everyday tasks on v1, v2 and v2 with the local model | yes | yes | yes |
+| Tasks from user reports | [`qa/live/file_tasks.py`](../qa/live/file_tasks.py), run by the comparison demo | Word, Excel's filter menu and moving files on the Desktop, judged by the files on the disk | not run yet | not run yet | not run yet |
 | Replay bench | [`qa/replay/`](../qa/replay/README.md) | the area loop on replayed screens, and how fast a pause from a voice stops it; draws each run's clock row. No desktop, driver or cloud model | yes | not run yet | not run yet |
 
 All of them except the replay bench take the mouse and the front window while they run: keep your hands off the desk. Each one has a
@@ -316,6 +317,36 @@ changed edge cases. End-to-end now also waits at least 1.2 s after each picture,
 - The end-to-end runs left out the 0.5 s that the app waits after each action. The cascaded runs have no
   such difference.
 - A real microphone, Windows, Linux and other brain models were not tested.
+
+## Tasks from user reports
+
+**What it measures.** Three tasks that failed or took minutes on Windows 11 in reports about openSkydive 0.3.4. Each task makes its
+own files, and a check reads the result from the disk. What the agent says does not count.
+
+| Item | Report | The agent is asked to | Right when | In the report |
+|---|---|---|---|---|
+| `word` | [#1086](https://github.com/ThinkFlowLab/openSkydive/issues/1086) | give the first of four paragraphs the Title style and center it, add a Chinese sentence as the last paragraph, save | the saved .docx has that style, that alignment and that sentence, and the other paragraphs as they were | sentence missing, about 208 s, 19 steps |
+| `excel-filter` | [#1089](https://github.com/ThinkFlowLab/openSkydive/issues/1089) | filter 40 rows by a region with the filter menu, copy the rows to a second sheet, save with the filter on | the saved .xlsx shows only that region's rows in the first sheet and holds its seven rows, and no other, in the second | nothing filtered or copied |
+| `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
+
+The numbers in the last column are the reporter's, with another model and other files. This test has not been run with a model yet.
+
+**What it needs.** `word` and `excel-filter` need Microsoft Word and Excel on Windows. Without them the item is skipped and the report
+says why. `DEMO_OFFICE=<path of soffice>` runs both in LibreOffice instead; each run records the app under `oracle`. Do not
+compare those runs with Word's and Excel's: a stand-in cannot show a fault of theirs. An item is also skipped while its Office app is
+open or has a recovered file waiting, and when a file of `move-files` is already on the Desktop.
+
+**How to run it.** It takes the mouse and calls a cloud model through OpenRouter. In PowerShell, in a signed-in Windows session with
+the browsers closed and `OPENROUTER_API_KEY` set (`$python` is the full path of the bridge's `python.exe`):
+
+```powershell
+$env:PYTHONUTF8 = "1"
+& $python qa\demo\run_demo.py --agents jiuwen --items word,excel-filter,move-files --runs 3 --seeds 12 `
+  --model qwen/qwen4-35b-a3b --pin= --bridge-python $python --src jiuwen=<commit>
+```
+
+The results go to a new folder in `qa/demo/results`. Draw two such folders with the [speed profile](#run-profiles). No scheduled
+workflow runs these tasks: the nightly checks have no model key, and GitHub's runners have no Microsoft Office.
 
 ## Run profiles
 

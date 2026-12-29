@@ -20,6 +20,7 @@ import argparse, json, os, queue, re, shutil, subprocess, sys, tempfile, threadi
 from pathlib import Path
 
 import driver_actions
+import file_tasks
 import run_profile
 from anthropic_proxy import wants_proxy
 
@@ -36,6 +37,7 @@ TASKS = {
     "calc-long": "Compute (123 + 456) × 7 − 89 in Calculator. Press AC first to clear it.",
     "edit": "In the text editor window showing notes.txt, change the eggs from 12 to 6, add a new last line "
             "\"apples 4\", then save the file.",
+    **file_tasks.TASKS,
 }
 CALC_WANT = {"calc": "84", "calc-long": "3964"}  # the calculator tasks and the display each must end on
 # The text-editor task: the file it opens with and the lines it must hold after the save (trailing spaces and a final
@@ -99,6 +101,9 @@ def prepare_edit(scratch):
 def prepare(task, scratch):
     if task == "edit":
         return prepare_edit(scratch)
+    if task in file_tasks.TASKS:
+        work = file_tasks.start(task, Path(scratch))
+        return {"work": work, "reset_ok": work.ready}, None, None
     if task in CALC_WANT:
         subprocess.run(["osascript", "-e", 'tell application "Calculator" to quit'], check=False)
         time.sleep(1.0)
@@ -243,6 +248,9 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         rec["oracle"] = {"kind": "file content after the run", "text": text[:500], "want": EDIT_WANT}
         ok = edit_lines(text) == EDIT_WANT
         chrome.terminate()  # the editor
+    elif task in file_tasks.TASKS:
+        rec["oracle"] = pre["work"].finish()
+        ok = not rec["oracle"]["problems"]
     else:
         state = dict(page.state)
         rec["oracle"] = {"kind": "drypage-state", "state": state, "ops": list(page.ops)}

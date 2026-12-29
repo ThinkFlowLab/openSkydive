@@ -5,8 +5,9 @@
   python3 qa/demo/run_demo.py --agents default,jiuwen,jiuwen+local       # the real desktop (see README: ask first)
 
 Items (--items, default: all of ITEMS): a demo page with a level and variant, or a control from
-qa/live (calc, form). Every configuration runs every item with the same seeds: run 0 is cold,
-runs 1..N warm (--runs N), seed of run i = seeds[i % len(seeds)].
+qa/live (calc, form; word, excel-filter and move-files are from user reports). Every configuration
+runs every item with the same seeds: run 0 is cold, runs 1..N warm (--runs N), seed of run i =
+seeds[i % len(seeds)].
 
 Agents:
   default        computer-use's own agent (OPENSKYDIVE_AGENT=classic since the jiuwen agent is the default)
@@ -42,6 +43,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LIVE))
 
 import driver_actions  # noqa: E402
+import file_tasks  # noqa: E402
 import model_proxy  # noqa: E402
 import run_profile  # noqa: E402
 from server import DemoServer  # noqa: E402
@@ -105,6 +107,10 @@ ITEMS = {
     "form": dict(control="form", role="control", timeout=180),
     # A real text editor (gedit on Linux): change a line, add one, save; checked by the file's content.
     "edit": dict(control="edit", role="control", timeout=240),
+    # What failed or took minutes in reports from Windows (#1086, #1089, #1092), in the real apps: qa/live/file_tasks.py.
+    "word": dict(control="word", role="report", timeout=360),
+    "excel-filter": dict(control="excel-filter", role="report", timeout=360),
+    "move-files": dict(control="move-files", role="report", timeout=480),
 }
 MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "grid.html": "grid",
           "counter.html": "counter"}
@@ -330,9 +336,11 @@ def open_chrome(url: str, scratch: str, tag: str):
 def control_skip(spec: dict, bt) -> str | None:
     """Why a control cannot run on this platform, or None. The edit control needs the platform's text editor
     (bridge_task.EDITOR, set by demo_platform.py on Linux and Windows); macOS has none set, so the item is skipped
-    there rather than stopping the worker mid-run."""
+    there rather than stopping the worker mid-run. The tasks of file_tasks.py say themselves what they lack."""
     if spec.get("control") == "edit" and not getattr(bt, "EDITOR", None):
         return f"the edit control has no text editor set on this platform ({sys.platform})"
+    if spec.get("control") in file_tasks.TASKS:
+        return file_tasks.unavailable(spec["control"])
     return None
 
 

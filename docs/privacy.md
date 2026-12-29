@@ -414,6 +414,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   sends synthetic tasks to OpenRouter and writes model replies and request fingerprints under
   `qa/demo/cassettes/`. These replies may quote screen text. Review them before sharing.
   Replay uses a local server and does not call a model service.
+- **The benchmark tasks from user reports** ([what they are](benchmarks.md#tasks-from-user-reports)) are for developers. They write
+  a made-up document and workbook to a temporary folder and three made-up files to your Desktop, and remove them after the run.
+  What the agent sees on the screen meanwhile goes to the model provider, as in any task. The app never starts them.
 - **The manual Brave test** runs on GitHub's Linux machines. They download a package signing key and Brave
   from `brave-browser-apt-release.s3.brave.com`. The app never starts this test.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the

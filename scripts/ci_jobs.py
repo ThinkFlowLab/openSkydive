@@ -46,6 +46,7 @@ READS = {
     "bridge": (*SCREEN_STREAM, "scripts/computer-use-patches/", "src-tauri/src/app.rs", "src/i18n/", "qa/live/", "qa/release/",
                "qa/local-model/common.py",
                "qa/demo/model_proxy.py", "qa/demo/key_relay.py", "qa/demo/server.py", "qa/demo/run_demo.py", "qa/demo/demo_platform.py",
+               "qa/demo/summarize_demo.py",
                "qa/linux-remote-start/typed_commands.py", "qa/isolated_x11.py",
                "qa/replay/",
                "scripts/ci_driver_tests.py"),
