@@ -404,6 +404,21 @@ pub fn take_field(line: String, name: &str) -> (String, Option<String>) {
     }
 }
 
+/// A request (`start`, `follow_up`) with the core's word on whether the person typed or said it for this very task. What
+/// the page says of that is never trusted. Only a password in such words may be typed for them.
+pub fn with_by_user(line: String, by_user: bool) -> String {
+    let (line, _) = take_field(line, "by_user");
+    if !by_user {
+        return line;
+    }
+    let Ok(Value::Object(mut command)) = serde_json::from_str::<Value>(&line) else { return line };
+    if !matches!(command.get("type").and_then(Value::as_str), Some("start" | "follow_up")) {
+        return line;
+    }
+    command.insert("by_user".into(), Value::Bool(true));
+    Value::Object(command).to_string()
+}
+
 /// Judges a task another agent asks for. The settings are looked at first (`catch_up` gives the app shared by then), but
 /// not while a task runs: they could end it, for a request that is turned down anyway.
 pub fn judged(busy: bool, catch_up: impl FnOnce() -> Option<String>) -> Option<String> {
@@ -660,6 +675,18 @@ mod tests {
 
     fn mine(task: &str) -> bool {
         task == "t1"
+    }
+
+    #[test]
+    fn only_the_core_says_that_the_person_gave_the_words() {
+        let start = r#"{"dir":"command","type":"start","task":"t1","text":"Export","mode":"act"}"#.to_string();
+        let marked = with_by_user(start.clone(), true);
+        assert_eq!(serde_json::from_str::<Value>(&marked).unwrap()["by_user"], true);
+        assert!(!with_by_user(marked, false).contains("by_user"), "the page cannot say so");
+        assert_eq!(with_by_user(start.clone(), false), start);
+        for line in [r#"{"type":"drive","task":"t1","text":"x"}"#, r#"{"type":"stop","task":"t1"}"#, "not json"] {
+            assert_eq!(with_by_user(line.into(), true), line);
+        }
     }
 
     fn remote_view(line: &str) -> Option<Value> {

@@ -7,9 +7,10 @@ import time
 import pytest
 
 from openskydive_bridge.failure import reason_for
+from openskydive_bridge.given_password import kept_from_the_log
 from openskydive_bridge.mapping import EventMapper
 from openskydive_bridge.protocol import Event, StepAnswer, encode_event, encode_reply
-from openskydive_bridge.redact import REDACTED, Redactor, scrub_stderr
+from openskydive_bridge.redact import GIVEN, REDACTED, Redactor, scrub_stderr
 
 # Matches no generic pattern: only knowing it as the value of a key variable can catch it.
 KEY = "or-v1-3f9c2a7be41d90"
@@ -252,3 +253,37 @@ def test_the_target_is_scrubbed_then_cut_to_200():
     fitted = fit_target(target, redactor.scrub)
     assert len(fitted) == TARGET_LIMIT and fitted.endswith(CUT) and valid_target(redactor.scrub(fitted))
     assert fit_target("the lit cell", redactor.scrub) == "the lit cell"
+
+
+# --- a password that the user gave: hidden in the log alone ---------------------------------------------------------
+
+def _logged(start, line, *texts):
+    stderr = start(Redactor(()))
+    GIVEN.add(texts)
+    logging.getLogger("openskydive").info(line)
+    return stderr.getvalue().removeprefix("INFO openskydive: ").removesuffix("\n")
+
+
+def test_a_short_one_is_hidden_where_it_stands_alone(scrubbed_stderr):
+    line = r"in 'in' \nin\n \u7801in window begin in7"
+    assert _logged(scrubbed_stderr, line, "in") == line.replace("in ", f"{REDACTED} ", 1).replace(
+        "'in'", f"'{REDACTED}'").replace(r"\nin\n", rf"\n{REDACTED}\n").replace("7801in", f"7801{REDACTED}")
+
+
+def test_one_that_starts_with_another_or_is_in_the_mark_goes_whole(scrubbed_stderr):
+    assert _logged(scrubbed_stderr, "Blue-Fox77 Blue-Fox7 dact", "dact", "Blue-Fox7", "Blue-Fox77") == " ".join([REDACTED] * 3)
+
+
+def test_one_with_letters_of_two_scripts_goes_whole(scrubbed_stderr):
+    assert _logged(scrubbed_stderr, "blüe7 abc", *kept_from_the_log("密码是 blüe7，然后 password is abc")) == f"{REDACTED} {REDACTED}"
+
+
+def test_many_backslashes_take_no_time(scrubbed_stderr):
+    began = time.perf_counter()
+    _logged(scrubbed_stderr, "\\" * 50_000, "\\a\\\\b", "Blue-Fox7")
+    assert time.perf_counter() - began < 5
+
+
+def test_the_app_still_gets_it(scrubbed_stderr):
+    _logged(scrubbed_stderr, "", "Blue-Fox7")
+    assert sent(Event("step", {"title": "Blue-Fox7"}), Redactor(()))["title"] == "Blue-Fox7"

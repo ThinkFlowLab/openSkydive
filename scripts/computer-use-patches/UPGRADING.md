@@ -146,3 +146,4 @@ Issue: the upstream issue that reports the problem.
 | `0100-start-the-picture-helper-ahead-on-windows` | Windows | `CaptureWorkerTests.cs` | Keep: develop starts the helper with the first picture | TODO |
 | `0101-keep-the-driver-at-full-speed-on-windows` | Windows | `FullSpeedTests.cs` | Keep: develop leaves the choice to Windows | TODO |
 | `0102-keep-the-line-breaks-of-typed-text-on-windows` | Windows | `WindowKeyboardTests.cs` (`RichEditorLineBreaks`) | Keep: develop sends a break to Notepad in a message that Notepad drops | TODO |
+| `0103-say-whether-a-password-field-took-every-character-on-windows` | Windows | `WindowKeyboardTests.cs` (`SecretTextTaken`) | Keep: develop's receipt does not say it | TODO |

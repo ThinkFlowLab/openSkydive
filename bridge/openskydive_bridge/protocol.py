@@ -71,6 +71,9 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     "ui": lambda value: isinstance(value, list) and all(isinstance(item, str) for item in value),
     # A follow_up typed while the task ran: a new instruction for that run, never a new run.
     "steer": lambda value: isinstance(value, bool),
+    # start and follow_up: the person typed or said these words for this very request. The core alone says so, never the
+    # page, and not of another agent's task nor of a retry.
+    "by_user": lambda value: value is True,
     # start, drive and set_mode in the overlay's Background mode: Act, with the task's app left where it is.
     "background": lambda value: isinstance(value, bool),
     # The core's own words. stop: why the core ends the task, which then says so (``failed``); none for a stop by the

@@ -90,17 +90,29 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   code field is sent, nor of a later step that uses such a step's code, and what was typed there is taken out of later
   titles, code, screen text, questions and logs while the task runs; it is kept in memory only. A password that
   openSkydive recognizes in your words ("the password is ...") is taken out of them before they are sent for this
-  check; one said in another way ("X is my password") may not be recognized. In Private mode none of this is sent. The
-  steps of a task that another agent drives through MCP are sent in the same way, without what that agent said of the
-  task, and only in Act and Background: in Private mode none is, and turning it on during such a task ends the sending
-  for the rest of that task and takes back a question that waits for its answer. Nothing is sent when no such model is
-  set up.
-- **A password that you give in a request** is part of your words. openSkydive types it for you only
-  after you agreed, in both modes ([more](using.md#normal-and-safe-mode)). Said with Cloud voice on, it goes as sound to the voice
-  provider. Said or typed, it goes to the task model's provider, with your request, with the code of the step that
-  types it, and again with later requests in the same conversation. On your computer it stays in plain text in the
-  history, unless that is off or the task ran in Private mode, and in the computer-use driver's own log, in Private
-  mode too. Both are described below. To keep it out of all of these, do not give it: type it yourself.
+  check; one said in another way ("X is my password") may not be recognized. Before it types a password that you gave,
+  openSkydive asks the same provider two questions, in two separate requests. One has your words for the task without
+  that password, and nothing of the window. The other has nothing of your words: it has the names of the app, its
+  window or website and the field, and what the buttons, texts and links of that one window say, with their
+  descriptions; for a web page that openSkydive can tell from the browser around it, only those of the page. A
+  name or text that has a whole web address in a common form is left out, but an address in a rare form may not be
+  recognised and is then sent. A name or text of a link is also left out if it has the name of a website or is a path
+  alone, but not for a path written inside a sentence of the link. What an image is
+  described as and all that is in a list or a menu are left out too: such elements are only counted. What a text
+  field holds is left out, and so is that password where the window shows it. A text that the window itself shows,
+  such as a message or your account name, is among them. In Private mode none of this is sent, and you type the
+  password. The steps of a task that another agent drives through MCP are sent in the same way, without what that
+  agent said of the task, and only in Act and Background: in Private mode none is, and turning it on during such a
+  task ends the sending for the rest of that task and takes back a question that waits for its answer. Nothing is sent
+  when no such model is set up.
+- **A password that you give in a request** is part of your words. In Normal mode openSkydive may type it for you
+  ([when](using.md#normal-and-safe-mode)). Said with Cloud voice on, it goes as sound to the voice provider. Said or
+  typed, it goes to the task model's provider, with your request, with the code of the step that types it, and again
+  with later requests in the same conversation. On your computer it stays in plain text in the history, unless that is
+  off or the task ran in Private mode, and in the computer-use driver's own log, in Private mode too. Both are
+  described below. In what the bridge prints while it runs (its standard error), a password that openSkydive
+  recognises in your words is replaced by `[redacted]`, and for this it is kept in memory until the bridge ends. To
+  keep it out of all of these, do not give it: type it yourself.
 - **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
   each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
   or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes

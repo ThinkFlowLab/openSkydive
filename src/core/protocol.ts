@@ -159,6 +159,7 @@ export const OVERLAY_UI: UiFeature[] = ["confirm_picture"];
 /**
  * `remote` on a start or drive: the id of the other agent's request it takes up. `retry_of`: the task a request tries
  * again, "" for a request that never became one. The core takes both off.
+ * The core alone adds `by_user` to a start or follow-up that the person typed or said here; it drops one that the page sends.
  */
 export type AgentCommand =
   | { type: "start"; task: string; text: string; mode: Mode; background?: boolean; ui: UiFeature[]; remote?: string; retry_of?: string }

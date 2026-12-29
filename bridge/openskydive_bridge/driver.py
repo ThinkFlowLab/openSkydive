@@ -16,7 +16,7 @@ from .code_loop import Cut, WhenReady, Worker, begin_run, kept_may_send, limited
 from .element_labels import result_text
 from .messages import Message, sentence_of
 from .openjiuwen_shapes import AgentFailed
-from .plan_runner import Reply
+from .plan_runner import Reply, behind_note
 from .protocol import Outcome, StepAnswer
 from .read_ahead import read_ahead
 from .redact import Redactor
@@ -231,7 +231,11 @@ async def run_step(
             if timings is not None:
                 timings["recheck_ms"] = round((time.perf_counter() - t_recheck) * 1000.0, 1)
 
+    sent = False
+
     async def send() -> Mapping[str, Any]:
+        nonlocal sent
+        sent = True
         on_event("tool_call", {"name": TOOL, "arguments": {"code": code, "title": title}})
         allowed = _key_options(authorize, code)
         if timings is None:
@@ -242,13 +246,14 @@ async def run_step(
         finally:
             timings["driver_call_ms"] = round((time.perf_counter() - t_call) * 1000.0, 1)
 
-    whole = False
+    whole, answer = False, None
     try:
         # Cut at code_loop's limit, or when the run is paused or stopped; the desktop's worker is then reset.
         result = await limited(send, code, held, worker=worker, before_dispatch=check_step)
         whole = not isinstance(result, Cut) and dict(result).get("isError") is False
         if not isinstance(result, Cut):
-            await read_ahead(result_text(dict(result)))
+            answer = dict(result)
+            await read_ahead(result_text(answer))
     except asyncio.CancelledError:
         on_event("tool_cancelled", {"name": TOOL, "effect": "possible"})
         raise
@@ -261,6 +266,9 @@ async def run_step(
     finally:
         if bindings is not None:
             bindings.ran(code, None, whole=whole)
+        # Told of code that was cut or failed too: it may have sent a part of its input.
+        if sent and (ran := getattr(authorize, "code_ran", None)) is not None:
+            ran(code, whole, "" if answer is None else result_text(answer))
 
     if isinstance(result, Cut):
         if not result.started:
@@ -274,9 +282,6 @@ async def run_step(
             uncertain=True,
         )
 
-    ran = getattr(authorize, "code_ran", None)
-    if ran is not None:
-        ran(code, dict(result).get("isError") is False)
     on_event("tool_result", {"name": TOOL, "result": dict(result)})
     content = _content_blocks(result)
     cleared = worker.cleared_note()
@@ -284,7 +289,7 @@ async def run_step(
         content = ({"type": "text", "text": cleared}, *content)
     not_in_front = getattr(authorize, "not_in_front", None)
     if not_in_front is not None and (behind := not_in_front(code)):
-        content = (*content, {"type": "text", "text": behind})
+        content = (*content, {"type": "text", "text": behind_note(behind, result_text(result))})
     return StepExecution("ran", content=content, is_error=result.get("isError") is True)
 
 

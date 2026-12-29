@@ -258,6 +258,9 @@ Each patch's note says what it does in full. In short:
   the first typed text its reads took about half as long again.
 - `0102-keep-the-line-breaks-of-typed-text-on-windows.patch`: on Windows typed text keeps its line breaks in Notepad and other
   rich text editors. A break is inserted as text there, not as an Enter key, and never into a read-only editor.
+- `0103-say-whether-a-password-field-took-every-character-on-windows.patch`: on Windows, the receipt for text typed into
+  a password field says whether the field took every character, or that it cannot be told. The driver counts the
+  signs that the field shows and reads no password; the number is in no receipt. Needs 0092 and 0093.
 
 ## Adding a patch
 

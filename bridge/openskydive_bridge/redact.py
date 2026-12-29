@@ -1,10 +1,11 @@
-"""Keeps model keys, tokens and proxy passwords out of the text the bridge sends and logs."""
+"""Keeps model keys, tokens and proxy passwords out of the text the bridge sends and logs, and a password that the
+user gave out of what it logs."""
 
 import io
 import logging
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TextIO
 
@@ -66,6 +67,65 @@ def _is_pixels(block: Mapping[object, object], name: object) -> bool:
     return (name == "data" and block.get("type") == "image") or (name == "preview" and block.get("type") == "confirm")
 
 
+_ESCAPES = r"\\{1,31}"  # each time a text is written inside another, the backslashes before a character double and grow by one
+_SHORT = 3  # a password this short is often part of a word too: it is hidden where it stands alone
+
+
+def _written(char: str) -> str:
+    """The pattern of a character by its code, as JSON or Python code may write it."""
+    code, pair = ord(char), char.encode("utf-16-be").hex()
+    forms = ["".join(rf"{_ESCAPES}u{pair[at:at + 4]}" for at in range(0, len(pair), 4)), rf"{_ESCAPES}U{code:08x}"]
+    if code < 256:
+        forms.append(rf"{_ESCAPES}x{code:02x}")
+    return rf"(?i:{'|'.join(forms)})"
+
+
+def _in_any_form(text: str) -> str:
+    """The pattern of a text as it is, and as it is inside JSON or code, however often one is inside the other."""
+    parts = []
+    for run in re.finditer(r"\\+|[^\\]", text):
+        part = run[0]
+        if part[0] == "\\":
+            parts.append(rf"(?:\\{{{len(part)},{31 * len(part)}}}|{_written(part[0]) * len(part)})")
+        else:
+            escapes = r"\\{0,31}" if run.start() and text[run.start() - 1] != "\\" else ""
+            tab = rf"|{_ESCAPES}t" if part == "\t" else ""
+            parts.append(rf"(?:{escapes}{re.escape(part)}|{_written(part)}{tab})")
+    pattern = "".join(parts)
+    if len(text) <= _SHORT:
+        if re.match(r"[A-Za-z0-9]", text):
+            pattern = r"(?:(?<![A-Za-z0-9])|(?<=\\[abfnrtv])|(?<=\\u[0-9A-Fa-f]{4}))" + pattern
+        if re.search(r"[A-Za-z0-9]\Z", text):
+            pattern += r"(?![A-Za-z0-9])"
+    return pattern
+
+
+class Hidden:
+    """Texts that only the log goes without, in memory alone. What the app, the driver and the model get has them: a
+    password must reach the field as it was given."""
+
+    def __init__(self) -> None:
+        self._texts: set[str] = set()
+        self._pattern: re.Pattern[str] | None = None
+
+    def add(self, texts: Iterable[str]) -> None:
+        if new := {text for text in texts if text} - self._texts:
+            self._texts |= new
+            # Longest first, so that one that starts with another goes whole.
+            self._pattern = re.compile("|".join(map(_in_any_form, sorted(self._texts, key=len, reverse=True))))
+
+    def clear(self) -> None:
+        self._texts, self._pattern = set(), None
+
+    def scrub(self, text: str) -> str:
+        return text if self._pattern is None else self._pattern.sub(REDACTED, text)
+
+
+# The passwords in the user's requests (``Session.arrived``). They stay for as long as this process: the agent keeps its
+# conversations as long, and its library logs a whole conversation again with each later request in it.
+GIVEN = Hidden()
+
+
 class ScrubbedStream(io.TextIOBase):
     """A text stream that scrubs each write before passing it on."""
 
@@ -76,7 +136,7 @@ class ScrubbedStream(io.TextIOBase):
     def write(self, text: str) -> int:
         # ponytail: each write is scrubbed alone, so a key split across two writes would pass;
         # buffer to line ends if a writer ever splits one.
-        self._stream.write(self._redactor.scrub(text))
+        self._stream.write(GIVEN.scrub(self._redactor.scrub(text)))
         return len(text)
 
     def flush(self) -> None:

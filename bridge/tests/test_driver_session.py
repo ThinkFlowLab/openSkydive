@@ -108,6 +108,44 @@ async def test_the_result_says_that_the_app_stayed_behind_and_only_the_models_ow
     assert said(out) == "Action [dispatched]" + ("\n\nIt stayed behind." if behind else "")
 
 
+@pytest.mark.parametrize(("receipt", "warned"), [
+    ("Whether the password field took every character cannot be told. Look at the field before you submit it.", True),
+    ("The password field took every character.", False),
+])
+async def test_a_password_that_may_not_have_reached_a_window_behind_is_left_to_the_user(receipt, warned):
+    class Typing(Driver):
+        async def call(self, name, inputs):
+            out = await super().call(name, inputs)
+            out.data["content"] = f"Action [dispatched]: #1 Window 1 / Element 5 / insert. Dispatched the addressed keyboard messages. {receipt}"
+            return out
+
+    agent, toolkit = agent_with(Typing())
+
+    async def authorize(title, code):
+        return None
+
+    authorize.not_in_front = lambda code: "It stayed behind."
+    agent._authorize = authorize
+    out = said(await toolkit.call("computer_use", {"title": "1", "code": "computer.app(1).activate()"}))
+    assert "It stayed behind." in out and ("Do not submit it" in out) is warned
+
+
+@pytest.mark.parametrize("plan_step", [True, False])
+async def test_the_authorizer_gets_the_result_of_each_step_and_of_a_plans_too(plan_step):
+    driver = Driver()
+    agent, _ = agent_with(driver)
+    ran = []
+
+    async def authorize(title, code):
+        return None
+
+    authorize.code_ran = lambda *args: ran.append(args)
+    agent._authorize = authorize
+    code = "computer.app(1).activate()"
+    await agent._limited_call(driver.call, "computer_use", {"title": "1", "code": code}, plan_step=plan_step)
+    assert ran == [(code, True, "Action [dispatched]")]
+
+
 CLICK = "app = computer.app(1)\napp.element(3).click()"
 READ = 'app = computer.app(1)\napp.read(view="tree", full=True)'
 

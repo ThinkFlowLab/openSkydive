@@ -55,35 +55,58 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
 
 - **Normal mode** (the default) does what you asked without asking again, also when it sends, pays, moves a file to
   the Trash or the Recycle Bin, or **runs a command in a terminal or the Run dialog**. It still asks before it deletes
-  something for good, before it pays when you did not say both how much and to whom, and before it types a password. On
-  Windows it also asks once before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the
-  app in front; Background and Private mode do not. It presses none in a terminal, a developer tool with a terminal pane open, a remote desktop, a
-  virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify. openSkydive knows the shortcuts
-  that delete files for good, such as Shift+Delete. For the rest it asks the task's own model: once about the task, while
-  the agent plans its first step, and, unless the answer is that the task would never do either, again before each step
-  that clicks or types. A payment goes without a question only when the amount, with its currency, and the whole name of
-  the payee stand in your last words and in the window it works in, which openSkydive reads once more right before, and
-  the step does nothing but that one click or key. A name with letters or another word right beside it may be part of a
-  longer one, so it asks then too: "Pay $50 to Ben" is clear to it, "Send Ben $50" is not. Asking is what it falls back
-  on: no answer means it asks you, and so does a step whose effect cannot be seen, because its code cannot be read or
-  because it clicks a point or presses a key in an app whose text is not known or too long to send. When something was
-  clicked or typed in a window since it was read, openSkydive reads it again before it judges the next step there, and
-  asks you when that fails. The model can still miss one. With no model to ask, as with a brain that runs over a live
+  something for good, and before it pays when you did not say both how much and to whom. On Windows it also asks once
+  before the agent presses a shortcut with Ctrl or Alt, such as Ctrl+S, on your keyboard in the app in front;
+  Background and Private mode do not. It presses none in a terminal, a developer tool with a terminal pane open, a
+  remote desktop, a virtual machine, a Windows prompt for a password or a permission, or a program it cannot identify.
+  openSkydive knows the shortcuts that delete files for good, such as
+  Shift+Delete. For the rest it asks the task's own model: once about the task, while the agent plans its first step,
+  and, unless the answer is that the task would never do either, again before each step that clicks or types. A
+  payment goes without a question only when the amount, with its currency, and the whole name of the payee stand in
+  your last words and in the window it works in, which openSkydive reads once more right before, and the step does
+  nothing but that one click or key. A name with letters or another word right beside it may be part of a longer one,
+  so it asks then too: "Pay $50 to Ben" is clear to it, "Send Ben $50" is not. Asking is what it falls back on: no
+  answer means it asks you, and so does a step whose effect cannot be seen, because its code cannot be read or because
+  it clicks a point or presses a key in an app whose text is not known or too long to send. When something was clicked
+  or typed in a window since it was read, openSkydive reads it again before it judges the next step there, and asks
+  you when that fails. The model can still miss one. With no model to ask, as with a brain that runs over a live
   connection, openSkydive asks as in Safe mode.
 - **Safe mode** asks as well before a step that looks like sending, deleting or paying, before input that may run a
   command unless the agent says it is harmless, before a step that takes over the real mouse and keyboard, and each time
   repeated clicking starts.
 
-**Passwords** are treated the same in both modes. Before it types a password to sign in with, openSkydive reads the
-window, asks with the names of the app and the field but without the password, and reads the window again after your yes.
+**Passwords.** In both modes, openSkydive types a password only into a field that it recognizes as one to sign in with.
 Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a
 payment password, a new password, a password in a window of the system that openSkydive knows, and one in a window that
 cannot be read whole or that has a button for sending, deleting or paying. The agent then asks you to type it, and to say
 when to go on. A step that does more than type the password into one named field is not run. A field that is not marked as
 one, and whose name does not say so, may not be recognized.
 
-Known problem: in a web page the password may not arrive in the field, although you agreed and the step was sent. Look at
-the field before you sign in, and type the password yourself if it is empty.
+- In **Normal mode** it types a password without a question, but only one that you typed or said yourself in this
+  task, word for word ("Log in to Chat, the password is ..."), and only for the app you named or the website whose
+  address you wrote, such as `example.com`. It asks the task model two questions at once, both without the password.
+  From your words alone: which app or website is it for, and do you want it typed? From the window's buttons, texts
+  and links alone: is this an ordinary sign-in? openSkydive itself then compares the name in your words with the app's
+  whole name, or with the page's address: a password for "Chat" is not typed into "Chat Reader". Any name that the
+  computer has for the app counts, such as WeChat for 微信. It reads the window again right before it types. On Windows
+  it first puts the text cursor into that field, and reads the window once more after it. The model can misread you.
+- Where the window is not the one you named, it types nothing, asks you nothing, and tells the agent to find the right
+  one. After two wrong windows, or the same one twice, it leaves the password to you.
+- In every other case Normal mode leaves the password to you too: in Private mode; when the model does not clearly say
+  yes or cannot be asked; when the window has too much text to send whole or changes in the meantime, has another
+  password field, or shows text in something that is no text field; when the words differ, as after a word misheard;
+  when you gave more than one password, or one of digits only; and when the app or the address cannot be told. On
+  Linux openSkydive does not see the address of a web page, so a password in a browser that it recognizes is always
+  yours to type there; a rare browser may pass for an app. A password in what another agent asked is never typed; one
+  that you add yourself to its task may be.
+- In **Safe mode** it reads the window, asks with the names of the app and the field but without the password, and reads
+  the window again after your yes.
+
+On Windows openSkydive counts the dots that the field shows for the password, without reading it. When some are missing, it
+does not sign in. Some fields show no dots that it can count, and then it does not sign in either. It may clear the field and
+type the password once more. When it still cannot confirm the whole password, it stops there and says so: look at the
+password field, then tell it to go on. On macOS and Linux it does not count the dots, so there it cannot tell whether the whole
+password arrived, and it goes on when the typing gave no error.
 
 Before it first types into an app that it has not seen yet, openSkydive reads the window for such a field,
 unless the step names a field that it knows. An app that is not open yet is opened in one step and typed into in the next.

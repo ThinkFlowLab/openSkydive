@@ -11,7 +11,7 @@ from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
-from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch
+from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch, behind_note
 from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
 from .window_frames import FrameSource
 
@@ -48,7 +48,7 @@ class RunPlanTool(Tool):
         self._record(outcome)
         self._state.ran(outcome)
         behind = self._not_in_front()
-        text = outcome.text if behind is None else f"{outcome.text}\n\n{behind}"
+        text = outcome.text if behind is None else f"{outcome.text}\n\n{behind_note(behind, outcome.text)}"
         return ToolOutput(success=outcome.complete, data={"content": text}, error=None if outcome.complete else text)
 
     async def stream(self, inputs, **kwargs):

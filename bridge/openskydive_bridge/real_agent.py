@@ -40,6 +40,7 @@ from . import driver_patches, model_proxy
 from .messages import Message
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .plan_access import PlanAccess
+from .plan_runner import behind_note
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
@@ -870,7 +871,8 @@ class RealAgent:
             ran = getattr(self._authorize, "code_ran", None)
             if ran is not None and isinstance(code, str):
                 ran(code, outcome is not None and not isinstance(outcome, Cut)
-                    and getattr(outcome, "success", False) is True and not self._window_closed(_content(outcome)))
+                    and getattr(outcome, "success", False) is True and not self._window_closed(_content(outcome)),
+                    "" if outcome is None or isinstance(outcome, Cut) else _content(outcome))
             if not plan_step and session == self.session and isinstance(code, str):
                 # The names this call left in the worker, for the element check of later calls (app_bindings). A call
                 # that failed, was cut or never answered may have stopped anywhere.
@@ -901,7 +903,7 @@ class RealAgent:
                 self._note_refused_shortcut(code, outcome)
             not_in_front = getattr(self._authorize, "not_in_front", None)
             if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
-                _with_note(outcome, behind, after=True)
+                _with_note(outcome, behind_note(behind, _content(outcome)), after=True)
             return _with_note(outcome, note)
         from openjiuwen.core.foundation.tool.schema import ToolOutput
 

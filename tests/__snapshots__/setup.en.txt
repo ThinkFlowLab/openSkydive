@@ -358,7 +358,7 @@ Click the microphone to talk: your speech becomes text on this Mac. Other voices
 In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press
 Esc
 twice to stop it.
-Does what you asked without asking again and runs commands directly. It still asks before typing a password, deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
+Does what you asked without asking again and runs commands directly. It still asks before deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
 Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
 Open the panel
 
@@ -399,7 +399,7 @@ Open the panel
 (as before, but)
 - , then say or type what to do.
 - Click the microphone to talk: the system's speech recognition may send your audio to its maker. Other voices are in Settings → Voice.
-- Does what you asked without asking again and runs commands directly. It still asks before typing a password, deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
+- Does what you asked without asking again and runs commands directly. It still asks before deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
 - Your tasks are set to run on openrouter/anthropic/claude-haiku-5.5. Your voice is set to dictation.
 + , then type what to do.
 + Asks before every click or keystroke. Try Dry run or Guide to preview without clicking.
@@ -431,7 +431,7 @@ Open the panel
 - Tries to ask before risky steps such as sending, deleting or paying (best effort). Try Dry run or Guide to preview without clicking.
 + Press
 + twice to stop it. Pause on mouse or keyboard is off in Settings → Privacy and safety.
-+ Does what you asked without asking again and runs commands directly. It still asks before typing a password, deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
++ Does what you asked without asking again and runs commands directly. It still asks before deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
 
 ## ready, connected
 (as before, but)
@@ -477,7 +477,7 @@ Click the microphone to talk: your speech becomes text on this Mac. Other voices
 In Act mode, moving your mouse or typing pauses it (in Background mode, only during steps that take over input). Press
 Esc
 twice to stop it.
-Does what you asked without asking again and runs commands directly. It still asks before typing a password, deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
+Does what you asked without asking again and runs commands directly. It still asks before deleting for good, or paying when you did not say how much and to whom. To be asked before it sends, deletes or pays, pick Safe mode in Settings → Privacy and safety. Try Dry run or Guide to preview without clicking.
 Cloud voice and Streaming are not available on Linux yet.
 Finish permissions
 Set up model

@@ -372,7 +372,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor --json
 | 模型 | 任意：OpenRouter、Anthropic、OpenAI、ChatGPT 套餐、Google、DeepSeek、Ollama、LM Studio 或兼容 OpenAI 接口的服务器 | OpenAI 的模型 |
 | 源代码 | 开放。你可以阅读、修改和复刻。 | 不开放 |
 | 模型得到什么 | 你的任务，以及智能体所操作应用的无障碍文本和截图；在 [Private mode](docs/private-mode.md) 下只有一个应用的。打开云端语音时，语音服务商会收到你说的话。 | 语音模式下的实时屏幕视频和麦克风声音 |
-| 有风险的步骤之前 | 默认的普通模式会直接运行命令，只在永久删除、付款时你没说清金额和收款人、输入密码，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行并非无害的命令前，也会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
+| 有风险的步骤之前 | 默认的普通模式会直接运行命令，只在永久删除、付款时你没说清金额和收款人，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行并非无害的命令前，也会尽量先问你。Dry run、Guide 和 *Ask before every click or keystroke* 可以进一步限制它。 | 在发送消息或分享敏感信息前会先问你 |
 
 OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chatgpt.com/docs/features/skydive)、[Mac 指南](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac)和[发布公告](https://openai.com/index/meet-skydive/)，截至 2026 年 12 月。
 
@@ -382,7 +382,7 @@ OpenAI Skydive 的信息来自 OpenAI 的[使用条件说明](https://learn.chat
 - **语音或文字。** 面板条打开时直接说话，或者打字。说完一句话，任务就开始。打开[云端语音](docs/live-voice.md)（macOS 和 Windows，实验功能）后，可以在任务运行时说话来修改它。
 - **[两种智能体架构](#两种智能体架构)。** 你说的话转成文字，交给你选择的大脑模型；或者由一个 Gemini Live 会话直接听你说话并操作（**Streaming**，实验功能）。
 - **[四种模式](docs/using.md#modes)。** Act 会把所操作的应用切到前台来完成任务。Background 完成任务时不把应用切到前台。Dry run 显示每一步，不点击任何东西，完成后可以选择真正执行。Guide 显示每一步，由你自己操作。
-- **普通模式和安全模式。** 默认是[普通模式（Normal mode）](docs/using.md#normal-and-safe-mode)，按你说的直接做，不再确认，也会直接在终端运行命令；只在永久删除、付款时你没说清金额和收款人、输入密码，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行命令前，智能体也会尽量先问你，并等你回答。两种模式都可能漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
+- **普通模式和安全模式。** 默认是[普通模式（Normal mode）](docs/using.md#normal-and-safe-mode)，按你说的直接做，不再确认，也会直接在终端运行命令；只在永久删除、付款时你没说清金额和收款人，或在 Windows 上用你的键盘按快捷键时，才尽量先问你。在安全模式（Safe mode）下，发送、删除、付款或运行命令前，智能体也会尽量先问你，并等你回答。两种模式都可能漏掉一些。如果需要严格保证，请打开 *Ask before every click or keystroke*。[“先问你”有多可靠？](docs/using.md#how-sure-is-asks-first)
 - **停止和暂停。** Esc Esc 停止任务。在 Act 模式下，动鼠标或键盘会让它暂停，除非你关掉了这个设置。智能体正在点击或打字时，短暂碰一下可能不算：持续移动鼠标约半秒，它会立刻暂停。在 Linux（X11）上，按键、点击或滚动滚轮也会让它立刻暂停。其他情况（Windows 和 macOS 上的按键、点击和滚轮，正在拖动的步骤，以及 Wayland）会在这一步结束时暂停（前提是你还在继续操作）。
 - **[中途改变任务](docs/using.md#change-course-mid-task)。** 在它工作时输入“不是 30，改成 20”。
 - **[Private mode](docs/private-mode.md)。** 智能体只在你选择的一个应用里工作。openSkydive 会在每一步运行前检查它的代码。故意绕过检查的代码仍可能接触到其他应用。

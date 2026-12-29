@@ -71,6 +71,16 @@ def _no_earlier_imports():
 
 
 @pytest.fixture(autouse=True)
+def _no_earlier_passwords():
+    """redact.GIVEN holds the passwords of earlier requests, process-wide: each test starts with none."""
+    from openskydive_bridge.redact import GIVEN
+
+    GIVEN.clear()
+    yield
+    GIVEN.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_default_browser(monkeypatch):
     """No test reads this computer's default browser (test_default_browser.py says what Windows answers)."""
     monkeypatch.setattr("openskydive_bridge.default_browser.name", lambda: None)

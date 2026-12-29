@@ -321,6 +321,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
     // started by the overlay while that agent's request waits, and gets no agreement. It is that agent's task only
     // when the overlay's start names the waiting request's id, and the person's when it names none. A start that
     // names a request no longer waited for is neither: it is not made, and the overlay hears so.
+    let retried = remote::take_field(line.clone(), "retry_of").1.is_some();
     let Some(line) = line_from_page(line, core.in_force.is_private(&core.store.load()), &core.history) else { return };
     if line.contains("set_live_voice") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) {
@@ -357,6 +358,7 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
     }
     let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
     let line = crate::language::with_language(with_app_notes(&core, command.line), language);
+    let line = remote::with_by_user(line, command.remote.is_none() && !retried);
     #[cfg(not(target_os = "linux"))]
     let _ = from_bar;
     #[cfg(target_os = "linux")]

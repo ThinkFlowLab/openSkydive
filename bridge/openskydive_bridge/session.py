@@ -28,10 +28,10 @@ from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
 from .driver_warm import CONNECT_S
 from .foreground import BringsWindows, Foreground, Shower, while_wanted
+from .given_password import kept_from_the_log, without_passwords
 from .gate import Decision, Gate
 from .languages import language as picked_language
 from .messages import Message
-from .password_fields import without_passwords
 from .page_focus import PageFocus
 from .preamble import private_preamble, with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
@@ -55,7 +55,8 @@ from .commands.sound import Level, NoSound, Sound
 from .commands.websites import Page
 from .computer_folders import FolderOpener, portable_name
 from .local_agent import AskingAgent, BrowserAgent, CaptureAgent, CommandPreview, LocalAccess, LocalAgent, LockAgent, MacMusicAgent, MediaAgent, MusicDialog, PermissionAgent, SoundAgent, ThemeAgent
-from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said
+from .live_voice import ON_SCREEN, PRIVATE_REFUSAL, SAY_QUESTION, SAY_RESULT, LiveVoice, VoiceHands, now_said, said_by_user
+from .redact import GIVEN
 from .run_log import RunLog
 from .timer_agent import TimerAgent
 from .undo_agent import UndoAgent
@@ -123,6 +124,13 @@ def _recap(command: Command) -> str:
 
 
 UI_PICTURES = "confirm_picture"  # the overlay shows a question's picture, and allows nothing without it
+
+
+def _by_user(command: Command, last: str = "") -> list[str]:
+    """The words of this request that the user typed or said for it, by the core's word; none of another agent's, nor of the
+    ``last`` task, which a sentence said right after it starts with."""
+    said = said_by_user(command.text, last) if command.fields.get("by_user") is True else None
+    return [] if said is None else [said]
 
 
 def _shows_pictures(command: Command) -> bool:
@@ -346,6 +354,7 @@ class Session:
         self._asked_in: tuple[str, list[str]] = "", []  # the conversation asked in last, and its newest requests
         self._requests: list[str] = [""]  # the words of the newest task and of every change it took, typed or said
         self._asked_for = ""  # the words of the task being begun
+        self._given: list[str] = []  # the same, where the core says that the user typed or said them
         self._first_task: str | None = None  # the task being begun, when it starts its conversation
         self._instant = instant and driving is not None and instant_target is not None
         self._desktop_timers = False
@@ -399,6 +408,9 @@ class Session:
 
         Only the task that runs now and that the command names is halted. The commands before this one do not undo it:
         a yes given before a pause is void as ever (Authorizer), and see ``_resume``, ``_step`` and ``_private_mode``."""
+        for name in ("text", "previous_request"):  # before anything can log them
+            if isinstance(words := command.fields.get(name), str):
+                GIVEN.add(kept_from_the_log(words))
         self._as_read.get(command.type, _nothing)(command)
         halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
         if not halts:
@@ -410,8 +422,10 @@ class Session:
             if command.type == "private_mode":
                 self._private = True
                 self._stop_scrolling_for_privacy(True)
-                if self._driver is not None and self._authorize is not None and self._authorize.ask_first is not None:
-                    self._authorize.ask_first.without_model()
+                if self._authorize is not None and self._authorize.ask_first is not None:
+                    self._authorize.ask_first.private = True
+                    if self._driver is not None:
+                        self._authorize.ask_first.without_model()
                 if self._brain_must_stop():
                     self._arbiter.signal(stop())
             elif self._running() and self._run.task == command.task:
@@ -1035,6 +1049,7 @@ class Session:
         self._clear_instant_cache()
         self._window_kind = window_size.BY_THE_MODEL
         self._asked_for = command.text  # as typed or said: once done, a sentence said while it ran may follow it
+        self._given = _by_user(command, self._last_request)
         await self._begin(command.task, self._request(command, text), self._agent, pictures=_shows_pictures(command),
                           save=TextEditSave.requested(self._mode, command.text))
 
@@ -1266,6 +1281,7 @@ class Session:
         if self._arbiter.signal(new_instruction(instruction)):
             self._confirmations.withdraw()
             self._change_checks(command.text)
+            self._authorize.given += _by_user(command)
             self._requests.append(command.text)
             self._run.say("steer", state="taken")
             return True
@@ -1277,7 +1293,7 @@ class Session:
         authorize = self._authorize
         authorize.new_app_request(words)
         if authorize.ask_first is not None:
-            authorize.ask_first.heard(without_passwords(words, self._requests))
+            authorize.ask_first.heard(without_passwords(words, [*self._requests, *authorize.given]))
         if authorize.outcome is None:  # on Linux, or not in Act mode: nothing is checked
             return
         authorize.outcome = authorize.outcome.after(words)
@@ -2007,6 +2023,7 @@ class Session:
         await self._make_way()
         asked_for, self._asked_for, self._last_request = ("" if isinstance(agent, Driver) else self._asked_for), "", ""
         spoken, request = _voice_and_task_text(agent, request, asked_for)
+        given, self._given = ([] if isinstance(agent, Driver) else self._given), []
         first_task, self._first_task = self._first_task == task, None
         if self.live is not None:
             self.live.forget()  # a reply to words said before this task never acts on it, also if the last one never ran
@@ -2055,6 +2072,7 @@ class Session:
         authorize.undo = self._undo_for(agent)
         if self._mode == "act":
             authorize.ask_first = self._ask_first(self._conversations[task], asked_for, authorize)
+        authorize.given = given
         authorize.asked_for = asked_for  # the words alone: the request below may gain a preamble and hints
         authorize.first_task = first_task
         said_before = self.live.held_at_start(spoken) if self.live is not None else None  # as said, no preamble
@@ -2109,6 +2127,7 @@ class Session:
         judge = None if self._brain_stopped or unshared else getattr(self._agent, "judge", None)
         asked_for = without_passwords(asked_for)
         judges = AskFirst(judge, asked_for, earlier, lambda text: authorize.hides(authorize.scrub(text)))
+        judges.private = not self._every_app_shown()
         if asked_for:
             earlier.append(asked_for)
             del earlier[:-EARLIER]
