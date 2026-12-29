@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="#快速开始">快速开始</a> ·
   <a href="#检查安装状态">自检</a> ·
   <a href="#它能做什么">演示</a> ·
-  <a href="#openskydive-与传统电脑操作智能体对比">与传统智能体对比</a> ·
+  <a href="#性能">性能</a> ·
   <a href="#openskydive-与-openai-skydive-对比">与 OpenAI Skydive 对比</a> ·
   <b><a href="#使用指南">使用指南</a></b> ·
   <a href="#常见问题">常见问题</a> ·
@@ -224,7 +224,18 @@ https://github.com/ThinkFlowLab/openSkydive/blob/main/README.zh-CN.md#下载
 
 [更多排查方法](docs/setup-check.md) · [其他模型](docs/models.md)
 
-## openSkydive 与传统电脑操作智能体对比
+## 性能
+
+2026 年 12 月 28 至 29 日的测试使用 OpenRouter 提供的 Qwen4 35B A3B。各项测试的任务不同。
+
+| 基准测试 | 实测结果 | 测试范围 |
+| --- | --- | --- |
+| [桌面任务](docs/benchmarks.md#macos-desktop-tasks) | 35/36 和 39/40 | 两组 macOS 任务，测试程序自动确认操作 |
+| [SkyBench](docs/benchmarks.md#skybench) | Linux 3/3，macOS 2/3，Windows 未评分 | 每个平台填写三份求职申请 |
+| [Realtime-Bench 2.0](docs/benchmarks.md#realtime-bench) | 1/15 | 一轮 macOS 试测，网页任务 1/10，游戏 0/5 |
+| [OSWorld 2.0](#更长的工作流程脚本演示) | 无分数 | 脚本演示 |
+
+### openSkydive 与传统电脑操作智能体对比
 
 传统的电脑操作智能体每点击一次或按一次键，都要调用一次模型：截图、询问模型、操作，然后重复。openSkydive 的智能体可以在一次模型调用里完成好几步。装上[本地模型](docs/models.md#the-agent-and-the-local-model-opt-in)后，它能自己点击移动的目标。下面的左侧是 openSkydive 的经典智能体（[v1](docs/jiuwen-agent.md#the-classic-agent-v1)），它按传统方式工作。右侧是 openSkydive 的智能体。两者都通过 OpenRouter 使用 Claude Haiku 5.5。
 

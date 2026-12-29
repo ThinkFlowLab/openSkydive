@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/86c48cc8-d33d-4a9b-8b21-6c6cd51c13e8
   <a href="#quick-start">Quick start</a> ·
   <a href="#check-your-setup">Setup check</a> ·
   <a href="#what-it-can-do">Demos</a> ·
-  <a href="#openskydive-vs-traditional-computer-use-agents">vs. traditional agents</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#openskydive-vs-openai-skydive">Compare with OpenAI Skydive</a> ·
   <b><a href="#guides">Guides</a></b> ·
   <a href="#frequently-asked-questions">FAQ</a> ·
@@ -239,7 +239,18 @@ The helper's path can change with each build.
 
 [More troubleshooting](docs/setup-check.md) · [Other models](docs/models.md)
 
-## openSkydive vs. traditional computer-use agents
+## Performance
+
+Results from 28–29 December 2026 with Qwen4 35B A3B through OpenRouter. Each test scores a different task set.
+
+| Benchmark | Observed result | Scope |
+| --- | --- | --- |
+| [Desktop tasks](docs/benchmarks.md#macos-desktop-tasks) | 35/36 and 39/40 | Two macOS task sets with automatic confirmations |
+| [SkyBench](docs/benchmarks.md#skybench) | Linux 3/3, macOS 2/3, Windows ungraded | Three job applications per platform |
+| [Realtime-Bench 2.0](docs/benchmarks.md#realtime-bench) | 1/15 | One macOS pilot, web 1/10 and games 0/5 |
+| [OSWorld 2.0](#longer-workflows-scripted) | No score | Scripted demos |
+
+### openSkydive vs. traditional computer-use agents
 
 A traditional computer-use agent calls the model once for every click or keystroke: take a screenshot, ask the
 model, act, and again. openSkydive's agent can carry out several steps in one model call, and with the
