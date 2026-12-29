@@ -2,13 +2,19 @@
 
 import asyncio
 import json
+import sys
 import threading
 import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 from openskydive_bridge.ask_first import DELETES, PAYS, task_question
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "qa" / "live"))
+
+from local_server import LocalServer  # noqa: E402
 
 
 CONTEXT_FULL = "This model's maximum context length is 128000 tokens. However, your messages resulted in 131072 tokens."
@@ -91,8 +97,7 @@ class ScriptedModel:
                 except OSError:
                     return  # the client hung up: a stopped run
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self._server.daemon_threads = True
+        self._server = LocalServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def _beside(self, request: dict) -> str:

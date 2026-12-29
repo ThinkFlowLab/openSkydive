@@ -22,6 +22,7 @@ import rerun  # noqa: E402
 import screen_stream_measure  # noqa: E402
 import server as demo_server  # noqa: E402
 import slow_click  # noqa: E402
+from tests.jiuwen_stand_ins import ScriptedModel  # noqa: E402
 
 
 def _refused(name: str = "") -> str:
@@ -67,6 +68,17 @@ def test_a_hand_run_tool_serves_on_a_free_port_without_a_name_lookup(monkeypatch
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_the_scripted_model_listens_without_a_name_lookup(monkeypatch):
+    monkeypatch.setattr(socket, "getfqdn", _refused)
+    model = ScriptedModel([])
+    try:
+        port = int(model.env["OPENSKYDIVE_API_BASE"].removesuffix("/v1").rpartition(":")[2])
+        socket.create_connection(("127.0.0.1", port), timeout=5).close()
+        assert port > 1023
+    finally:
+        model.close()
 
 
 def test_the_live_tasks_proxy_listens_without_a_name_lookup(tmp_path):

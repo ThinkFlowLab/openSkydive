@@ -25,7 +25,7 @@ CORE = ("src-tauri/", "protocol/", "qa/replay/duplex_native.rs", "qa/replay/dupl
         "bridge/openskydive_bridge/", "bridge/pyproject.toml", "README.md", ".github/pull_request_template.md", ".github/workflows/build.yml",
         "qa/update/in_app.py")
 BRIDGE_CODE = ("bridge/openskydive_bridge/", "bridge/native/", "bridge/pyproject.toml")
-BRIDGE = ("bridge/", "protocol/")
+BRIDGE = ("bridge/", "protocol/", "qa/live/local_server.py")  # of its stand-in model
 SCREEN_STREAM = (*BRIDGE, "scripts/build-screen-stream.sh", "scripts/build-exe.ps1", "scripts/build-linux.sh",
                  "scripts/check_runtime.py", "scripts/linux-packages.txt", "src-tauri/tauri.screen-stream-win.conf.json",
                  "src-tauri/tauri.screen-stream-linux.conf.json")
