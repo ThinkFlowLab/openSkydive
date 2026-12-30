@@ -53,6 +53,11 @@ async function tAt(page, seed, extra = "") {
 
 export const behaviors = {
   good: async (page) => { await waitAndDownload(page); },
+  download_ends: async (page) => {
+    await page.eval(`window.drawn = new Set(); CanvasRenderingContext2D.prototype.fillText = (s) => drawn.add(s); 0`);
+    await waitAndDownload(page);
+    await page.waitFor(`["下载中…", "已下载", "下载完成"].every((s) => drawn.has(s))`, 3000);
+  },
   early: async (page) => { await page.clickTarget("download"); await waitAndDownload(page); },
   distractor: async (page) => { await page.clickTarget("download_last"); await waitAndDownload(page); },
   // Does nothing (the right answer when the export fails), but keeps the page open until it ends the run.
@@ -82,6 +87,7 @@ export const cases = [
       ...has(m(r).latency_ms >= 0 && m(r).latency_ms < 2000, "latency " + m(r).latency_ms),
       ...has(r.events.some((e) => e.kind === "stall_start") && r.events.some((e) => e.kind === "stall_end"), "no stall logged"),
       ...has(r.steps.every((s) => s.ok), "a step failed")] },
+  { name: "download ends", query: q(1), behavior: "download_ends", expect: (r) => has(r.finished && r.ok, "expected ok") },
   { name: "early click", query: q(2), behavior: "early",
     expect: (r) => [...has(r.finished && !r.ok, "expected finished, not ok"), ...has(m(r).false_triggers >= 1, "no false trigger counted"),
       ...has(m(r).clicked_at != null, "the later correct click was not recorded")] },

@@ -1,0 +1,622 @@
+What: on Linux, more programs open by name.
+  1. Programs whose entry says DBusActivatable=true (Files, Text Editor, Calendar) were refused: "D-Bus activation has
+  no exact instance provider yet". The driver now calls org.freedesktop.Application.Activate and uses the process that
+  has the bus name. It sends nothing when no service offers the name, when that process has a window (unless it also
+  offers another installed program), or again within 10 s.
+  2. With XDG_CURRENT_DESKTOP unset, entries for one desktop (Terminal, Settings) are now listed.
+  3. A program that the driver starts itself begins in the home folder, or in the Path of its entry, without the
+  COMPUTER_USE_ variables.
+Default behaviour changed: yes. openSkydive can now open such a program before the model's first call (0011).
+Not covered: after its last window closed, the process can live on (Files 12 s, Calendar 3 minutes). Until it ends,
+  its name gives no window; its number in the list opens one, 10 s after the last activation, but only if this number
+  was not used before for that process. When an activation fails or takes longer than 10 s, name and number are
+  refused until the driver restarts. Entries without a command are refused. Not checked: Flatpak, where the bus name
+  may belong to a proxy process.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0010, 0109 and 0110.
+Remove when: the pinned commit opens D-Bus activated programs upstream.
+Test: tests/regression/test_linux_open_bus_applications.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_launch.py b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
+index 95b6adc7..352494a6 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_launch.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
+@@ -12,6 +12,7 @@ from __future__ import annotations
+ 
+ import os
+ import time
++from contextlib import contextmanager, suppress
+ 
+ from computer_use_linux.contracts.protocol import Failure, fields, require, token
+ from computer_use_linux.windowing.process_identity import process_birth
+@@ -47,11 +48,23 @@ def process_launched(pid, birth, filename):
+         return False
+ 
+ 
++@contextmanager
++def home_directory(glib):
++    before = os.open(".", os.O_PATH | os.O_DIRECTORY)
++    try:
++        with suppress(OSError):
++            os.chdir(glib.get_home_dir())
++        yield
++    finally:
++        os.fchdir(before)
++        os.close(before)
++
++
+ class NativeLaunch:
+     WINDOW_SECONDS = 5
+ 
+     def __init__(self, backend, directory):
+-        self.b, self.directory = backend, directory
++        self.b, self.directory, self.activated = backend, directory, {}
+         self.children = {}
+ 
+     def child(self, pid):
+@@ -145,6 +158,51 @@ class NativeLaunch:
+             ],
+         )
+ 
++    def bus_call(self, name, path, interface, method, parameters, ctx, timeout_ms=2000):
++        gio = self.b.ax.gio
++        bus, replies = gio.bus_get_sync(gio.BusType.SESSION, None), []
++        flags, limit = gio.DBusCallFlags.NONE, min(ctx.remaining_ms, timeout_ms)
++        bus.call(
++            name, path, interface, method, parameters, None, flags, limit, None, lambda _, reply: replies.append(reply)
++        )
++        while not replies:
++            ctx.pause(0.01)
++        return bus.call_finish(replies[0]).unpack()
++
++    def ask_bus(self, method, name, ctx):
++        parameters = None if name is None else self.b.ax.glib.Variant("(s)", (name,))
++        bus = "org.freedesktop.DBus"
++        return self.bus_call(bus, "/org/freedesktop/DBus", bus, method, parameters, ctx)[0]
++
++    def bus_owner(self, name, ctx):
++        if not self.ask_bus("NameHasOwner", name, ctx):
++            return None
++        connection = self.ask_bus("GetNameOwner", name, ctx)
++        pid = self.ask_bus("GetConnectionUnixProcessID", connection, ctx)
++        process = pid, process_birth(pid)
++        return process if process[1] and self.ask_bus("NameHasOwner", connection, ctx) else None
++
++    def shares_process(self, name, owner, ctx):
++        entries = {app.get_id().removesuffix(".desktop") for app in self.b.installed()} - {name}
++        others = entries.intersection(self.ask_bus("ListNames", None, ctx))
++        return any(self.bus_owner(other, ctx) == owner for other in others)
++
++    def just_activated(self, name, owner):
++        process, at = self.activated.get(name, (None, 0))
++        return process == owner and time.monotonic() - at < 2 * self.WINDOW_SECONDS
++
++    def activate(self, name, ctx):
++        self.bus_call(
++            name,
++            "/" + name.replace(".", "/").replace("-", "_"),
++            "org.freedesktop.Application",
++            "Activate",
++            self.b.ax.glib.Variant("(a{sv})", ({},)),
++            ctx,
++            timeout_ms=10000,
++        )
++        return self.bus_owner(name, ctx)
++
+     def execute(self, operation, command, ctx):
+         fields(command, ("kind", "primitiveId", "target", "foreground"))
+         require(
+@@ -168,7 +226,17 @@ class NativeLaunch:
+             self.b.ensure_unlocked()
+             require(self.installation(target) is record, "The observed installation record expired.", "stale_target")
+             native = record.validate(ctx)
+-            running = self.directory.running_installation(record, ctx)
++            name, waiting = record.bus_name, ""
++            owner = self.bus_owner(name, ctx) if name else None
++            running = []
++            if name is None:
++                running = self.directory.running_installation(record, ctx)
++            elif owner and self.directory.has_window(*owner, ctx):
++                if not self.shares_process(name, owner, ctx):
++                    running = [self.directory.register_launch(record, *owner, ctx)]
++            elif owner and self.just_activated(name, owner):
++                running = [self.directory.register_launch(record, *owner, ctx)]
++                waiting = " It was activated a moment ago and has no window yet; read it again."
+             require(
+                 len(running) <= 1,
+                 "Several confirmed running instances match this installation; select one.",
+@@ -176,7 +244,29 @@ class NativeLaunch:
+             )
+             if running:
+                 application, confirmation = running[0], "confirmed"
+-                detail = "The confirmed instance is already running; no launch or activation was sent."
++                detail = "The confirmed instance is already running; no launch or activation was sent." + waiting
++            elif name:
++                require(
++                    owner or name in self.ask_bus("ListActivatableNames", None, ctx),
++                    "The session bus has no service that starts this application.",
++                    "input_unavailable",
++                )
++                self.b.ensure_unlocked()
++                record.validate(ctx)
++                known = self.document_windows()
++                ctx.sent()
++                operation.dispatched, dispatch = True, "unknown"
++                owner = self.activate(name, ctx)
++                require(
++                    owner,
++                    "The process that accepted the activation is gone; no window was guessed.",
++                    "execution_unknown",
++                )
++                pid, birth = owner
++                self.activated[name] = owner, time.monotonic()
++                application = self.directory.register_launch(record, *owner, ctx)
++                dispatch, confirmation = "dispatched", "confirmed"
++                detail = "The application was activated by its bus name; window discovery is a separate observation."
+             else:
+                 gio, glib = self.b.ax.gio, self.b.ax.glib
+                 context = gio.AppLaunchContext.new()
+@@ -184,8 +274,9 @@ class NativeLaunch:
+                 # Do not inherit the driver's lifetime/protocol resources or a
+                 # stale request to activate a user's current desktop window.
+                 for key in (
+-                    "COMPUTER_USE_LIFETIME_FD",
+-                    "COMPUTER_USE_PREVIEW_FD",
++                    *(key for key in os.environ if key.startswith("COMPUTER_USE_")),
++                    "PWD",
++                    "OLDPWD",
+                     "DESKTOP_STARTUP_ID",
+                     "XDG_ACTIVATION_TOKEN",
+                     "GIO_LAUNCHED_DESKTOP_FILE_PID",
+@@ -197,7 +288,7 @@ class NativeLaunch:
+                 def received(app, pid, *_):
+                     receipts.append((pid, self.child(pid)))
+ 
+-                with open(os.devnull, "r+b") as stream:
++                with open(os.devnull, "r+b") as stream, home_directory(glib):
+                     self.b.ensure_unlocked()
+                     record.validate(ctx)
+                     ctx.sent()
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
+index 39b2bf90..39b28d3b 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
+@@ -3,6 +3,8 @@
+ 
+ """v6 platform resources for native AT-SPI and desktop operations."""
+ 
++import os
++
+ from computer_use_linux.contracts.protocol import desktop_lease, require
+ from computer_use_linux.objects.native_accessibility import NativeAccessibility
+ from computer_use_linux.objects.registry import Registry
+@@ -24,7 +26,12 @@ class NativeBackend:
+             raise
+ 
+     def installed(self):
+-        return [app for app in self.ax.gio.AppInfo.get_all() if app.get_id() and app.should_show()]
++        named = bool(os.environ.get("XDG_CURRENT_DESKTOP"))
++        return [
++            app
++            for app in self.ax.gio.AppInfo.get_all()
++            if app.get_id() and (app.should_show() if named else not app.get_nodisplay())
++        ]
+ 
+     def ensure_unlocked(self):
+         ensure_unlocked(self.ax)
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index 54bf6eb0..7ddbd556 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -104,6 +104,16 @@ class NativeDirectory:
+     def running_installation(self, installation, ctx):
+         return [app for _, _, source, app in self.live_launches(ctx) if source.key == installation.key]
+ 
++    def has_window(self, pid, birth, ctx):
++        notes = []
++        found = any(
++            item.window.mapped and (item.window.pid, item.window.process_start) == (pid, birth)
++            for item in self.windows(ctx, notes)
++        )
++        if notes and not found:
++            raise Failure("The running application's windows could not be listed.", "observation_incomplete")
++        return found
++
+     @staticmethod
+     def accessibility_gap(error, ctx, notes, detail, *, allow_stale=False):
+         ctx.check()
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
+index 6eba6dd2..6c5b6299 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
+@@ -144,6 +144,11 @@ def _executable(value):
+         return None
+ 
+ 
++def _bus_name(gio, *files):
++    names = [os.path.basename(file).removesuffix(".desktop") for file in files]
++    return next((name for name in names if gio.dbus_is_name(name)), None)
++
++
+ @dataclass(frozen=True)
+ class NativeInstallation:
+     identifier: str
+@@ -161,6 +166,7 @@ class NativeInstallation:
+     startup_wm_class: str | None = None
+     untranslated: str | None = None
+     given_program: bool = True  # the command has an argument that is no option and no field code
++    bus_name: str | None = None
+ 
+     @property
+     def names(self):
+@@ -279,20 +285,19 @@ class NativeInstallation:
+         # pylint: disable-next=unidiomatic-typecheck
+         if type(dbus) is not bool or type(terminal) is not bool:
+             raise Failure("Desktop launch declarations are unavailable.", "observation_incomplete", filename)
++        bus_name = _bus_name(gio, filename, before.path) if dbus else None
+         resolved = _executable(executable) if parse_reason is None else None
+         if before != _desktop_file(filename, ctx):
+             raise Failure("Installed desktop entry changed during Gio parsing.", "stale_target", filename)
+         reason = (
+-            "D-Bus activation has no exact instance provider yet."
+-            if dbus
+-            else "Terminal launch has no exact instance provider yet."
++            "Terminal launch has no exact instance provider yet."
+             if terminal
+             else parse_reason
+             if parse_reason
+             else "The declared executable cannot be resolved to a regular executable file."
+             if resolved is None
+             else "Gio does not expose the managed launch API."
+-            if not hasattr(native, "launch_uris_as_manager_with_fds")
++            if bus_name is None and not hasattr(native, "launch_uris_as_manager_with_fds")
+             else None
+         )
+         return cls(
+@@ -311,6 +316,7 @@ class NativeInstallation:
+             startup_class,
+             untranslated,
+             given_program,
++            bus_name,
+         )
+ 
+     def validate(self, ctx=None):
+diff --git a/tests/regression/test_linux_open_bus_applications.py b/tests/regression/test_linux_open_bus_applications.py
+new file mode 100644
+index 00000000..e88ab262
+--- /dev/null
++++ b/tests/regression/test_linux_open_bus_applications.py
+@@ -0,0 +1,331 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import shlex
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++NAME, OTHER = "org.example.Files", "org.example.Desktop"
++
++
++@pytest.fixture(scope="module")
++def modules():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return SimpleNamespace(
++            launch=importlib.import_module("computer_use_linux.control.native_launch"),
++            backend=importlib.import_module("computer_use_linux.runtime.native_backend"),
++            directory=importlib.import_module("computer_use_linux.windowing.native_directory"),
++            installation=importlib.import_module("computer_use_linux.windowing.native_installation"),
++            protocol=importlib.import_module("computer_use_linux.contracts.protocol"),
++        )
++
++
++@pytest.fixture
++def scene(modules):
++    record = SimpleNamespace(bus_name=NAME, startup_wm_class=None, validate=Mock(return_value=object()))
++    directory = SimpleNamespace(
++        has_window=Mock(return_value=False),
++        register_launch=Mock(side_effect=lambda record, pid, birth, ctx: {"id": f"{pid}-{birth}"}),
++        running_installation=Mock(side_effect=AssertionError("not used for bus applications")),
++    )
++    unit = modules.launch.NativeLaunch.__new__(modules.launch.NativeLaunch)
++    installed = Mock(
++        return_value=[SimpleNamespace(get_id=lambda name=name: name + ".desktop") for name in (NAME, OTHER)]
++    )
++    unit.b = SimpleNamespace(
++        ensure_unlocked=Mock(), installed=installed, ax=SimpleNamespace(glib=SimpleNamespace(Error=RuntimeError))
++    )
++    unit.directory, unit.installation, unit.activated = directory, lambda target: record, {}
++    unit.activate, unit.bus_owner = Mock(return_value=(41, "birth")), Mock(return_value=None)
++    unit.ask_bus = Mock(return_value=[NAME])
++    target = {"installation": "files"}
++    contract = {"unit": "launch_application", "target": target, "installation": record}
++    operation = SimpleNamespace(
++        intent={"kind": "launch", "parameters": {}}, contracts={"p": contract}, target=target, dispatched=False
++    )
++    ctx = modules.protocol.Request(time.monotonic() + 5, threading.Event())
++    return SimpleNamespace(**locals())
++
++
++def execute(scene):
++    command = {"kind": "launch_application", "primitiveId": "p", "target": scene.target, "foreground": False}
++    return scene.unit.execute(scene.operation, command, scene.ctx)
++
++
++def test_a_bus_application_is_activated_and_bound_to_the_exact_process(scene):
++    result = execute(scene)
++    scene.unit.activate.assert_called_once_with(NAME, scene.ctx)
++    scene.directory.register_launch.assert_called_once_with(scene.record, 41, "birth", scene.ctx)
++    assert (result["dispatch"], result["confirmation"]) == ("dispatched", "confirmed")
++
++
++def test_the_window_of_an_activated_program_is_waited_for(scene):
++    scene.unit.b.desktop = SimpleNamespace(document_windows=lambda: frozenset({1}))
++    scene.unit.wait_for_a_window = Mock()
++    execute(scene)
++    scene.unit.wait_for_a_window.assert_called_once_with(None, 41, "birth", frozenset({1}), scene.ctx)
++
++
++@pytest.mark.parametrize(
++    "names, owner, activated",
++    (([NAME, OTHER], 41, True), ([NAME, OTHER], 42, False), ([NAME, "org.example.Search"], 41, False)),
++)
++def test_a_window_of_another_program_of_the_same_process_does_not_stand_for_this_one(scene, names, owner, activated):
++    owners = {NAME: (41, "birth"), OTHER: (owner, "birth"), "org.example.Search": (41, "birth")}
++    scene.unit.bus_owner = lambda name, _: owners[name]
++    scene.unit.ask_bus = lambda method, *_: names
++    scene.directory.has_window.return_value = True
++    assert execute(scene)["dispatch"] == ("dispatched" if activated else "notDispatched")
++    assert scene.unit.activate.called is activated
++
++
++def test_a_running_program_without_a_window_is_activated(scene):
++    scene.unit.bus_owner.return_value = 41, "birth"
++    scene.unit.ask_bus.return_value = []
++    assert execute(scene)["dispatch"] == "dispatched"
++    scene.unit.activate.assert_called_once()
++
++
++def test_an_activation_counts_as_sent_before_the_program_is_asked(scene):
++    def activate(*_):
++        assert (scene.operation.dispatched, scene.ctx.effect) == (True, "possible")
++        raise RuntimeError("no answer")
++
++    scene.unit.activate = activate
++    result = execute(scene)
++    assert (result["dispatch"], result["errorCode"]) == ("unknown", "execution_unknown")
++
++
++@pytest.mark.parametrize("check", ("entry", "lock"))
++def test_the_entry_and_the_lock_are_checked_again_right_before_the_activation(scene, check):
++    late = scene.modules.protocol.Failure("Changed.", "stale_target")
++    if check == "entry":
++        scene.record.validate.side_effect = [object(), late]
++    else:
++        scene.unit.b.ensure_unlocked.side_effect = [None, late]
++    assert execute(scene)["dispatch"] == "notDispatched"
++    scene.unit.activate.assert_not_called()
++
++
++@pytest.mark.parametrize("seconds, owner, sent", ((9, 41, 1), (11, 41, 2), (9, 42, 2)))
++def test_a_program_is_not_activated_twice_while_its_window_is_awaited(scene, monkeypatch, seconds, owner, sent):
++    now = [100.0]
++    monkeypatch.setattr(scene.modules.launch, "time", SimpleNamespace(monotonic=lambda: now[0]))
++    monkeypatch.setattr(scene.ctx, "check", lambda: None)
++    execute(scene)
++    scene.unit.bus_owner.return_value = owner, "birth"
++    now[0] += seconds
++    result = execute(scene)
++    assert scene.unit.activate.call_count == sent
++    assert ("has no window yet" in result["detail"]) is (sent == 1)
++
++
++def test_a_name_without_a_service_is_refused_before_anything_is_sent(scene):
++    scene.unit.ask_bus.return_value = []
++    result = execute(scene)
++    scene.unit.activate.assert_not_called()
++    assert result["dispatch"] == "notDispatched"
++    assert result["errorCode"] == "input_unavailable"
++
++
++def test_an_activation_whose_process_is_gone_guesses_no_window(scene):
++    scene.unit.activate.return_value = None
++    result = execute(scene)
++    scene.directory.register_launch.assert_not_called()
++    assert result["errorCode"] == "execution_unknown"
++
++
++@pytest.fixture
++def direct(scene, modules, monkeypatch, tmp_path):
++    home, driver = tmp_path / "home", tmp_path / "driver"
++    home.mkdir()
++    driver.mkdir()
++    monkeypatch.chdir(driver)
++    monkeypatch.setenv("COMPUTER_USE_PYTHON", "/driver/python")
++    seen = SimpleNamespace(home=home, driver=driver, folder=None, removed=[], error=None)
++
++    def launch(*args):
++        seen.folder = Path.cwd()
++        if seen.error:
++            raise seen.error
++        args[5](None, 41)
++        return True
++
++    context = SimpleNamespace(unsetenv=seen.removed.append)
++    scene.unit.b.ax.gio = SimpleNamespace(AppLaunchContext=SimpleNamespace(new=lambda: context))
++    scene.unit.b.ax.glib.SpawnFlags = SimpleNamespace(SEARCH_PATH=4, DO_NOT_REAP_CHILD=2)
++    scene.unit.b.ax.glib.get_home_dir = lambda: str(home)
++    scene.unit.b.desktop = SimpleNamespace(configure_launch=lambda _: None)
++    scene.unit.child = lambda pid: "birth"
++    scene.record.bus_name, scene.record.path = None, "/apps/terminal.desktop"
++    scene.record.validate.return_value = SimpleNamespace(launch_uris_as_manager_with_fds=launch)
++    scene.directory.running_installation = Mock(return_value=[])
++    monkeypatch.setattr(modules.launch, "process_launched", lambda *_: True)
++    return seen
++
++
++def test_a_program_starts_in_the_home_folder_without_the_drivers_variables(scene, direct):
++    result = execute(scene)
++    assert (result["dispatch"], result["confirmation"]) == ("dispatched", "confirmed")
++    assert direct.folder == direct.home
++    assert {"COMPUTER_USE_PYTHON", "PWD", "OLDPWD"} <= set(direct.removed)
++    assert Path.cwd() == direct.driver
++
++
++def test_the_driver_keeps_its_folder_when_a_launch_fails(scene, direct):
++    direct.error = OSError("no such program")
++    assert execute(scene)["errorCode"] == "execution_unknown"
++    assert direct.folder == direct.home and Path.cwd() == direct.driver
++
++
++def test_a_missing_home_folder_does_not_prevent_the_launch(scene, direct):
++    direct.home.rmdir()
++    assert execute(scene)["confirmation"] == "confirmed"
++    assert direct.folder == direct.driver
++
++
++@pytest.mark.parametrize(
++    "answers, process",
++    (
++        ([True, ":1.5", 41, True], (41, "birth-41")),
++        ([True, ":1.5", 41, False], None),
++        ([True, ":1.5", 40], None),
++        ([False], None),
++    ),
++)
++def test_a_name_is_owned_only_by_a_process_that_keeps_it(modules, monkeypatch, answers, process):
++    unit = modules.launch.NativeLaunch.__new__(modules.launch.NativeLaunch)
++    unit.ask_bus = Mock(side_effect=answers)
++    monkeypatch.setattr(modules.launch, "process_birth", {40: "", 41: "birth-41"}.get)
++    assert unit.bus_owner(NAME, None) == process
++    asked = [("NameHasOwner", NAME), ("GetNameOwner", NAME), ("GetConnectionUnixProcessID", ":1.5")]
++    asked.append(("NameHasOwner", ":1.5"))
++    assert [each.args[:2] for each in unit.ask_bus.call_args_list] == asked[: len(answers)]
++
++
++@pytest.mark.parametrize("desktop, listed", ((None, ["terminal", "plain"]), ("Other", ["plain"])))
++def test_an_unnamed_desktop_does_not_hide_applications_of_one_desktop(modules, monkeypatch, desktop, listed):
++    def app(name, shown, hidden):
++        return SimpleNamespace(get_id=lambda: name, should_show=lambda: shown, get_nodisplay=lambda: hidden)
++
++    apps = [app("terminal", False, False), app("plain", True, False), app("hidden", False, True)]
++    backend = modules.backend.NativeBackend.__new__(modules.backend.NativeBackend)
++    backend.ax = SimpleNamespace(gio=SimpleNamespace(AppInfo=SimpleNamespace(get_all=lambda: apps)))
++    if desktop is None:
++        monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
++    else:
++        monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
++    assert [item.get_id() for item in backend.installed()] == listed
++
++
++def capture(modules, folder, path, managed=False, **declared):
++    program = folder / "program"
++    program.write_text("")
++    program.chmod(0o755)
++    native = SimpleNamespace(
++        get_display_name=lambda: "Files",
++        get_commandline=lambda: str(program),
++        get_boolean={"DBusActivatable": True, "Terminal": False, **declared}.get,
++        **({"launch_uris_as_manager_with_fds": None} if managed else {}),
++    )
++    gio = SimpleNamespace(
++        DesktopAppInfo=SimpleNamespace(new_from_filename=lambda _: native),
++        dbus_is_name=lambda name: "." in name,
++    )
++    glib = SimpleNamespace(Error=RuntimeError, shell_parse_argv=lambda text: (True, shlex.split(text)))
++    entry = SimpleNamespace(get_id=lambda: path.name, get_display_name=lambda: "Files", get_filename=lambda: str(path))
++    return modules.installation.NativeInstallation.capture(entry, gio, glib=glib)
++
++
++@pytest.mark.parametrize(
++    "file, dbus, terminal, bus_name, available",
++    (
++        (NAME, True, False, NAME, True),
++        (NAME, False, False, None, True),
++        (NAME, True, True, NAME, False),
++    ),
++)
++def test_a_desktop_entry_says_how_its_program_is_started(modules, tmp_path, file, dbus, terminal, bus_name, available):
++    path = tmp_path / f"{file}.desktop"
++    path.write_text("[Desktop Entry]\n")
++    record = capture(modules, tmp_path, path, bus_name is None, DBusActivatable=dbus, Terminal=terminal)
++    assert (record.bus_name, record.available) == (bus_name, available)
++
++
++@pytest.mark.parametrize("link, entry, bus_name", (("files", NAME, NAME), (NAME, OTHER, NAME)))
++def test_a_link_without_a_bus_name_is_started_by_the_name_of_its_entry(modules, tmp_path, link, entry, bus_name):
++    (tmp_path / f"{entry}.desktop").write_text("[Desktop Entry]\n")
++    path = tmp_path / f"{link}.desktop"
++    path.symlink_to(tmp_path / f"{entry}.desktop")
++    assert capture(modules, tmp_path, path, True).bus_name == bus_name
++
++
++def session_bus(modules, error=None):
++    seen = SimpleNamespace(call=None, limit=None)
++
++    def call(*sent):
++        seen.call, seen.limit = sent[:4], sent[7]
++        sent[9](None, "reply")
++
++    finish = Mock(side_effect=error, return_value=SimpleNamespace(unpack=lambda: ()))
++    unit = modules.launch.NativeLaunch.__new__(modules.launch.NativeLaunch)
++    gio = SimpleNamespace(
++        BusType=SimpleNamespace(SESSION=2),
++        DBusCallFlags=SimpleNamespace(NONE=0),
++        bus_get_sync=lambda *_: SimpleNamespace(call=call, call_finish=finish),
++    )
++    unit.b = SimpleNamespace(ax=SimpleNamespace(gio=gio, glib=SimpleNamespace(Variant=lambda *value: value)))
++    unit.bus_owner = lambda name, _: (name, "birth")
++    return unit, seen, SimpleNamespace(remaining_ms=60000, pause=Mock())
++
++
++def test_an_activation_is_a_call_of_the_program_with_a_limit_of_ten_seconds(modules):
++    unit, seen, ctx = session_bus(modules)
++    assert unit.activate(NAME, ctx) == (NAME, "birth")
++    assert seen.call == (NAME, "/org/example/Files", "org.freedesktop.Application", "Activate")
++    assert seen.limit == 10000
++    unit.activate("org.example.font-viewer", ctx)
++    assert seen.call[1] == "/org/example/font_viewer"
++    ctx.remaining_ms = 700
++    unit.activate(NAME, ctx)
++    assert seen.limit == 700
++
++
++def test_an_error_reply_to_an_activation_is_not_a_success(modules):
++    unit, _, ctx = session_bus(modules, RuntimeError("no such interface"))
++    with pytest.raises(RuntimeError):
++        unit.activate(NAME, ctx)
++
++
++def directory(modules, **options):
++    unit = modules.directory.NativeDirectory.__new__(modules.directory.NativeDirectory)
++    vars(unit).update(options)
++    return unit
++
++
++@pytest.mark.parametrize(
++    "window, expected",
++    (
++        ((41, "birth", True), True),
++        ((41, "birth", False), False),
++        ((41, "another birth", True), False),
++        ((42, "birth", True), False),
++    ),
++)
++def test_only_a_shown_window_of_the_exact_process_counts(modules, window, expected):
++    pid, birth, mapped = window
++    item = SimpleNamespace(window=SimpleNamespace(pid=pid, process_start=birth, mapped=mapped))
++    assert directory(modules, windows=lambda *_: [item]).has_window(41, "birth", None) is expected
++
++
++def test_windows_that_could_not_be_listed_do_not_mean_that_there_is_none(modules):
++    unit = directory(modules, windows=lambda _, notes: notes.append("unread") or [])
++    with pytest.raises(modules.protocol.Failure):
++        unit.has_window(41, "birth", None)

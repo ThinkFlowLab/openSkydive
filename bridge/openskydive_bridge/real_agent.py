@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 
 from . import app_switch, code_loop, point_labels
 from .agent_port import Authorize, OnEvent
+from .chords import windows_input
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Aim, Bindings, resolve
@@ -49,6 +50,7 @@ from .restart import Refresher, with_apps
 from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
 from .screen_text import recognizer
 from .screenshot_budget import ScreenshotBudget
+from .task_outcome import app_step
 from .undo_log import typed_fields
 from . import undo_recording
 from .undo_recording import Recording
@@ -865,6 +867,19 @@ class RealAgent:
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
+            # Account for a refusal before code_ran and the worker bindings see the outcome.
+            if (sys.platform == "win32" and not plan_step and not _FOR_THE_BRIDGE.get()
+                    and isinstance(code, str) and not isinstance(outcome, Cut)):
+                data = getattr(outcome, "data", None)
+                progress = data.get("execution_progress") if isinstance(data, dict) else None
+                if isinstance(progress, dict) and (receipt := windows_input(code, progress)):
+                    intent, dispatch, advice = receipt
+                    self._mark("windows_input", intent=intent, dispatch=dispatch)
+                    if advice:
+                        _with_note(outcome, advice, after=True)
+                    if dispatch == "refused" and outcome.success:
+                        outcome.success = False
+                        outcome.error = advice
             if preparing is not None and isinstance(outcome, Cut):
                 preparing.cut = outcome.timed_out
         finally:
@@ -893,6 +908,8 @@ class RealAgent:
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._pictures.given(code, names_before, outcome, session)
                 self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
+                if getattr(outcome, "success", False) and (request := getattr(self._authorize, "app_request", "")):
+                    _with_note(outcome, app_step(request, _content(outcome))[1], after=True)
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()

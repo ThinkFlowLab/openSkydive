@@ -1,0 +1,475 @@
+What: on Linux, Writer and Calc are one program with two windows. `computer.app("LibreOffice Calc")` read the window
+  read last, and text typed by that name could go into Writer. If the desktop entry names the class of its windows
+  (StartupWMClass) and an open window has it, the name now reads that window. With several, it reads the one last read
+  by a name without `window=`; if that is not one of them, the answer lists them. Typed text and keys still go to the
+  window read last, and are refused while that is not one of the name's. Input with `window=` works as before.
+Default behaviour changed: yes, on Linux, for a name whose desktop entry names a class.
+Not covered: if no open window has the class, or it gives no accessibility tree, the window read last is used, also
+  for typing: once Calc was closed, its name means Writer. An element is still searched by its text in the window read
+  last, and coordinates belong to the last screenshot, whatever the name.
+Systems: Linux with X11. The other drivers tell no class.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit reads the window of the program that was named upstream.
+Test: tests/regression/test_linux_window_of_a_name.py
+
+diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
+index b1ebb641..8ea97b3a 100644
+--- a/computer_use_engine/interaction/agent/pipeline.py
++++ b/computer_use_engine/interaction/agent/pipeline.py
+@@ -888,11 +888,12 @@ class AgentInterfacePipeline:
+     async def keyboard(
+         self, ui: UIHandle, method: str, parameters: Record, control: Control, *, global_input=False, target=None
+     ) -> ActionResult:
+-        from computer_use.interaction.query.instances.scope import require_identity
++        from computer_use.interaction.query.instances.scope import require_identity, require_named_window
+ 
+         # Capture before a new query: neither focus changes nor hidden sampling
+         # may turn this operation into input in another document.
+         validate_session(self.controller, ui)
++        require_named_window(self.controller, ui)
+         intent = Intent({"type_text": "insert", "press_key": "key"}.get(method, method), parameters, global_input)
+         select_key_context = target is None and method == "press_key" and not global_input
+         if select_key_context:
+diff --git a/computer_use_engine/interaction/agent/scope.py b/computer_use_engine/interaction/agent/scope.py
+index d4b7d4d0..c72c0031 100644
+--- a/computer_use_engine/interaction/agent/scope.py
++++ b/computer_use_engine/interaction/agent/scope.py
+@@ -8,7 +8,12 @@ them. Elements returned by scoped lookup continue to belong to the public App.
+ """
+ 
+ from computer_use.diagnostics import local_failure
+-from computer_use.interaction.query.instances.scope import adopt, require_identity, validate_session
++from computer_use.interaction.query.instances.scope import (
++    adopt,
++    remember_window_keys,
++    require_identity,
++    validate_session,
++)
+ from computer_use.native.query.directory import SurfaceReadProfile, select_application, select_surface
+ from computer_use.native.scopes import RunningApplication
+ from computer_use.session.interfaces import LookupContext, WindowIdentity
+@@ -154,6 +159,7 @@ async def request_scope(controller, app, ref):
+             if selector.startswith("/")
+             else await controller.reader.directory.applications()
+         )
++        remember_window_keys(controller, app, applications, selector)
+         application = select_application(applications, selector)
+         if not application["isRunning"]:
+             raise local_failure("the selected window's application is no longer running", "stale_target")
+diff --git a/computer_use_engine/interaction/controller.py b/computer_use_engine/interaction/controller.py
+index 4eadd210..55ed5374 100644
+--- a/computer_use_engine/interaction/controller.py
++++ b/computer_use_engine/interaction/controller.py
+@@ -213,7 +213,9 @@ class SessionController:
+         self.bindings.register(owner, scope)
+         if scope.get("_nativeState") is None and getattr(owner, "_window_title", None) is None:
+             state = self.bindings.state(owner)
+-            retained = self.interfaces.windows.application_for_selector(self.transport.session, state.selector)
++            windows = self.interfaces.windows
++            state.window_keys = windows.window_keys.get((self.transport.session, state.selector), frozenset())
++            retained = windows.application_for_selector(self.transport.session, state.selector)
+             if retained is not None:
+                 state.running = RunningApplication(retained.selector, retained.name, retained.session)
+                 state.directory, state.refs = retained.directory, retained.refs
+diff --git a/computer_use_engine/interaction/query/instances/scope.py b/computer_use_engine/interaction/query/instances/scope.py
+index f74de054..f3b5a48c 100644
+--- a/computer_use_engine/interaction/query/instances/scope.py
++++ b/computer_use_engine/interaction/query/instances/scope.py
+@@ -17,6 +17,7 @@ from computer_use.native.contracts import Binding, Knowledge
+ from computer_use.native.lifecycle import NativeClaimDeadline
+ from computer_use.native.query.directory import (
+     SurfaceReadProfile,
++    declared_window_keys,
+     select_or_query_application,
+ )
+ from computer_use.native.scopes import (
+@@ -156,10 +157,42 @@ def retain_fixed_failure(instance: InstanceState, selection: WorkingWindow, erro
+         instance.anchor = None
+ 
+ 
+-def display_selection(controller, instance, directory):
++def remember_window_keys(controller, ui, applications, selector):
++    keys = controller.state(ui).window_keys = declared_window_keys(applications, selector)
++    controller.interfaces.windows.window_keys[controller.transport.session, selector] = keys
++
++
++def named_windows(directory, keys):
++    from computer_use.interaction.query.instances.membership import ancestry
++
++    named = [
++        item["window"] for item in directory["surfaces"]
++        if item.get("node") is not None and keys.intersection(item.get("matchKeys", ()))
++    ]
++    return {
++        item["window"]: item for item in directory["surfaces"]
++        if any(ancestry(directory, item["window"], root) is not Knowledge.NO for root in named)
++    }
++
++
++def require_named_window(controller, ui):
++    instance, keys = instance_state(ui), controller.state(ui).window_keys
++    if not keys or instance.input_context is None:
++        return
++    named = named_windows(instance.directory, keys)
++    if named and instance.input_context.window not in named:
++        raise local_failure(
++            "the window read last is not one of this name; "
++            "read the program by this name in a step of its own, or give window=",
++            "stale_target",
++        )
++
++
++def display_selection(controller, instance, directory, state=None):
+     """Choose an observation primary without granting a keyboard input target."""
+     sources = {item["window"]: item for item in directory["surfaces"]}
+-    entries = {key: item for key, item in sources.items()
++    named = named_windows(directory, getattr(state, "window_keys", frozenset()))
++    entries = {key: item for key, item in (named or sources).items()
+                if not transient_content(item) and content_host(item) not in sources}
+     if not entries:
+         # A menu-only/status-item application still has observable content.
+@@ -369,6 +402,7 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
+             if selector.startswith("/")
+             else await controller.reader.directory.applications()
+         )
++        remember_window_keys(controller, ui, applications, selector)
+         application, lookup = select_or_query_application(
+             applications, selector, controller.transport.capabilities, lookup_installed=lookup_installed,
+         )
+@@ -385,7 +419,7 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
+     # pylint: disable-next=protected-access
+     if ui._anchor is None:
+         # pylint: disable-next=protected-access
+-        ui._instance.anchor = display_selection(controller, ui._instance, directory)
++        ui._instance.anchor = display_selection(controller, ui._instance, directory, state)
+     return directory, None
+ 
+ 
+@@ -410,11 +444,11 @@ async def observe_application(controller, ui, selector, view, *, source_applicat
+         state.running = RunningApplication(choices.application, choices.display_name, choices.directory["session"])
+         adopt(controller, ui, choices.directory)
+         # pylint: disable-next=protected-access
+-        ui._instance.anchor = display_selection(controller, ui._instance, choices.directory)
++        ui._instance.anchor = display_selection(controller, ui._instance, choices.directory, state)
+         return choices.directory, choices.launch
+     adopt(controller, ui, observed.directory, observed.selection)
+     # pylint: disable-next=protected-access
+-    ui._instance.anchor = display_selection(controller, ui._instance, observed.directory)
++    ui._instance.anchor = display_selection(controller, ui._instance, observed.directory, state)
+     return observed.directory, observed
+ 
+ 
+diff --git a/computer_use_engine/native/query/directory.py b/computer_use_engine/native/query/directory.py
+index a7fa508a..b55951ab 100644
+--- a/computer_use_engine/native/query/directory.py
++++ b/computer_use_engine/native/query/directory.py
+@@ -83,6 +83,16 @@ def _running_match(directory, installation):
+     return dict(running[0])
+ 
+ 
++def declared_window_keys(directory, selector):
++    name = selector.strip().casefold()
++    return frozenset(
++        key for item in directory["applications"] if not item["isRunning"] and (
++            selector in (item["id"], item["identifier"], item["path"])
++            or name in [value.casefold() for value in (item["displayName"], *item.get("aliases", ()))]
++        ) for key in item.get("matchKeys", ())
++    )
++
++
+ def select_application(directory, selector, *, allow_catalogue_lookup=False):
+     """Resolve observed facts in Python; selection never starts an application."""
+     if not isinstance(selector, str) or not selector.strip():
+diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
+index b20939c3..3fa7d03d 100644
+--- a/computer_use_engine/protocol/directory.py
++++ b/computer_use_engine/protocol/directory.py
+@@ -43,6 +43,7 @@ _surface_fields = {
+         "evidence": identity,
+         "hostNode": identity.nullable().optional(),
+     }).optional(),
++    "matchKeys": array(identity, max=64).optional(),
+ }
+ surface_schema = obj(_surface_fields)
+ _common = dict(
+diff --git a/computer_use_engine/session/state.py b/computer_use_engine/session/state.py
+index fecfec7f..d370470e 100644
+--- a/computer_use_engine/session/state.py
++++ b/computer_use_engine/session/state.py
+@@ -47,6 +47,7 @@ class AppState:
+     directory: DirectoryFacts | None = None
+     refs: OrderedDict[str, Record] = field(default_factory=OrderedDict)
+     windows: dict[str, str] = field(default_factory=dict)
++    window_keys: frozenset[str] = frozenset()
+     delivered: tuple[str | None, int] | None = None
+     delivered_pixels: tuple[Binding, bytes, int] | None = None
+     capture_expired: bool = False
+diff --git a/computer_use_engine/session/windows.py b/computer_use_engine/session/windows.py
+index cd4da90f..294d2643 100644
+--- a/computer_use_engine/session/windows.py
++++ b/computer_use_engine/session/windows.py
+@@ -43,6 +43,7 @@ class WindowReferences:
+         self._aliases = {}
+         self._applications = {}
+         self._application_selectors = {}
++        self.window_keys = {}
+         self._ended_applications = set()
+         self._physical = {}
+         self._variants = {}
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index 7e1068a4..b854d53f 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -446,6 +446,7 @@ class NativeDirectory:
+                 modal=bool(w.modal and w.mapped),
+                 nativeWindow=isinstance(w.key, int),
+                 accessibility=root is not None,
++                matchKeys=list(window_class_keys(w.wm_class)),
+             )
+             self.surfaces[item.scope] = item
+             self.surfaces.move_to_end(item.scope)
+diff --git a/tests/regression/test_linux_window_of_a_name.py b/tests/regression/test_linux_window_of_a_name.py
+new file mode 100644
+index 00000000..6587ef7a
+--- /dev/null
++++ b/tests/regression/test_linux_window_of_a_name.py
+@@ -0,0 +1,238 @@
++from __future__ import annotations
++
++import asyncio
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import AsyncMock, patch
++
++import pytest
++from compat_application_fixtures import directory as application_directory
++from compat_application_fixtures import surface as window
++from compat_read_fixtures import children, element, snapshot
++from computer_use.client.computer import computer_for_controller
++from computer_use.client.factory import session_controller
++from computer_use.errors import ComputerUseError
++from computer_use.interaction.query.instances import scope
++from computer_use.interaction.read.accessibility.frame import NativeReadCapture
++from computer_use.interaction.write.pipeline import WritePipeline
++from computer_use.native.contracts import Binding, Cleanup, OpenedOperation
++from computer_use.native.lifecycle import CallLifecycle
++from computer_use.native.query.directory import declared_window_keys
++from computer_use.protocol.directory import decode_directory
++from computer_use.session import operations
++
++NAMES = {"Writer": "text", "Calc": "table"}
++
++
++def shown(name, key=None, parent=None):
++    return {**window(name, parent=parent), "matchKeys": [key] if key else []}
++
++
++@pytest.fixture
++def desk(monkeypatch):
++    monkeypatch.setattr(operations, "_guard", None)
++    monkeypatch.setattr("computer_use.session.events._observation_handler", None)
++    monkeypatch.setattr("computer_use.session.events._action_handler", None)
++    state = SimpleNamespace(windows=[shown("letter", "text"), shown("sheet", "table")], sent=[])
++    port = SimpleNamespace(
++        platform="linux",
++        capabilities={"nativeCapture"},
++        connection=SimpleNamespace(
++            session="session", session_identity=(1, "session"), platform="linux", capabilities={"nativeCapture"}
++        ),
++        connect=AsyncMock(return_value=Binding("session", None, None, None)),
++    )
++    port.calls = CallLifecycle(port)
++
++    async def begin_read(target, timeout):
++        port.calls.check_begin("read", "read", target)
++        return OpenedOperation("read", target)
++
++    async def finish(_token):
++        return Cleanup.COMPLETE
++
++    async def nodes(_token, target, *_args, **options):
++        root = element(target.node, "frame", target.root_window)
++        root["properties"].append(children(["body"]))
++        body = element("body", "text", f"body of {target.root_window}")
++        return NativeReadCapture(snapshot(target, nodes=[root, body], scope=options["scope_kind"]).capture)
++
++    def facts():
++        return application_directory(*state.windows, focus=None, application="office")
++
++    async def query(_token, _target, asked, _timeout):
++        if asked["kind"] == "applications":
++            common = dict(session="session", platform="linux", observed=facts()["observed"], stopReasons=[])
++            keys = sorted({key for item in state.windows for key in item["matchKeys"]})
++            row = dict(isRunning=False, path=None, identifier=None)
++            rows = [
++                {**row, "id": f"installed {name}", "displayName": name, "matchKeys": [key]}
++                for name, key in NAMES.items()
++            ]
++            rows.append({**row, "id": "office", "displayName": "office", "isRunning": True, "matchKeys": keys})
++            return decode_directory({**common, "kind": "applications", "applications": rows})
++        return {**facts(), "platform": "linux", "application": "office"}
++
++    async def write(_intent, target, *_args, **_options):
++        state.sent.append(target.root_window)
++        return {"status": "dispatched", "detail": "Sent."}
++
++    port.begin_read, port.finish, port.nodes, port.directory = begin_read, finish, nodes, query
++    controller = session_controller(port)
++    monkeypatch.setattr(WritePipeline, "run_in_call", AsyncMock(side_effect=write))
++
++    with computer_for_controller(controller) as computer:
++
++        def read(name, **options):
++            computer._apps.clear()
++            text = computer.app(name).read(view="tree", **options).text
++            return [item["window"] for item in state.windows if f"body of {item['window']}" in text]
++
++        def typed(name, **options):
++            state.sent.clear()
++            computer._apps.clear()
++            computer.app(name).type_text("x", **options)
++            return state.sent[0]
++
++        state.read, state.typed = read, typed
++        yield state
++
++
++def test_the_class_is_told_by_the_installed_entry_whether_or_not_the_program_runs():
++    entry = dict(id="installed Calc", displayName="Tabellen", aliases=["Calc"], path="/c.desktop", identifier="c.desktop")
++    office = dict(id="office", displayName="Calc", path=None, identifier=None)
++    listed = dict(applications=[
++        {**entry, "isRunning": False, "matchKeys": ["table"]}, {**office, "isRunning": True, "matchKeys": ["table", "text"]},
++    ])
++    for selector in ("Calc", " calc ", "Tabellen", "installed Calc", "/c.desktop", "c.desktop"):
++        assert declared_window_keys(listed, selector) == {"table"}
++    for selector in ("Writer", "office"):
++        assert not declared_window_keys(listed, selector)
++
++
++def refused(call, *args, **options):
++    with pytest.raises(ComputerUseError, match="not one of this name") as caught:
++        call(*args, **options)
++    assert (caught.value.code, caught.value.effect) == ("stale_target", "none")
++
++
++def test_text_typed_by_a_name_waits_for_a_read_after_another_name_was_read(desk):
++    desk.read("Writer")
++    assert desk.typed("Writer") == "letter"
++    desk.read("Calc")
++    refused(desk.typed, "Writer")
++    assert not desk.sent
++    assert desk.typed("Calc") == "sheet"
++    desk.read("Writer")
++    assert desk.typed("Writer") == "letter"
++    refused(desk.typed, "Calc")
++
++
++def test_a_window_given_by_its_number_is_typed_into_whatever_its_class(desk):
++    desk.read("Writer")
++    assert desk.read("Writer", window=1) == ["sheet"]
++    refused(desk.typed, "Writer")
++    assert desk.typed("Writer", window=1) == "sheet"
++    assert desk.typed("Writer", window=0) == "letter"
++
++
++@pytest.mark.parametrize(
++    "owner, own", [(dict(), ["sheet", "dialog"]), (dict(parent=None, parentState="unknown"), [])]
++)
++def test_a_dialog_of_the_window_is_read_and_typed_into_though_its_class_differs(desk, owner, own):
++    desk.windows.append({**shown("dialog", parent="sheet"), **owner})
++    assert desk.read("Calc") == own
++    assert desk.read("office", window=2) == ["dialog"]
++    assert desk.typed("Calc") == "dialog"
++
++
++def test_a_name_first_used_with_a_window_number_reads_its_own_window_later(desk):
++    desk.read("Writer")
++    assert desk.read("Calc", window=1) == ["sheet"]
++    refused(desk.typed, "Writer")
++    assert desk.read("Writer") == ["letter"]
++    refused(desk.typed, "Calc")
++    assert desk.read("Calc") == ["sheet"]
++
++
++def test_several_windows_of_the_class_are_listed_until_one_is_read(desk):
++    assert desk.read("Calc") == ["sheet"]
++    desk.windows.append(shown("second", "table"))
++    assert desk.read("Calc") == ["sheet"]
++    desk.read("Writer")
++    assert desk.read("Calc") == []
++    with pytest.raises(ComputerUseError, match="no delivered input context"):
++        desk.typed("Calc")
++    assert not desk.sent
++    assert desk.read("Calc", window=2) == ["second"]
++    assert desk.typed("Calc") == "second"
++    assert desk.read("Calc") == []
++
++
++def test_a_window_of_the_class_that_gives_no_tree_is_not_taken(desk):
++    desk.windows[1]["node"] = None
++    assert desk.read("Calc") == ["letter"]
++    assert desk.typed("Calc") == "letter"
++
++
++def test_without_a_window_of_the_class_the_choice_is_as_before():
++    kinds = {"program": "application", "menu": "menu"}
++    listed = application_directory(
++        *({**shown(name), "content": {"kind": kind, "evidence": "fixture"}} for name, kind in kinds.items()), focus=None
++    )
++    reader = SimpleNamespace(select_working_window=lambda _application, _name, _directory, window: window)
++    instance = SimpleNamespace(name="office", anchor=None)
++    for keys in (frozenset(), frozenset({"table"})):
++        state = SimpleNamespace(window_keys=keys)
++        assert scope.display_selection(SimpleNamespace(reader=reader), instance, listed, state) == "program"
++
++
++@pytest.mark.parametrize("several", [False, True])
++def test_the_window_of_the_name_is_chosen_right_after_a_start(monkeypatch, several):
++    windows = shown("letter", "text"), shown("sheet", "table")
++    listed = application_directory(*windows, focus="letter", application="office")
++    chosen = SimpleNamespace(directory=listed, selection=None)
++    error = ComputerUseError(dict(code="ambiguous_target", target="office", effect="none", detail="fixture"))
++
++    async def read(_selector, **_options):
++        if several:
++            raise scope.WindowSelectionRequired(error, "office", "office", listed)
++        return chosen
++
++    monkeypatch.setattr(scope, "adopt", lambda *_: None)
++    reader = SimpleNamespace(read=read, select_working_window=lambda _application, _name, _directory, window: window)
++    state = SimpleNamespace(window_keys=frozenset({"table"}))
++    controller = SimpleNamespace(state=lambda _: state, reader=reader)
++    owner = SimpleNamespace(_instance=SimpleNamespace(name="office", anchor=None))
++    asyncio.run(scope.observe_application(controller, owner, "Calc", "tree"))
++    assert owner._instance.anchor == "sheet"
++
++
++def test_the_driver_tells_the_class_of_each_window():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        module = importlib.import_module("computer_use_linux.windowing.native_directory")
++        registry = importlib.import_module("computer_use_linux.objects.registry")
++    classes = {1: ("office", "text"), 2: ("office", "table"), 3: ()}
++    windows = [
++        registry.Window(key, f"title {key}", "office", 41, (0, 0, 9, 9), process_start="birth", wm_class=names)
++        for key, names in classes.items()
++    ]
++    items = {window.key: registry.Instance(window, ref=f"window {window.key}") for window in windows}
++    accessible = SimpleNamespace(windows=lambda notes: [], matching_window=lambda *_: None, applications=lambda **_: [])
++    accessible.glib = SimpleNamespace(Error=OSError)
++    desktop = SimpleNamespace(windows=lambda **_: windows, validate=lambda item: item.window)
++    kept = SimpleNamespace(window=lambda window: items[window.key])
++    backend = SimpleNamespace(ax=accessible, desktop=desktop, registry=kept, installed=list)
++    directory = module.NativeDirectory(backend, None, "session")
++    context = SimpleNamespace(check=lambda: None)
++    (listed,) = directory.applications(context)["applications"]
++    told = decode_directory(directory.read(listed["id"], context))["surfaces"]
++    entry = dict(id="installed Calc", displayName="Calc", isRunning=False, path=None, identifier=None)
++    wanted = declared_window_keys(
++        dict(applications=[{**entry, "matchKeys": list(module.window_class_keys(["table"]))}]), "Calc"
++    )
++    assert [row["window"] for row in told if wanted.intersection(row["matchKeys"])] == ["window 2"]
++    assert told[2]["matchKeys"] == []

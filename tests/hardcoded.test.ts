@@ -45,7 +45,7 @@ const AS_IT_IS: readonly RegExp[] = [
 /** What the screens' own scenarios say: requests, steps, answers, and the words of the agent, its bridge and the core. */
 const SCENARIO: readonly RegExp[] = [
   /^↳ (export the report|sort the invoices|plan the trip|open the notes)$/, // what a request follows
-  /^(export the report|sort the invoices|plan the trip|open the notes|as a pdf|sorted|saved|put back|step \d|mark \d( ·)?|maker\/m1|send( it\?)?|row|“the row”|why|Mail|Notes|Gone)$/,
+  /^(export the report|sort the invoices|plan the trip|open the notes|as a pdf|sorted|saved|put back|step \d|mark \d( ·)?|maker\/m1|send( it\?)?|row|“the row”|why|Mail|Notes|Gone|Microsoft PowerPoint)$/,
   /^("?sort it"?|next one( \(\+2\))?|[A-Z]\d|[mn]\d|later_kind|[\w.-]+(\/[\w.-]*)+|gemini-live-1|qwen3\.8-omni-1)$/,
   /^((OpenAI|ChatGPT plan|OpenRouter|Ollama|LM Studio) · )?(m\d|gpt-6\.1-terra|qwen\/qwen4-35b-a3b)( \((https:\/\/a\.test\/v1|OPENSKYDIVE_API_BASE)\))?$/, // the models the person connected
   /^(ada@example\.com|GPT-\d[\w. ]*|gpt-6\.1-terra)$/, // who is signed in to ChatGPT, and the plan's models

@@ -1,7 +1,7 @@
 import type { VoiceProvider, VoiceSource } from "../core/protocol";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import { reasonOf, wordsOf, type Said } from "../core/said";
-import { counted, fill, textIn, type UiLocale, type UiText } from "../i18n";
+import { counted, fill, fillParts, textIn, type UiLocale, type UiText } from "../i18n";
 import { el, setShown, setText } from "./dom";
 
 export type { VoiceSource };
@@ -45,6 +45,8 @@ export interface VoiceSetupApi {
   /** The saved chat server, without its key. Null when the environment decides. */
   chatServer(): Promise<{ address: string; model: string } | null>;
   saveChatServer(address: string, model: string, key: string): Promise<void>;
+  /** Opens the page where this provider (`PROVIDER_LIST`) gives out keys. */
+  openKeyPage(provider: string): Promise<void>;
   /** Opens one session with the voice in use and closes it. Rejects with why none opened. */
   check(source: VoiceSource): Promise<void>;
   models(): Promise<VoiceModels>;
@@ -337,7 +339,7 @@ export class VoiceChecklist {
       (workspace, pasted) => this.change(() => this.keepWorkspace(workspace, pasted)));
     const variable = KEY_VARIABLES[id as keyof typeof KEY_VARIABLES];
     const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable) as ProviderInfo;
-    return this.keyField(id as VoiceSource, variable, keyName, provider.keyPage);
+    return this.keyField(id as VoiceSource, variable, keyName, provider);
   }
 
   /** The workspace is saved first: the core checks it, and a refused one stores no key. */
@@ -346,7 +348,7 @@ export class VoiceChecklist {
     await this.choose("qwen", async () => void (pasted !== "" && (await this.api.storeKey(QWEN_KEY, pasted))));
   }
 
-  private keyField(source: VoiceSource, variable: string, keyName: string, page: string | null): (HTMLElement | string)[] {
+  private keyField(source: VoiceSource, variable: string, keyName: string, provider: ProviderInfo): (HTMLElement | string)[] {
     const { text } = this;
     const input = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": fill(text.keyLabel, { keyName }), placeholder: fill(text.pasteKey, { keyName }) });
     const save = (): void => {
@@ -357,7 +359,20 @@ export class VoiceChecklist {
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") save();
     });
-    return [page === null ? fill(text.needsKey, { keyName }) : fill(text.needsKeyFrom, { keyName, page }), input, action(text.saveKey, save)];
+    const problem = el("p", { class: "voice-error", role: "alert" });
+    return [el("span", {}, this.keyNeeded(keyName, provider, problem)), input, action(text.saveKey, save), problem];
+  }
+
+  /** That the voice needs this key, with a link to the page that gives one out. `problem` says why that did not open. */
+  private keyNeeded(keyName: string, { id, keyPage }: ProviderInfo, problem: HTMLElement): (HTMLElement | string)[] {
+    const { text } = this;
+    if (keyPage === null) return [fill(text.needsKey, { keyName })];
+    const page = el("button", { type: "button", class: "inline-link" }, [keyPage]);
+    page.addEventListener("click", () => {
+      setText(problem, "");
+      this.api.openKeyPage(id).catch((failure: unknown) => setText(problem, reasonOf(failure, this.locale)));
+    });
+    return fillParts(fill(text.needsKeyFrom, { keyName, page: "{page}" }), { page });
   }
 
   /** Stores what the voice needs and picks it. For the voice in use already this is no new pick, so it ends no stop. */

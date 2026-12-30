@@ -11,6 +11,7 @@ New here? Start with the [quick start](../README.md#quick-start).
 - [Models](models.md): providers and keys, a custom server, running the agent on Ollama
 - [Use your ChatGPT plan](chatgpt-plan.md): run tasks without an API key
 - [Cloud voice](live-voice.md): talk to the agent while it works (experimental)
+- [MiniCPM-o 5.5 on your Mac](minicpm.md): try a local model that hears you and acts, though not well yet (experimental)
 - [Linux](linux.md): what differs, and the `.deb` package
 - [Check your setup](setup-check.md): common problems and the `--doctor` command
 

@@ -68,7 +68,7 @@ screen stream helper, the runtime, a first frame from the stream, `openskydive -
 removes it again. It asks for your password twice. It passes when it ends with "Installed, checked and removed".
 
 ```bash
-DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.3.4_arm64.deb
+DISPLAY=:0 scripts/check-linux-install.sh src-tauri/target/release/bundle/deb/openSkydive_0.4.0_arm64.deb
 ```
 
 The nightly build runs it on x86_64, on ubuntu-24.04 (the `linux-deb-install` job). No arm64 machine runs it in
@@ -122,8 +122,11 @@ with scripted steps of the selected commit. A failure stops that job before the 
 `-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux.
 The last release and the selected commit run on the same machine in turn: the release, the commit, the release. Each task
 gets five counted runs per version, and an uncounted cold run at each of the three starts. A full run is 78 attempts per
-system, 234 across all three. The job never retries a task. It ends after the first start in which a run is missing, paused
-or not answered by the model's provider.
+system, 234 across all three. The job repeats a run once, for either version, when a model call was not answered in full or
+the app was not ready before the task. The summary and the top of the run's page name each repeat. It never repeats a run
+that was wrong, slow, out of time or paused, because that is often the version's own fault. A repeated run can be its fault
+too, so read the warnings of a green job. The job ends after the first start in
+which a run is missing, paused, cut off by the time limit during a model call, or spoiled twice.
 
 A task is worse when one of these is true and chance does not explain it:
 
@@ -137,11 +140,15 @@ every right run of the new version has to be worse than every right run of the r
 two, right runs, time and calls are not judged. A slowdown that shows in only some of the runs can stay unnoticed: read
 the times in the summary too.
 
-The job also fails when a version did not finish its runs, the model's provider failed, the two versions use different
-models, or neither version got a task right.
+A red job says at the top of the run's page which of two things it found:
+
+- WORSE: a task is worse, as above
+- NO RESULT: a version did not finish its runs, a run was paused, cut off or spoiled twice, the two versions use different
+  models, or neither version got a task right. Check first whether the new version crashed or paused itself. If not, run the
+  job again
 
 The artifact `release-check-<system>` has `speed-profile.html`: where each version's seconds went, how long each kind of
-action took, and every step of each run.
+action took, and every step of each run. The folder `background` has the files of the Background mode check.
 
 Every release comparison also runs Instant commands in Chrome on Windows and macOS at the selected commit.
 These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.

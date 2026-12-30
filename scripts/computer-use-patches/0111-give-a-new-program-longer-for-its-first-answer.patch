@@ -1,0 +1,70 @@
+What: on Linux, a program had 250 ms for its first accessibility answer. LibreOffice takes 370 to 540 ms or longer,
+  and one such program made the whole list partial, so that no program could be chosen by name. A program's calls may
+  now take until 1500 ms after the driver met it; later ones keep 250 ms.
+Default behaviour changed: yes. A program that already hangs when the driver first meets it makes that list up to
+  1.5 s slower.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0030, 0032 and 0044.
+Remove when: the pinned commit gives a new program longer upstream.
+Test: tests/regression/test_linux_first_answer.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index f0a55547..22e7217a 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -50,6 +50,7 @@ class Space(NamedTuple):
+ 
+ 
+ class NativeAccessibility:
++    FIRST_ANSWER_MS = 1500
+     answers = None  # (when it was taken in, what reported it) since listen(); None while no action is under way
+     unasked = None  # key: (when, what) of the last changes that were reported while no action was under way
+ 
+@@ -310,7 +311,7 @@ class NativeAccessibility:
+         self._ensure_started()
+         if self.ctx:
+             remaining = self.ctx.remaining_ms
+-            self.atspi.set_timeout(min(250, remaining), min(250, remaining))
++            self.atspi.set_timeout(min(250, remaining), min(self.FIRST_ANSWER_MS, remaining))
+         try:
+             return fn(*args)
+         finally:
+diff --git a/tests/regression/test_linux_first_answer.py b/tests/regression/test_linux_first_answer.py
+new file mode 100644
+index 00000000..4bb563f8
+--- /dev/null
++++ b/tests/regression/test_linux_first_answer.py
+@@ -0,0 +1,31 @@
++from __future__ import annotations
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux driver")
++
++
++@pytest.fixture
++def access():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        kind = importlib.import_module("computer_use_linux.objects.native_accessibility").NativeAccessibility
++    return kind.__new__(kind)
++
++
++def test_a_program_gets_longer_for_its_first_answer_only(access):
++    set_timeout = Mock()
++    access._state, access._a = "ready", SimpleNamespace(set_timeout=set_timeout)
++    access.ctx = SimpleNamespace(remaining_ms=5000, check=Mock())
++    access._ensure_started = Mock()
++    assert access.call(lambda: 1) == 1
++    set_timeout.assert_called_with(250, 1500)
++    access.ctx.remaining_ms = 100
++    access.call(lambda: 1)
++    set_timeout.assert_called_with(100, 100)

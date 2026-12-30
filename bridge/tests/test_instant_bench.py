@@ -144,6 +144,22 @@ async def test_p1_unrelated_chrome_window_between_samples_aborts_with_zero_write
     assert bench.exit_code_for_report(report) == 1
 
 
+W1, W2 = (Target("Google Chrome", window=n, title=f"InstantBench {title}") for n, title in ((100, "W1-A"), (101, "W2-T3")))
+
+
+@pytest.mark.parametrize("reads", [[W2], [None, W2], [W1, None, W2]], ids=["at once", "no window yet", "the other window first"])
+def test_the_benchmark_waits_for_its_window_to_come_to_the_front(reads):
+    left = list(reads)
+    assert bench._window_in_front(lambda: left.pop(0), tries=len(reads)) == W2
+    assert left == []
+
+
+@pytest.mark.parametrize("shown", [None, W1])
+def test_the_benchmark_ends_when_its_window_does_not_come_to_the_front(shown):
+    with pytest.raises(RuntimeError, match="Expected frontmost isolated W2 browser window"):
+        bench._window_in_front(lambda: shown, tries=2)
+
+
 @pytest.mark.asyncio
 async def test_p1_unrelated_chrome_window_during_recheck_aborts_with_zero_writes():
     """P1: Even if W2 (101) was frontmost at sample start, switching to unrelated Chrome window (202)

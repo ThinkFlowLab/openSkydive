@@ -12,6 +12,7 @@ from .protocol import MODES
 from .redact import Redactor, scrub_tree
 from .remote_state import DONE, FAILED, STOPPED, RemoteState, TaskView
 
+TASK_MODES = ("act", "background", "dry", "guide")  # Background is for one task, never for the person's next ones
 ACCEPT_TIMEOUT = 5.0
 WAIT_TIMEOUT = 600.0
 GIVE_UP_AFTER = 30.0  # docs/mcp.md and the tools' descriptions say so too
@@ -72,10 +73,9 @@ def _usable(reply: dict[str, Any]) -> bool:
     return reply["type"] != "accepted" or isinstance(reply.get("task"), str)
 
 
-def _checked_mode(mode: str) -> str:
-    if mode not in MODES:
-        raise BadRequest(f"Unknown mode {mode!r}. Use act, dry or guide.")
-    return mode
+def _check_mode(mode: str, known: tuple[str, ...]) -> None:
+    if mode not in known:
+        raise BadRequest(f"Unknown mode {mode!r}. Use {', '.join(known[:-1])} or {known[-1]}.")
 
 
 # What an event is and what it belongs to: matched by the bridge, never text. A scrub that takes the user's name
@@ -132,7 +132,7 @@ class RemoteControl:
         return self._link is not None and not self._link.closed
 
     async def run_task(self, text: str, mode: str = "act", wait: bool = True) -> dict[str, Any]:
-        _checked_mode(mode)
+        _check_mode(mode, TASK_MODES)
         if not text.strip():
             raise BadRequest(NO_TEXT)
         async with self._starting:
@@ -141,13 +141,13 @@ class RemoteControl:
 
     async def begin(self, text: str, mode: str) -> dict[str, Any]:
         """Claim the overlay for a task this agent drives itself, one act at a time."""
-        _checked_mode(mode)
+        _check_mode(mode, TASK_MODES)
         if not text.strip():
             raise BadRequest(NO_TEXT)
         async with self._starting:
             view = await self._start("begin", text.strip(), mode)
         self._driven = view
-        return {"task": view.id, "mode": mode, "phase": view.phase}
+        return {name: value for name, value in view.as_dict().items() if name in ("task", "mode", "phase")}
 
     async def act(self, title: str, code: str) -> StepResult:
         """Send one step to the driven task and wait for what became of it."""
@@ -205,7 +205,7 @@ class RemoteControl:
 
     async def set_mode(self, mode: str) -> dict[str, Any]:
         """Ask for this mode for the person's next tasks; the app takes none that clicks over one that does not."""
-        _checked_mode(mode)
+        _check_mode(mode, MODES)
         async with self._starting:
             link = await self._called()
             self._mode_reply = None
@@ -264,7 +264,7 @@ class RemoteControl:
             raise AppUnavailable() if link.closed else NoAnswer()
         if reply["type"] == "rejected":
             raise Busy() if reply.get("reason") == "busy" else Rejected(str(reply.get("reason")))
-        return self.state.accepted(reply["task"])
+        return self.state.accepted(reply["task"], reply.get("mode"))
 
     async def _outcome(self, view: TaskView) -> dict[str, Any]:
         await self._until(lambda: view.finished, self._wait_timeout)
@@ -334,7 +334,7 @@ class RemoteControl:
             self._mode_reply = message
         elif is_reply(message) and _usable(message):
             if message["type"] == "accepted":
-                self.state.accepted(message["task"])
+                self.state.accepted(message["task"], message.get("mode"))
             self._reply = message
 
     async def _note(self, change: Callable[[], None]) -> None:

@@ -97,6 +97,12 @@ class Reply(HeldCalls):
             self.made = True
 
 
+def kinds_of(running: bool, may_answer: bool, number: bool) -> list[str]:
+    """The intent kinds that apply. ``number``: one was read back, and a change can correct it with no task running."""
+    left_out = {*(() if running else IDLE_NOT), *(() if may_answer else ("answer",))} - ({"change"} if number else set())
+    return [kind for kind in KINDS if kind not in left_out]
+
+
 class TaskRules:
     """What a voice model is told of the task, the same for every backend: the state the user's words are judged in
     (idle, running, paused, asked which one, a card or a question on screen) picks its rules and the intent kinds that
@@ -160,7 +166,7 @@ class TaskRules:
         running = None if state is None else state != "idle"
         instructions = self._instructions
         if running is not None:
-            kinds = [k for k in KINDS if (running or k not in IDLE_NOT or (number and k == "change")) and (confirm or number or k != "answer")]
+            kinds = kinds_of(running, confirm or number, number)
             rules = (
                 " A task is already active. The user's speech temporarily holds it."
                 " For a status question, call intent with kind question and answer aloud in one short sentence."

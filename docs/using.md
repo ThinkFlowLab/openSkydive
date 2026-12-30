@@ -254,7 +254,8 @@ If another app has the key that opens the bar, the panel and Settings → Shortc
 if there is one. If another app has Esc, the bar says *Esc Esc is off* while a task runs: use **Stop**. openSkydive asks
 the system for the open key as it starts and when you change it, and for Esc as a task starts.
 
-The bar's buttons are icons with no keys printed on them. Point at one to see its name, and its key if pressing it does
+The bar's buttons are icons. Only **Stop** has its key written beside it, *Esc Esc to stop*, and stays in one place while a task
+runs. Beside the badge of cloud voice there is not always room for the key. Point at a button to see its name, and its key if pressing it does
 something now: while another app has the keyboard, only the keys that work anywhere show. Click in the panel to give it
 the keyboard. On Windows, Ctrl+Y in the box does again what you undid, and Ctrl+Backspace there erases a word, so in the
 box they do not open the history or skip a question; click on the panel beside the box first. On Linux the system's tooltip says what a

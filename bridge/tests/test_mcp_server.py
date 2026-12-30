@@ -120,7 +120,7 @@ async def test_run_task_tells_the_calling_agent_what_to_expect():
     assert "operates the user's desktop apps" in description
     assert "overlay" in description
     assert "answered by the user" in description and "may wait" in description
-    assert all(mode in description for mode in ("act", "dry", "guide"))
+    assert all(f'"{mode}"' in description for mode in ("act", "background", "dry", "guide"))
     assert tools["run_task"].inputSchema["required"] == ["text"]
 
 
@@ -132,7 +132,7 @@ async def test_run_task_waits_and_acts_unless_told_otherwise():
         await app.step(1, "Clicking Export")
         await app.done("Saved Q3-revenue.pdf to Desktop", steps=1)
         assert returned(await asyncio.wait_for(calling, 2)) == {
-            "task": "app-1", "outcome": "done", "steps": ["Clicking Export"],
+            "task": "app-1", "mode": "act", "outcome": "done", "steps": ["Clicking Export"],
             "summary": "Saved Q3-revenue.pdf to Desktop",
         }
         assert app.received == [{"type": "run_task", "text": "Export this report", "mode": "act", "wait": 600}]

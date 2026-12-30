@@ -3,6 +3,11 @@
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from .messages import Message
+
+# The desktop core forwards only the fixed English reason and detail to the requesting client.
+_BLOCKED = {Message("failed.sessionLocked"): "session-locked", Message("failed.appModal"): "app-modal"}
+
 WORKING = "working"
 WAITING = "waiting_for_user"
 PAUSED = "paused"
@@ -24,15 +29,18 @@ class TaskView:
     summary: str | None = None
     failure: str | None = None
     waiting_for: str | None = None
+    blocked: str | None = None
+    mode: str | None = None  # as the app started it; None for a task the person started or continued
 
     @property
     def finished(self) -> bool:
         return self.phase in FINISHED
 
     def as_dict(self) -> dict[str, Any]:
-        optional = {"summary": self.summary, "failure": self.failure, "waiting_for": self.waiting_for}
+        optional = {"summary": self.summary, "failure": self.failure, "waiting_for": self.waiting_for, "blocked": self.blocked}
         return {
             "task": self.id,
+            **({"mode": self.mode} if self.mode is not None else {}),
             "phase": self.phase,
             "steps": list(self.steps),
             **{name: value for name, value in optional.items() if value is not None},
@@ -76,9 +84,11 @@ class RemoteState:
             return
         handler(self._view(task_id), event)
 
-    def accepted(self, task_id: str) -> TaskView:
-        """The app took a task up under this id; its events may not have begun yet."""
-        return self._view(task_id)
+    def accepted(self, task_id: str, mode: str | None) -> TaskView:
+        """The app took a task up under this id, in this mode; its events may not have begun yet."""
+        view = self._view(task_id)
+        view.mode = mode
+        return view
 
     def lost(self) -> None:
         """The app went away: whatever was running can no longer be followed."""
@@ -101,7 +111,7 @@ class RemoteState:
 
     def _thinking(self, view: TaskView, event: Mapping[str, Any]) -> None:
         if view.finished:
-            view.steps, view.summary, view.failure = [], None, None
+            view.steps, view.summary, view.failure, view.blocked, view.mode = [], None, None, None, None
         if view.phase != PAUSED:
             view._move(WORKING)
 
@@ -127,6 +137,7 @@ class RemoteState:
     def _failed(self, view: TaskView, event: Mapping[str, Any]) -> None:
         reason, detail = _text(event, "reason"), _text(event, "detail")
         view._move(FAILED)
+        view.blocked = _BLOCKED.get(reason)
         view.failure = f"{reason or ''} ({detail})" if detail else reason
 
     def _stopped(self, view: TaskView, event: Mapping[str, Any]) -> None:

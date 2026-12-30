@@ -19,6 +19,12 @@ export class FakeVoiceSetup implements VoiceSetupApi {
   private ended: { ok: () => void; bad: (error: Error) => void } | null = null;
   private held: Promise<void> | null = null;
 
+  /** The providers whose key page was opened. */
+  pages: string[] = [];
+  openKeyPage = async (provider: string): Promise<void> => {
+    if (this.refuse !== null) throw new Error(this.refuse);
+    this.pages.push(provider);
+  };
   chosen = async (): Promise<VoiceSource> => this.source;
   /** The voices whose key the person wanted now. */
   wanted: VoiceSource[] = [];

@@ -458,7 +458,7 @@ describe("Stop", () => {
     expect(intents).toHaveLength(1);
   });
 
-  it.each([[0, 0], [80, 32]])("is left to the browser while the pointer is on its very edge, at %i, %i", async (clientX, clientY) => {
+  it.each([[0, 0], [80, 32], [-5, -5], [85, 37]])("is left to the browser while the pointer is on its edge or just around it, where it takes a press too, at %i, %i", async (clientX, clientY) => {
     settle(...started, step);
     const held = button("Stop");
     held.getBoundingClientRect = () => new DOMRect(0, 0, 80, 32);
@@ -466,6 +466,16 @@ describe("Stop", () => {
     show(state([...started, step, paused(true)]));
     await Promise.resolve();
     expect(intents).toEqual([]);
+  });
+
+  it.each([[-6, 0], [86, 0], [0, -6], [0, 38]])("is taken once the pointer is further from it than that, at %i, %i", async (clientX, clientY) => {
+    settle(...started, step);
+    const held = button("Stop");
+    held.getBoundingClientRect = () => new DOMRect(0, 0, 80, 32);
+    held.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1, clientX, clientY }));
+    show(state([...started, step, paused(true)]));
+    await Promise.resolve();
+    expect(intents).toEqual([{ type: "stop" }]);
   });
 
   it.each<[string, OverlayInput[], () => void]>([

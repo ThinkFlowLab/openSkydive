@@ -170,7 +170,8 @@ const qa = {
     const start = root.getBoundingClientRect().left;
     return parts.flatMap((selector) => [...root.querySelectorAll<HTMLElement>(selector)]).filter((n) => n.getClientRects().length > 0).filter((n) => {
       const { left, right, top, bottom } = n.getBoundingClientRect();
-      const cut = n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 2;
+      // An icon has no words to cut, and what it takes a click on is larger than it looks.
+      const cut = n.textContent !== "" && (n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 2);
       const inside = n.closest(".panel-body") === null || area === undefined || (top >= area.top - 1 && bottom <= area.bottom + 1);
       return cut || !inside || right - left < 5 || left < start || right > start + width;
     }).map((n) => n.getAttribute("aria-label") ?? n.textContent ?? "");

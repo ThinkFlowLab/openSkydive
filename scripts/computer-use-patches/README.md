@@ -272,6 +272,22 @@ Each patch's note says what it does in full. In short:
   `0104-refuse-keys-that-an-open-menu-would-take.patch`.
 - `0107-type-into-the-fields-of-gecko.patch`: on Linux text for a field of Firefox or Thunderbird before version 161 is
   typed with the keyboard, because these versions accept a direct edit and drop it.
+- `0108-paste-without-a-clipboard-manager-and-keep-what-was-copied-on-linux.patch`: on Linux without a clipboard manager,
+  such as Ubuntu with GNOME, a paste is no longer refused when something was copied; a small process keeps it.
+- `0109-wait-for-the-window-of-a-started-program.patch`: on Linux the first read of a started program waits for its
+  window, not its start-up picture.
+- `0110-wait-for-the-window-of-another-process.patch`: the same for LibreOffice and Terminal, whose window belongs to
+  another process.
+- `0111-give-a-new-program-longer-for-its-first-answer.patch`: on Linux a program that answers slowly while it starts
+  no longer blocks the others.
+- `0112-open-every-installed-application.patch`: on Linux programs that start through D-Bus (Files, Text Editor) open,
+  and started programs begin in the home folder.
+- `0113-keep-the-name-of-a-program-that-hangs.patch`: on Linux other programs open by name while one that answered
+  earlier hangs.
+- `0114-refuse-a-closed-program-by-its-number-too.patch`: on Linux the number of a closed program is refused, like its
+  name, until the programs are listed again.
+- `0115-read-the-window-of-the-program-that-was-named.patch`: on Linux Writer and Calc each read their own window by
+  name, and typing by a name is refused while the other was read last.
 
 ## Adding a patch
 

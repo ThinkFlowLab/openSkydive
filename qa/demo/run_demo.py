@@ -46,10 +46,12 @@ import driver_actions  # noqa: E402
 import file_tasks  # noqa: E402
 import model_proxy  # noqa: E402
 import run_profile  # noqa: E402
+from screen_fit import Area, window_flags  # noqa: E402
 from server import DemoServer  # noqa: E402
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-WINDOW = (1280, 900)  # the page is laid out for 1280x860 of content
+WINDOW = (1280, 900)  # the page is laid out for 1280x860 of content; a smaller screen gets a smaller window
+WINDOW_AT = (80, 40)
 
 ITEMS = {
     # name: page, query, task text, timeout (s), how long to wait for the page to finish after the
@@ -328,8 +330,8 @@ def open_chrome(url: str, scratch: str, tag: str):
     shutil.rmtree(profile, ignore_errors=True)
     (profile / "Default").mkdir(parents=True)
     (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
-    return subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={url}", "--window-position=80,40",
-                             f"--window-size={WINDOW[0]},{WINDOW[1]}", "--no-first-run", "--no-default-browser-check",
+    return subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={url}",
+                             *window_flags(Area(*WINDOW_AT, *WINDOW)), "--no-first-run", "--no-default-browser-check",
                              "--disable-features=Translate,TranslateUI", "--lang=zh-CN"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), profile
 
@@ -694,7 +696,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
             hands.append({"t": t, "agreement": ev.get("agreement")})
         reply = bt.answer_for(ev, confirm, tag)
         if reply is not None:
-            questions.append(ev.get("question"))
+            if ev["type"] == "confirm":
+                questions.append(ev.get("question"))
             bridge.send(reply)
         if ev.get("type") == "paused" and paused is None:
             paused = ev.get("reason")

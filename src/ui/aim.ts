@@ -1,5 +1,7 @@
 /** How long a button that lets the agent act must have been in its place before a pointer's press there counts as meant for it. */
 export const AIMED_AFTER_MS = 500;
+/** How far around it an icon takes a press (glass.css), and what a pressed one shrinks by. */
+const REACH = 5;
 
 /** An ordinary double-click: its second press comes no later than this after its first. */
 export const DOUBLE_CLICK_MS = 500;
@@ -89,7 +91,7 @@ export class Aim {
   private under(button: HTMLElement): boolean {
     const { left, right, top, bottom } = button.getBoundingClientRect();
     const { x, y } = this.heldAt;
-    return x >= left && x <= right && y >= top && y <= bottom;
+    return x >= left - REACH && x <= right + REACH && y >= top - REACH && y <= bottom + REACH;
   }
 
   private pressed({ button, detail, target, clientX, clientY }: MouseEvent): void {

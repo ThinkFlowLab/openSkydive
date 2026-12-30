@@ -29,7 +29,7 @@ describe("plans that cannot be used yet", () => {
     expect(chips.map((each) => each.classList.contains("not-yet")).lastIndexOf(false)).toBe(6); // the others keep their colour, also while saving
     claude!.click();
     expect([picked, claude!.checked]).toEqual([[], false]);
-    expect(list.node.querySelector("[data-part=plans-not-yet]")!.textContent).toBe(NOTE);
+    expect(list.node.querySelector("[data-part=plans-not-yet]")!.textContent).toBe("News on both plans: openSkydive on GitHub"); // the tiles say that they are not available
   });
 
   it("are not named for a server of the person's own", () => {
@@ -54,7 +54,7 @@ describe("plans that cannot be used yet", () => {
 
   it("say why the page on GitHub did not open, and once", async () => {
     let fails = true;
-    const note = plansNote(async () => { if (fails) throw new CoreError("Could not open GitHub"); }, "en");
+    const note = plansNote(async () => { if (fails) throw new CoreError("Could not open GitHub"); }, "en", "{link}");
     document.body.append(note);
     link(document.body).click();
     link(document.body).click();

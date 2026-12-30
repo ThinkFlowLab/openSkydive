@@ -69,10 +69,14 @@ export class HistoryDrawer {
   private row(item: HistoryItem): Row {
     const text = textIn(this.locale);
     const request = shownRequest(item.request, this.locale);
+    const outcome = outcomeText(item.outcome, this.locale);
     const head = el("button", { type: "button", class: "past-head", "aria-expanded": "false" }, [
       el("span", { class: "past-dot", "aria-hidden": "true" }),
       el("span", { class: "past-request" }, [request]),
-      el("span", { class: "past-when" }, [historyWhen(item.atMs, Date.now(), this.locale)]),
+      el("span", { class: "past-when" }, [
+        ...(item.outcome === "done" ? [] : [el("b", { class: "past-outcome" }, [outcome]), " · "]),
+        historyWhen(item.atMs, Date.now(), this.locale),
+      ]),
     ]);
     const reuse = el("button", { type: "button", class: "btn past-reuse" }, [text.history.reuse]);
     reuse.disabled = this.busy;
@@ -80,7 +84,7 @@ export class HistoryDrawer {
     const known = MODES.find((info) => info.mode === item.mode);
     const mode = known === undefined ? item.mode : modeText(known.mode, text).label;
     const body = el("div", { class: "past-body" }, [
-      el("p", { class: "past-summary" }, [item.summary || outcomeText(item.outcome, this.locale)]),
+      el("p", { class: "past-summary" }, [item.summary || outcome]),
       el("p", { class: "past-meta" }, [`${mode} · ${historyMeta(item.steps, item.durationMs, this.locale)}`]),
       reuse,
     ]);

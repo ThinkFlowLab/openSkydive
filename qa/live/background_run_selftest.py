@@ -115,6 +115,40 @@ class Runner(unittest.TestCase):
         self.assertEqual((page.geometry, page.state), ({"x": 1}, {"name": "Ada"}))
         self.assertTrue(page.document().endswith(background.GEOMETRY))
 
+    def test_a_browser_that_does_not_load_the_page_is_started_once_more(self):
+        def starts(*found: tuple | None) -> tuple[list[str], str]:
+            browsers, profiles, said = [], [], io.StringIO()
+
+            def start(command, **_):
+                if "background_front.py" in command[1]:
+                    raise RuntimeError("the front window is next")
+                self.assertTrue(all(browser.wait.called for browser in browsers))
+                profiles.append(Path(command[1]).name)
+                browsers.append(mock.MagicMock())
+                return browsers[-1]
+
+            with (redirect_stdout(said), mock.patch.object(background.subprocess, "Popen", side_effect=start),
+                  mock.patch.object(background, "find_target", side_effect=found),
+                  mock.patch.object(background, "wait_for", return_value=True),
+                  self.assertRaises(RuntimeError) as ended, background.desk("task", "browser", lambda: None)):
+                pass
+            self.assertEqual(said.getvalue().count("did not load"), found.count(None))
+            return profiles, str(ended.exception)
+
+        place = ("App", (1, 2))
+        self.assertEqual(starts(None, place), (["1", "2"], "the front window is next"))
+        self.assertEqual(starts(None, None), (["1", "2"], "the browser did not load the page twice"))
+
+    def test_a_page_that_did_not_load_is_told_from_a_window_the_driver_does_not_list(self):
+        page = TargetPage()
+        self.addCleanup(page.server.server_close)
+        with (mock.patch.object(background, "Computer", mock.MagicMock()),
+              mock.patch.object(background, "wait_for", lambda what, _: bool(what()))):
+            self.assertIsNone(background.find_target(page))
+            page.apply({"op": "geometry", "value": {"x": 1}})
+            with self.assertRaisesRegex(RuntimeError, "the driver lists no app"):
+                background.find_target(page)
+
     def test_nothing_is_typed_once_another_app_is_in_front(self):
         fronts, typed = iter([1, 1, 2]), []
         watch = Watch(lambda: next(fronts), 1, True)

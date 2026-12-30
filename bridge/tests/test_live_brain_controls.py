@@ -898,9 +898,10 @@ def test_the_steps_after_a_control_drawn_anew_are_not_taken_for_done(numbers, do
 def test_the_steps_that_a_new_driver_session_dropped_are_not_taken_for_done():
     b = gemini([[act(1, "steps", app=1, actions=[{"do": "click", "element": 5, "title": "Tick"}] * 2)],
                 *[[act(n, "finish", answer="Ticked")] for n in range(2, 7)]])
+    b._list("[app=1 'Notes' (running) · 1 window]")
     history = [SYSTEM, {"role": "user", "content": preamble_act() + "Tick both"}]
     history += result(ask(b, history).calls[0]["id"], CLICKED + "\n" + RENUMBERED_SAID)
-    history += result(ask(b, history).calls[0]["id"], "Applications (1):\n[app=1 'Notes' (running)]")
+    history += result(ask(b, history).calls[0]["id"], "Applications (1):\n[app=1 'Notes' (running) · 1 window]")
     history += result(ask(b, history).calls[0]["id"], "Window 0\nTree: full\n5 [x] checkbox Row")
     assert ask(b, history).text == "Ticked" and live_brain.STOPPED_EARLY in str(sent())
 

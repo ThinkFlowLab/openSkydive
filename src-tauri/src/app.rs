@@ -372,9 +372,10 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
         || bar_focused(&app),
         crate::focus::linux::transfer,
     );
+    let accepted = command.remote.as_ref().map(|(task, _)| remote::accepted(task, &line));
     let _ = core.commands.lock().unwrap().send(line);
-    if let Some((task, (reply, stays))) = command.remote {
-        reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+    if let (Some((task, (reply, stays))), Some(accepted)) = (command.remote, accepted) {
+        reply.send(&accepted);
         core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
         end_left_task(&core); // the agent may be gone by now
     }
@@ -971,7 +972,15 @@ fn key_trouble(core: tauri::State<'_, Core>) -> KeyTrouble {
 }
 
 #[tauri::command]
-fn forward_state(app: AppHandle, state: serde_json::Value) {
+fn forward_state(app: AppHandle, state: serde_json::Value, focusable: Option<bool>) {
+    #[cfg(windows)]
+    if let Some(on) = focusable {
+        if let Some(bar) = window(&app, BAR) {
+            let _ = overlay_window::focusable(&bar.as_ref().window(), on);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = focusable;
     let _ = app.emit_to(INK, "overlay-state", &state);
     let _ = app.emit_to(MASCOT, "overlay-state", &state);
 }

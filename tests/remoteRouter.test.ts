@@ -9,19 +9,25 @@ const done = reduce(running, { type: "done", task: "t1", summary: "ok", steps: 0
 describe("routeRemote", () => {
   it("starts a fresh task in the asked mode when nothing runs", () => {
     expect(routeRemote({ type: "run_task", text: "Export it", mode: "dry" }, initialState(), false)).toEqual([
-      { type: "dismiss" },
+      { type: "dismiss", remote: true },
       { type: "open", remote: true },
       { type: "submit", text: "Export it", mode: "dry" },
     ]);
   });
 
+  it.each([["run_task", "submit"], ["drive", "drive"]] as const)("starts a %s in Background when asked to", (type, starts) => {
+    expect(routeRemote({ type, text: "Export it", mode: "background" }, initialState(), false).at(-1)).toEqual({
+      type: starts, text: "Export it", mode: "background",
+    });
+  });
+
   it("starts fresh even when a finished task is still on screen", () => {
-    expect(routeRemote({ type: "run_task", text: "x", mode: "act" }, done, false)[0]).toEqual({ type: "dismiss" });
+    expect(routeRemote({ type: "run_task", text: "x", mode: "act" }, done, false)[0]).toEqual({ type: "dismiss", remote: true });
   });
 
   it("starts a task the calling agent drives, the same way", () => {
     expect(routeRemote({ type: "drive", text: "Mail it to Dana", mode: "act" }, done, false)).toEqual([
-      { type: "dismiss" },
+      { type: "dismiss", remote: true },
       { type: "open", remote: true },
       { type: "drive", text: "Mail it to Dana", mode: "act" },
     ]);
@@ -62,7 +68,7 @@ describe("routeRemote", () => {
       ["words are typed under an answer", [...ended, open, typed]],
     ])("turns a task down when %s, so the box and its words stay", (_, inputs) => {
       for (const type of ["run_task", "drive"] as const) expect(routed(inputs, true, type)).toEqual({ type: "declineRemote", request: "q1" });
-      expect(routed(inputs, false)).toEqual({ type: "dismiss" });
+      expect(routed(inputs, false)).toEqual({ type: "dismiss", remote: true });
     });
 
     it.each<[string, OverlayInput[]]>([
@@ -70,7 +76,7 @@ describe("routeRemote", () => {
       ["an answer is open with nothing typed under it", [...ended, open]],
       ["an answer is on the pill with words kept", [...ended, open, typed, { type: "ui/close" }]],
     ])("starts a task when %s", (_, inputs) => {
-      expect(routed(inputs, true)).toEqual({ type: "dismiss" });
+      expect(routed(inputs, true)).toEqual({ type: "dismiss", remote: true });
     });
 
     it("still stops a task", () => {

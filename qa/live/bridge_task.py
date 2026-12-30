@@ -23,6 +23,7 @@ import driver_actions
 import file_tasks
 import run_profile
 from anthropic_proxy import wants_proxy
+from screen_fit import Area, window_flags
 
 ENDINGS = ("done", "failed", "stopped")
 CONFIRM = ("allow", "skip", "off")
@@ -62,13 +63,15 @@ def calc_tree(clear=False) -> str:
         return app.read(view="tree").text
 
 
+SEVEN_KEY = re.compile(r"\bbutton 7\b")
 TEXT_LINE = re.compile(r"^\s*\d+ text (?:Description: .*?, Value: )?(.*)$", re.M)
 
 
 def calc_display(tree: str):
     """The main display: the last text element above the keypad (the one before is the previous expression).
-    The driver quotes a value that has a comma in it."""
-    texts = [t.replace("\u200e", "").replace("\u200f", "").strip() for t in TEXT_LINE.findall(tree)]
+    The driver quotes a value that has a comma in it. Below the keypad stands the tip macOS shows at the tenth start."""
+    above_keypad = SEVEN_KEY.split(tree)[0]
+    texts = [t.replace("\u200e", "").replace("\u200f", "").strip() for t in TEXT_LINE.findall(above_keypad)]
     return re.sub(r'^"(.*)"$', r"\1", texts[-1]) if texts else None
 
 
@@ -118,8 +121,8 @@ def prepare(task, scratch):
     shutil.rmtree(profile, ignore_errors=True)
     (profile / "Default").mkdir(parents=True)
     (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
-    chrome = subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={page.url}", "--window-position=80,60",
-                               "--window-size=900,900", "--no-first-run", "--no-default-browser-check",
+    chrome = subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={page.url}",
+                               *window_flags(Area(80, 60, 900, 900)), "--no-first-run", "--no-default-browser-check",
                                "--disable-features=Translate,TranslateUI", "--lang=en-US", *FORM_FLAGS],
                               env=FORM_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(4.0)
@@ -127,7 +130,9 @@ def prepare(task, scratch):
 
 
 def answer_for(ev, policy, task):
-    """The suite's answer to a bridge "confirm" event, or None for any other event or with --confirm off."""
+    """The suite's answer to "keys" (Esc is free), and to "confirm" unless --confirm is off; None for any other."""
+    if ev.get("type") == "keys" and ev.get("active"):
+        return {"type": "keys_ready", "task": task}
     if ev.get("type") != "confirm" or policy == "off":
         return None
     return {"type": "answer", "task": task, "id": ev.get("id"), "allow": policy == "allow"}
@@ -253,7 +258,8 @@ def run_prepared(bridge, pre, page, chrome, task, n, out, label, timeout, confir
         events.append({"t": t, "ev": ev})
         reply = answer_for(ev, confirm, tag)
         if reply is not None:
-            questions.append(ev.get("question"))
+            if ev["type"] == "confirm":
+                questions.append(ev.get("question"))
             bridge.send(reply)
         if ev.get("type") == "paused" and paused is None:
             paused = ev.get("reason")

@@ -437,7 +437,7 @@ export type UiAction =
   /** A new instruction for the task that runs, typed while it works. */
   | { type: "ui/steer"; text: string }
   | { type: "ui/stop" }
-  | { type: "ui/dismiss" }
+  | { type: "ui/dismiss"; fromAgent?: boolean }
   | MicAction
   | KeptChoice
   | AskAction
@@ -1373,6 +1373,11 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (input.type === "voice_intent") {
     const liveVoice = { ...state.liveVoice, note: intentNote(input, state.uiLocale) };
     // A lost instruction can be reviewed and sent manually. Never turn a transcript into a command.
+    if (input.intent === "start_task" && !input.done && input.say?.["note"]?.code === "voiceSaid.notSubmitted" &&
+        input.heard.trim() && takesRequest(state.phase) && liveVoice.on && state.sharing.kind === "all" &&
+        !state.confirm && !state.draft && !state.fromAgent && !state.voiceNext) {
+      return { ...state, liveVoice, ...giveBack(state, input.heard) };
+    }
     if (input.intent === "pause" && input.done && input.heard.trim() && state.phase === "paused" &&
         liveVoice.on && state.sharing.kind === "all" && !state.confirm && !state.draft && !state.fromAgent &&
         !state.hands && state.steering?.state !== "sending" && lostInstruction(state, input)) {
@@ -1388,7 +1393,16 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (input.type === "hands") return settle(reduceHands(state, input));
   // The bar takes clicks again before a question or an ending is shown.
   const ready = ENDS_HANDS.includes(input.type) && input.task === state.task && state.hands !== null ? { ...state, hands: null } : state;
-  return settle(closeStaleConfirm(ready.confirm, reduceTaskEvent(ready, input)));
+  const next = settle(closeStaleConfirm(ready.confirm, reduceTaskEvent(ready, input)));
+  // A local progress snapshot belongs only to this task and pause state.
+  if (state.voiceAlert && input.task === state.task) {
+    const code = sayOf(state, "alert")?.code;
+    if ((code === "voiceSaid.taskRunning" || code === "voiceSaid.taskPaused") &&
+        (ENDS_HANDS.includes(input.type) || (input.type === "resumed" && code === "voiceSaid.taskPaused"))) {
+      return { ...next, voiceAlert: "" };
+    }
+  }
+  return next;
 }
 
 /**

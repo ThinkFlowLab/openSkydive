@@ -662,6 +662,17 @@ def _launch_isolated_chrome(server: FixtureServer) -> tuple[subprocess.Popen[byt
     return proc, profile
 
 
+def _window_in_front(read: TargetReader, tries: int) -> Target:
+    """The benchmark's own window, once the system has brought it in front of the other one."""
+    found: Target | None = None
+    for _ in range(tries):
+        found = read()
+        if found is not None and found.window not in (None, "") and (found.title is None or found.title.startswith("InstantBench W2-")):
+            return found
+        time.sleep(0.1)
+    raise RuntimeError(f"Expected frontmost isolated W2 browser window, got: {found!r}")
+
+
 def _percentile(values: list[float], pct: float) -> float | None:
     if not values:
         return None
@@ -794,14 +805,7 @@ async def _run_benchmark(
         launch_fn = launcher if launcher is not None else _launch_isolated_chrome
         chrome_proc, profile_dir = launch_fn(server)
         expected_pid: int | None = getattr(chrome_proc, "pid", None)
-        bound_target = raw_target_reader()
-        if (
-            bound_target is None
-            or bound_target.window is None
-            or bound_target.window == ""
-            or (bound_target.title is not None and not bound_target.title.startswith("InstantBench W2-"))
-        ):
-            raise RuntimeError(f"Expected frontmost isolated W2 browser window, got: {bound_target!r}")
+        bound_target = _window_in_front(raw_target_reader, tries=100)
         if expected_pid is not None and pid_reader is not None:
             owner = pid_reader(bound_target.window)
             if owner != expected_pid:

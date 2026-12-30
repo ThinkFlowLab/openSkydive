@@ -1207,6 +1207,14 @@ describe("the voice alert", () => {
   const alert: OverlayInput = { type: "voice_alert", text: "Didn't get that request: say it again" };
   const started: OverlayInput[] = [{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export this report", at: 0 }];
 
+  it("keeps local progress through the speech hold release but clears it at stop", () => {
+    const status: OverlayInput = { type: "voice_alert", text: "Running · Steps started: 1",
+      say: { text: { code: "voiceSaid.taskRunning", values: { count: 1 } } } };
+    const shown = run([...started, voiceOn, status, { type: "resumed", task: "t1" }]);
+    expect(shown.voiceAlert).toBe(status.text);
+    expect(reduce(shown, { type: "stopped", task: "t1" }).voiceAlert).toBe("");
+  });
+
   it("is kept through later voice events until its own expiry clears it", () => {
     const shown = run([...started, voiceOn, alert]);
     expect(shown.voiceAlert).toBe("Didn't get that request: say it again");
