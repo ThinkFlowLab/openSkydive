@@ -1,0 +1,231 @@
+What: on Linux, one program that stopped answering made the list of programs incomplete, so that no other opened by
+  name: "Application discovery is partial; application identity is unresolved". The driver now lists a silent program
+  under the name it gave before.
+Default behaviour changed: yes.
+Not covered: while a program hangs, opening another takes 3 to 15 s instead of 1.4 to 6 s, and typing by name is
+  refused until `window=` is given. A program that never answered leaves the list partial. The names are lost when
+  openSkydive restarts the driver, for example after a stop or a pause.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0010.
+Remove when: the pinned commit keeps the names of such programs upstream.
+Test: tests/regression/test_linux_hung_program.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index 7ddbd556..a7804055 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -42,6 +42,7 @@ class NativeDirectory:
+         self.surfaces = OrderedDict()
+         self.installations = OrderedDict()
+         self.launched = OrderedDict()
++        self.names = OrderedDict()
+ 
+     @staticmethod
+     def text(value, notes, kind, *, placeholder=""):
+@@ -135,6 +136,28 @@ class NativeDirectory:
+             self.accessibility_gap(error, ctx, notes, detail)
+             return [], False
+ 
++    def process_name(self, obj, ctx):
++        ax, calls = self.b.ax, self.b.ax.atspi.Accessible
++        pid = ax.call(calls.get_process_id, obj)
++        birth = process_start(pid)
++        key = pid, birth, ax.native_key(obj)
++        try:
++            ax.live(obj)
++            name = ax.call(calls.get_name, obj)
++        except (Failure, ax.glib.Error) as error:
++            ctx.check()
++            if isinstance(error, Failure) and error.code not in ("observation_incomplete", "stale_target"):
++                raise
++            if key not in self.names or process_birth(pid) != birth:
++                raise
++            return pid, birth, self.names[key]
++        self.names.pop(key, None)
++        if birth and name:
++            self.names[key] = name
++        while len(self.names) > 4096:
++            self.names.popitem(last=False)
++        return pid, birth, name
++
+     @staticmethod
+     def channel_class(items, display_name, executable):
+         """A channel suffix shared by the X11 classes of every window in this process."""
+@@ -190,15 +213,12 @@ class NativeDirectory:
+         for obj in entries:
+             ctx.check()
+             try:
+-                ax.live(obj)
+-                pid = ax.call(ax.atspi.Accessible.get_process_id, obj)
+-                name = ax.call(ax.atspi.Accessible.get_name, obj)
++                pid, birth, name = self.process_name(obj, ctx)
+                 # Exact types preserve scalar validation and identity contracts.
+                 # pylint: disable-next=unidiomatic-typecheck
+                 if type(pid) is not int or not 0 <= pid <= 2147483647:
+                     raise Failure("Application process id is unavailable.", "observation_incomplete")
+                 name = self.text(name, notes, "Application name", placeholder="Unnamed application")
+-                birth = process_start(pid) if pid else ""
+                 key = ("process", pid, birth) if pid and birth else ("accessible", ax.native_key(obj))
+                 identifier_local = self.identity(key)
+                 applications[identifier_local] = dict(
+@@ -453,3 +473,4 @@ class NativeDirectory:
+         self.surfaces.clear()
+         self.installations.clear()
+         self.launched.clear()
++        self.names.clear()
+diff --git a/tests/regression/test_linux_hung_program.py b/tests/regression/test_linux_hung_program.py
+new file mode 100644
+index 00000000..fe9df1d4
+--- /dev/null
++++ b/tests/regression/test_linux_hung_program.py
+@@ -0,0 +1,136 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++from computer_use.native.query.directory import select_application
++
++
++@pytest.fixture
++def desk(monkeypatch):
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        module = importlib.import_module("computer_use_linux.windowing.native_directory")
++        failure = importlib.import_module("computer_use_linux.contracts.protocol").Failure
++    s = SimpleNamespace(
++        births={41: "a", 42: "b"}, names={41: "untitled", 42: "editor"}, fails={}, ended=None,
++        ended_processes=set(), processes={},
++    )
++
++    def live(obj):
++        if obj in s.fails:
++            raise s.fails[obj]
++
++    def process(obj):
++        return s.processes.get(obj, obj)
++
++    def check():
++        if s.ended:
++            raise s.ended
++
++    accessible = SimpleNamespace(get_process_id=process, get_name=lambda obj: s.names[obj])
++    ax = SimpleNamespace(
++        live=live, call=lambda method, *args: method(*args), native_key=lambda obj: obj,
++        glib=SimpleNamespace(Error=RuntimeError), atspi=SimpleNamespace(Accessible=accessible),
++        applications=lambda notes: list(s.names),
++    )
++    monkeypatch.setattr(module, "process_start", lambda pid: s.births.get(pid, ""))
++    monkeypatch.setattr(module, "process_birth", lambda pid: "" if pid in s.ended_processes else s.births.get(pid, ""))
++    backend = SimpleNamespace(ax=ax, desktop=SimpleNamespace(windows=lambda **_: []), installed=lambda: [])
++    directory = module.NativeDirectory(backend, None, "session")
++    s.failure, s.directory = failure, directory
++
++    def read():
++        return directory.applications(SimpleNamespace(check=check))
++
++    s.read = read
++    return s
++
++
++@pytest.mark.parametrize("kind", ("observation_incomplete", "stale_target"))
++def test_a_program_that_stopped_answering_does_not_hide_the_others(desk, kind):
++    desk.read()
++    desk.names[41] = "calculator"
++    before = desk.read()
++    desk.fails[41] = desk.failure("no answer", kind)
++    after = desk.read()
++    assert after["stopReasons"] == [] and after["applications"] == before["applications"]
++    assert select_application(after, "editor")["displayName"] == "editor"
++    assert select_application(after, "calculator") == select_application(before, "calculator")
++
++
++def test_a_new_process_with_the_same_number_does_not_get_the_old_name(desk):
++    desk.read()
++    desk.births[41], desk.fails[41] = "later", RuntimeError("timeout")
++    result = desk.read()
++    assert result["stopReasons"] and [app["displayName"] for app in result["applications"]] == ["editor"]
++
++
++def test_the_end_of_a_call_is_not_taken_for_a_program_that_does_not_answer(desk):
++    desk.read()
++    desk.fails[41] = desk.failure("ended", "cancelled")
++    with pytest.raises(desk.failure) as error:
++        desk.read()
++    assert error.value.code == "cancelled"
++
++
++def test_a_call_that_ended_while_the_program_was_asked_ends(desk):
++    desk.read()
++    desk.fails[42] = RuntimeError("timeout")
++    live = desk.directory.b.ax.live
++
++    def late(obj):
++        if obj in desk.fails:
++            desk.ended = desk.failure("ended", "cancelled")
++        live(obj)
++
++    desk.directory.b.ax.live = late
++    with pytest.raises(desk.failure, match="ended"):
++        desk.read()
++
++
++def test_the_name_that_was_not_seen_for_the_longest_time_goes_first(desk):
++    desk.read()
++    desk.names = {**{pid: "many" for pid in range(100, 4196)}, 42: "editor"}
++    desk.births = {pid: "x" for pid in desk.names}
++    desk.births[42] = "b"
++    desk.read()
++    assert len(desk.directory.names) == 4096 and (41, "a", 41) not in desk.directory.names
++
++
++def test_a_dead_process_that_nobody_collected_is_not_named(desk):
++    desk.read()
++    desk.ended_processes.add(41)
++    desk.fails[41] = desk.failure("gone", "stale_target")
++    result = desk.read()
++    assert result["stopReasons"] and [app["displayName"] for app in result["applications"]] == ["editor"]
++
++
++def test_a_second_program_entry_of_one_process_does_not_get_the_name_of_the_first(desk):
++    desk.names, desk.processes = {41: "launcher", 43: "calculator"}, {43: 41}
++    desk.fails[43] = RuntimeError("timeout")
++    desk.read()
++    assert desk.read()["stopReasons"]
++    del desk.fails[43]
++    desk.read()
++    desk.fails[43] = RuntimeError("timeout")
++    assert desk.read()["stopReasons"] == []
++    assert select_application(desk.read(), "calculator")["isRunning"]
++
++
++def test_a_program_that_gave_up_its_name_is_unknown_when_it_hangs(desk):
++    desk.read()
++    desk.names[41] = ""
++    desk.read()
++    desk.fails[41] = RuntimeError("timeout")
++    assert desk.read()["stopReasons"]
++
++
++def test_a_closed_session_forgets_the_names(desk):
++    desk.read()
++    desk.directory.clear()
++    assert not desk.directory.names
+diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
+index fa154472..d8cf235a 100644
+--- a/tests/unit_tests/test_linux_running_app_names.py
++++ b/tests/unit_tests/test_linux_running_app_names.py
+@@ -202,6 +202,7 @@ def accessible_directory(monkeypatch, programs, windows):
+         applications=lambda notes: list(programs),
+         live=lambda obj: None,
+         call=lambda method, obj: method(obj),
++        native_key=lambda obj: obj,
+         atspi=SimpleNamespace(Accessible=accessible),
+         glib=SimpleNamespace(Error=GLibError),
+     )

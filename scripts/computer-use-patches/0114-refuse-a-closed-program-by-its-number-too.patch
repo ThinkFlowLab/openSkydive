@@ -1,0 +1,336 @@
+What: on Linux, what 0096 leaves open about a closed program.
+  1. Its number from `computer.list_apps()` opened it again at the next read. Now, as with its name, a read is refused
+  until the programs are listed, and then opens the program.
+  2. The refusal says "The target process exited or changed". Keep these words: openSkydive lists the programs itself
+  when it reads them. A program whose started process ended without a window gets other words, so that no such listing
+  starts it again.
+  3. A launcher can end while its program still loads. The program is not called closed while no window of the
+  launcher was seen and a process carries GIO's mark (`GIO_LAUNCHED_DESKTOP_FILE_PID`), unless a running program has
+  its name.
+Default behaviour changed: yes, on Linux only.
+Not covered: after a listing a program can still be started twice, for example by its number when its name opened it
+  and only its launcher ended, or if its launcher clears the environment. One whose launcher ended first and that runs
+  under another name stays refused by its name while it runs.
+Systems: Linux. The changed client code is shared, but macOS and Windows do not take the new path.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0096 and 0110.
+Remove when: the pinned commit refuses the number of a closed program and waits for one whose launcher ended.
+Test: tests/regression/test_linux_reopen_a_closed_program.py
+
+diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 72badc49..a99622ed 100644
+--- a/computer_use_engine/client/computer.py
++++ b/computer_use_engine/client/computer.py
+@@ -303,7 +303,7 @@ class Computer:
+         app = self._apps.get(key)
+         # A new lookup may outlive the prior driver or process. Previously
+         # returned handles keep their original identity.
+-        if app is not None and isinstance(selector, str):
++        if app is not None and (isinstance(selector, str) or self._controller.transport.platform == "linux"):
+             running = self._controller.state(app).running
+             if running is not None:
+                 # A place is asked for to open it: the process behind it outlives its window.
+diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
+index f4081639..b1ebb641 100644
+--- a/computer_use_engine/interaction/agent/pipeline.py
++++ b/computer_use_engine/interaction/agent/pipeline.py
+@@ -134,6 +134,8 @@ class AgentInterfacePipeline:
+         state = AppState(entry.selector)
+         if entry.running:
+             state.running = RunningApplication(entry.selector, entry.display_name, entry.session)
++        elif self.controller.transport.platform == "linux":
++            state = None
+         return dict(selector=entry.selector, _nativeState=state, _identifier=entry.identifier)
+ 
+     async def list_applications(self, closed: str | None = None) -> list[AppInfo]:
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+index a7804055..7e1068a4 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
+@@ -14,7 +14,7 @@ from computer_use_linux.contracts.protocol import Failure, gap, now, token
+ from computer_use_linux.windowing.closed_entries import closed_entries, running_programs
+ from computer_use_linux.windowing.desktop import process_start
+ from computer_use_linux.windowing.native_installation import NativeInstallation, window_class_keys
+-from computer_use_linux.windowing.process_identity import process_birth
++from computer_use_linux.windowing.process_identity import launch_still_runs, process_birth
+ 
+ 
+ def process_executable(pid, birth):
+@@ -38,6 +38,7 @@ class DirectoryRead(NamedTuple):
+ class NativeDirectory:
+     def __init__(self, backend, store, session):
+         self.b, self.store, self.session = backend, store, session
++        self.starting = {}
+         self.ids = OrderedDict()
+         self.surfaces = OrderedDict()
+         self.installations = OrderedDict()
+@@ -86,6 +87,7 @@ class NativeDirectory:
+             identifier=installation.identifier,
+         )
+         self.launched[pid, birth] = (installation, application)
++        self.starting[pid, birth] = {name.casefold() for name in installation.names}
+         self.launched.move_to_end((pid, birth))
+         while len(self.launched) > 4096:
+             self.launched.popitem(last=False)
+@@ -240,6 +242,7 @@ class NativeDirectory:
+             ctx.check()
+             w = item.window
+             key = (w.pid, w.process_start)
++            self.starting.pop(key, None)
+             identifier_local = process_ids.get(key) if all(key) else None
+             if identifier_local is None:
+                 identifier_local = self.window_application(item)
+@@ -321,10 +324,18 @@ class NativeDirectory:
+     def ended(self, applications, ctx):
+         """Every application ID whose process ended; an exited process can still be listed for a moment."""
+         result = []
++        running = {
++            name.casefold()
++            for app in applications.values()
++            if app["isRunning"]
++            for name in (app["displayName"], *app.get("aliases", ()))
++        }
+         for key, application in self.ids.items():
+             ctx.check()
+             if key[0] == "process" and application not in applications and process_birth(key[1]) != key[2]:
+-                result.append(application)
++                names = self.starting.get(key[1:])
++                if names is None or names & running or not launch_still_runs(key[1]):
++                    result.append(application)
+         return result
+ 
+     def applications(self, ctx, *, window_summary=False, include_ended=False):
+@@ -367,8 +378,12 @@ class NativeDirectory:
+         start = int(now())
+         apps, members, windows, notes = self.discover(ctx, include_installations=False)
+         if application not in apps or not apps[application]["isRunning"]:
++            silent = any(self.ids.get(("process", *key)) == application for key in self.starting)
+             raise Failure(
+-                "The observed running application is no longer in the directory.", "stale_target", application
++                "The started process ended without a window; its program may be among the running ones."
++                if silent else "The target process exited or changed.",
++                "stale_target",
++                application,
+             )
+         selected = {item.window.key: item for item in members.get(application, ())}
+         # WM_TRANSIENT_FOR or AT-SPI subwindow relations may cross processes.
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
+index a62a38ac..be425fcc 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
+@@ -3,6 +3,8 @@
+ 
+ """Process generation evidence shared by directory and explicit launch."""
+ 
++import os
++
+ 
+ def process_birth(pid):
+     """A live process generation; an exited zombie is not a running instance."""
+@@ -25,3 +27,16 @@ def descends(pid, ancestor):
+         with open(f"/proc/{pid}/stat") as stream:
+             pid = int(stream.read(16384).rsplit(")", 1)[1].split()[1])
+     return False
++
++
++def launch_still_runs(pid):
++    mark = f"GIO_LAUNCHED_DESKTOP_FILE_PID={pid}".encode()
++    for entry in os.listdir("/proc"):
++        if entry.isdigit():
++            try:
++                with open(f"/proc/{entry}/environ", "rb") as stream:
++                    if mark in stream.read().split(b"\0"):
++                        return True
++            except OSError:
++                continue
++    return False
+diff --git a/tests/regression/test_linux_reopen_a_closed_program.py b/tests/regression/test_linux_reopen_a_closed_program.py
+new file mode 100644
+index 00000000..13a3ec7e
+--- /dev/null
++++ b/tests/regression/test_linux_reopen_a_closed_program.py
+@@ -0,0 +1,183 @@
++from __future__ import annotations
++
++import re
++import subprocess
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import AsyncMock, MagicMock
++
++import pytest
++from compat_application_fixtures import directory as application_directory
++from compat_application_fixtures import surface as window
++from compat_read_fixtures import children, element, snapshot
++from computer_use.client.computer import computer_for_controller
++from computer_use.client.factory import session_controller
++from computer_use.errors import ComputerUseError
++from computer_use.interaction.read.accessibility.frame import NativeReadCapture
++from computer_use.interaction.write.pipeline import WritePipeline
++from computer_use.native.contracts import Binding, Cleanup, OpenedOperation
++from computer_use.native.lifecycle import CallLifecycle
++from computer_use.protocol.directory import decode_directory
++from computer_use.session import operations
++
++sys.path.insert(0, str(Path(__file__).parents[2] / "os_adapter" / "linux" / "src"))
++
++from computer_use_linux.contracts.protocol import Failure  # noqa: E402
++from computer_use_linux.windowing.native_directory import NativeDirectory  # noqa: E402
++from computer_use_linux.windowing.process_identity import process_birth  # noqa: E402
++
++GONE = "target process exited or changed"
++INSTALLED = dict(id="installed", displayName="Writer", isRunning=False, identifier="writer.desktop", path="/writer.desktop")
++CTX = SimpleNamespace(check=lambda: None)
++
++
++class Port:
++    def __init__(self):
++        self.capabilities = {"nativeCapture", "nativeApplicationLifetime"}
++        self.connection = SimpleNamespace(
++            session="session", session_identity=(1, "session"), platform="linux", capabilities=self.capabilities
++        )
++        self.calls = CallLifecycle(self)
++        self.connect = AsyncMock(return_value=Binding("session", None, None, None))
++
++    async def begin_read(self, target, timeout):
++        self.calls.check_begin("read", "read", target)
++        return OpenedOperation("read", target)
++
++    async def finish(self, _token):
++        return Cleanup.COMPLETE
++
++    async def nodes(self, _token, target, _fields, _max_nodes, _max_depth, _timeout, **options):
++        root = element(target.node, "frame", "Untitled")
++        root["properties"].append(children(["save"]))
++        tree = snapshot(target, nodes=[root, element("save", "push button", "Save")], scope=options["scope_kind"])
++        return NativeReadCapture(tree.capture)
++
++
++@pytest.fixture
++def desk(monkeypatch):
++    monkeypatch.setattr(operations, "_guard", None)
++    monkeypatch.setattr("computer_use.session.events._observation_handler", None)
++    port = Port()
++    state = SimpleNamespace(port=port, alive=[], dead=[], started=0)
++    shown = application_directory(window("A"), focus="A", application="first")
++
++    def row(name):
++        return {**INSTALLED, "id": name, "isRunning": True}
++
++    async def query(_token, _target, asked, _timeout):
++        common = dict(session="session", platform="linux", observed=shown["observed"], stopReasons=[])
++        if asked["kind"] == "applications":
++            rows = [*map(row, state.alive), INSTALLED]
++            ended = {"endedApplications": list(state.dead)} if "includeEnded" in asked else {}
++            return decode_directory({**common, **ended, "kind": "applications", "applications": rows})
++        if asked["application"] not in state.alive:
++            raise ComputerUseError(dict(code="stale_target", target="application", effect="none", detail=GONE))
++        return {**shown, "platform": "linux", "application": asked["application"]}
++
++    async def launch(_intent, target, *_args, **_options):
++        assert target.application == "installed" and not state.alive
++        state.started += 1
++        state.alive.append(f"application:{state.started}")
++        return {"dispatch": "dispatched", "detail": "Started.", "application": row(state.alive[0])}
++
++    async def started(*_args, **_options):
++        return row(state.alive[0]), {**shown, "platform": "linux", "application": state.alive[0]}
++
++    def close():
++        state.dead.extend(state.alive)
++        state.alive.clear()
++
++    port.directory = query
++    controller = session_controller(port)
++    controller.reader._startup_directory = started
++    monkeypatch.setattr(WritePipeline, "run_in_call", AsyncMock(side_effect=launch))
++    state.close = close
++    with computer_for_controller(controller) as computer:
++        state.computer = computer
++        state.installed = computer.list_apps()[0].id
++        yield state
++
++
++def test_the_number_of_a_closed_program_opens_it_again_only_after_the_programs_were_listed(desk):
++    old = desk.computer.app(desk.installed)
++    save = old.element(int(re.search(r"(\d+) [^\n]*Save", old.read().text)[1]))
++    desk.close()
++    for held in (True, True, False):
++        if not held:
++            desk.computer._apps.clear()
++        current = desk.computer.app(desk.installed)
++        with pytest.raises(ComputerUseError, match=GONE):
++            current.read()
++    assert desk.started == 1
++    desk.computer.list_apps()
++    assert "Save" in desk.computer.app(desk.installed).read().text and desk.started == 2
++    for act in (old.read, save.click):
++        with pytest.raises(ComputerUseError) as refused:
++            act()
++        assert refused.value.code == "stale_target"
++
++
++def test_numbers_work_as_before_on_macos(desk):
++    held = desk.computer.app(desk.installed)
++    held.read()
++    desk.close()
++    desk.computer.list_apps()
++    desk.port.connection.platform = desk.port.platform = "macos"
++    assert desk.computer.app(desk.installed) is held
++    desk.computer._apps.clear()
++    desk.computer._controller.interfaces.windows._ended_applications.clear()
++    assert desk.computer._controller.state(desk.computer.app(desk.installed)).running is None
++
++
++@pytest.mark.parametrize("window_seen", (False, True))
++def test_a_program_that_loads_after_its_launcher_ended_has_not_ended(monkeypatch, window_seen):
++    directory = NativeDirectory(MagicMock(), None, "session")
++    directory.b.ax.applications, directory.b.installed, directory.b.ax.glib.Error = lambda notes: [], list, OSError
++    shown = []
++    monkeypatch.setattr(directory, "windows", lambda *_: shown)
++
++    def show(pid, birth, app="writer"):
++        shown.append(SimpleNamespace(window=SimpleNamespace(pid=pid, process_start=birth, wm_class=(), app=app)))
++
++    def ended():
++        return directory.applications(CTX, include_ended=True)["endedApplications"]
++
++    entry = SimpleNamespace(key="writer", label="Writer", path="/writer.desktop", identifier="writer.desktop", names=("Writer",))
++    entry.startup_wm_class = None
++    directory.b.installed = lambda: [None]
++    monkeypatch.setattr("computer_use_linux.windowing.native_directory.NativeInstallation.capture", lambda *_, **__: entry)
++    def name_running(apps, *_):
++        for app in apps.values():
++            app["aliases"] = ["Writer"] if app["displayName"] == "office" else []
++
++    monkeypatch.setattr(directory, "name_running", name_running)
++    launcher = subprocess.Popen(["sleep", "60"])
++    birth = process_birth(launcher.pid)
++    started = directory.register_launch(entry, launcher.pid, birth, CTX)["id"]
++    if window_seen:
++        show(launcher.pid, birth)
++        assert ended() == []
++        shown.clear()
++    launcher.kill()
++    launcher.wait()
++    left, other = (
++        subprocess.Popen(["sleep", "60"], env={"GIO_LAUNCHED_DESKTOP_FILE_PID": mark})
++        for mark in (str(launcher.pid), f"{launcher.pid}0")
++    )
++    try:
++        assert ended() == ([started] if window_seen else [])
++        for app in ("writer", "office"):
++            show(left.pid, process_birth(left.pid), app)
++            assert ended() == [started]
++            shown.clear()
++        left.kill()
++        left.wait()
++        assert started in ended()
++    finally:
++        for process in (left, other):
++            process.kill()
++            process.wait()
++    with pytest.raises(Failure, match=GONE if window_seen else "ended without a window"):
++        directory.read(started, CTX)

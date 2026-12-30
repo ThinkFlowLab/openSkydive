@@ -1,0 +1,252 @@
+What: on Linux, LibreOffice opened by name gave "The window directory has no unique root": the driver starts
+  "oosplash", but the window belongs to "soffice.bin". Terminal's window belongs to a server. If the desktop entry
+  names the class of its windows, the wait of 0109 now ends with a new window of the started process, or of that class
+  from a child of it or, once that process has ended, from any program. What is left of the 5 s is spent until the list
+  of programs is complete. Checked with LibreOffice 7.3, 24.2 and 26.2.
+Default behaviour changed: yes. Such a program takes up to 5 s longer to open when no such window comes.
+Not covered: LibreOffice's Document Recovery window, which has another class. After Writer was opened by its number,
+  its name reads nothing: it means "oosplash". A window of the same class of another program can be taken.
+Systems: Linux with X11 only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0109.
+Remove when: the pinned commit waits for the declared window of a started program upstream.
+Test: tests/regression/test_linux_window_of_another_process.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_launch.py b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
+index a37a73fd..95b6adc7 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_launch.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
+@@ -86,12 +86,17 @@ class NativeLaunch:
+         except Exception:
+             return None
+ 
+-    def wait_for_a_window(self, pid, birth, known, ctx):
++    def wait_for_a_window(self, declared, pid, birth, known, ctx):
+         until = min(ctx.deadline - 1, time.monotonic() + self.WINDOW_SECONDS)
+         try:
+-            while process_birth(pid) == birth and time.monotonic() < until:
++            while (declared or process_birth(pid) == birth) and time.monotonic() < until:
+                 shown = self.document_windows()
+-                if shown is None or shown - known:
++                new = shown - known if shown is not None else None
++                if new is None or new and not declared:
++                    return
++                if new and self.b.desktop.has_opened(new, declared, pid, birth):
++                    while time.monotonic() < until and self.directory.discover(ctx, include_installations=False).notes:
++                        ctx.pause(0.1)
+                     return
+                 ctx.pause(0.05)
+         except Exception:
+@@ -238,7 +243,7 @@ class NativeLaunch:
+                 detail = "The direct application process was launched; window discovery is a separate observation."
+             ctx.check()
+             if known is not None:
+-                self.wait_for_a_window(pid, birth, known, ctx)
++                self.wait_for_a_window(record.startup_wm_class, pid, birth, known, ctx)
+         except (Failure, self.b.ax.glib.Error, OSError) as error:
+             detail = str(error)
+             error_code = (
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index bb39625b..b6da8361 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -148,6 +148,21 @@ class X11:
+                 continue
+         return found
+ 
++    def has_opened(self, xids, declared, pid, birth):
++        from computer_use_linux.windowing.process_identity import descends, process_birth
++
++        alive = process_birth(pid) == birth
++        for xid in xids:
++            try:
++                window = self.info(xid)
++                if (window.pid, window.process_start) == (pid, birth):
++                    return True
++                if declared in window.wm_class and (descends(window.pid, pid) if alive else window.process_start):
++                    return True
++            except Exception:
++                continue
++        return False
++
+     def windows(self, ctx=None, notes=None):
+         from computer_use_linux.contracts.protocol import gap
+ 
+diff --git a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
+index 65f35fa1..a62a38ac 100644
+--- a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
++++ b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
+@@ -16,3 +16,12 @@ def process_birth(pid):
+         return fields[19] if fields[0] not in ("Z", "X", "x") else ""
+     except (OSError, IndexError):
+         return ""
++
++
++def descends(pid, ancestor):
++    for _ in range(16):
++        if pid == ancestor or pid <= 1:
++            return pid == ancestor
++        with open(f"/proc/{pid}/stat") as stream:
++            pid = int(stream.read(16384).rsplit(")", 1)[1].split()[1])
++    return False
+diff --git a/tests/regression/test_linux_window_of_another_process.py b/tests/regression/test_linux_window_of_another_process.py
+new file mode 100644
+index 00000000..b9c122bf
+--- /dev/null
++++ b/tests/regression/test_linux_window_of_another_process.py
+@@ -0,0 +1,154 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import dataclasses
++import importlib
++import io
++import os
++import subprocess
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++from regression.test_linux_program_start import launch
++
++STARTED = (40, "400")
++
++
++@pytest.fixture(scope="module")
++def modules():
++    source = Path(__file__).resolve().parents[2] / "os_adapter/linux/src"
++    with patch.object(sys, "path", [str(source), *sys.path]):
++        return SimpleNamespace(
++            launch=importlib.import_module("computer_use_linux.control.native_launch"),
++            x11=importlib.import_module("computer_use_linux.system.x11"),
++            identity=importlib.import_module("computer_use_linux.windowing.process_identity"),
++        )
++
++
++class Closed(Exception):
++    pass
++
++
++@pytest.fixture
++def scene(modules, monkeypatch):
++    state = SimpleNamespace(
++        alive={40: "400", 50: "500", 20: "200", 60: "600"}, parents={50: 45, 45: 40, 60: 1, 20: 1, 40: 30, 30: 1},
++        now=0.0, notes=[], listed=[],
++    )
++
++    def stat(path):
++        pid = int(path.split("/")[2])
++        return io.StringIO(f"{pid} (a) name) S {state.parents[pid]} 0")
++
++    for module in (modules.launch, modules.identity):
++        monkeypatch.setattr(module, "process_birth", lambda pid: state.alive.get(pid, ""))
++    monkeypatch.setattr(modules.identity, "open", stat, raising=False)
++    monkeypatch.setattr(modules.launch, "time", SimpleNamespace(monotonic=lambda: state.now))
++
++    def window(key, pid=50, start="500", names=("office", "office-calc")):
++        given = dict(key=key, pid=pid, process_start=start, wm_class=names)
++        required = {
++            item.name: None for item in dataclasses.fields(modules.x11.Window)
++            if item.default is dataclasses.MISSING and item.default_factory is dataclasses.MISSING
++        }
++        return modules.x11.Window(**{**required, **given})
++
++    def shown():
++        return frozenset(key for key, (at, _) in state.windows.items() if at <= state.now)
++
++    def info(key):
++        if state.windows[key][1].pid == -1:
++            raise Closed
++        return state.windows[key][1]
++
++    def pause(seconds):
++        state.now += seconds
++
++    unit = modules.launch.NativeLaunch.__new__(modules.launch.NativeLaunch)
++    desktop = object.__new__(modules.x11.X11)
++    desktop.document_windows, desktop.info, desktop.bad_window_error = shown, info, Closed
++    unit.b = SimpleNamespace(desktop=desktop)
++
++    def discover(_ctx, *, include_installations):
++        assert not include_installations
++        state.listed.append(state.now)
++        return SimpleNamespace(notes=state.notes.pop(0) if state.notes else [])
++
++    unit.directory = SimpleNamespace(discover=discover)
++    context = SimpleNamespace(deadline=60.0, check=lambda: None, pause=pause)
++
++    def waited(*windows, known=(), wm_class="office-calc"):
++        state.now, state.windows = 0.0, {n: (at, window(n, *rest)) for n, (at, *rest) in enumerate(windows)}
++        assert unit.wait_for_a_window(wm_class, *STARTED, frozenset(known), context) is None
++        return round(state.now, 1)
++
++    def launched(*windows):
++        state.now, state.windows = 0.0, {n: (at, window(n, *rest)) for n, (at, *rest) in enumerate(windows)}
++        monkeypatch.setattr(modules.launch, "process_launched", lambda *_: True)
++        launch(unit, context, *STARTED, "office-calc")
++        return round(state.now, 1)
++
++    state.waited, state.launched = waited, launched
++    return state
++
++
++OURS = (2, 50, "500")
++START_UP = (1, 50, "500", ("soffice", "Office-Calc"))
++
++
++def test_a_launch_waits_for_the_class_its_entry_declares(scene):
++    assert scene.launched(START_UP, (1, 60, "600"), OURS) == 2
++
++
++def test_a_window_of_the_started_process_needs_no_declared_class(scene):
++    assert scene.waited((1, *STARTED, ("other",))) == 1
++    assert scene.waited((1, STARTED[0], "399", ("other",))) == 5
++
++
++def test_a_started_process_that_handed_over_is_followed_to_the_program_that_opens_the_window(scene):
++    del scene.alive[40]
++    assert scene.waited((3, 60, "600")) == 3
++    assert scene.launched((1, 60, "600", ("other",)), (3, 60, "600")) == 3
++
++
++def test_after_the_started_process_ended_only_a_new_window_of_the_class_ends_the_wait(scene):
++    del scene.alive[40]
++    assert scene.waited((0, 60, "600"), (1, 60, "600", ("other",)), (1, None, ""), known={0}) == 5
++
++
++def test_real_processes_are_followed_to_the_started_one(modules):
++    script = "import subprocess; p = subprocess.Popen(['sleep', '60']); print(p.pid, flush=True); p.wait()"
++    parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
++    child = int(parent.stdout.readline())
++    try:
++        descends = modules.identity.descends
++        assert descends(child, parent.pid) and descends(child, os.getpid())
++        assert not descends(parent.pid, child) and not descends(os.getpid(), child)
++    finally:
++        os.kill(child, 9)
++        parent.wait(10)
++        parent.stdout.close()
++
++
++def test_a_window_that_closed_or_whose_process_ended_does_not_end_the_wait(scene):
++    assert scene.waited((1, -1, "500"), (1, 70, "700"), OURS) == 2
++
++
++def test_the_list_of_programs_is_read_again_when_a_window_closed_during_it(scene):
++    scene.notes = [["closed"], ["closed"]]
++    assert scene.waited(OURS) == 2.2
++    assert len(scene.listed) == 3
++
++
++def test_a_list_that_stays_partial_is_read_until_the_wait_is_over(scene):
++    scene.notes = [["hung"]] * 99
++    assert scene.waited(OURS) <= 5.1
++    assert len(scene.listed) > 25
++
++
++def test_the_list_is_not_read_for_an_entry_without_a_class(scene):
++    assert scene.waited(OURS, wm_class=None) == 2
++    assert not scene.listed
