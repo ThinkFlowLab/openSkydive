@@ -129,13 +129,18 @@ class MiniCpmSession:
                             "tools": [{"type": "function", "function": tool} for tool in tools]},
                  "config": {"decoding_policy": "constrained_decoding"}}
         self._count(json.dumps(setup, ensure_ascii=False))
+        begun = False
         try:
             async with asyncio.timeout(OPEN_S):
                 await self._begin(setup)
-        except ConnectionClosedByModel:
+            begun = True
+        except (ConnectionClosedByModel, TimeoutError):
             raise
         except OSError:
             raise ModelNotRunning(Message("failed.localNotRunning", place=urlsplit(self._url).netloc, variable=URL_VARIABLE)) from None
+        finally:
+            if not begun:  # the server would keep its only place for it
+                await self.close()
         self._running = asyncio.create_task(self._run())
 
     async def _begin(self, setup: dict) -> None:
@@ -144,13 +149,13 @@ class MiniCpmSession:
 
         until = asyncio.get_running_loop().time() + RELEASE_S
         while True:
-            self._ws = await websockets.connect(f"{self._url}?mode=omni", proxy=None, max_size=16 << 20)
+            ws = self._ws = await websockets.connect(f"{self._url}?mode=omni", proxy=None, max_size=16 << 20)
             try:
                 await self._until("session.queue_done")
                 await self._send("session.init", payload=setup)
                 return await self._until("session.created")
             except (ConnectionClosedByModel, ModelRefused):
-                await self._ws.close()
+                await ws.close()
                 if asyncio.get_running_loop().time() >= until:
                     raise
             await asyncio.sleep(RELEASE_LOOK_S)

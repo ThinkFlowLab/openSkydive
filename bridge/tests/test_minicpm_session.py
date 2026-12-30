@@ -383,3 +383,12 @@ async def test_sound_dropped_in_one_session_is_told_once(caplog):
         await session.close()
         held.set()
     assert caplog.text.count("of sound was dropped") == 1
+
+
+async def test_an_opening_that_takes_too_long_says_so_and_frees_the_server(monkeypatch):
+    monkeypatch.setattr(minicpm_session, "OPEN_S", 0.2)
+    async with minicpm() as server:
+        server.slow = asyncio.Event()
+        with pytest.raises(TimeoutError):
+            await opened(server)
+        await until(lambda: server.left == 1)

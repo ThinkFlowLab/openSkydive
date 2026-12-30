@@ -36,6 +36,8 @@ class Server:
     refuses: dict | None = None  # sent in place of session.created
     still_held: int = 0  # connections turned away first, as while it ends the session before
     held_says: dict | None = None  # sent to those; None: it only hangs up
+    slow: asyncio.Event | None = None  # sessions are created only once this is set
+    left: int = 0  # connections that the client closed before it had a session
     url: str = ""
     setup: dict = field(default_factory=dict)
     units: list[dict] = field(default_factory=list)
@@ -55,6 +57,14 @@ class Server:
                 await ws.send(json.dumps(self.held_says))
             return
         self.setup = first["payload"]
+        if self.slow is not None and not self.slow.is_set():
+            opening, gone = asyncio.ensure_future(self.slow.wait()), asyncio.ensure_future(ws.wait_closed())
+            await asyncio.wait({opening, gone}, return_when=asyncio.FIRST_COMPLETED)
+            opening.cancel()
+            if gone.done():
+                self.left += 1
+                return
+            gone.cancel()
         await ws.send(json.dumps(self.refuses or {"type": "session.created", "session_id": "s1"}))
         waiting: asyncio.Queue[dict] = asyncio.Queue()
         answering = asyncio.create_task(self._answer(ws, waiting))
