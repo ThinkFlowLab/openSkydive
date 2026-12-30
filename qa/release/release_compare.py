@@ -34,7 +34,7 @@ PASSES: tuple[tuple[Side, int], ...] = (("last", 3), ("new", WARM), ("last", 2))
 NAMES: dict[Side, str] = {"last": "last release", "new": "new version"}
 NOT_READY, NOT_ANSWERED = "the app was not ready before the task", "a model call was not answered in full"
 PAUSED, OUT_OF_TIME = "the task was paused", "the time ran out during a model call"
-REPEATED = frozenset({NOT_READY, NOT_ANSWERED})  # the version itself can cause the other two
+REPEATED = frozenset({NOT_READY, NOT_ANSWERED})  # seldom the version's fault; the other two often are
 HEADLINES: dict[Verdict, str] = {"fine": "not worse", "worse": "WORSE", "no result": "NO RESULT"}
 WORDS: dict[Reason, str] = {"right": "fewer right runs", "time": "slower", "calls": "more model calls"}
 

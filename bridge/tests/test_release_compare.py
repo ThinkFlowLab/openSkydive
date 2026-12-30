@@ -180,7 +180,7 @@ def test_a_start_that_failed_is_not_repeated(tmp_path: Path) -> None:
     ({"valid": False, "paused": "you moved the mouse", "ending": "stopped"}, "the task was paused", 1),
     ({"valid": True, "paused": None, "ending": "timeout"}, "the time ran out during a model call", 1),
 ], ids=["not ready", "not answered", "paused", "timeout"])
-def test_only_what_the_version_cannot_cause_is_repeated(tmp_path, record, why, starts):
+def test_a_paused_or_timed_out_run_is_not_repeated(tmp_path, record, why, starts):
     """A version that pauses itself or is too slow must not get a second chance."""
     folders: list[Path] = []
 
@@ -226,8 +226,6 @@ def test_a_start_without_runs_ends_the_check_although_it_reports_success(tmp_pat
     desktop = Desktop({}, "aaa", NEVER)
     report = compare(LAST, NEW, ["calc"], lambda *given: desktop(*given) * 0, tmp_path)
     assert not report.ok and "last release: 0 of 5 valid runs;" in report.tasks[0].why and desktop.passes == TURNS[:1]
-
-
 
 
 @pytest.mark.parametrize(("calls", "ok", "valid"), [

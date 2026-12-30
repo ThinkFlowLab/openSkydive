@@ -124,7 +124,8 @@ The last release and the selected commit run on the same machine in turn: the re
 gets five counted runs per version, and an uncounted cold run at each of the three starts. A full run is 78 attempts per
 system, 234 across all three. The job repeats a run once, for either version, when a model call was not answered in full or
 the app was not ready before the task. The summary and the top of the run's page name each repeat. It never repeats a run
-that was wrong, slow, out of time or paused, because the version itself can cause that. The job ends after the first start in
+that was wrong, slow, out of time or paused, because that is often the version's own fault. A repeated run can be its fault
+too, so read the warnings of a green job. The job ends after the first start in
 which a run is missing, paused, cut off by the time limit during a model call, or spoiled twice.
 
 A task is worse when one of these is true and chance does not explain it:
