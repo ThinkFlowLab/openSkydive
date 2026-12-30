@@ -114,6 +114,11 @@ change Dry run or Guide to Act: only you can, and the agent's call fails with th
 Background on. While a task runs, `set_mode` is refused. The mode an agent names in `run_task` or `begin` is for that
 task alone, and these limits do not apply to it.
 
+On Windows, an Act task with the default agent returns `outcome: "failed"` and `blocked: "session-locked"`
+when Windows reports a locked session, or `blocked: "app-modal"` for a recognized Word recovery prompt or
+Notepad missing-file dialog. Unlock the session or review the dialog and check the last step before retrying.
+The agent does not choose which recovered files to keep.
+
 A `run_task` that only says to open one app ("open Calculator") opens it without a model call, in Act mode and with
 openSkydive's default agent, when exactly one installed app has that name. On Windows the same goes for your own folders
 and Settings pages ("open the Downloads folder", "open Wi-Fi settings"). It asks first where the agent's step would.

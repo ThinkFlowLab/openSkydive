@@ -971,7 +971,15 @@ fn key_trouble(core: tauri::State<'_, Core>) -> KeyTrouble {
 }
 
 #[tauri::command]
-fn forward_state(app: AppHandle, state: serde_json::Value) {
+fn forward_state(app: AppHandle, state: serde_json::Value, focusable: Option<bool>) {
+    #[cfg(windows)]
+    if let Some(on) = focusable {
+        if let Some(bar) = window(&app, BAR) {
+            let _ = overlay_window::focusable(&bar.as_ref().window(), on);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = focusable;
     let _ = app.emit_to(INK, "overlay-state", &state);
     let _ = app.emit_to(MASCOT, "overlay-state", &state);
 }

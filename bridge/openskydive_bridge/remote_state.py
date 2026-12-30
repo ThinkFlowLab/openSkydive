@@ -3,6 +3,11 @@
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
+from .messages import Message
+
+# The desktop core forwards only the fixed English reason and detail to the requesting client.
+_BLOCKED = {Message("failed.sessionLocked"): "session-locked", Message("failed.appModal"): "app-modal"}
+
 WORKING = "working"
 WAITING = "waiting_for_user"
 PAUSED = "paused"
@@ -24,13 +29,14 @@ class TaskView:
     summary: str | None = None
     failure: str | None = None
     waiting_for: str | None = None
+    blocked: str | None = None
 
     @property
     def finished(self) -> bool:
         return self.phase in FINISHED
 
     def as_dict(self) -> dict[str, Any]:
-        optional = {"summary": self.summary, "failure": self.failure, "waiting_for": self.waiting_for}
+        optional = {"summary": self.summary, "failure": self.failure, "waiting_for": self.waiting_for, "blocked": self.blocked}
         return {
             "task": self.id,
             "phase": self.phase,
@@ -101,7 +107,7 @@ class RemoteState:
 
     def _thinking(self, view: TaskView, event: Mapping[str, Any]) -> None:
         if view.finished:
-            view.steps, view.summary, view.failure = [], None, None
+            view.steps, view.summary, view.failure, view.blocked = [], None, None, None
         if view.phase != PAUSED:
             view._move(WORKING)
 
@@ -127,6 +133,7 @@ class RemoteState:
     def _failed(self, view: TaskView, event: Mapping[str, Any]) -> None:
         reason, detail = _text(event, "reason"), _text(event, "detail")
         view._move(FAILED)
+        view.blocked = _BLOCKED.get(reason)
         view.failure = f"{reason or ''} ({detail})" if detail else reason
 
     def _stopped(self, view: TaskView, event: Mapping[str, Any]) -> None:

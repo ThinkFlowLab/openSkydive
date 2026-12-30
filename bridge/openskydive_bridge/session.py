@@ -2271,6 +2271,8 @@ class Session:
             run.heard(kind, data)
             if kind in CALL_ENDED:
                 authorize.step_ended(kind, data)
+                if not run.ended and (reason := authorize.desktop_blocker()):
+                    run.incomplete(reason)
             if was_live and run.ended:
                 worker.cancel()
 
@@ -2283,6 +2285,9 @@ class Session:
         result = ""  # of a task that ended by itself, for the voice to say
         try:
             await self._admit_start(authorize, paused)
+            authorize.guard_windows = PLATFORM == "win32" and self._mode == "act" and agent is self._agent
+            if reason := authorize.desktop_blocker():
+                raise NothingSent(reason)
             check = None
             if self._verify_saved_text and agent is self._agent and self._mode == "act" and self._every_app_shown():
                 check = saved_text.requested(authorize.app_request)
@@ -2307,11 +2312,17 @@ class Session:
             log.error("Agent failed: %s", type(error).__name__)
             stopped = self._halted_early(run)
             if not stopped:
-                run.failed(error)
+                if authorize.blocked and not run.ended:
+                    run.incomplete(authorize.blocked)
+                else:
+                    run.failed(error)
         else:
             if stopped := self._halted_early(run):
                 return
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
+            if not run.ended and (reason := authorize.desktop_blocker()):
+                run.incomplete(reason)
+                return
             if not run.ended and self._mode == "act" and authorize.app_blocker:
                 run.incomplete(authorize.app_blocker)
                 return

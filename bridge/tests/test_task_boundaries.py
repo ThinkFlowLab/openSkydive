@@ -101,3 +101,79 @@ async def test_reported_write_failure_cannot_finish_as_done(words, summary, expe
             assert not app.of("done")
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("tree,blocked", [
+    ('Window 0: "File", App: "WINWORD"; window=0\nTree: full\n1 pane Document Recovery', "app-modal"),
+    ('Window 0, App: "Microsoft Word".\nTree: full\n1 窗格 文档恢复', "app-modal"),
+    ('Window 1, App: "Word".\nTree: full\n1 dialog Microsoft Word\n2 text Keep recovered files?', "app-modal"),
+    ('Window 0, App: "Notepad".\nTree: full\n1 text File path does not exist.\n2 button OK', "app-modal"),
+    ('Window 0, App: "记事本".\nTree: full\n1 文本 系统找不到指定的路径。\n2 按钮 确定', "app-modal"),
+    ('Window 0, App: "Notepad".\nTree: full\n1 edit Value: File path does not exist.\n2 button OK', None),
+    ('Window 0, App: "Word".\nTree: full\n1 document Document Recovery', None),
+    ('Window 0, App: "Browser".\nTree: full\n1 pane Document Recovery', None),
+    (None, "session-locked"),
+])
+async def test_windows_blocker_stops_input_and_reaches_the_caller(monkeypatch, tree, blocked):
+    from openskydive_bridge import computer_lock, session
+    from openskydive_bridge.remote_state import RemoteState
+
+    monkeypatch.setattr(session, "PLATFORM", "win32")
+    locked = False
+    monkeypatch.setattr(computer_lock, "_windows_locked", lambda: locked)
+    inputs = []
+
+    async def script(emit, authorize):
+        nonlocal locked
+        if tree:
+            emit("tool_result", {"name": "computer_use", "result": {"content": [{"type": "text", "text": tree}]}})
+        else:
+            locked = True
+        if await authorize("Type", 'computer.app("Word").type_text("hello")') is None:
+            inputs.append(1)
+        return "Done"
+
+    app = Overlay(Scripted(script), confirm=False)
+    try:
+        await app.send("start", task="t", text="Write in Word and Notepad", mode="act")
+        worker = app.session._worker
+        await asyncio.wait_for(asyncio.gather(worker, return_exceptions=True), 3)
+        assert worker.cancelled() or worker.exception() is None
+        end = app.events[-1]
+        assert inputs == ([] if blocked else [1])
+        assert end.type == ("failed" if blocked else "done")
+        state = RemoteState()
+        state.apply(dict(type=end.type, **end.fields))
+        assert state.task("t").as_dict().get("blocked") == blocked
+    finally:
+        await app.session.close()
+
+
+@pytest.mark.parametrize("when", ["start", "dispatch", "finish"])
+async def test_windows_lock_cannot_be_reported_as_success(monkeypatch, when):
+    from openskydive_bridge import computer_lock, session
+
+    monkeypatch.setattr(session, "PLATFORM", "win32")
+    locked = when == "start"
+    monkeypatch.setattr(computer_lock, "_windows_locked", lambda: locked)
+    calls = []
+
+    async def script(emit, authorize):
+        nonlocal locked
+        calls.append(1)
+        assert await authorize("Read", 'computer.app("Word").read()') is None
+        locked = True
+        if when == "dispatch":
+            assert authorize.before_dispatch() is not None
+            locked = False
+        return "Done"
+
+    app = Overlay(Scripted(script), confirm=False)
+    try:
+        await app.send("start", task="t", text="Check Word", mode="act")
+        await asyncio.wait_for(app.session._worker, 3)
+        assert calls == ([] if when == "start" else [1])
+        assert app.events[-1].fields["reason"].code == "failed.sessionLocked"
+        assert not app.of("done")
+    finally:
+        await app.session.close()

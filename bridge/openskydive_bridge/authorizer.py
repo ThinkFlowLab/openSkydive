@@ -14,7 +14,7 @@ from dataclasses import KW_ONLY, dataclass, field, replace
 from typing import Any, Awaitable, Callable, Mapping
 from uuid import uuid4
 
-from . import driver_patches, foreground
+from . import computer_lock, driver_patches, foreground
 from .arbiter import BUTTON_PRIORITY, Action, Arbiter, Signal, user_input
 from .chords import (
     DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS, Pressed, app_shortcut, deletes_in_finder, normalize_chord, read_keys,
@@ -48,7 +48,7 @@ from .given_password import Field, _of_system, fits, given as gave, names_of, no
 from .id_ledger import apps_of
 from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
-from .task_outcome import TaskOutcome, app_blocker
+from .task_outcome import TaskOutcome, app_blocker, recovery_dialog
 from .textedit_save import TextEditSave
 from .app_question import LEFT, AppQuestion
 from .ask_first import AskFirst, Step, described
@@ -698,6 +698,8 @@ class Authorizer:
         self._elsewhere: set[tuple[int, str]] = set()  # the apps a given password was not for, by how much was said then
         self.first_task = False  # whether no task came before this one in its conversation; set by the session
         self.app_request = self.app_blocker = ""
+        self.guard_windows = False
+        self.blocked: Message | None = None
         self._menu_in: set = set()
         self._menu_before: set | None = None
         self._menu_closing = ""
@@ -818,6 +820,8 @@ class Authorizer:
                 case Decision.REFUSE:
                     return NOT_RUN[self._gate.mode]
             return None
+        if reason := self.desktop_blocker():
+            return reason
         self._agreed_paste = self._shortcut = None
         self._typed_secrets.drop()
         if self.outcome and (why := self._refused(self.outcome, title, code)):
@@ -1479,11 +1483,17 @@ class Authorizer:
         """Whether a step that took over the mouse and keyboard runs, or ended within TAKEOVER_TAIL_S."""
         return self._step is not None or time.monotonic() < self._takeover_until
 
+    def desktop_blocker(self) -> Message | None:
+        # Keep a confirmed interruption through to the final answer, even if Windows unlocks meanwhile.
+        if self.guard_windows and not self.blocked and computer_lock.session_locked():
+            self.blocked = Message("failed.sessionLocked")
+        return self.blocked
+
     def before_dispatch(self, *, cancelled: bool = False) -> str | None:
         """Check the current step again after the last wait, immediately before sending it."""
         epoch, withdrawn = self._admission
         steered = withdrawn != self._confirmations.withdrawals
-        if not cancelled and not steered and self._arbiter.free and self.holds == epoch and self.dispatch_allowed():
+        if not cancelled and not steered and self._arbiter.free and self.holds == epoch and self.dispatch_allowed() and not self.desktop_blocker():
             return None
         self._password.not_sent()
         # No tool result will arrive to return Esc for a step we never dispatched.
@@ -1726,6 +1736,8 @@ class Authorizer:
             self.ask_first.saw(result_text(result), asked, of_step=of_step)
         if asked is None:  # the brain is not given the bridge's own reads
             self._closed_last.saw(result)
+        if self.guard_windows and not self.blocked and recovery_dialog(result):
+            self.blocked = Message("failed.appModal")
         if self.app_request:
             self.app_blocker = app_blocker(self.app_request, result)
         if self._commands is not None:

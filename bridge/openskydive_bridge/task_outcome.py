@@ -224,6 +224,30 @@ def reported_write_failure(request: str, summary: str) -> bool:
     return False
 
 
+def recovery_dialog(result) -> bool:
+    """Match Windows recovery controls in one app tree, never text typed into the editor."""
+    text = result_text(result)
+    if len(text) > MAX_TEXT or "Tree: full" not in text:
+        return False
+    tree = without_element_reads(text)
+    apps = re.findall(r'(?m)^(?:Window \d+[:,] (?:".*?", )?)?App: "([^"\n]+)"', tree)
+    if len(apps) != 1 or tree.count("Tree:") != 1:
+        return False
+    app = apps[0].casefold().removesuffix(".exe")
+
+    def control(role: str, label: str) -> bool:
+        return re.search(rf"(?im)^[ \t]*\d+ (?:{role}) (?:\([^\n)]*\) )?(?:{label})", tree) is not None
+
+    if app in ("word", "microsoft word", "winword"):
+        return (control("pane|窗格|dialog|对话框", r"(?:Document Recovery|文档恢复)(?:$|[,，])")
+                or (control("dialog|对话框", ".*") and control("text|文本|静态文本",
+                    r"[^\n]*(?:keep (?:the )?recovered files|view these files later|保留恢复的文件|稍后查看这些文件)")))
+    if app in ("notepad", "记事本", "microsoft.windowsnotepad"):
+        return (control("button|按钮", r"(?:OK|确定)(?:$|[,，])") and control("text|文本|静态文本",
+                r"[^\n]*(?:path does not exist|cannot find the (?:file|path)|路径不存在|找不到指定的(?:文件|路径))"))
+    return False
+
+
 def app_blocker(request: str, result) -> str:
     """Only explicit contrary evidence from a single app's full tree. Never retry a send."""
     chat = re.search(r"微信|wechat|weixin", request, re.I)
