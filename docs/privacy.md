@@ -396,12 +396,16 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   - In memory it keeps at most 50 fields of your last request, with the old and the new text, the field's name, the app and the window
     title, and the titles of the other steps. It forgets a text once it is put back, and all of it when you make the next request that may act (a command that needs no model, such as “next tab”, does not count), when you turn Private mode on
     or off, when you quit, and 10 minutes after the request ended (an undo that is still going on then finishes first).
-- **What you copied before a paste, on Linux with X11:** to paste, openSkydive puts its text on the clipboard. Once a
-  program has taken the text, it puts back what you had copied. For this it reads what you had copied into memory. Without a
-  clipboard manager, as on Ubuntu with GNOME, a small process keeps that copy, up to 32 MB. The process goes on after you quit openSkydive. It
-  ends when something else is copied or pasted, or when you log out. A copy that a password manager marked as a password
-  is not read, and the paste is refused. The copy is not written to disk, logged or sent. When a paste is refused, the
-  model can be told the name of the copy's format, such as `image/png`.
+- **What you copied before a paste, on Linux with X11:** to paste, openSkydive reads your copy into memory and then puts
+  its own text on the clipboard. Once a program has taken that text, your copy is put back. If no program takes it, or you
+  stop the task between the paste key and that moment, your copy is lost. With a clipboard manager, openSkydive hands your
+  copy back to it, and some managers keep what you copy on disk. Without one, as on Ubuntu with GNOME, a small process keeps
+  your copy in memory, up to 32 MB, also after you quit openSkydive. It ends when you copy something else, when the
+  clipboard is emptied, or when you log out. Pasting does not end it, and after another paste by openSkydive a new process
+  keeps the same copy. A copy that a password manager marked as a password is not read, and the paste is refused. A password
+  without that mark is read like any other text. openSkydive itself does not write the copy to disk, log it or send it. If a
+  slow program pastes your copy instead of openSkydive's text, the agent can read it in that window like any other text
+  there. When a paste is refused, the model can be told the name of the copy's format, such as `image/png`.
 - **What the driver keeps in memory:** on macOS and Windows the driver keeps running after a task that ended as usual, so
   that the next task starts at once. It holds the numbers it gave to apps, windows and elements, with what it read about
   them, and openSkydive keeps what these showed. What the task's code stored and the pictures it took are dropped. The rest
