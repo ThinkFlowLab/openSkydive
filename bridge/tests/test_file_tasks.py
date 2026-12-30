@@ -719,7 +719,7 @@ def test_at_the_time_limit_the_desktop_is_put_back_after_the_agent_has_stopped(
 
 
 _STOPPED_BY_PERSON = """
-import os, queue, signal, sys, threading
+import os, queue, signal, sys, threading, time
 from pathlib import Path
 sys.path[:0] = [r"{live}", r"{demo}"]
 import bridge_task, file_tasks, run_demo
@@ -729,12 +729,15 @@ if sys.platform == "win32":
 if sys.argv[1:] == ["worker"]:
     place = Path(r"{desktop}")
     file_tasks.desktop, file_tasks.no_file_manager = lambda: place, lambda: None
+    pressed = []
     def ctrl_c():
+        pressed.append(time.monotonic())
         if sys.platform == "win32":
             ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)  # for this console, which the test made
         else:
             os.killpg(0, signal.SIGINT)
     def close_windows(before):
+        print("put back", "at once" if time.monotonic() - pressed[0] < 10 else "only when the time was up", file=sys.stderr, flush=True)
         threading.Timer(1.0, ctrl_c).start()  # the person presses it again
         helper = file_tasks.run_whole([sys.executable, "-c", "import time; time.sleep(2); print('not cut short')"], dict(os.environ))
         print("helper:", helper.stdout.strip(), file=sys.stderr, flush=True)
@@ -743,10 +746,11 @@ if sys.argv[1:] == ["worker"]:
     class Agent:
         q, logs = queue.Queue(), Path(r"{logs}")
         def send(self, message):
-            ctrl_c()
+            if message["type"] == "start":
+                threading.Timer(1.5, ctrl_c).start()  # while the worker waits for an agent that says nothing
         def close(self):
             pass
-    bridge_task.run_once(Agent(), "move-files", 1, Path(r"{logs}"), "x", r"{logs}", 20)
+    bridge_task.run_once(Agent(), "move-files", 1, Path(r"{logs}"), "x", r"{logs}", 30)
 else:
     try:
         run_demo.run_worker([sys.executable, "-X", "utf8", __file__, "worker"], Path.cwd(), dict(os.environ))
@@ -762,6 +766,7 @@ def test_ctrl_c_pressed_twice_is_answered_at_once_and_the_desktop_is_put_back(de
     own_console = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
     ended = subprocess.run([sys.executable, "-X", "utf8", str(script)], capture_output=True, encoding="utf-8", errors="replace", timeout=50, **own_console)
     assert ended.returncode and "KeyboardInterrupt" in ended.stderr
+    assert "put back at once" in ended.stderr, ended.stderr
     assert "stopping;" in ended.stderr.partition("helper: not cut short")[0] and "helper: not cut short" in ended.stderr, ended.stderr
     assert "when the suite ends: ['mine.txt']" in ended.stdout, ended.stdout + ended.stderr
 
