@@ -85,6 +85,8 @@
     "planNotYet": "暂不可用",
     "planOptionNotYet": "{name}（暂不可用）",
     "plansNotYet": "目前还不能使用 Claude 和 Gemini 套餐。建议和最新消息：{link}",
+    "plansNews": "这两种套餐的最新消息：{link}",
+    "keyRefusedBy": "{provider} 拒绝了此密钥。请粘贴新的密钥。",
     "repository": "GitHub 上的 openSkydive",
     "otherServer": "其他服务器",
     "keyFound": "已找到密钥",
@@ -287,6 +289,7 @@
       "onNamed": "停止监听 ({name})",
       "start": "开始监听",
       "listens": "正在监听",
+      "runs": "说完后自动执行",
       "talk": "开始说话。{goes}"
     },
     "said": {
@@ -307,6 +310,8 @@
       "dryRun": "预演",
       "paused": "已暂停",
       "sharing": "共享应用：{app}",
+      "stopKey": "Esc Esc 停止",
+      "asked": "你的请求：{request}",
       "pausedMayGoOn": "已暂停。说“继续”或点击继续",
       "pausedByVoice": "已暂停。请重说改动，或点击继续",
       "queued": "新指令正在排队，展开面板查看",
@@ -763,6 +768,7 @@
       "connecting": "正在连接…",
       "connected": "连接成功，并已重新关闭。"
     },
+    "dictationTitle": "听写",
     "keepListening": {
       "label": "持续听写",
       "help": "每个任务结束后继续听写，并执行你说的内容。关闭麦克风或操作条后停止。"

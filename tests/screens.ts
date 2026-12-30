@@ -707,6 +707,11 @@ const WIZARD: [string, Screen][] = [
   ["connected", wizard(answers("ok"), connects())],
   ["not connected", wizard(answers("missing"), connects())],
   ["not connected, no such model", wizard(answers("missing", (api) => (api.checkSetup = async () => [row("model_reply", "missing", "404")])), connects())],
+  ["not connected, key refused", wizard((api) => { windows(api); api.checkSetup = async () => [row("model_reply", "missing", asCore("core.setup.model.problem", { model: "m1", problem: { text: "R1", say: { code: "failed.keyRefused", values: {} } } }))]; }, async (root) => {
+    await go(CLOUD)(root);
+    typeIn(root, "fieldset input[type=password]", "k");
+    await go(CONNECT)(root);
+  })],
   ["not tested", wizard(answers("warn"), connects())],
   ["the test failed", wizard(answers("ok", (api) => (api.checkSetup = async () => { throw new Error("E1"); })), connects())],
   ["connected, another model runs", wizard(answers("ok", (api) => (api.taskModel = "gemini-live")), connects())],

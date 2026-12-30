@@ -54,17 +54,17 @@ body {
   transform: translateX(-50%);
 }
 
-/* Three widths, each around the same centre: no step of a task changes it, only what the bar has to say does. */
+/* One width through a whole task, so that Stop and the arrow stay where they are. */
 .pill {
-  --width: 550px;
   box-sizing: border-box;
-  width: min(var(--width), var(--bar-max, 550px));
+  width: min(480px, var(--bar-max, 480px));
   border-radius: var(--radius);
   min-height: 48px;
   animation: drop 220ms ease-out;
 }
+/* It comes in once: opening it or making it small is no new bar. */
+[data-swapped] > :is(.pill, .panel) { animation: none; }
 
-.pill[data-size="short"] { --width: 400px; }
 /* As wide as its word and the shortcut, which a person may set to a long one. */
 .pill[data-size="chip"] { width: max-content; min-width: 200px; max-width: var(--bar-max, 550px); }
 
@@ -73,35 +73,43 @@ body {
   align-items: center;
   gap: 8px;
   height: 46px;
-  padding: 0 8px 0 12px;
+  padding: 0 58px 0 12px;
 }
 
-/* A question or a failure shows in full: its title takes the lines it needs, and a notice or a detail has its own
-   lines under it. The buttons stay where they are on one line. */
-.pill[data-full] .pill-row { flex-wrap: wrap; row-gap: 8px; height: auto; min-height: 32px; padding-block: 8px; }
-.pill[data-full] .actions { order: 2; flex: 1 1 100%; box-sizing: border-box; padding-left: 14px; }
-.pill[data-full] .actions [data-aside]:first-of-type, .pill[data-full] .actions :not([data-aside]) + [data-aside] { margin-left: auto; }
-/* A card with nothing but its cross needs no line for it. */
-.pill[data-full] .actions:not(:has(.btn:not(.fold, [data-aside]))) { position: absolute; top: 8px; right: 58px; padding: 0; }
-.pill[data-full]:has(.actions:not(:has(.btn:not(.fold, [data-aside])))) .title { margin-right: 40px; }
-.pill[data-full] .actions:not(:has(.btn:not(.fold, [data-aside]))) .fold { top: 0; right: -50px; }
+/* The buttons are items of the row itself, so that each has its place in it: Stop, or the cross after a task, is always last. */
+.pill .actions { display: contents; }
+.pill-row > .meta { order: 1; margin-right: 0; }
+.pill-row > .deaf { order: 2; }
+.pill .btn { order: 3; }
+.pill .keys { order: 4; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pill .btn:is([data-intent="stop"], [data-intent="dismiss"]) { order: 5; }
+
+/* A question, a warning or a failure shows in full: its title takes the lines it needs beside the key and Stop. What
+   belongs to it stands under it, and then its buttons, all on the title's left edge. */
+.pill[data-full] .pill-row { flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; height: auto; min-height: 46px; padding-block: 7px 10px; }
+.pill[data-full] .pill-row::after { content: ""; order: 7; flex: 0 0 100%; margin-top: -4px; } /* the buttons begin a line */
+.pill[data-full] .btn:not([data-intent="stop"], [data-intent="dismiss"], .fold) { order: 8; }
+.pill[data-full] .actions > .btn:not([data-intent="stop"], [data-intent="dismiss"], .fold):first-of-type { margin-left: 31px; }
+.pill[data-full] .keys { flex: none; align-self: flex-start; line-height: 32px; }
 /* A question longer than this is read in the panel. */
-.pill[data-full] .title { min-width: 200px; max-height: 160px; padding-block: 6px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pill[data-full] .title { flex: 1 1 0; min-width: 120px; max-height: 300px; padding-block: 6px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pill[data-full] .grip { margin-top: 9px; }
+.pill[data-full] .dot { margin-top: 11.5px; }
+.pill[data-full] :is(.cloud-badge, .tag) { margin-top: 6px; }
+.pill[data-full] .deaf { margin-top: 9px; }
+.pill[data-full] :is(.asked, .meta) { order: 6; flex: 1 1 100%; box-sizing: border-box; margin: -3px 0 2px; padding-left: 31px; font-size: 13px; line-height: 19px; }
 /* Beside a long note the title keeps room for a word such as "Paused", and the buttons stay whole. The note is whole on hover. */
-.pill:not([data-size="chip"], [data-full]) .title { min-width: 5.5em; }
+.pill:not([data-size="chip"], [data-full]) .title { min-width: 4em; }
 .pill .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pill[data-full] .meta {
-  order: 1;
-  flex: 1 1 100%;
-  max-height: 6em;
-  overflow-y: auto;
-  padding: 0 4px 4px 20px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+.pill[data-full] .meta { max-height: 9em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* One line, up to under the arrow. */
+.pill[data-full] .asked { margin-right: -42px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The voice's badge with a note, or with Pause on Linux, leaves no room for the key. Pointing at Stop still tells it. */
+.pill:has(.cloud-badge:not([hidden])):is([data-full], :has(.pill-row > .meta), [data-platform="linux"] *) .keys { display: none; }
 
 /* Six dots that say the bar can be dragged; any empty part of it drags too. */
-.grip {
+.grip, .panel[data-running] > .panel-head::before {
+  content: "";
   flex: none;
   width: 8px;
   height: 14px;
@@ -196,7 +204,7 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.22);
   background: rgba(255, 255, 255, 0.12);
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 150ms cubic-bezier(0.32, 0.72, 0, 1);
   flex: none;
   white-space: nowrap;
 }
@@ -204,10 +212,21 @@ body {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
+/* What an icon takes a click on is 40 px, larger than it looks. */
+:is(.pill, .now-head) .btn.icon:not(.fold), .tools > .btn, .segment { position: relative; }
+:is(.pill, .now-head) .btn.icon:not(.fold)::after, .tools > .btn::after, .segment::after { content: ""; position: absolute; inset: -4px; }
+.tools > .btn::after, .segment::after { inset: -6px -1px; }
+/* The key that does the same, against its button. */
+.keys { flex: none; align-self: center; margin: 0 -2px 0 8px; font-size: 12px; line-height: 16px; color: var(--meta); white-space: nowrap; }
+/* The light windows need a darker ring than the bar. */
+:is([data-view="settings"], [data-view="welcome"]) :is(button, input, select, summary):focus-visible, .provider-chip:has(:focus-visible) { outline: 2px solid #1a5fd0; outline-offset: 2px; }
 /* A label too long for its button is cut; the question beside it keeps its room and Skip its place. */
 .pill[data-full] .btn:not(.icon), .ask-foot .btn { display: inline-flex; align-items: center; justify-content: center; max-width: 200px; }
 .btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn:hover { background: rgba(255, 255, 255, 0.2); }
+/* Pressed: lighter and a little smaller. */
+.btn:active:not(:disabled, [data-early]) { transform: scale(0.97); }
+:is(.pill, .panel) .btn:active:not(:disabled, [data-early], .primary), .segment:active:not(:disabled) { background: rgba(255, 255, 255, 0.3); }
 .btn:disabled { opacity: 0.45; cursor: default; }
 /* It lets the agent act and came or moved just now, so a click there does nothing yet (aim.ts). */
 button[data-early] { opacity: 0.45; cursor: progress; }
@@ -217,6 +236,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .btn:disabled:hover { background: rgba(255, 255, 255, 0.12); }
 .btn.primary { background: rgba(255, 255, 255, 0.92); color: #111827; border-color: transparent; }
 .btn.primary:hover { background: #fff; }
+.btn.primary:active:not(:disabled, [data-early]) { background: rgba(255, 255, 255, 0.78); }
 .btn.icon { width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 /* An icon's line is as thick at every size of icon. */
 .glyph { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3px; stroke-linecap: round; stroke-linejoin: round; }
@@ -237,17 +257,40 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   box-sizing: border-box;
   width: min(680px, var(--bar-max, 680px));
   border-radius: var(--radius);
-  padding: 8px 58px 8px 8px;
+  padding: 8px;
   animation: drop 220ms ease-out;
 }
-/* While a task runs: what it does, then the box to change it. A question gets the whole width, for its picture. */
-.panel[data-running] { width: min(480px, var(--bar-max, 480px)); }
-[data-phase="confirm"] .panel[data-running] { width: min(680px, var(--bar-max, 680px)); }
+/* The rows on top end beside the arrow, with a line between them. What opens under them has the whole width. */
+.panel > :is(.panel-head, .ask-row, .tools) { position: relative; margin-right: 50px; }
+.panel:not([data-running]) > :is(.panel-head, .ask-row, .tools)::after { content: ""; position: absolute; right: -8.5px; top: 1px; bottom: -4px; width: 1px; background: rgba(255, 255, 255, 0.15); pointer-events: none; }
+.panel:not([data-running]) > .tools::after { top: -4px; bottom: 0; }
+/* While a task runs: the pill's first row with the pill's Stop, then what the task does, then the box to change it, on the
+   pill's left edge. */
+.panel[data-running] { width: min(480px, var(--bar-max, 480px)); padding-top: 7px; }
+.panel[data-running] > .panel-head { height: 32px; margin-bottom: 6px; padding-left: 5px; gap: 8px; }
+.panel[data-running] > .panel-head .status { font-size: 15px; font-weight: 500; }
+.panel[data-running] > .now-head { min-height: 0; padding: 9px 10px 4px 35px; border-top: 1px solid rgba(255, 255, 255, 0.1); align-items: flex-start; }
+.panel[data-running] > .now-head .elapsed { line-height: 22px; }
+.panel[data-running] > .now-head > .actions { position: absolute; top: 7px; right: 58px; align-items: center; }
+.panel[data-running] > .now-head .btn[data-intent="stop"]:not(:hover, :active) { background: rgba(255, 255, 255, 0.13); }
+.panel[data-running] > .now-head .btn[data-intent="stop"] { border-color: transparent; }
+.panel[data-running] > .panel-body { margin-top: 0; border-top: 0; }
+.panel[data-running] .now { padding: 0 10px 6px 35px; }
+.panel[data-running] .turns { padding-left: 33px; }
+.panel[data-running] .steps { margin-top: 0; }
+.panel[data-running] .steps li { padding-left: 0; }
+.panel[data-running] .steps li::before { left: -23px; }
+.panel[data-running] .steps-more { margin-left: 0; }
+.panel[data-running] .preview { margin-left: -25px; } /* all the width there is for a picture */
 .panel[data-running] > :is(.voice-note, .cloud-status, .number, .cloud-next) { order: 1; }
-.panel[data-running] > .ask-row { order: 2; margin: 6px 0 0 -8px; padding: 4px 0 0 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.panel[data-running] > :is(.voice-note, .saying, .cloud-status, .number, .cloud-next, .voice-reply) { padding-left: 35px; }
+.panel[data-running] > :is(.setup-banner, .demo-banner) { margin-left: 33px; }
+.panel[data-running] > .ask-row { order: 2; margin: 6px 0 0 -8px; padding: 4px 0 0 33px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .panel[data-running] :is(.mics:not(:has([data-on="cloud"])), [data-part="voice-note"]) { display: none; }
 .panel[data-running] .field { font-size: 15px; }
-.panel[data-running] .ask-foot { margin-bottom: 0; padding-block: 8px 4px; }
+.panel[data-running] .ask-foot { margin-bottom: 0; padding: 8px 0 4px 43px; }
+/* The first row stays as the bar opens, and what is under it fades in. */
+[data-swapped] > .panel[data-running] > :is(.panel-body, .ask-foot, .ask-row, .cloud-status, .cloud-next, .number), [data-swapped] > .panel[data-running] > .now-head > :not(.actions) { animation: appear 140ms ease; }
 .panel > * { flex: none; }
 .gap { flex: 1; }
 [hidden] { display: none !important; }
@@ -331,6 +374,9 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   border-right-color: transparent;
   animation: spin 0.9s linear infinite;
 }
+/* Two bars: a pause cut it short. */
+.steps li[data-state="held"] { color: var(--text); }
+.steps li[data-state="held"]::before { content: ""; top: 9px; width: 2px; height: 8px; border: solid var(--amber); border-width: 0 2px; }
 /* While a question is open the steps are folded to the last one; this unfolds them, under the steps' text. */
 .steps-more { display: block; margin: 2px 0 0 24px; }
 .steps li[data-dry]::after { content: " " attr(data-dry); color: var(--blue); font-size: 11px; }
@@ -390,6 +436,8 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .scroll-hint .show-rest { flex: none; margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }
+/* A detail such as "nothing changed" is a sentence of its own here. */
+.pill .meta::first-letter, .detail::first-letter { text-transform: uppercase; }
 .recovery-hint { flex: 1 1 100%; margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--amber); }
 .panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
 
@@ -434,11 +482,9 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 
 /* The arrow that opens the bar and puts it back: a column of its own at the right end, the same in every state. */
 .pill, .panel { position: relative; line-height: 1.5; }
-.pill-row { padding-right: 58px; }
-:is(.pill, .panel):has(.fold)::after { content: ""; position: absolute; top: 9px; bottom: 9px; right: 49px; width: 1px; background: rgba(255, 255, 255, 0.15); pointer-events: none; }
+:is(.pill, .panel[data-running]):has(.fold)::after { content: ""; position: absolute; top: 9px; height: 30px; right: 49px; width: 1px; background: rgba(255, 255, 255, 0.15); pointer-events: none; }
 :is(.pill, .panel) .btn.fold { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border: 0; border-radius: 17px; color: #fff; background: rgba(255, 255, 255, 0.13); }
-.pill .btn.fold { top: 7px; width: 32px; height: 32px; }
-.pill[data-full] .btn.fold { top: 8px; }
+.pill .btn.fold, .panel[data-running] > .btn.fold { top: 7px; width: 32px; height: 32px; }
 :is(.pill, .panel) .btn.fold:hover { background: rgba(255, 255, 255, 0.26); }
 .fold .glyph { width: 21px; height: 21px; stroke-width: 1.7px; }
 .pill:has(.fold) .title { cursor: pointer; }
@@ -464,11 +510,13 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .tools > .btn { width: 32px; height: 28px; color: var(--meta); border-color: transparent; background: transparent; }
 .tools > .btn[aria-expanded="true"], .tools > .btn:not(:disabled):hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
 
-.mic[aria-pressed="true"] { color: var(--red); }
+/* Green, as the words it hears; red is for what failed. */
+.mic[aria-pressed="true"] { color: var(--green); }
 .mic[aria-pressed="false"] { color: var(--meta); }
 
 .voice-note { margin: 0; padding: 6px 10px 2px; font-size: 13px; color: var(--meta); }
-.modes { display: flex; min-width: 0; gap: 2px; }
+.modes { display: flex; flex: none; gap: 2px; }
+.runs-note { flex: 0 1 auto; min-width: 0; margin-right: 6px; font-size: 12px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .segment {
   display: inline-flex;
   align-items: center;
@@ -638,23 +686,27 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .nav-item[aria-current="page"] { background: #fff; font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
 .pane { padding: 28px 36px; max-width: 620px; }
 .pane h1 { font-size: 20px; margin: 0 0 18px; }
+.pane h3 { font-size: 13px; line-height: 18px; font-weight: 600; margin: 20px 0 8px; }
+.pane summary h3 { margin: 0; }
 .pane p { font-size: 13px; line-height: 1.5; }
 .field-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid #e3e5ea; font-size: 13px; }
 .field-row .hint { grid-column: 2; }
-.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; }
+.field-row input[type="text"] { font: inherit; padding: 6px 9px; border: 1px solid #7d8390; border-radius: 7px; background: #fff; }
 .field-row input[type="checkbox"], .field-row input[type="radio"] { justify-self: start; }
 .hint { font-size: 12px; color: #6b7080; }
 .pane .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; margin-top: 16px; }
 .pane .btn:hover:not(:disabled) { background: #f3f5f8; border-color: #b7bec9; }
+:is(.pane, .welcome) .btn:active:not(:disabled, .primary) { background: #e4e8ef; }
+:is(.pane, .welcome) .btn.primary:active:not(:disabled) { background: #1652b4; }
 .pane .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
 .pane .btn.primary:hover:not(:disabled) { background: #1a60d1; }
 .shortcut-row { grid-template-columns: 220px auto 1fr; }
 .shortcut-row .btn { margin-top: 0; justify-self: start; min-width: 96px; }
 .shortcut-row .hint { grid-column: 2 / -1; }
-.pane .btn.link { border-color: transparent; background: none; color: #1f6feb; min-width: 0; }
+.pane .btn.link { border-color: transparent; background: none; color: #1a5fd0; min-width: 0; }
 .voice-page fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .voice-page p:empty { display: none; }
-.voice-page select, .voice-page input[type="text"], .voice-page input[type="password"] { flex: 1 1 100%; min-width: 0; font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #cfd3da; border-radius: 7px; }
+.voice-page select, .voice-page input[type="text"], .voice-page input[type="password"] { flex: 1 1 100%; min-width: 0; font: inherit; padding: 6px 9px; color: #1c1e24; background: #fff; border: 1px solid #7d8390; border-radius: 7px; }
 .voice-page .voice-checklist { font-size: 13px; line-height: 1.5; margin: 16px 0 10px; }
 .voice-page .voice-item { padding: 10px 12px; background: #fff; border: 1px solid #e3e5ea; border-radius: 8px; }
 .voice-page .voice-item > span { flex-basis: 100%; }
@@ -671,15 +723,14 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .mode-row .hint { display: block; margin: 3px 0 0 24px; line-height: 1.5; }
 .mode-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0 24px; }
 .mode-key[hidden] { display: none; }
-.mode-key input { flex: 1; min-width: 160px; font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; }
+.mode-key input { flex: 1; min-width: 160px; font: inherit; padding: 6px 9px; border: 1px solid #7d8390; border-radius: 7px; background: #fff; color: #1c1e24; }
 .pane .mode-key .btn { margin-top: 0; }
 .mode-key .alert { flex-basis: 100%; margin: 0; }
 .mode-key .alert:empty, .pane section > p:empty { display: none; }
 .mode-other { padding: 10px 0 0; }
-.model-form { margin: 16px 0; }
 .model-form summary { cursor: pointer; }
 .model-form h3 { display: inline; }
-.model-form { padding: 10px 0; border-top: 1px solid #e3e5ea; }
+.model-form { padding: 12px 0; border-top: 1px solid #e3e5ea; }
 .saved-model { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 9px 12px; font-size: 13px; background: #fff; border: 1px solid #cfd3da; border-radius: 9px; }
 .saved-model .btn { flex: none; margin: 0; }
 .saved-model.on { border-color: #1f6feb; }
@@ -703,6 +754,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .history li[data-outcome="failed"] .summary { color: #b42318; }
 
 @keyframes drop { from { transform: translateY(-8px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes appear { from { opacity: 0; } }
 @keyframes breathe { 50% { opacity: 0.45; } }
 @keyframes radiate {
   from { box-shadow: 0 0 0 0 rgba(255, 176, 50, 0.6); }
@@ -713,13 +765,18 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  /* What works still shows that it does: it pulses where it is. */
+  .steps li[data-state="current"]::before, .welcome .spinner { animation: breathe 2s ease infinite !important; }
 }
 
 /* ---- the model picker, in Settings and the welcome window ------------------ */
 .model-picker fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .model-picker .field-row { grid-template-columns: 90px minmax(0, 1fr); }
 .model-picker .field-row[hidden] { display: none; }
-.model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #cfd3da; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
+.model-picker select, .model-picker input { font: inherit; padding: 6px 9px; border: 1px solid #7d8390; border-radius: 7px; background: #fff; color: #1c1e24; min-width: 0; }
+.model-picker input[aria-invalid="true"] { border-color: #b42318; box-shadow: inset 0 0 0 1px #b42318; background: #fdf3f2; }
+.key-error { grid-column: 2; font-size: 12px; font-weight: 500; color: #b42318; }
+.field-row:has(> .key-error) > .hint.ok { display: none; } /* a refused key is saved as well, which is no help here */
 .model-picker p:empty { display: none; }
 .chatgpt-sign-in .btn { margin-right: 8px; }
 .chatgpt-sign-in .note { display: flex; align-items: center; gap: 12px; }
@@ -732,7 +789,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   padding: 0;
   border: 0;
   background: none;
-  color: #1f6feb;
+  color: #1a5fd0;
   text-decoration: underline;
   cursor: pointer;
 }
@@ -760,7 +817,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 [data-view="welcome"] body { background: #f5f6f8; color: #1c1e24; user-select: text; -webkit-user-select: text; }
 /* The root scrolls, as in the settings window: the window has a fixed height and some pages are taller. */
 [data-view="welcome"] { color: #1c1e24; overflow-y: auto; }
-.welcome { padding: 28px 36px 32px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
+.welcome { padding: 28px 36px 16px; display: flex; flex-direction: column; gap: 4px; min-height: 100vh; box-sizing: border-box; }
 .welcome-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; color: #1c1e24; }
 .welcome-brand img { width: 22px; height: 22px; border-radius: 6px; flex: none; }
 .welcome h1 { font-size: 22px; letter-spacing: -0.3px; margin: 10px 0 6px; }
@@ -770,7 +827,8 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .welcome .step-mark { width: 16px; height: 3px; border-radius: 2px; background: #d5d8de; }
 .welcome .step-mark.done { background: rgba(31, 111, 235, 0.45); }
 .welcome .step-mark.on { background: #1f6feb; }
-.welcome .actions { display: flex; gap: 10px; margin: 14px 0 4px; }
+/* At the end of a page longer than the window, the buttons stay in view. */
+.welcome .actions { display: flex; gap: 10px; position: sticky; bottom: 0; margin: 10px 0 0; padding: 10px 0; background: #f5f6f8; }
 .welcome .btn { color: #1c1e24; background: #fff; border-color: #cfd3da; }
 .welcome .btn:hover:not(:disabled) { background: #f3f5f8; border-color: #b7bec9; }
 .welcome .btn.primary { background: #1f6feb; color: #fff; border-color: transparent; }
@@ -830,7 +888,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
   padding: 1px 7px;
   border-radius: 999px;
   background: rgba(26, 127, 55, 0.12);
-  color: #1a7f37;
+  color: #14602c;
 }
 .welcome .verify-box {
   margin-top: 10px;
@@ -869,6 +927,8 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .past-head[aria-expanded="true"] .past-request { white-space: pre-wrap; overflow-wrap: anywhere; }
 .past-when, .past-meta { font-size: 12px; color: var(--meta); }
 .past-when { flex: none; }
+.past-outcome { font-weight: 600; color: var(--text); }
+.past li[data-outcome="failed"] .past-outcome { color: var(--red); }
 .past-body { padding: 0 10px 10px 29px; font-size: 13px; line-height: 19px; }
 .past-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .past-body .past-meta { margin: 2px 0 8px; }

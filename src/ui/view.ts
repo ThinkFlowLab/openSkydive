@@ -156,6 +156,8 @@ interface ButtonSpec {
   listens?: boolean;
   /** It takes a pointer's click however short it has been there (`Aim`). */
   atOnce?: true;
+  /** Words right before it: the key that does the same. */
+  beside?: string;
 }
 
 type ButtonName = keyof UiText["bar"]["buttons"];
@@ -176,9 +178,13 @@ const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "tooltip">> = {
 
 const barText = ({ uiLocale }: OverlayState): UiText["bar"] => textIn(uiLocale).bar;
 const tooltipOf = (state: OverlayState, name: string, help: string): string => fill(barText(state).tooltip, { name, help });
+/** Stop has its key beside it, unless another app has that key. */
+const keyBeside = (state: OverlayState, name: ButtonName): Pick<ButtonSpec, "beside"> =>
+  name === "stop" && !state.keyTrouble.stop ? { beside: barText(state).line.stopKey } : {};
+
 function own(state: OverlayState, name: ButtonName): ButtonSpec {
   const { label, help } = barText(state).buttons[name];
-  return { label, tooltip: tooltipOf(state, label, help), ...BUTTONS[name] };
+  return { label, tooltip: tooltipOf(state, label, help), ...BUTTONS[name], ...keyBeside(state, name) };
 }
 
 interface FailureRecovery {
@@ -331,6 +337,8 @@ class FixedButton {
 interface PlacedButton {
   key: string;
   node: HTMLButtonElement;
+  /** The button, after the words beside it if it has any. */
+  parts: HTMLElement[];
   spot: string;
   since: number;
   waits: boolean;
@@ -402,16 +410,18 @@ class ButtonRow {
       if (this.aim.meantFor(button.since, button.waits)) this.emit(intent);
       else this.aim.missed(button.node);
     };
-    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), waits: letsAgentAct(spec.intent), ...now };
+    const node = buttonFor(spec, send, hint);
+    const parts = spec.beside === undefined ? [node] : [el("span", { class: "keys", "aria-hidden": "true" }, [spec.beside]), node];
+    const button: PlacedButton = { key, node, parts, waits: letsAgentAct(spec.intent), ...now };
     return button;
   }
 
   /** Puts new buttons around those that stay, which never leave the page: a browser drops the press on one that does. */
   private place(before: PlacedButton[]): void {
-    for (const button of before) if (!this.placed.includes(button)) button.node.remove();
-    this.placed.forEach(({ node }, i) => {
+    for (const button of before) if (!this.placed.includes(button)) for (const part of button.parts) part.remove();
+    this.placed.flatMap(({ parts }) => parts).forEach((part, i) => {
       const at = this.node.children.item(i);
-      if (at !== node) this.node.insertBefore(node, at);
+      if (at !== part) this.node.insertBefore(part, at);
     });
   }
 }
@@ -1182,7 +1192,11 @@ function shownLine(state: OverlayState, size: PillSize): PillLine {
   return words === "" ? line : { ...line, title: quoted(words) };
 }
 
-/** One steady line, more for a question or a failure, in one of three widths: it is built once and only its words change. */
+/** What the person asked for, under a question about it. */
+const askedLine = (state: OverlayState): string =>
+  state.phase === "confirm" && state.request !== "" ? fill(barText(state).line.asked, { request: firstLine(inSentenceCase(state.request)) }) : "";
+
+/** One steady line, more for a question or a failure, as wide in all of them: it is built once and only its words change. */
 class Pill {
   private pressedWords = false;
   private redraw: () => void = () => {};
@@ -1192,6 +1206,7 @@ class Pill {
   private readonly title: HTMLElement;
   private readonly tag: Optional;
   private readonly meta: Optional;
+  private readonly asked: Optional;
   private readonly buttons: ButtonRow;
   private readonly cloud: HTMLElement;
   private readonly deaf = el("span", { class: "deaf", "data-part": "not-listening", role: "img" }, [icon("micOff")]);
@@ -1211,6 +1226,7 @@ class Pill {
     this.row = el("div", { class: "pill-row" }, [grip, this.cloud, this.dot, this.title, this.deaf, this.buttons.node]);
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.deaf);
+    this.asked = new Optional(this.row, el("span", { class: "asked", "data-part": "asked" }), () => this.deaf);
     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
     this.node.addEventListener("mouseleave", () => this.redraw());
     root.addEventListener("pointerdown", (event) => (this.pressedWords = event.target === this.title));
@@ -1246,6 +1262,9 @@ class Pill {
     this.tag.update(line.tag);
     this.meta.update(line.meta);
     setAttr(this.meta.node, "title", line.meta || null);
+    const asked = askedLine(state);
+    this.asked.update(asked);
+    setAttr(this.asked.node, "title", asked || null);
     this.buttons.update(this.withMic(state, line.buttons), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
     this.showNewest(line.title === quoted(saying));
@@ -1377,6 +1396,13 @@ function voiceLine(state: OverlayState, voice: VoiceInfo, labels: KeyLabels): st
   return awaitsInvite(state) && line !== "" ? line : (voice.stopped ?? voice.held ?? line);
 }
 
+/** How far this step is. The last one is cut short by a pause; one that has another after it is done. */
+function stepState(state: OverlayState, step: number | null): "current" | "held" | "done" {
+  if (step !== state.steps.length - 1) return "done";
+  if (state.phase === "paused") return "held";
+  return state.phase === "working" ? "current" : "done";
+}
+
 interface StepLine {
   title: string;
   dry: boolean;
@@ -1477,6 +1503,8 @@ class Panel {
   /** Said by a screen reader: the box shows it only while it is empty. */
   private readonly listeningSaid = el("p", { class: "sr-only", "data-part": "listening-said", role: "status" });
   private readonly tools: HTMLElement;
+  /** That what dictation hears runs by itself. */
+  private readonly runsNote = el("span", { class: "runs-note", "data-part": "runs-note" });
   /** The mode the task runs in, while the row of modes is away. */
   private readonly runMode = el("span", { class: "tag", "data-part": "run-mode" });
   private readonly voiceNote: HTMLElement;
@@ -1643,7 +1671,7 @@ class Panel {
     this.stepsMore.addEventListener("click", () => {
       const id = this.last?.phase === "confirm" ? (this.last.confirm?.id ?? "") : "";
       this.stepsUnfoldedFor = this.stepsUnfoldedFor === id ? "" : id;
-      if (this.last !== null) this.updateSteps(this.last, isRunning(this.last.phase));
+      if (this.last !== null) this.updateSteps(this.last);
       this.seenParts.relook();
     });
     // Focusable only from code: where the keyboard focus goes when Show the rest goes, never an answer button.
@@ -1702,6 +1730,7 @@ class Panel {
       this.tools = el("div", { class: "tools" }, [
         this.modeRow = el("div", { class: "modes", role: "group" }, segments),
         el("span", { class: "gap" }),
+        this.runsNote,
         this.historyButton,
         this.settingsButton,
       ]),
@@ -2047,6 +2076,9 @@ class Panel {
   /** The one button that starts and stops listening, with the voice picked in Settings. */
   private updateMic(state: OverlayState, labels: KeyLabels): void {
     setText(this.listeningSaid, this.dictates(state) ? barText(state).mic.listens : "");
+    const runs = this.dictates(state) && !state.midSentence ? barText(state).mic.runs : ""; // the end of a sentence begun before waits in the box
+    setText(this.runsNote, runs);
+    setAttr(this.runsNote, "title", runs || null);
     const on = voiceActive(state) ? "cloud" : this.dictates(state) ? "dictation" : null;
     const usable = micIntent(state) !== null && (on === "cloud" || picksCloud(state) || this.voice.available);
     if (this.mic.disabled === usable) this.mic.disabled = !usable;
@@ -2182,7 +2214,7 @@ class Panel {
     setShown(this.model, model.text !== "");
     const controls = running ? [...(state.phase === "paused" || guideFinished(state) ? [] : pauseWith(own(state, "pause"))), own(state, "stop")] : [];
     this.nowButtons.update(controls, labels);
-    this.updateSteps(state, running);
+    this.updateSteps(state);
     this.updateAsk(state, labels);
     this.updateResult(state, labels);
   }
@@ -2191,7 +2223,7 @@ class Panel {
    * Rows are added as steps come; earlier rows are kept, never drawn again. A new instruction the agent read shows
    * among them, after the steps that came before it.
    */
-  private updateSteps(state: OverlayState, running: boolean): void {
+  private updateSteps(state: OverlayState): void {
     const rows = this.steps.children;
     const lines = stepLines(state);
     while (rows.length > lines.length) rows[rows.length - 1]?.remove();
@@ -2202,9 +2234,9 @@ class Panel {
         this.steps.append(row);
       }
       setText(row, line.title);
-      const current = running && line.step === state.steps.length - 1 && state.phase === "working";
-      setAttr(row, "data-state", current ? "current" : "done");
-      setAttr(row, "aria-current", current ? "step" : null);
+      const how = stepState(state, line.step);
+      setAttr(row, "data-state", how);
+      setAttr(row, "aria-current", how === "current" ? "step" : null);
       setAttr(row, "data-dry", line.dry ? barText(state).dryStep : null);
       setAttr(row, "data-kind", line.step === null ? "instruction" : null);
     });
@@ -2404,6 +2436,7 @@ export function createView(
   const put = (node: HTMLElement): void => {
     if (root.firstChild === node) return;
     if (root.firstChild !== null) aim.swapped();
+    setAttr(root, "data-swapped", root.firstChild === null ? null : "true"); // it does not come in again
     root.replaceChildren(node);
   };
 

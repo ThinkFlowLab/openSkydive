@@ -24,6 +24,7 @@ export const tauriVoiceSetup: VoiceSetupApi = {
     return voiceChatAddress ? { address: voiceChatAddress, model: voiceChatModel ?? "" } : null;
   },
   saveChatServer: (address, model, key) => readable(invoke<void>("save_voice_chat", { address, model, key })),
+  openKeyPage: (provider) => readable(invoke<void>("open_key_page", { provider })),
   check: (source) => readable(invoke<void>("check_voice", { source })),
   models: () => readable(invoke<VoiceModels>("voice_models")),
   download: () => readable(invoke<void>("download_voice_models")),

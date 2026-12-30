@@ -1,0 +1,100 @@
+// What the bar keeps in one place and says in words through a whole task. Where Stop is drawn needs a page with a layout:
+// qa/overlay-webkit checks that on every screen.
+import { beforeEach, expect, it } from "vitest";
+import type { HistoryItem } from "../src/settings/api";
+import { HistoryDrawer } from "../src/ui/historyDrawer";
+import { WholeBar } from "./wholeBar";
+
+let bar: WholeBar;
+beforeEach(() => {
+  localStorage.clear();
+  bar = new WholeBar();
+});
+const text = (selector: string): string | null => bar.part(selector)?.textContent ?? null;
+/** What stands right before Stop. */
+const besideStop = (): string | null | undefined => bar.part("[data-intent=stop]")?.previousElementSibling?.textContent;
+const ask = (): void => bar.says({ type: "confirm", task: bar.state.task, id: "c1", question: "Send this reply?", allow: "Send" });
+const steps = (): (string | undefined)[] => [...bar.root.querySelectorAll<HTMLElement>(".steps li")].map((each) => each.dataset["state"]);
+
+it("says beside Stop which key stops the task, small and open, for as long as it runs", () => {
+  bar.run();
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.do({ type: "open" });
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.pause();
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.do({ type: "stop" });
+  expect(bar.root.textContent).not.toContain("Esc Esc");
+});
+
+it("does not name the key while another app has it", () => {
+  bar = new WholeBar({ keyTrouble: { open: null, stop: true } });
+  bar.run();
+  expect(bar.root.textContent).not.toContain("Esc Esc to stop");
+  expect(text("[data-part=tag]")).toBe("Esc Esc is off");
+});
+
+it("keeps Stop and its key in the page while other buttons come and go", () => {
+  bar.run();
+  const stop = bar.part("[data-intent=stop]");
+  ask();
+  expect([bar.part("[data-intent=stop]") === stop, bar.root.querySelectorAll(".keys").length, besideStop()]).toEqual([true, 1, "Esc Esc to stop"]);
+  bar.done();
+  expect(bar.root.querySelectorAll(".pill .keys").length).toBe(0);
+});
+
+it("shows under a question what the person asked for, and only there", () => {
+  bar.run("reply to Ben\nand send it");
+  expect(text("[data-part=asked]")).toBeNull();
+  ask();
+  expect([text("[data-part=asked]"), bar.part("[data-part=asked]")?.title]).toEqual(["You asked: reply to Ben", "You asked: reply to Ben"]);
+  bar.do({ type: "answer", allow: false });
+  bar.says({ type: "step", task: bar.state.task, n: 2, title: "Closing", dry: false });
+  expect(text("[data-part=asked]")).toBeNull();
+});
+
+it("holds the step that a pause interrupted, and ticks only those before it", () => {
+  bar.run();
+  bar.says({ type: "step", task: bar.state.task, n: 2, title: "Choosing PDF", dry: false });
+  bar.do({ type: "open" });
+  expect(steps()).toEqual(["done", "current"]);
+  bar.pause();
+  expect(steps()).toEqual(["done", "held"]);
+  bar.do({ type: "resume" });
+  bar.says({ type: "resumed", task: bar.state.task });
+  expect(steps()).toEqual(["done", "current"]);
+  bar.done();
+  expect(steps()).toEqual(["done", "done"]);
+});
+
+it("says while dictation listens that the words run by themselves, and not where they do not", () => {
+  const note = (): string => text("[data-part=runs-note]") ?? "";
+  bar.do({ type: "open" });
+  expect(note()).toBe("Runs when you stop talking");
+  bar.do({ type: "typed", text: "a" });
+  expect(note()).toBe("");
+  bar.do({ type: "typed", text: "" }, { type: "toggleMic" });
+  expect(note()).toBe("");
+  bar = new WholeBar();
+  bar.do({ type: "open" });
+  bar.cloudVoice();
+  expect(note()).toBe("");
+});
+
+it("comes in once, and does not come in again as it opens", () => {
+  bar.run();
+  bar.do({ type: "dismiss" }, { type: "close" });
+  bar = new WholeBar();
+  bar.do({ type: "open" });
+  expect(bar.root.dataset["swapped"]).toBeUndefined();
+  bar.run();
+  expect(bar.root.dataset["swapped"]).toBe("true");
+});
+
+it("writes how a task in the history ended, unless it was done", async () => {
+  const item = (outcome: string): HistoryItem => ({ atMs: Date.now(), request: outcome, mode: "act", outcome, summary: "", steps: 1, durationMs: 1 }) as HistoryItem;
+  const drawer = new HistoryDrawer(async () => ["done", "failed", "stopped"].map(item), () => {});
+  drawer.update(true, false, "en");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect([...drawer.node.querySelectorAll(".past-head")].map((each) => each.querySelector(".past-outcome")?.textContent)).toEqual([undefined, "Failed", "Stopped"]);
+});

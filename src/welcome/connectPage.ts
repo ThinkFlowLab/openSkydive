@@ -40,6 +40,29 @@ const NO_SUCH_MODEL: readonly string[] = ["failed.notAvailable", "failed.notAvai
 const isUnknownModel = ({ name, text }: LocalModelStatus): boolean =>
   name === "model_reply" && (codesOf(text).some((code) => NO_SUCH_MODEL.includes(code)) || /\b404\b|not found/i.test(englishOf(text)));
 
+const KEY_REFUSED: readonly string[] = ["failed.keyRefused", "failed.keyRefusedMac"];
+/** Whether the key is all that is wrong: its own field can say that. */
+function onlyKeyRefused(found: LocalModelStatus[]): boolean {
+  const wrong = found.filter((line) => line.status !== "ok");
+  return wrong.length > 0 && wrong.every(({ text }) => codesOf(text).some((code) => KEY_REFUSED.includes(code)));
+}
+
+/** Says at the key's field that the provider refused the key. */
+function refusalAt(field: HTMLInputElement, copy: OnboardingText) {
+  const words = el("span", { class: "key-error", role: "alert" });
+  return {
+    show(provider: string): void {
+      setText(words, fill(copy.keyRefusedBy, { provider }));
+      field.after(words);
+      field.setAttribute("aria-invalid", "true");
+    },
+    hide(): void {
+      words.remove();
+      field.removeAttribute("aria-invalid");
+    },
+  };
+}
+
 /** What came of Connect, between the fields and the buttons. */
 function resultBox({ copy, locale }: ConnectOptions) {
   const status = el("p", { role: "status", "data-part": "verify-status" });
@@ -122,6 +145,8 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     picker.dispatchEvent(new Event(TASKS_CHANGED));
   });
   const connect = picker.querySelector("button[type=submit]") as HTMLButtonElement;
+  const keyField = picker.querySelector("input[type=password]") as HTMLInputElement;
+  const refusal = refusalAt(keyField, copy);
 
   /** Continue stands in for Connect once the model answered. */
   const showConnected = (on: boolean): void => {
@@ -130,10 +155,23 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     setShown(skip, !on);
   };
 
+  function showFound(asked: TaskChoice, verdict: ModelConnectionState, found: LocalModelStatus[]): void {
+    const refused = onlyKeyRefused(found);
+    if (refused) refusal.show(providersFor(route).find(({ id }) => id === asked.model.provider)?.name ?? asked.model.provider);
+    else result.answered(asked, verdict, found);
+    setShown(result.node, !refused);
+    const connected = verdict === "verified";
+    showConnected(connected);
+    if (!connected) setText(connect, copy.tryAgain);
+    if (connected) goOn.focus();
+    else if (refused) keyField.focus();
+  }
+
   async function test(): Promise<void> {
     const mine = (turn = {});
     const stale = (): boolean => mine !== turn || !options.isCurrent();
     const asked = inUse;
+    refusal.hide();
     result.start(asked);
     connect.disabled = true;
     try {
@@ -141,11 +179,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
       if (stale()) return;
       const verdict = classifyModelConnection(found, true);
       options.tested(stillTested(verdict, asked, inUse));
-      result.answered(asked, verdict, found);
-      const connected = verdict === "verified";
-      showConnected(connected);
-      if (connected) goOn.focus();
-      else setText(connect, copy.tryAgain);
+      showFound(asked, verdict, found);
     } catch (failure) {
       if (stale()) return;
       options.tested("not_tested");
@@ -160,6 +194,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     connect.disabled = false;
     setText(connect, copy.connect);
     setShown(result.node, false);
+    refusal.hide();
     showConnected(false);
   };
   picker.addEventListener("input", edited);

@@ -675,7 +675,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async voice(into) {
       into.append(voicePane.node);
-      into.append(dictationToggle(settingsText().keepListening, "keepListening"));
+      const { dictationTitle, keepListening } = settingsText();
+      into.append(el("h3", {}, [dictationTitle]), dictationToggle(keepListening, "keepListening"));
       follow((now) => voicePane.draw(now));
       voicePane.open();
     },

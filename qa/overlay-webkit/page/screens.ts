@@ -144,6 +144,18 @@ function hintCut(node: HTMLElement): boolean {
 /** Whether one of the node's icons is drawn bold. A hidden icon has no width and so no line. */
 const heavy = (node: HTMLElement): boolean => [...node.querySelectorAll(":scope > .glyph")].some((glyph) => tooThick(getComputedStyle(glyph.firstElementChild as Element), glyph.getBoundingClientRect().width));
 
+/** Where Stop is on the bar on the first screen that has it. */
+let stopPlace: string | null = null;
+/** Whether Stop is elsewhere on the bar than on the screens before: a hand on its way to it would miss it. */
+function stopMoved(drawn: HTMLElement[]): boolean {
+  const stop = drawn.find((node) => node.dataset["intent"] === "stop");
+  if (stop === undefined) return false;
+  const [own, bar] = [stop.getBoundingClientRect(), root.getBoundingClientRect()];
+  const place = `${Math.round(own.left - bar.left)}, ${Math.round(own.top - bar.top)}`;
+  stopPlace ??= place;
+  return place !== stopPlace;
+}
+
 const named = (node: HTMLElement): string => wordsOf(node) || node.getAttribute("placeholder") || node.getAttribute("aria-label") || node.textContent?.trim() || node.tagName;
 let shown = "";
 const screens = {
@@ -165,7 +177,7 @@ const screens = {
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
       ["not visible", unseen], ["covered", covered], ["thick icon", heavy],
     ];
-    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...errors];
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...(stopMoved(drawn) ? ["Stop moved"] : []), ...errors];
   },
   /** The part of the page that has something on it. */
   extent(): number[] {

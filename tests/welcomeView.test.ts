@@ -1123,3 +1123,47 @@ it("says that a model is saved and not tested where the check could not run", as
   await click("Not now");
   expect(root.textContent).toContain("saved. Connection not tested.");
 });
+
+describe("a key that the provider refused", () => {
+  const answer = (code: string): LocalModelStatus => ({ name: "model_reply", status: "missing", text: { text: "Model reply: E1", say: { code: "core.setup.reply.failed", values: { reason: { text: "E1", say: { code, values: {} } } } } }, fix: null, tested: true });
+  const key = (): HTMLInputElement => root.querySelector<HTMLInputElement>("input[type=password]")!;
+  const box = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=model-verify]")!;
+  const said = (): string[] => [...root.querySelectorAll(".key-error")].map((each) => each.textContent ?? "");
+  let rows: LocalModelStatus[];
+  let checks: number;
+  const connect = async (...first: LocalModelStatus[]): Promise<void> => {
+    [rows, checks] = [first, 0];
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => (checks++, rows), storeKey: async () => void (api.keyFound = true) });
+    await start();
+    await connectTo("anthropic");
+    key().value = "sk-test";
+    await click("Connect");
+  };
+
+  it.each(["failed.keyRefused", "failed.keyRefusedMac"])("is said at its field, which gets the keyboard, until it is changed: %s", async (code) => {
+    await connect({ name: "model", status: "ok", text: "fine", fix: null, tested: true }, answer(code));
+    expect([said(), key().getAttribute("aria-invalid"), document.activeElement === key(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], "true", true, true]);
+    expect(button("Try again").disabled).toBe(false);
+    key().value = "sk-other";
+    key().dispatchEvent(new Event("input", { bubbles: true }));
+    expect([said(), key().hasAttribute("aria-invalid"), button("Connect").disabled]).toEqual([[], false, false]);
+  });
+
+  it("is said again after the next try, once", async () => {
+    await connect(answer("failed.keyRefused"));
+    await click("Try again");
+    expect([checks, said()]).toEqual([2, ["Anthropic refused this key. Paste a new one."]]);
+  });
+
+  it("leaves the box to every other failure, also beside a refused key", async () => {
+    await connect(answer("failed.keyRefused"), answer("failed.noCredits"));
+    expect([said(), box().hidden]).toEqual([[], false]);
+  });
+
+  it("goes once the model answers", async () => {
+    await connect(answer("failed.keyRefused"));
+    rows = [{ name: "model_reply", status: "ok", text: "fine", fix: null, tested: true }];
+    await click("Try again");
+    expect([said(), key().hasAttribute("aria-invalid"), button("Continue").hidden]).toEqual([[], false, false]);
+  });
+});

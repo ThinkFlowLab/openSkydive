@@ -39,7 +39,7 @@ it("offers Change to a task that runs once there is something to change", () => 
   expect([shown(".mic", ".run"), bar.part(".run")?.dataset["chip"]]).toEqual([[".run"], "Change · Enter"]);
 });
 
-it("names every icon and mode with its key, and prints no key on the bar", () => {
+it("names every icon and mode with its key, which only Stop has printed beside it", () => {
   bar.do({ type: "open" }, { type: "typed", text: "a" });
   expect(chips()).toEqual(["Run · Enter", "Act · ⌘1", "Background · ⌘2", "Dry run · ⌘3", "Guide · ⌘4", "History · ⌘Y", "Settings · ⌘,", "Collapse · ⌥Space"]);
   bar.do({ type: "typed", text: "" });

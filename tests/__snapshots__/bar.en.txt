@@ -17,6 +17,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -33,6 +35,8 @@ data-chip: Collapse · K1
 - placeholder: Listening… try “list my windows”
 - title: Stop listening
 - data-chip: Stop listening · K2
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Listening
 + placeholder: Type what to do, or click the mic to talk
 + title: Start listening
@@ -111,6 +115,8 @@ data-chip: Collapse · K1
 + title: Stop listening
 + aria-label: Microphone
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 
 ## empty box after a first task, not listening
@@ -118,6 +124,8 @@ data-chip: Collapse · K1
 - placeholder: Listening… say or type what to do
 - title: Stop listening
 - data-chip: Stop listening · K2
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Listening
 + placeholder: Type what to do
 + title: Start listening
@@ -197,12 +205,16 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening (D1)
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 
 ## cloud voice hears words over typed ones
 (as before, but)
 - placeholder: Listening… try “list my windows”
 - title: Stop listening (D1)
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Listening
 + placeholder: Speak or type, like “list my windows”
 + title: Stop listening
@@ -286,6 +298,8 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 
 ## mode guide
@@ -367,6 +381,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -421,11 +437,15 @@ data-chip: Collapse · K1
 + Act · 1 step · 12s
 + Edit and run again
 + plan the trip
++ Failed
++ ·
 + Tuesday
 + Failed
 + Dry run · 22 steps
 + Edit and run again
 + open the notes
++ Stopped
++ ·
 + Feb 13, 2025
 + Stopped
 + Guide · 0 steps · 1h 1m
@@ -439,11 +459,15 @@ data-chip: Collapse · K1
 - Act · 1 step · 12s
 - Edit and run again
 - plan the trip
+- Failed
+- ·
 - Tuesday
 - Failed
 - Dry run · 22 steps
 - Edit and run again
 - open the notes
+- Stopped
+- ·
 - Feb 13, 2025
 - Stopped
 - Guide · 0 steps · 1h 1m
@@ -468,6 +492,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -520,6 +545,7 @@ Paused
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -563,6 +589,7 @@ Paused: a step may have clicked 'E1' (text on the screen), which you were not as
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -630,6 +657,7 @@ The agent has your change.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -716,6 +744,8 @@ data-chip: Collapse · K1
 - aria-label: Mute spoken replies
 - data-chip: Mute spoken replies
 + placeholder: Listening… try “list my windows”
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Voice stopped with the agent. Turn Cloud voice on again.
 + Listening
 
@@ -1007,6 +1037,7 @@ data-chip: Collapse · K1
 ## the bar stays unclickable
 title: openSkydive could not be made clickable again: the bar may not take clicks (HTTP 401); Esc may still be held (HTTP 401). Restart it if it stays so.
 openSkydive could not be made clickable again: the bar may not take clicks (HTTP 401); Esc may still be held (HTTP 401). Restart it if it stays so.
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1033,6 +1064,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1069,6 +1102,7 @@ Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1144,6 +1178,8 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 + Your settings could not be read
 + Check your provider, model ID, server address, or API key in Settings → Models.
@@ -1181,6 +1217,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1228,6 +1266,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1275,6 +1315,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1296,6 +1338,7 @@ Thinking: export the report
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1312,6 +1355,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1325,6 +1369,7 @@ step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1341,6 +1386,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1356,6 +1402,7 @@ Working
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1372,6 +1419,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1386,6 +1434,7 @@ step 1
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1402,6 +1451,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1473,6 +1523,7 @@ step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1490,6 +1541,7 @@ title: export the report
 export the report
 Sharing: A1
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1505,6 +1557,7 @@ step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1523,6 +1576,7 @@ export the report
 title: maker/m1
 m1
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1538,6 +1592,7 @@ step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1556,6 +1611,7 @@ export the report
 title: gemini-live-1: a realtime model decides each step
 Streaming · Gemini Live
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1571,6 +1627,7 @@ step 2
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1589,6 +1646,7 @@ export the report
 title: qwen3.8-omni-1: a realtime model decides each step
 Qwen Omni · realtime
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1605,6 +1663,7 @@ title: Guide · 1 of 2
 Guide · 1 of 2
 title: Next: You did this one: go on.
 Next
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1620,6 +1679,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1637,6 +1697,7 @@ title: Guide · Step 1
 Guide · Step 1
 title: Done: You did this one: go on.
 Done
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1650,6 +1711,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1669,6 +1731,7 @@ title: Request waits for Done
 Request waits for Done
 title: Done: You did this one: go on.
 Done
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1721,6 +1784,7 @@ Paused
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1751,10 +1815,13 @@ data-chip: Expand · K1
 ## question, pill
 title: send it?
 send it?
+title: You asked: export the report
+You asked: export the report
 title: send
 send
 title: Skip
 Skip
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1765,6 +1832,8 @@ data-chip: Expand · K1
 ## question, panel
 (as before, but)
 - title: send it?
+- title: You asked: export the report
+- You asked: export the report
 - title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
 - aria-label: Expand
 - data-chip: Expand · K1
@@ -1786,10 +1855,13 @@ data-chip: Expand · K1
 ## question collapsed
 title: Needs your OK
 Needs your OK
+title: You asked: export the report
+You asked: export the report
 title: Review: Shows the whole question. You can allow it there.
 Review
 title: Skip
 Skip
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1806,6 +1878,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1840,10 +1913,13 @@ title: Needs your OK
 Needs your OK
 title: Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
+title: You asked: export the report
+You asked: export the report
 title: Review: Shows the whole question. You can allow it there.
 Review
 title: Skip
 Skip
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1881,6 +1957,7 @@ Not allowed yet: the task is paused. Say “continue”, then answer the questio
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2042,6 +2119,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -2098,6 +2177,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -2247,6 +2328,7 @@ Sending your change…
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2361,6 +2443,8 @@ data-chip: Collapse · K1
 + title: Stop listening
 + aria-label: Microphone
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Starting cloud voice with Qwen.
 + title: Mute spoken replies
 + aria-label: Mute spoken replies
@@ -2370,6 +2454,8 @@ data-chip: Collapse · K1
 ## cloud voice waits for quiet
 (as before, but)
 - placeholder: Listening… try “list my windows”
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Starting cloud voice with Qwen.
 - Listening
 + placeholder: Wait for GPT-Live to connect or type
@@ -2419,6 +2505,7 @@ title: Cloud voice on
 Listening
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2456,6 +2543,7 @@ title: Cloud voice on
 Hearing you
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2493,6 +2581,7 @@ title: Cloud voice on
 Waiting for Qwen…
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2530,6 +2619,7 @@ title: Cloud voice on
 Speaking
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2567,6 +2657,7 @@ title: Cloud voice on
 Waiting for a reply…
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2641,12 +2732,16 @@ data-chip: Collapse · K1
 - aria-label: Mute spoken replies
 - data-chip: Mute spoken replies
 + placeholder: Listening… try “list my windows”
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Cloud voice could not connect, so it is off.
 + Listening
 
 ## GPT-Live waits
 (as before, but)
 - placeholder: Listening… try “list my windows”
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Cloud voice could not connect, so it is off.
 - Listening
 + placeholder: Wait for the microphone or type
@@ -2747,6 +2842,7 @@ data-chip: Mute spoken replies
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2765,6 +2861,7 @@ title: Cloud voice on
 Cloud voice on
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2811,6 +2908,7 @@ Request queued. Open the panel for options.
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2860,6 +2958,7 @@ title: Yes, that is right
 Yes, that is right
 title: No, that is wrong
 No, that is wrong
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2908,6 +3007,7 @@ title: Yes, that is right
 Yes, that is right
 title: No, that is wrong
 No, that is wrong
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2953,6 +3053,7 @@ data-chip: Expand · K1
 - title: export the report
 - export the report
 - 0:00
+- Esc Esc to stop
 - title: Stop: Ends the task at once. Its key works in any app.
 - aria-label: Stop
 - data-chip: Stop
@@ -3011,6 +3112,7 @@ data-chip: Expand · K1
 - data-chip: Stop listening
 + title: I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
 + I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
++ Esc Esc to stop
 + title: Stop: Ends the task at once. Its key works in any app.
 + aria-label: Stop
 + data-chip: Stop
@@ -3072,6 +3174,7 @@ Paused. Repeat your change, or Resume
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -3105,6 +3208,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -3160,6 +3265,7 @@ aria-label: What to do
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -3173,6 +3279,7 @@ data-chip: Collapse · K1
 (as before, but)
 - Working
 - placeholder: Change course: type and press Enter
+- Esc Esc to stop
 - title: Stop: Ends the task at once. Its key works in any app.
 - aria-label: Stop
 - data-chip: Stop
@@ -4315,6 +4422,8 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Cloud voice is off in Private mode
 + Listening
 
@@ -4416,6 +4525,8 @@ data-chip: Collapse · K1
 ## voiceLink.failed
 (as before, but)
 - placeholder: Listening… try “list my windows”
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Could not connect to GPT-Live.
 - Listening
 + placeholder: Type, or speak to try the voice again
@@ -4557,6 +4668,7 @@ title: Cloud voice on
 Cloud voice on
 title: allowed
 allowed
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -5182,6 +5294,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -5585,10 +5698,13 @@ data-chip: Collapse · K1
 ## ask.question, pill
 title: E1?
 E1?
+title: You asked: export the report
+You asked: export the report
 title: send
 send
 title: Skip
 Skip
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -6306,6 +6422,7 @@ Working
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
