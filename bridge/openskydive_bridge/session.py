@@ -73,7 +73,8 @@ from .runs_commands import Reader
 SOUND_READ_TIMEOUT_S = 2.0
 SETTING_READ_TIMEOUT_S = 5.0
 _Found = TypeVar("_Found")
-TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
+TARGET_READ_TIMEOUT_S = 2.0  # a busy Mac can take 0.6 s to name the window in front
+TARGET_READ_WITHOUT_ESC_S = 0.3  # the same wait while the app has let go of Esc, and Esc Esc cannot stop the task
 BRAIN_PRIVATE = Message("failed.privateMode")
 
 log = logging.getLogger(__name__)
@@ -804,7 +805,7 @@ class Session:
     async def _may_show_a_video(self, command: Command) -> bool:
         """A browser's window is full screen too while its video is, and the video stays over the page when only the window leaves."""
         try:
-            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+            target = await self._read_window(command)
         except Exception:  # noqa: BLE001 - an unread window may be a browser
             return True
         return target is None or window_size.shows_web_pages(target.app, target.program)
@@ -1110,16 +1111,27 @@ class Session:
             return None
         return read.for_request(command.x11_target)
 
+    async def _read_window(self, command: Command) -> Target | None:
+        without_esc = self._run is not None and self._run.keys.held
+        limit = TARGET_READ_WITHOUT_ESC_S if without_esc else TARGET_READ_TIMEOUT_S
+        return await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), limit)
+
+    async def _window_to_start_in(self, command: Command) -> Target | None:
+        try:
+            target = await self._read_window(command)
+        except Exception as error:  # noqa: BLE001 - without a window the agent finds it
+            log.warning("The window in front was not read for an instant command: %s", type(error).__name__)
+            return None
+        if target is None:
+            log.warning("No window was in front for an instant command")
+        return target
+
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
-        try:
-            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
-        except (TimeoutError, Exception):
-            target = None
-        target = instant_mod.target_of(intent.command, target)
+        target = instant_mod.target_of(intent.command, await self._window_to_start_in(command))
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
@@ -1230,7 +1242,7 @@ class Session:
             if self._instant_target is None:
                 return Message("done.windowUnread")
             try:
-                current = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+                current = await self._read_window(command)
             except TimeoutError:
                 return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed

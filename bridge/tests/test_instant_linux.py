@@ -193,7 +193,7 @@ def test_the_bar_returns_the_keyboard_once(monkeypatch, pid: int | None, first: 
     waits = []
 
     def switch(window: int, seconds: float) -> bool:
-        assert window == first and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        assert window == first and 0 < seconds < 0.3
         waits.append(window)
         display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[9])
         return pid is not None
@@ -619,7 +619,7 @@ async def test_typed_close_after_approval(monkeypatch, prompt, window, pid, titl
     display = Display()
 
     def returned(current, seconds):
-        assert current == prompt and 0 < seconds < session_mod.TARGET_READ_TIMEOUT_S
+        assert current == prompt and 0 < seconds < 0.3
         display._of.update(_NET_WM_PID=[pid], _NET_ACTIVE_WINDOW=[window], _NET_WM_NAME=[title])
         return True
 

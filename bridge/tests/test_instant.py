@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import inspect
 import io
+import itertools
+import json
 import sys
 import time
 import weakref
@@ -33,6 +35,7 @@ from openskydive_bridge.instant import (
 from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.runs_commands import Apps
 from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.server import serve
 from openskydive_bridge.session import Session
 
 
@@ -988,6 +991,104 @@ async def test_acceptance_stop_during_slow_recheck_aborts_immediately_without_di
     finally:
         release_recheck.set()
         await session.close()
+
+
+SLOWEST_READ_SEEN_S = 0.627  # macOS on a busy GitHub Mac, where the median is about 0.04
+
+
+def _session_with_slow_read(slow: int, seconds: float, planner, desktop: FakeDesktop, events: list[Event]) -> Session:
+    """The window in front is Chrome's; read number ``slow`` takes this long to say so."""
+    reads = itertools.count(1)
+
+    def read() -> Target:
+        if next(reads) == slow:
+            time.sleep(seconds)
+        return Target("Google Chrome", window=101, title="Tab 1")
+
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=read)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    return session
+
+
+@pytest.mark.asyncio
+async def test_a_busy_computer_that_names_the_window_late_still_gets_the_command():
+    events, desktop, planner = [], FakeDesktop(), FailIfCalledPlanner()
+    session = _session_with_slow_read(1, SLOWEST_READ_SEEN_S, planner, desktop, events)
+    await session.handle(Command("start", {"task": "t-late", "text": "zoom in", "mode": "act"}))
+    await _wait_for(events, "done")
+    assert len(desktop.calls) == 1
+    assert planner.calls == 0
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_esc_is_given_back_soon_when_the_window_is_named_late_before_a_key():
+    """While a key step runs, Esc Esc cannot stop the task."""
+    events, given = [], []
+    desktop, planner = FakeDesktop(), FailIfCalledPlanner()
+    session = _session_with_slow_read(2, SLOWEST_READ_SEEN_S, planner, desktop, events)
+    heard = session._emit
+
+    def on_event(event: Event) -> None:
+        if event.type == "keys":
+            given.append((event.fields["active"], time.monotonic()))
+        heard(event)
+
+    session._emit = on_event
+    await session.handle(Command("start", {"task": "t-esc", "text": "zoom in", "mode": "act"}))
+    done = await _wait_for(events, "done")
+    assert [active for active, _ in given] == [True, False]
+    assert given[1][1] - given[0][1] < SLOWEST_READ_SEEN_S - 0.1
+    assert desktop.calls == []
+    assert "timed out" in done.fields["summary"]
+    await session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("halt,ending", [("stop", "stopped"), ("pause", "paused")])
+async def test_a_halt_that_comes_while_the_window_is_read_sends_nothing(halt, ending):
+    events, desktop, planner = [], FakeDesktop(), FailIfCalledPlanner()
+    session = _session_with_slow_read(1, SLOWEST_READ_SEEN_S, planner, desktop, events)
+    lines: asyncio.Queue[str] = asyncio.Queue()
+    server = asyncio.create_task(serve(lines.get, session))
+    lines.put_nowait(json.dumps({"dir": "command", "type": "start", "task": "t-halt", "text": "zoom in", "mode": "act"}) + "\n")
+    await asyncio.sleep(0.1)
+    lines.put_nowait(json.dumps({"dir": "command", "type": halt, "task": "t-halt"}) + "\n")
+    await _wait_for(events, ending)
+    await asyncio.sleep(0.1)
+    assert desktop.calls == []
+    assert planner.calls == 0
+    lines.put_nowait("")
+    await server
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_is_never_named_leaves_the_command_to_the_agent_and_says_so_in_the_log(monkeypatch, caplog):
+    monkeypatch.setattr(session_mod, "TARGET_READ_TIMEOUT_S", 0.05)
+    events, desktop, planner = [], FakeDesktop(), RecordingPlanner()
+    session = _session_with_slow_read(1, 0.3, planner, desktop, events)
+    with caplog.at_level("WARNING", logger=session_mod.__name__):
+        await session.handle(Command("start", {"task": "t-never", "text": "zoom in", "mode": "act"}))
+        await _wait_for(events, "done")
+    assert desktop.calls == []
+    assert len(planner.queries) == 1
+    assert "The window in front was not read" in caplog.text and "TimeoutError" in caplog.text
+    assert "zoom in" not in caplog.text
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_no_window_in_front_is_said_in_the_log(caplog):
+    planner, desktop, events = RecordingPlanner(), FakeDesktop(), []
+    session = Session(planner, lambda _: None, confirm=True, driving=Driving(desktop, lambda _: None), scope=EveryApp(),
+                      instant=True, instant_target=lambda: None)
+    session._emit = session._to_the_app(_auto_ack_keys(session, events))
+    with caplog.at_level("WARNING", logger=session_mod.__name__):
+        await session.handle(Command("start", {"task": "t-none", "text": "zoom in", "mode": "act"}))
+        await _wait_for(events, "done")
+    assert "No window was in front for an instant command" in caplog.text
+    await session.close()
 
 
 @pytest.mark.asyncio
