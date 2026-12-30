@@ -64,7 +64,8 @@ first (in its Safe mode), and such a step waits until the user picks Allow or Sk
 The first content block is JSON: outcome is "ran", "not_run" (with a note: the user chose Skip, or
 the task is a dry run or a guide, so the step was shown and not done), "stopped_by_user" (Esc Esc;
 end your work), "failed", "no_task" or "no_answer". After it come the text and screenshots the code
-produced. If the user moves the mouse the task pauses and this call waits until they resume.
+produced. If the user moves the mouse the task pauses (in background mode only during a step that
+takes over the mouse and keyboard) and this call waits until they resume.
 
 In guide mode nothing is clicked: name the spot to click as computer.point((x, y)) in pixels of
 your latest screenshot and openSkydive circles it for the user.
@@ -103,7 +104,7 @@ def _add_drive_tools(server: FastMCP, remote: RemoteControl) -> None:
         mode: "act" does the steps; "background" does them without bringing the app to the front, so
         the user can go on working: use App and Element calls such as app.element(7).click(), because
         input through computer itself, such as computer.click, takes over the user's mouse and
-        keyboard and brings the app forward; "dry" shows each step as a plan and clicks nothing; "guide"
+        keyboard and brings the app forward, as any input to an app may on Linux; "dry" shows each step as a plan and clicks nothing; "guide"
         shows the user where to click so they do it themselves. Refused while another task runs,
         whoever started it. End with finish. The task is ended when you disconnect,
         and 30 seconds after you cancel a call unless you make another; then call begin again.

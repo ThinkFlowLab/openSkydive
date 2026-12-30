@@ -29,6 +29,7 @@ class FakeApp:
         self.received = []
         self.first_lines = []
         self.busy = False
+        self.runs_in = None  # the mode it starts tasks in, whatever was asked
         self.mode_refusal = None  # why the overlay keeps its mode
         self.task = None
         self._ids = count(1)
@@ -66,7 +67,7 @@ class FakeApp:
                 message = json.loads(line)
                 self.received.append(message)
                 if message.get("type") in ("run_task", "begin") and self.answers:
-                    await self._answer(writer, message["mode"])
+                    await self._answer(writer, self.runs_in or message["mode"])
                 if message.get("type") == "set_mode" and self.answers:
                     kept = {"type": "mode_kept", "reason": self.mode_refusal}
                     await self._tell(writer, json.dumps(kept if self.mode_refusal else {"type": "mode_set"}))

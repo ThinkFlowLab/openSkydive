@@ -49,6 +49,14 @@ async def test_a_task_driven_in_background_is_asked_for_and_reported_as_one():
         await remote.close()
 
 
+async def test_the_mode_reported_is_the_one_the_app_started_the_task_in():
+    async with FakeApp() as app:
+        app.runs_in = "act"
+        remote, started = await begun(app, mode="background")
+        assert started["mode"] == (await remote.task_status())["mode"] == "act"
+        await remote.close()
+
+
 async def test_background_cannot_be_set_for_the_persons_own_tasks():
     remote = RemoteControl(absent)
     with pytest.raises(BadRequest) as error:

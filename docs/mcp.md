@@ -120,7 +120,7 @@ where it is, and you go on using the computer. These still need you, or your mou
 
 - A step that uses the real mouse or keyboard, such as a click at a point on the screen, brings its app forward. In Safe
   mode it asks first. On Linux any input to an app counts as such a step. Your mouse and keyboard pause the task only while
-  such a step runs; Esc Esc stops it at any time.
+  such a step runs; Esc Esc stops it at any time. With `OPENSKYDIVE_BACKGROUND_INPUT=1` on Windows, such a step is refused.
 - On Windows a `run_task` that is an [instant command](using.md#instant-commands-no-model-call), such as "next tab", uses the
   real keyboard on the window in front, without that question.
 - A question waits in the overlay for your Allow or Skip, and `task_status` says `waiting_for_user`. The agent cannot
@@ -128,7 +128,7 @@ where it is, and you go on using the computer. These still need you, or your mou
 
 `wait: false` is a separate choice: it returns the task's id at once, and the task still runs in Act unless `mode` says
 otherwise. `task_status` and the result of `run_task` name the `mode` that openSkydive started the task in. It is left out
-for a task that you started, or continued after its end.
+for a task that you started, or continued after its end, and for one that this connection did not start.
 
 On Windows, an Act task with the default agent returns `outcome: "failed"` and `blocked: "session-locked"`
 when Windows reports a locked session, or `blocked: "app-modal"` for a recognized Word recovery prompt or
@@ -146,7 +146,7 @@ model you set up in openSkydive judges whether a step deletes for good or pays, 
 [go to that model's provider](privacy.md). What the agent says of your wishes does not count, so openSkydive asks before every step
 judged to pay, before one it could not judge, and before input to an app that the agent has not read yet. In Private mode, or with
 no such model, nothing is sent and openSkydive asks as in Safe mode. When it reads the app again to judge a step, the
-agent gets that text with the step's answer. Using the mouse pauses it, and Esc Esc stops it: the agent's waiting `act` then returns `stopped_by_user`. Only one task runs at a time,
+agent gets that text with the step's answer. Using the mouse pauses it (in Background only during a step that takes over the mouse and keyboard), and Esc Esc stops it: the agent's waiting `act` then returns `stopped_by_user`. Only one task runs at a time,
 whoever started it.
 
 A task that an agent drives, or waits for with `run_task`, does not outlive that agent. When the agent disconnects, the
