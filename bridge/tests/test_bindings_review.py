@@ -15,7 +15,8 @@ from openskydive_bridge import element_check
 from openskydive_bridge.app_bindings import App, Bindings, resolve
 from openskydive_bridge.authorizer import MENU_CLOSES
 from openskydive_bridge.element_check import ElementCheck, Target
-from openskydive_bridge.element_labels import ElementLabels, without_element_reads
+from openskydive_bridge.element_labels import ElementLabels, identity, without_element_reads
+from openskydive_bridge.gate import _role_and_name
 from openskydive_bridge.live_brain import translate
 from openskydive_bridge.plan_runner import Reply
 from openskydive_bridge.task_outcome import TaskOutcome
@@ -229,6 +230,30 @@ def test_a_renamed_or_other_element_is_not_the_same(before, now):
     from openskydive_bridge.element_labels import same_element
 
     assert not same_element([before], [now])
+
+
+@pytest.mark.parametrize("words, same", [
+    ("button  Pay\tnow", "button Pay now"),
+    ("row Paid [24 button Undo]", "row Paid"),
+    ("button Pay, Description: go to it", "button Pay"),
+    ('text field Value: "abc"', "text field"),
+    ("button (focused) Pay (2)", "button Pay (2)"),
+    ('row (selected) Paid, Value: "a" [24 button Undo]', "row Paid"),
+])
+def test_each_mark_alone_is_left_out_of_what_identifies_an_element(words, same):
+    assert identity(words) == same
+
+
+@pytest.mark.parametrize("line, told", [
+    ('button  "Pay  now"', ("button", "Pay now")),
+    ("Button Pay, Value: 3", ("button", "Pay")),
+    ("button (focused) Pay", ("button", "Pay")),
+    ("check box [on] Paid", ("check box", "Paid")),
+    ("link Pay (a), Description: b (c)", ("link", "Pay")),
+    ("button Pay, now", ("button", "Pay, now")),
+])
+def test_each_mark_alone_is_left_out_of_a_role_and_name(line, told):
+    assert _role_and_name(line) == told
 
 
 # ---- 5. only a driver's read of one element is cut out of a result ------------------------------------------------

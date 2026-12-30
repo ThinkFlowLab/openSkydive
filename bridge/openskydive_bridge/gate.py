@@ -289,7 +289,11 @@ _LETTERS = re.compile(r"(?:[^\W\d_]|[\u0900-\u0903\u093a-\u094f\u0951-\u0957\u09
 
 
 def _role_and_name(line: str) -> tuple[str, str]:
-    words = " ".join(_STATE.sub(" ", _TAIL.sub("", line)).replace('"', " ").split())
+    # A whole tree comes by here, and most lines have none of the marks that these patterns need.
+    words = _TAIL.sub("", line) if "," in line else line
+    if "(" in words or "[" in words:
+        words = _STATE.sub(" ", words)
+    words = " ".join(words.replace('"', " ").split())
     lowered = words.casefold()
     for role in _ROLES:
         if lowered == role or lowered.startswith(role + " "):

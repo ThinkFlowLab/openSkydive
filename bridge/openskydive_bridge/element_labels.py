@@ -1176,6 +1176,8 @@ def own_words(words: str) -> str:
 def identity(words: str) -> str:
     """An element's role and name (what identifies it), as the driver writes them before its attributes, without its
     states and without what changes as it is used (a field's value, its selected text)."""
+    if " [" not in words and ": " not in words and "(" not in words:  # a whole tree comes by here, and most are plain
+        return " ".join(words.split())
     head = _ATTRIBUTE.split(own_words(words), 1)[0]
     head = _USED_FIELD.split(head, 1)[0]
     return " ".join(_STATES.sub("", head, count=1).split())
