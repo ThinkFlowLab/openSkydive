@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from .test_live_voice import LiveEvent, _ended_while_speaking, call
+from .test_live_voice import App, LiveEvent, _ended_while_speaking, call
 from .test_session import Overlay, Scripted
 
 
@@ -216,5 +216,19 @@ async def test_windows_lock_cannot_be_reported_as_success(monkeypatch, when):
         assert calls == ([] if when == "start" else [1])
         assert app.events[-1].fields["reason"].code == "failed.sessionLocked"
         assert not app.of("done")
+    finally:
+        await app.session.close()
+
+
+async def test_idle_transcript_without_a_call_is_offered_for_review():
+    app = App()
+    try:
+        await app.voice_on()
+        await app.speak("打开备忘录")
+        await app.backend.says(LiveEvent("turn_done"))
+        (intent,) = app.of("voice_intent")
+        assert intent.fields["note"].code == "voiceSaid.notSubmitted"
+        assert intent.fields["heard"] == "打开备忘录" and not intent.fields["done"]
+        assert not app.of("voice_request")
     finally:
         await app.session.close()

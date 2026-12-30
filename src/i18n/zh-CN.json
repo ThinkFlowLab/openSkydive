@@ -1153,6 +1153,7 @@
       "notSentPaused": "没有发送：“{words}”。任务已暂停：说“继续”，或点击“继续”",
       "notSentLost": "没有发送：“{words}”。{lost}",
       "notCaught": "没听清",
+      "notSubmitted": "指令未提交。请核对文字后提交，或重新说一遍。",
       "sayAgain": "没听清，请再说一遍",
       "sayAgainWords": "已听到“{words}”，指令未执行。请重说或输入完整指令。",
       "undelivered": "没听清，任务已暂停，请再说一遍",
