@@ -232,6 +232,10 @@ On Windows, the ZIP command reads the selected file in Downloads. It checks the 
 and selection again before saving the ZIP beside the original. The archive contains the file name and contents.
 Guide and Dry run leave the selection unread. A service that syncs Downloads can copy the ZIP elsewhere.
 
+On Windows, a request naming several Desktop files and a new Desktop folder can run locally. After confirmation,
+openSkydive checks the named files, creates the folder, moves the files without overwriting and checks their identities.
+It does not read their contents. If interrupted, files already moved stay in the new folder. Desktop sync can copy the changes.
+
 On Windows, the rename command reads the active Explorer selection twice. It opens the selected
 download to verify its identity and requests permission to rename it. Guide and Dry run skip these checks.
 The selection can change after the last check. Sync services can copy the new name to other devices.

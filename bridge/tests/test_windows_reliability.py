@@ -147,3 +147,103 @@ def test_windows_setup_stops_at_failed_tool_and_restores_location(tmp_path, stag
     )
     assert result.returncode == 1 and message.encode() in result.stdout, result
     assert b"Done." not in result.stdout
+
+
+_FILES = ("演示_会议记录.txt", "演示_截图.png", "演示_数据.csv")
+_FOLDER = "演示归档_20261229"
+_MOVE = f"On the Desktop, create a folder {_FOLDER} and move these three files into it: {', '.join(_FILES)}."
+_MOVE_ZH = f"在桌面新建文件夹{_FOLDER}，并将{'、'.join(_FILES)}移动到该文件夹。"
+
+
+@pytest.mark.parametrize("words,allow", [(_MOVE, True), (_MOVE_ZH, True), (_MOVE, False), (_MOVE, None)])
+async def test_move_desktop_files_as_one_confirmed_task(tmp_path, monkeypatch, words, allow):
+    from pathlib import Path
+    from openskydive_bridge import selected_rename, session, windows_folders
+    from openskydive_bridge.protocol import Command
+    from tests.test_instant import _wait_for
+    from tests.test_local_answers import Told
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    for name in (*_FILES, "other.txt"):
+        (desktop / name).write_text(name, encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(windows_folders, "known_folder", lambda *args: desktop)
+    monkeypatch.setattr(session, "PLATFORM", "win32")
+    if sys.platform != "win32":
+        def move(item, target, original, allowed):
+            return allowed() and item.rename(target) == target
+
+        monkeypatch.setattr(selected_rename, "move", move)
+    trial = Told()
+    try:
+        await trial.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
+        event = await _wait_for(trial._events, "confirm", "done", "failed")
+        assert event.type == "confirm" and not (desktop / _FOLDER).exists()
+        assert all(name in event.fields["question"] for name in (*_FILES, _FOLDER))
+        if allow is None:  # Confirmation cannot outlive a change of privacy mode.
+            for on in (True, False):
+                await trial.session.handle(Command("private_mode", {"on": on}))
+        await trial.session.handle(Command("answer", {"id": event.fields["id"], "allow": allow is not False}))
+        end = await _wait_for(trial._events, "done", "failed")
+        assert end.type == ("done" if allow else "failed")
+        assert not trial.planner.queries and not trial.desktop.calls
+        assert (desktop / _FOLDER).exists() == bool(allow)
+        assert (desktop / "other.txt").exists()
+        for name in _FILES:
+            assert (desktop / name).exists() != bool(allow)
+            assert (desktop / (_FOLDER if allow else "") / name).read_text(encoding="utf-8") == name
+    finally:
+        await trial.session.close()
+
+
+@pytest.mark.parametrize("words", [
+    _MOVE.replace(_FILES[0], "archive.zip"),
+    _MOVE.replace(_FILES[0], "../note.txt"), _MOVE.replace(_FILES[0], "CON.txt"),
+    _MOVE.replace(_FILES[0], _FILES[1]), _MOVE.replace("three", "two"),
+    _MOVE.replace(_FOLDER, "D:/Other"), _MOVE + " Then delete the folder.",
+    _MOVE_ZH.replace(_FILES[0], "*.txt"), _MOVE_ZH.replace(_FILES[0], "foo:bar.txt"),
+])
+def test_no_batch_for_ambiguous_or_unsafe_names(words):
+    from openskydive_bridge.desktop_move import parse
+
+    assert parse(words) is None
+
+
+@pytest.mark.parametrize("case", ["taken", "missing", "directory", "interrupted", "not_moved"])
+def test_batch_cannot_overwrite_or_claim_partial_success(case, tmp_path, monkeypatch):
+    from pathlib import Path
+    from openskydive_bridge import desktop_move, selected_rename, windows_folders
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(windows_folders, "known_folder", lambda *args: desktop)
+    target = desktop / _FOLDER
+    for name in _FILES:
+        (desktop / name).touch()
+    if case == "taken":
+        target.mkdir()
+        (target / _FILES[0]).write_bytes(b"existing")
+    if case in ("missing", "directory"):
+        (desktop / _FILES[-1]).unlink()
+        if case == "directory":
+            (desktop / _FILES[-1]).mkdir()
+
+    def move(item, destination, original, allowed):
+        if case == "not_moved":
+            return True
+        assert case == "interrupted" and item.name == _FILES[0]
+        item.rename(destination)
+        return True
+
+    monkeypatch.setattr(selected_rename, "move", move)
+    try:
+        assert not desktop_move.move(list(_FILES), _FOLDER, lambda: (desktop / _FILES[0]).exists())
+    except OSError:
+        assert case in ("taken", "missing")
+    if case == "taken":
+        assert (target / _FILES[0]).read_bytes() == b"existing"
+    if case in ("missing", "directory"):
+        assert not target.exists()
+    assert (desktop / _FILES[1]).exists()

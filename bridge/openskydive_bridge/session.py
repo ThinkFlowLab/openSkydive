@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, driver_patches, mac_player, named_here, open_first, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, desktop_move, driver_patches, mac_player, named_here, open_first, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -36,7 +36,7 @@ from .page_focus import PageFocus
 from .preamble import private_preamble, with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
-from .openjiuwen_shapes import AgentFailed
+from .openjiuwen_shapes import AgentFailed, NothingSent
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather
@@ -64,7 +64,7 @@ from .undo_log import KEEP_S, UndoLog
 from .undo_words import asks_undo
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
-from .task_outcome import TaskOutcome
+from .task_outcome import TaskOutcome, reported_write_failure
 from .textedit_save import TextEditSave
 from .pointer import Box
 from .run import CALL_ENDED, NOTHING_CHANGED, Run
@@ -545,7 +545,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._move_files, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -913,6 +913,31 @@ class Session:
         if chinese:
             title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
         return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
+
+    async def _move_files(self, command: Command) -> bool:
+        if PLATFORM != "win32" or not self._answers or not self._remote_request_allowed(command):
+            return False
+        if not (batch := desktop_move.parse(command.text)):
+            return False
+        folder, names = batch
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = Message("step.moveFiles", name=folder, files=", ".join(names))
+        result = Message("done.movedFiles", name=folder)
+        if chinese:
+            title = title.worded(f"在桌面新建文件夹“{folder}”并移入{'、'.join(names)}")
+            result = result.worded(f"文件已移入桌面文件夹“{folder}”。")
+        page = Page(folder, title, result, chinese)
+
+        async def confirm_move(question: Message) -> bool:
+            # Skipping this one step leaves the entire request undone, including for MCP callers.
+            if not await self._confirm_local(question):
+                raise NothingSent(Message("done.skipped", title=title))
+            if self._desktop_epoch() != self._desktop_start:
+                raise NothingSent(Message("done.interrupted"))
+            return True
+
+        make = partial(AskingAgent, title, confirm_move, page)
+        return await self._send_through(make, command, partial(desktop_move.move, names))
 
     async def _rename_selected(self, command: Command) -> bool:
         if self._rename is None or not self._remote_request_allowed(command):
@@ -2280,6 +2305,9 @@ class Session:
                 return
             if not run.ended and self._mode == "act" and (reason := authorize.not_done()):
                 run.incomplete(reason)
+                return
+            if not run.ended and self._mode == "act" and reported_write_failure(authorize.app_request, summary):
+                run.incomplete(Message("done.and", summary=Message("failed.agentFailed"), note=summary))
                 return
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
