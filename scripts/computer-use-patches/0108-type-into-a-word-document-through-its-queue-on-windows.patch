@@ -13,6 +13,7 @@ What: on Windows text typed into a Word document never arrived, and the receipt 
   In a list Word starts the new line with a label or an indent, and Enter on an empty item only ends the list. A line that
   starts like that counts as the break. When the caret may be in a new line but the break cannot be seen, the text goes on
   after 0.9 s, and after 0.25 s at each further break. It stops only while the caret is still in the line before the break.
+  Line breaks alone that cannot be seen are reported as that, not as a lost text.
   Plain keys for the document go through the queue or are refused, and are never sent past it.
   Read from Word 16 on Windows 11, without typing: _WwG answers 0 to WM_GETDLGCODE and is a Document with a TextPattern
   and no ValuePattern. That typed text arrives, also in a list, has to be confirmed in Word by hand. Another program can use the
@@ -24,10 +25,10 @@ Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
 Needs: 0033, 0091, 0092 and 0102.
 Remove when: the pinned commit posts text to windows of the class _WwG, or Word takes text that is sent to it.
-Test: tests/native/windows/WindowKeyboardTests.cs (TextInADocument, LinesInAList, PasteInADocument)
+Test: tests/native/windows/WindowKeyboardTests.cs (TextInADocument, LinesInAList, OnlyALineBreak, PasteInADocument)
 
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index 528acf0..b62e930 100644
+index 528acf0..e2ccaae 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -510,7 +510,7 @@ namespace ComputerUse.Windows
@@ -70,18 +71,19 @@ index 528acf0..b62e930 100644
                      var starts = op.VirtualKeyboard ? TextBoundary.Starts(text) : null;
                      // A voluntary stop after the first UTF-16 unit should
                      // yield at the next text element. Keep identity checks
-@@ -665,7 +666,32 @@ namespace ComputerUse.Windows
+@@ -665,7 +666,33 @@ namespace ComputerUse.Windows
                      }
                      // Read after the selection, which is not the text's doing.
                      var field = text.Length == 0 ? null : receiver as INativeWindowTextEffect;
 -                    taken = route != null ? route.Changed : field == null ? null : field.ObserveText(text, r, out secret);
 +                    string caret = body ? route.Caret() : null;
-+                    taken = body ? () => CaretText.Differs(caret, route.Caret(), text) :
++                    int unseen = DocumentBody.UnseenBreakMs;
++                    bool onlyBreaks = text.Trim('\r', '\n').Length == 0;
++                    taken = body ? () => onlyBreaks && unseen != DocumentBody.UnseenBreakMs ? null : CaretText.Differs(caret, route.Caret(), text) :
 +                        route != null ? route.Changed : field == null ? null : field.ObserveText(text, r, out secret);
 +                    // Windows puts the character of a posted key behind all that
 +                    // is in the queue already. The document has to show the
 +                    // break before the next character is sent.
-+                    int unseen = DocumentBody.UnseenBreakMs;
 +                    Action breakLine = () => {
 +                        string line = route.Caret();
 +                        key = receiver.ResolveKey(13, r);
@@ -104,7 +106,7 @@ index 528acf0..b62e930 100644
                      var continuation = receiver as INativeWindowTextContinuation;
                      double yieldBy = 0;
                      bool firstTyped = false;
-@@ -704,6 +730,16 @@ namespace ComputerUse.Windows
+@@ -704,6 +731,16 @@ namespace ComputerUse.Windows
                          while (i < scalarEnd)
                          {
                              char unit = text[i++];
@@ -121,7 +123,7 @@ index 528acf0..b62e930 100644
                              send(unit == '\r' || unit == '\n' ? breakMessage : 0x0102u, unit, 1);
                              continuingElement = op.VirtualKeyboard;
                          }
-@@ -786,10 +822,12 @@ namespace ComputerUse.Windows
+@@ -786,10 +823,12 @@ namespace ComputerUse.Windows
                  }
                  finished = true;
                  bool? changed = taken == null || !attempted ? true :
@@ -137,7 +139,7 @@ index 528acf0..b62e930 100644
                          TextEffect.Accepted;
                  if (differs != null && attempted)
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
-index 0281543..20e29e6 100644
+index 0281543..6e47dd7 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowQueuedText.cs
 @@ -2,6 +2,7 @@
@@ -185,7 +187,7 @@ index 0281543..20e29e6 100644
 +        // A paste is a key with Ctrl, sent past the window's queue.
 +        internal const string NoPaste =
 +            "a paste does not reach a Word document, so nothing was pasted; use type_text on the app in a computer_use call, " +
-+            "which keeps the line breaks";
++            "which keeps the line breaks, and press_key(\"Tab\") for a tab";
 +        internal const string NotTaken =
 +            "the document shows no change before its caret, so it may not hold the text; read the document before you type " +
 +            "again. If the text is not there, click in the document where it goes, then use type_text on the app";
@@ -405,10 +407,10 @@ index 22d6998..6b7c87b 100644
                  // authorized this unit. Sample ownership after those waits.
                  bool down = message == 0x100 || message == 0x104;
 diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
-index 64f6290..1f360ab 100644
+index 64f6290..ffab5bc 100644
 --- a/tests/native/windows/WindowKeyboardTests.cs
 +++ b/tests/native/windows/WindowKeyboardTests.cs
-@@ -20,10 +20,119 @@ namespace ComputerUse.Windows
+@@ -20,10 +20,120 @@ namespace ComputerUse.Windows
          public TextRoute RouteText(string text, Request request)
          {
              textQueries++;
@@ -461,6 +463,7 @@ index 64f6290..1f360ab 100644
 +            joined.Expect(0x102, 0x100, 0x101);
 +            Check(joined.wasLost);
 +            LinesInAList();
++            OnlyALineBreak();
 +            PasteInADocument();
 +            // One that does not say what it holds is typed into all the same.
 +            var silent = new WindowKeyboardTests { documentText = _ => null };
@@ -528,7 +531,7 @@ index 64f6290..1f360ab 100644
          // What a UWP content window shows at each look after a key; the last one stays. null: another kind of window.
          bool?[] looks;
          int looked, observations;
-@@ -195,6 +304,48 @@ namespace ComputerUse.Windows
+@@ -195,6 +305,64 @@ namespace ComputerUse.Windows
              Check(text.observations == 0);
          }
  
@@ -549,6 +552,20 @@ index 64f6290..1f360ab 100644
 +            }
 +        }
 +
++        // Enter alone ends a list, which the text before the caret does not show. No text was lost.
++        static void OnlyALineBreak()
++        {
++            foreach (string text in new[] { "\r", "\r\r", "\n" })
++            {
++                var list = new WindowKeyboardTests { documentText = _ => "First\rSecond\r" };
++                var typed = list.Dispatch("insert", text, true);
++                Check(typed != null && Equals(typed["detail"], TextEffect.Unknown) && list.Sent() == new String('\r', text.Length));
++            }
++            var lost = new WindowKeyboardTests { documentText = _ => "First\rSecond\r", lost = DocumentBody.NotTaken };
++            lost.Dispatch("insert", "\rEnd", true);
++            Check(lost.wasLost);
++        }
++
 +        // A paste chord is a sent key too. The reason says what works, and no other way to paste is offered.
 +        static void PasteInADocument()
 +        {
@@ -564,7 +581,9 @@ index 64f6290..1f360ab 100644
 +                bool offered = Wire.Array(facts["primitives"]).Any();
 +                Check(offered == (name == "Edit") && window.messages.Count == 0);
 +                if (!offered) Check(((string)facts["unavailableReason"]).Contains("nothing was pasted") &&
-+                                    ((string)facts["unavailableReason"]).Contains("use type_text"));
++                                    ((string)facts["unavailableReason"]).Contains("use type_text") &&
++                                    // type_text refuses a tab and names paste.
++                                    ((string)facts["unavailableReason"]).Contains("press_key(\"Tab\") for a tab"));
 +            }
 +        }
 +        string windowClass;
@@ -577,7 +596,7 @@ index 64f6290..1f360ab 100644
          // A window without a text field takes characters in its own message loop.
          static void QueuedCharacters()
          {
-@@ -391,6 +542,7 @@ namespace ComputerUse.Windows
+@@ -391,6 +559,7 @@ namespace ComputerUse.Windows
              probe.Expect(0x102, 0x102, 0x102, 0x102, 0x102);
              Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
              QueuedCharacters();
@@ -585,7 +604,7 @@ index 64f6290..1f360ab 100644
              KeyWithoutEffect();
              TextWithoutEffect();
              SecretTextTaken();
-@@ -1263,7 +1415,8 @@ namespace ComputerUse.Windows
+@@ -1263,7 +1432,8 @@ namespace ComputerUse.Windows
              catch (Failure error)
              {
                  refusal = error is DirectedNotSent ? error.Message : null;
@@ -595,7 +614,7 @@ index 64f6290..1f360ab 100644
                        rejectReservation && error.Code == "input_unavailable" && error.Message == "reservation failed" ||
                        cancel != null && error.Code == "cancelled" ||
                        onStroke == "document" && error.Code == "input_unavailable" ||
-@@ -1286,13 +1439,14 @@ namespace ComputerUse.Windows
+@@ -1286,13 +1456,14 @@ namespace ComputerUse.Windows
          }
  
          public INativeWindowKeyboardReceiver ResolveKeyboard(Dictionary<string, object> t, string[] w, string k, KeyboardSession active, Request r)
@@ -612,7 +631,7 @@ index 64f6290..1f360ab 100644
              return this;
          }
          bool pasteKey;
-@@ -1370,7 +1524,7 @@ namespace ComputerUse.Windows
+@@ -1370,7 +1541,7 @@ namespace ComputerUse.Windows
              values.Add(value);
              if (slowFirstUnit && values.Count == 1) Thread.Sleep(270);
              if (cancel != null && values.Count == 1) cancel.Cancel();
