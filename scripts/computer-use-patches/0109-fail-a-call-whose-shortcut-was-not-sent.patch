@@ -4,13 +4,18 @@ What: a shortcut that never reached a window could look like a success, in two w
      that the key was dispatched. For Word they are now refused like Ctrl+S, with the reason and "The shortcut was not
      sent".
   2. On every system, code that caught the error of a refused shortcut ended as a call that went well, with no word of
-     it: "Completed (no output)". Now such a call fails with that error. It names the shortcut and says that the code
-     went on, and it keeps its output. What it read is compared before the next action by number (0009), as for any call
-     that ran to its end. A shortcut that the same call then sent to the same window is no failure, however the code wrote
-     it, and neither is a plain key, such as an Escape that the code can do without. The same shortcut sent to another app
-     or window changes nothing. Neither does one sent through the computer, which goes to whatever is in front, nor one
-     for the app that names no window when the refused one did. A name that cannot be read is no failure once a later
-     shortcut was sent to the same window: it is taken for a slip that the code put right.
+     it: "Completed (no output)". Now such a call fails with that error and keeps its output. What it read is compared
+     before the next action by number (0009), as for any call that ran to its end.
+     A shortcut that the same call later sent to the same window is no failure. The driver compares the window that it
+     resolved for each press, so it does not matter whether the code named an element, a window number or neither, or how
+     it wrote the shortcut. The same shortcut sent to another app or window changes nothing, and neither does one sent
+     through the computer, which goes to whatever is in front. A press without a window number for which the driver found no
+     window is made up for by the same shortcut in any window of that app. A name that cannot be read is taken for a slip,
+     which any later shortcut sent to the same window puts right. A plain key, such as an Escape that the code can do
+     without, is no failure either.
+     A call that fails for such a press names the presses that were not sent and where they were meant to go, and the
+     shortcuts that it did send, or may have sent, and where, so that a caller does not send them twice. Each list has at
+     most 10 entries and then a count.
 Default behaviour changed: yes, as above. No key is sent that was not sent before.
 Systems: 1 on Windows, 2 on all three.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
@@ -20,27 +25,20 @@ Remove when: the pinned commit reports both itself.
 Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 72badc4..79e6341 100644
+index 72badc4..863ca2b 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -12,6 +12,7 @@ import sys
+@@ -11,7 +11,9 @@ import re
+ import sys
  import time
  import weakref
++from collections.abc import Mapping
  from functools import wraps
 +from inspect import unwrap
  from typing import Literal
  from urllib.parse import quote
  from uuid import uuid4
-@@ -36,7 +37,7 @@ from computer_use.interaction.agent.requests import (
- )
- from computer_use.interaction.requests import ComputerInput
- from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
--from computer_use.native.contracts import Intent
-+from computer_use.native.contracts import Binding, Intent
- from computer_use.native.scopes import is_place
- from computer_use.session import ask_first
- from computer_use.protocol.captures import discard_visual_text
-@@ -44,6 +45,7 @@ from computer_use.protocol.primitives import nonempty
+@@ -44,6 +46,7 @@ from computer_use.protocol.primitives import nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
  from computer_use.session import events
  from computer_use.session import real_keys
@@ -48,22 +46,36 @@ index 72badc4..79e6341 100644
  from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
  from computer_use.session.operations import operation
-@@ -200,6 +202,23 @@ def _key(key, controller):
+@@ -200,6 +203,37 @@ def _key(key, controller):
          raise local_failure(str(error)) from error
  
  
-+def _place(handle, window):
-+    """Where a press goes. One through the computer goes to whatever is in front, which is no known place of an app."""
++def _place(handle, number, target):
++    """Where a shortcut goes: ``target`` is what the driver resolved for it, or None when the press ended before that."""
 +    # The handles share this module's bindings, not a public accessor.
 +    # pylint: disable=protected-access
 +    match handle:
 +        case App():
-+            return handle._instance, window
-+        case Element(_snapshot={"binding": Binding(surface=surface)}):
-+            return handle._owner._instance, surface
++            owner = handle
 +        case Element():
-+            return handle._owner._instance, None
-+    return None, None
++            owner = handle._owner
++            if target is None and isinstance(handle._snapshot, Mapping):
++                target = handle._snapshot["binding"]
++        case _:
++            return unsent_keys.Place(None, None, "whatever was in front")
++    instance, window = owner._instance, None
++    if target is not None:
++        window = (target.session, target.instance, target.surface)
++        number = next((ref for ref, root in instance.windows.items() if root == target.root_window), number)
++    elif number is not None:
++        controller = handle._controller
++        try:
++            identity = controller.interfaces.windows.resolve(number, controller.transport.session).identity
++            window = (controller.transport.session, identity.instance, identity.surface)
++        except ComputerUseError:
++            pass  # No window has this number, so only the number itself can be compared.
++    said = (instance.name or instance.selector)[:unsent_keys.LONGEST_NAME]
++    return unsent_keys.Place(instance, window, said if number is None else f"{said}, window {number}")
 +
 +
 +_noted = unsent_keys.noted(unwrap(_key), _place)  # a chord held back by ask_first can be read all the same
@@ -72,7 +84,7 @@ index 72badc4..79e6341 100644
  def _on_windows(controller):
      platform = getattr(getattr(controller, "transport", None), "platform", None)
      return platform == "windows" or (platform is None and sys.platform == "win32")
-@@ -408,6 +427,7 @@ class Computer:
+@@ -408,6 +442,7 @@ class Computer:
          return self._global_input("insert", {"text": text})
  
      @synchronous
@@ -80,7 +92,7 @@ index 72badc4..79e6341 100644
      def press_key(self, key):
          return self._global_input("key", {"key": _key(key, self._controller)})
  
-@@ -1151,6 +1171,7 @@ class App:
+@@ -1151,6 +1186,7 @@ class App:
  
      @_on_bound_app
      @synchronous
@@ -88,7 +100,7 @@ index 72badc4..79e6341 100644
      def press_key(self, key, *, window=None, observe="default"):
          _window(window)
          if observe not in ("default", "none"):
-@@ -1323,6 +1344,7 @@ class Element:
+@@ -1323,6 +1359,7 @@ class Element:
          return self._act("paste", dict(text=text))
  
      @synchronous
@@ -96,54 +108,165 @@ index 72badc4..79e6341 100644
      def press_key(self, key):
          return self._act("key", {"key": _key(key, self._controller)})
  
+diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
+index f408163..718291b 100644
+--- a/computer_use_engine/interaction/agent/pipeline.py
++++ b/computer_use_engine/interaction/agent/pipeline.py
+@@ -47,6 +47,7 @@ from computer_use.native.scopes import (
+ from computer_use.pipeline import Contract, Effect
+ from computer_use.pipeline.core import Node
+ from computer_use.protocol.element_path import element_path
++from computer_use.session import unsent_keys
+ from computer_use.session.cursors import TextCursors
+ from computer_use.session.events import explicit_observation_completed
+ from computer_use.session.interfaces import (
+@@ -896,15 +897,18 @@ class AgentInterfacePipeline:
+         if select_key_context:
+             command_target = self._application_command_target(ui, parameters.get("key"))
+             if command_target is not None:
++                unsent_keys.goes_to(command_target)
+                 return await self.write.arun(ExecuteAction(ui, intent, command_target), control)
+         # pylint: disable-next=protected-access
+         target = target or self.keyboard_context(ui, require_observed=ui._anchor is None)
++        unsent_keys.goes_to(target)
+         identity = WindowIdentity(target.root_window, target.surface, target.instance)
+         directory = await refresh(self.controller, ui)
+         if select_key_context:
+             root = self._refreshed_key_root(ui, identity, directory)
+             if root is not None:
+                 target = root
++                unsent_keys.goes_to(target)
+                 identity = WindowIdentity(root.root_window, root.surface, root.instance)
+         require_identity(ui, identity, current=True)
+         # pylint: disable-next=protected-access
+@@ -920,6 +924,7 @@ class AgentInterfacePipeline:
+         *, global_input=False, by_number=False,
+     ) -> ActionResult:
+         """Act on an element; one given by number is first checked against what was last seen of it (element_baseline)."""
++        unsent_keys.goes_to(snapshot["binding"])
+         if by_number:
+             from computer_use.session import element_baseline
+ 
 diff --git a/computer_use_engine/session/unsent_keys.py b/computer_use_engine/session/unsent_keys.py
 new file mode 100644
-index 0000000..bb09ce2
+index 0000000..1c877f2
 --- /dev/null
 +++ b/computer_use_engine/session/unsent_keys.py
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,145 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
-+"""The shortcuts of the call under way that were not sent. Its code can catch that error, and the call then looks like one that did it all."""
++"""The shortcuts that the call under way pressed. Its code can catch the error of one that was not sent, and the call then looks like one that did it all."""
 +
 +from __future__ import annotations
 +
++from collections import Counter
++from contextvars import ContextVar
++from dataclasses import dataclass
 +from functools import wraps
-+from typing import Any, Awaitable, Callable
++from typing import TYPE_CHECKING, Any, Awaitable, Callable
 +
 +from computer_use.errors import ComputerUseError
 +
-+Chord = tuple[frozenset[str], str]
-+Place = tuple[object, object]  # the application, compared by identity, and which of its windows
-+Press = Callable[..., Awaitable[Any]]
++if TYPE_CHECKING:
++    from computer_use.native.contracts import Binding
 +
-+# In the worker: by where the shortcut was meant to go and by the chord, however the code wrote it, until the same one is sent
-+# there. A chord of None is for a name that cannot be read: it may be a slip that the code puts right with the next shortcut, so
-+# any shortcut that is sent there ends it. The application is kept beside it, so that its id names no other one. None between
-+# calls: nobody would ask.
-+_unsent: dict[tuple[int, object, Chord | None], tuple[str, ComputerUseError, object]] | None = None
++Chord = tuple[frozenset[str], str]
++Press = Callable[..., Awaitable[Any]]
++# In each list of one message, which has to keep room for the reason: so many shortcuts, and so many characters of a name.
++_MOST_NAMED, LONGEST_NAME = 10, 40
++
++
++@dataclass(frozen=True)
++class Place:
++    """Where a press went or was meant to go."""
++
++    application: object  # compared by identity; None for whatever is in front
++    window: tuple[str, str, str] | None  # what the driver tells a window by; None when it found none
++    said: str
++
++
++@dataclass
++class _Pressed:
++    key: str  # as the code wrote it
++    chord: Chord | None  # None for a name that cannot be read
++    handle: object
++    number: object  # the window number that the code gave
++    place_of: Callable[[Any, Any, Binding | None], Place]
++    target: Binding | None = None
++    sent: bool = False
++    error: ComputerUseError | None = None
++
++    @property
++    def unsent(self) -> bool:
++        return self.error is not None and self.error.effect == "none"
++
++    @property
++    def place(self) -> Place:
++        """Worked out when it is asked for: the press itself can be what tells the handle its app."""
++        return self.place_of(self.handle, self.number, self.target)
++
++    def made_up_for_by(self, later: _Pressed) -> bool:
++        """Whether the later press sent this shortcut after all, to the same window. A name that cannot be read is taken for a slip,
++        which any shortcut sent there puts right."""
++        if not later.sent or self.chord is not None and self.chord != later.chord:
++            return False
++        meant, went = self.place, later.place
++        if meant.window is not None:
++            return meant.window == went.window
++        # No window was found for this one. Without a number any window of the app will do.
++        return meant.application is went.application and self.number in (None, later.number)
++
++
++_presses: list[_Pressed] | None = None  # in the worker; None between calls, where nobody would ask
++_under_way: ContextVar[_Pressed | None] = ContextVar("computer_use_shortcut_under_way", default=None)
 +
 +
 +def run_started() -> None:
-+    global _unsent
-+    _unsent = {}
++    global _presses
++    _presses = []
 +
 +
 +def run_ended() -> None:
-+    global _unsent
-+    _unsent = None
++    global _presses
++    _presses = None
 +
 +
-+def first() -> tuple[str, ComputerUseError] | None:
-+    """The shortcut as the code wrote it, and its error."""
-+    return next(((key, error) for key, error, _application in (_unsent or {}).values()), None)
++def goes_to(target: Binding) -> None:
++    """The driver resolved the window of the input under way."""
++    pressed = _under_way.get()
++    if pressed is not None:
++        pressed.target = target
 +
 +
-+def went_on(key: str) -> str:
-+    return f"This press of {key} was not sent. The code went on after this error: what it did before and after it stands."
++def failure(error: BaseException | None) -> tuple[ComputerUseError, str] | None:
++    """For a call that ended with this error, or with none: the error of a shortcut that was not sent, and what to say beside it."""
++    presses = _presses or []
++    said = []
++    if error is not None:
++        missed = [each for each in presses if each.error is error and each.unsent]
++    else:
++        missed = [each for number, each in enumerate(presses)
++                  if each.unsent and not any(each.made_up_for_by(later) for later in presses[number + 1:])]
++    if not missed:
++        return None
++    if error is None:
++        said.append(f"Presses that were not sent: {_named(missed)}. The code went on after this error: "
++                    "what it did before and after it stands.")
++    for what, some in (("sent", [each for each in presses if each.sent]),
++                       ("may have sent", [each for each in presses if not each.sent and not each.unsent])):
++        if some:
++            said.append(f"Shortcuts that this call {what}: {_named(some)}. Do not press them again because of this error.")
++    return missed[0].error, "\n".join(said)
 +
 +
-+def noted(normalize: Callable[[Any, Any], str], place_of: Callable[[Any, Any], Place]) -> Callable[[Press], Press]:
++def _named(presses: list[_Pressed]) -> str:
++    counts = Counter(f"{each.key[:LONGEST_NAME]} to {each.place.said}" for each in presses)
++    named = [f"{what} ({count} times)" if count > 1 else what for what, count in counts.items()]
++    more = [f"and {len(named) - _MOST_NAMED} more"] if len(named) > _MOST_NAMED else []
++    return "; ".join([*named[:_MOST_NAMED], *more])
++
++
++def noted(normalize: Callable[[Any, Any], str], place_of: Callable[[Any, Any, Binding | None], Place]) -> Callable[[Press], Press]:
 +    """Around a ``press_key(self, key)``. A plain key is left out: code often tries one, such as Escape, that it can do without."""
 +
 +    def chord_of(key: object, controller: object) -> Chord | None:
@@ -156,28 +279,27 @@ index 0000000..bb09ce2
 +    def around(press: Press) -> Press:
 +        @wraps(press)
 +        async def pressed(self: Any, key: object, **options: object) -> Any:  # any handle, and what its method returns
-+            if not isinstance(key, str) or "+" not in key[:-1]:
++            if _presses is None or not isinstance(key, str) or "+" not in key[:-1]:
 +                return await press(self, key, **options)
 +            # pylint: disable-next=protected-access
-+            chord = chord_of(key, self._controller)
++            noting = _Pressed(key, chord_of(key, self._controller), self, options.get("window"), place_of)
++            _presses.append(noting)
++            token = _under_way.set(noting)
 +            try:
 +                result = await press(self, key, **options)
 +            except ComputerUseError as error:
-+                if _unsent is not None and error.effect == "none":
-+                    application, window = place_of(self, options.get("window"))
-+                    _unsent.setdefault((id(application), window, chord), (key, error, application))
++                noting.error = error
 +                raise
-+            if _unsent:
-+                application, window = place_of(self, options.get("window"))  # after the press, which can bind the application
-+                _unsent.pop((id(application), window, chord), None)
-+                _unsent.pop((id(application), window, None), None)
++            finally:
++                _under_way.reset(token)
++            noting.sent = True
 +            return result
 +
 +        return pressed
 +
 +    return around
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index 127deff..db848f3 100644
+index 127deff..d5e4157 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
 @@ -58,6 +58,7 @@ from computer_use.json import utf8
@@ -188,36 +310,27 @@ index 127deff..db848f3 100644
  from computer_use.session.images import presented_capture
  from computer_use.session.observation import (
      CapturedObservationText,
-@@ -1044,13 +1045,18 @@ class Runtime:
-             observation_delivered(state)
-         from computer_use.session import agreed_paste, element_baseline, read_within
- 
--        element_baseline.run_delivered(error is None and not run["cancellation"].cancelled.is_set())
-+        ended = error is None and not run["cancellation"].cancelled.is_set()
-+        element_baseline.run_delivered(ended)
-         agreed_paste.run_ended()
-         read_within.run_ended()
-         # Host-only failure metadata retains exact pending pixels for delivery feedback.
+@@ -1051,6 +1052,10 @@ class Runtime:
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
          point_hint = self.reconcile_image_hints(run, acknowledged, pending_point)
 +        # The code ran to its end, so its reads and output stand. Only what it caught is reported as the call's error.
-+        unsent = unsent_keys.first() if ended else None
++        unsent = None if run["cancellation"].cancelled.is_set() else unsent_keys.failure(error)
 +        if unsent is not None:
-+            error = unsent[1]
++            error = unsent[0]
          run["active"] = False
          run["phase"] = "finished"
          output = run["output"]
-@@ -1077,6 +1083,8 @@ class Runtime:
+@@ -1077,6 +1082,8 @@ class Runtime:
                      f"Use its menu elements in Window {error.observed_menu_window}. Exact opener unconfirmed."
                  )
              hints = menu_hint + point_hint
-+            if unsent is not None:
-+                hints += "\n" + unsent_keys.went_on(unsent[0])
++            if unsent is not None and unsent[1]:
++                hints += "\n" + unsent[1]
              verification = getattr(error, "experience_verification", None)
              if isinstance(verification, dict):
                  result["_meta"]["computer-use"]["verification"] = verification
-@@ -1336,6 +1344,7 @@ class Runtime:
+@@ -1336,6 +1343,7 @@ class Runtime:
              cancellation=ExecutionCancellation() if cancellation is None else cancellation,
          )
          ask_first.run_started(message.get("askFirst"))
@@ -225,7 +338,7 @@ index 127deff..db848f3 100644
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
-@@ -1369,6 +1378,7 @@ class Runtime:
+@@ -1369,6 +1377,7 @@ class Runtime:
              return await self.finish(script_error)
          finally:
              real_keys.run_ended()
@@ -301,15 +414,17 @@ index ffab5bc..3a459bf 100644
              SecretTextTaken();
 diff --git a/tests/unit_tests/test_unsent_keys.py b/tests/unit_tests/test_unsent_keys.py
 new file mode 100644
-index 0000000..9023322
+index 0000000..ae6c955
 --- /dev/null
 +++ b/tests/unit_tests/test_unsent_keys.py
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,355 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""A shortcut that was not sent makes its call fail, also when the call's code catches the error."""
 +
 +import asyncio
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
 +
 +import pytest
 +from computer_use.client.computer import computer_for_controller
@@ -320,7 +435,9 @@ index 0000000..9023322
 +from computer_use.native.contracts import Binding
 +from computer_use.session import ask_first, element_baseline, operations
 +from computer_use_mcp.runtime import Runtime
++from computer_use.session.interfaces import WindowIdentity
 +from regression.compatibility.test_public_sync_sdk import Controller
++from regression.test_application_window_lifetimes import directory, ref, setup, surface
 +from unit_tests.test_element_baseline import Desk, act, model_saw, pipeline
 +
 +REFUSED = "this window cannot receive the shortcut as one unit. The shortcut was not sent."
@@ -334,9 +451,14 @@ index 0000000..9023322
 +    def __init__(self, refusals, platform, reads):
 +        super().__init__()
 +        self.transport.platform = platform
++        self.transport.session = "session"
++        self.interfaces = SimpleNamespace(windows=self)
 +        self.reads = reads  # what the code reads with each Page_Down
 +        self.refusals = dict(refusals)
 +        self.pressed = []
++
++    def resolve(self, _ref, _session):
++        raise local_failure("window reference is unknown", "stale_target")
 +
 +    async def run(self, request):
 +        if isinstance(request, UIKeyboard):
@@ -392,7 +514,7 @@ index 0000000..9023322
 +    code = CAUGHT.replace('app.press_key("ctrl+End", window=3)', press) + 'print("after it")'
 +    _, [result] = runs(code, refusals={"ctrl+End": 1})
 +    assert result.get("isError") is True
-+    assert REFUSED in said(result) and "ctrl+End was not sent" in said(result) and "The code went on" in said(result)
++    assert REFUSED in said(result) and "Presses that were not sent: ctrl+End to " in said(result) and "The code went on" in said(result)
 +    assert "after it" in said(result)
 +
 +
@@ -445,12 +567,12 @@ index 0000000..9023322
 +def test_a_name_that_cannot_be_read_and_is_not_put_right_fails_the_call():
 +    for more in ("", 'app.press_key("Page_Down", window=3)'):
 +        _, [result] = runs(CAUGHT.replace("ctrl+End", "ctrl+Foo") + more, refusals={})
-+        assert result.get("isError") is True and "ctrl+Foo was not sent" in said(result)
++        assert result.get("isError") is True and "Presses that were not sent: ctrl+Foo to Word, window 3." in said(result)
 +
 +
 +def test_another_shortcut_does_not_hide_a_refused_one():
 +    pressed, [result] = runs(CAUGHT + 'app.press_key("ctrl+s", window=3)', refusals={"ctrl+End": 1})
-+    assert pressed == ["ctrl+s"] and result.get("isError") is True and "ctrl+End was not sent" in said(result)
++    assert pressed == ["ctrl+s"] and result.get("isError") is True and "Presses that were not sent: ctrl+End to " in said(result)
 +
 +
 +TWICE = """
@@ -468,7 +590,7 @@ index 0000000..9023322
 +def test_the_same_shortcut_sent_to_another_place_does_not_hide_a_refused_one(places, fails):
 +    pressed, [result] = runs(TWICE.format(places=places), refusals={"ctrl+s": 1})
 +    assert pressed == ["ctrl+s"] * (len(places) - 1)
-+    assert (result.get("isError") is True and "This press of ctrl+s was not sent" in said(result)) is fails
++    assert (result.get("isError") is True and "Presses that were not sent: ctrl+s to Word, window 3." in said(result)) is fails
 +
 +
 +@pytest.mark.parametrize("second, fails", (("other window", True), ("window", False)))
@@ -476,6 +598,132 @@ index 0000000..9023322
 +    code = CAUGHT.replace('app.press_key("ctrl+End", window=3)', 'app.element("window").press_key("ctrl+a")')
 +    pressed, [result] = runs(code + f'app.element("{second}").press_key("ctrl+a")', refusals={"ctrl+a": 1})
 +    assert pressed == ["ctrl+a"] and bool(result.get("isError")) is fails, said(result)
++
++
++def in_windows(first, second, *, refuse=True, context=None, failure=None):
++    """Two presses by the session's own address code, the first one refused; only the native write is a stand-in. The windows
++    of the app are a and b, and element 42 is in a."""
++    controller, app = setup()
++    a = WindowIdentity.of(app._instance.members["a"])
++    app._instance.refs["42"] = {"binding": Binding("session", a.instance, a.window, a.surface, "field"), "window_identity": a}
++    controller.reader.directory._query = AsyncMock(return_value=directory(surface("a"), surface("b"), focus="b"))
++    if context is not None:
++        app._instance.input_context = WindowIdentity.of(app._instance.members[context])
++        app._instance.observed.add(context)
++    sent = []
++
++    async def write(request, _control):
++        nonlocal refuse
++        if refuse:
++            refuse = False
++            raise failure or local_failure(REFUSED, "input_unavailable")
++        sent.append((request.intent.parameters["key"], request.target.root_window))
++        return "dispatched"
++
++    controller.interfaces.write = SimpleNamespace(arun=write)
++    running = {"id": app._instance.selector, "identifier": "org.editor", "path": "", "aliases": [], "displayName": "Editor by another name", "isRunning": True}
++    controller.reader.directory.applications = AsyncMock(return_value={"applications": [running], "session": "session", "stopReasons": []})
++    fresh = computer_for_controller(controller).app("Editor by another name")  # it has met no window yet
++    code = f"try:\n    {first}\nexcept Exception:\n    pass\n{second}"
++
++    async def run():
++        runtime = Runtime(lambda _event: None)
++        runtime.task_namespace.update(app=app, fresh=fresh, a=ref(app, "a"), b=ref(app, "b"))
++        try:
++            return await runtime.execute({"code": code, "executionId": 1})
++        finally:
++            await runtime.close()
++
++    return sent, asyncio.run(run())
++
++
++FIELD, IN_A, IN_B, NO_NUMBER = (f'app.{place}' for place in (
++    'element(42, window=a).press_key("ctrl+Return")', 'press_key("ctrl+Return", window=a)',
++    'press_key("ctrl+Return", window=b)', 'press_key("ctrl+Return")'))
++
++
++@pytest.mark.parametrize("first, second, context, went_to", (
++    (FIELD, IN_A, None, "a"), (IN_A, FIELD, None, "a"), (FIELD, NO_NUMBER, "a", "a"), (IN_A, NO_NUMBER, "a", "a"),
++    (NO_NUMBER, IN_A, "a", "a")))
++def test_a_window_is_the_same_however_the_code_names_it(first, second, context, went_to):
++    sent, result = in_windows(first, second, context=context)
++    assert sent == [("ctrl+Return", went_to)] and not result.get("isError"), said(result)
++
++
++@pytest.mark.parametrize("second", (IN_A, FIELD))
++def test_a_press_that_found_no_window_is_made_up_for_in_any_window_of_the_app(second):
++    sent, result = in_windows(NO_NUMBER, second, refuse=False)  # "this App has no delivered input context"
++    assert sent == [("ctrl+Return", "a")] and not result.get("isError"), said(result)
++
++
++@pytest.mark.parametrize("first, second, context, went_to", (
++    (FIELD, IN_B, None, "b"), (IN_A, IN_B, None, "b"), (IN_B, FIELD, None, "a"), (IN_A, NO_NUMBER, "b", "b"),
++    (NO_NUMBER, IN_A, "b", "a")))
++def test_another_window_of_the_app_is_another_one_however_the_code_names_it(first, second, context, went_to):
++    sent, result = in_windows(first, second, context=context)
++    assert sent == [("ctrl+Return", went_to)] and result.get("isError") is True
++
++
++def test_a_name_that_cannot_be_read_is_put_right_through_another_name_of_the_window():
++    sent, result = in_windows(IN_A.replace("Return", "Retrun"), FIELD, refuse=False)
++    assert sent == [("ctrl+Return", "a")] and not result.get("isError"), said(result)
++
++
++def test_a_slip_on_a_handle_that_has_met_no_window_yet_is_put_right():
++    press = 'fresh.press_key("ctrl+Retrun", window=a)'
++    sent, result = in_windows(press, press.replace("Retrun", "Return"), refuse=False)
++    assert sent == [("ctrl+Return", "a")] and not result.get("isError"), said(result)
++
++
++def test_the_failure_names_each_shortcut_that_was_sent_and_where():
++    """The model repeats what it takes for lost: a second ctrl+Return sends a message twice."""
++    places = (("Word", 3), ("Excel", 5), ("Excel", 5), ("Mail", None))
++    code = TWICE.format(places=places) + 'computer.press_key("ctrl+c")\ncomputer.app("Word").press_key("Page_Down", window=3)'
++    _, [result] = runs(code, refusals={"ctrl+s": 1})
++    text = said(result)
++    assert "Presses that were not sent: ctrl+s to Word, window 3." in text
++    [line] = [line for line in text.splitlines() if line.startswith("Shortcuts that this call sent")]
++    assert "ctrl+s to Excel, window 5 (2 times); ctrl+s to Mail; ctrl+c to whatever was in front" in line
++    assert "Do not press them again because of this error" in line
++    assert "Word" not in line and "Page_Down" not in line
++
++
++def test_the_failure_names_every_shortcut_that_was_not_sent():
++    _, [result] = runs(TWICE.format(places=(("Word", 3), ("Excel", 5), ("Mail", 1))), refusals={"ctrl+s": 2})
++    assert "Presses that were not sent: ctrl+s to Word, window 3; ctrl+s to Excel, window 5." in said(result)
++    assert "Shortcuts that this call sent: ctrl+s to Mail, window 1." in said(result)
++
++
++def test_the_failure_names_the_window_that_the_driver_chose():
++    sent, result = in_windows(IN_A, NO_NUMBER, context="b")
++    assert sent == [("ctrl+Return", "b")] and result.get("isError") is True
++    _, other = in_windows(IN_A, IN_B)
++    [chosen, given] = [[line for line in said(each).splitlines() if line.startswith("Shortcuts that this call sent")]
++                       for each in (result, other)]
++    assert chosen == given and "window " in chosen[0]
++
++
++def test_an_error_that_ends_the_code_names_what_was_sent_before_it_too():
++    code = 'computer.app("Excel").press_key("ctrl+s", window=5)\n' + APP + 'app.press_key("ctrl+End", window=3)'
++    _, [result] = runs(code, refusals={"ctrl+End": 1})
++    assert "ctrl+s to Excel, window 5" in said(result) and "The code went on" not in said(result)
++    _, [result] = runs(code + '\n', refusals={"ctrl+s": 1})
++    assert "Shortcuts that this call sent" not in said(result)
++
++
++def test_a_shortcut_that_may_have_been_sent_is_named_as_that():
++    lost = local_failure("the window did not answer", "execution_unknown")
++    lost.effect = "possible"
++    _, result = in_windows(IN_B, "app.press_key('ctrl+s', window=99)", failure=lost)
++    [line] = [line for line in said(result).splitlines() if line.startswith("Shortcuts that this call may have sent")]
++    assert "ctrl+Return to " in line and "ctrl+s" not in line
++
++
++def test_a_long_list_of_shortcuts_leaves_room_for_the_reason():
++    code = CAUGHT + ("for n in range(300):\n    for key in ('ctrl+c', 'ctrl+' + 'x' * 500):\n        try:\n"
++                     "            computer.app('Editor ' + 'x' * 200).press_key(key, window=n)\n        except Exception:\n            pass")
++    _, [result] = runs(code, refusals={"ctrl+End": 1})
++    assert REFUSED in said(result) and said(result).count("and 290 more") == 1 and len(said(result)) <= 2500
 +
 +
 +def test_a_shortcut_for_whatever_is_in_front_does_not_hide_one_that_an_app_was_refused():
