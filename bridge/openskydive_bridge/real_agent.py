@@ -866,6 +866,19 @@ class RealAgent:
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
                 prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
+            # Account for a refusal before code_ran and the worker bindings see the outcome.
+            if (sys.platform == "win32" and not plan_step and not _FOR_THE_BRIDGE.get()
+                    and isinstance(code, str) and not isinstance(outcome, Cut)):
+                data = getattr(outcome, "data", None)
+                progress = data.get("execution_progress") if isinstance(data, dict) else None
+                if isinstance(progress, dict) and (receipt := windows_input(code, progress)):
+                    intent, dispatch, advice = receipt
+                    self._mark("windows_input", intent=intent, dispatch=dispatch)
+                    if advice:
+                        _with_note(outcome, advice, after=True)
+                    if dispatch == "refused" and outcome.success:
+                        outcome.success = False
+                        outcome.error = advice
             if preparing is not None and isinstance(outcome, Cut):
                 preparing.cut = outcome.timed_out
         finally:
@@ -902,17 +915,6 @@ class RealAgent:
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
             if not plan_step and isinstance(code, str):
                 self._note_refused_shortcut(code, outcome)
-                if sys.platform == "win32" and not _FOR_THE_BRIDGE.get():
-                    data = getattr(outcome, "data", None)
-                    progress = data.get("execution_progress") if isinstance(data, dict) else None
-                    if isinstance(progress, dict) and (receipt := windows_input(code, progress)):
-                        intent, dispatch, advice = receipt
-                        self._mark("windows_input", intent=intent, dispatch=dispatch)
-                        if advice:
-                            _with_note(outcome, advice, after=True)
-                        if dispatch == "refused" and outcome.success:
-                            outcome.success = False
-                            outcome.error = advice
             not_in_front = getattr(self._authorize, "not_in_front", None)
             if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
                 _with_note(outcome, behind_note(behind, _content(outcome)), after=True)

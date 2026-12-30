@@ -197,7 +197,9 @@ _WRITE_CHECKS = (
      r"write|written|insert(?:ed)?|append(?:ed)?|typed?|enter(?:ed)?|add(?:ed)?",
      r"write|insertion|writing", r"wrote|written|inserted|appended|typed|entered|added",
      r"(?:文字|文本|内容)(?:没有|未)出现在(?:文档|正文|段落)(?:中|里)"),
-    (r"保存|存储|\bsave\b", r"saved?", r"save|saving", r"saved", r"保存快捷键(?:也)?(?:未能|无法)执行(?=[。.!！]?$)"),
+    (r"保存|存储|\bsave\b", r"saved?", r"save|saving", r"saved",
+     # A shortcut failure alone says nothing about a save through the menu.
+     r"^(?:未能完成[：:]\s*)?保存快捷键(?:也)?(?:未能|无法)执行[。.!！]?$"),
 )
 
 
@@ -212,7 +214,7 @@ def reported_write_failure(request: str, summary: str) -> bool:
         failed = (rf"(?:未能?|没有|无法|不能|没能)(?:成功)?(?:{verb})(?!的)|(?:{verb})(?:失败|未成功)"
                   rf"|\b(?:not|couldn['’]t|didn['’]t|unable to|failed to) (?:successfully )?(?:{english})\b"
                   rf"|\b(?:{noun}) failed\b|{missing}")
-        recovered = (rf"(?:重试后?|再试后?|重新)[，, ]*(?:已成功|成功|已)(?:{verb})"
+        recovered = (rf"(?:重试后?|再试后?|重新|随后|最终)[，, ]*(?:已成功|成功|已)(?:{verb})"
                      rf"|\b(?:after retrying|on retry),? (?:I |it was )?(?:successfully (?:{success})|(?:{success}) successfully)\b")
         unresolved = False
         for result in re.finditer(rf"(?P<failure>{failed})|{recovered}", report, re.I):

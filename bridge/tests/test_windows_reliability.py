@@ -262,6 +262,7 @@ async def test_windows_input_receipt(monkeypatch, method, intent, status, effect
 
     agent = RealAgent({})
     agent._mark = Mock()
+    agent._authorize = SimpleNamespace(code_ran=Mock())
     progress = {"completion": "finished", "receipts": []}
     if status:
         progress["receipts"].append({"intent": intent, "status": status, "target": "private"})
@@ -281,6 +282,7 @@ async def test_windows_input_receipt(monkeypatch, method, intent, status, effect
     agent._mark.assert_any_call("windows_input", intent=intent, dispatch=dispatch)
     assert "private" not in str(agent._mark.call_args_list)
     assert result.success == bool(status)
+    assert agent._authorize.code_ran.call_args.args[1] == result.success
     if status != "verified":
         assert f"{intent} dispatch: {dispatch}" in result.data["content"]
         assert ("menu" if dispatch == "refused" else "verify") in result.data["content"]
