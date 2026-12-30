@@ -540,7 +540,8 @@ jobs:
           python scripts/ci_patch_tests.py | tr -d '\r' >"$RUNNER_TEMP/patch-tests"
           cd "$RUNNER_TEMP/computer-use"
           desktop=()
-          [ "$RUNNER_OS" != Linux ] || desktop=(xvfb-run -a dbus-run-session --)
+          # -noreset: else the screen restarts when a test closes its last connection, and drops the next one.
+          [ "$RUNNER_OS" != Linux ] || desktop=(xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" dbus-run-session --)
           "${desktop[@]}" python -m pytest -o addopts= -o asyncio_mode=auto -q -rfs $(cat "$RUNNER_TEMP/patch-tests")
 
   # The same on macOS without the Linux driver's tests, and with the Swift test of the patch that changes the app catalog. Only for a change to the driver.
