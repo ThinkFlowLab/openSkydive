@@ -317,6 +317,8 @@ export class Controller {
   }
 
   private handlePanel(intent: PanelIntent): void {
+    // A passing stop leaves the dictation session requested. Release it before asking again.
+    if (intent.type === "listen" && intent.restart && takesDictation(this.state)) this.apply({ type: "ui/micStopped" });
     if (isPlain(intent)) return this.apply({ type: `ui/${intent.type}` });
     switch (intent.type) {
       case "typed":
