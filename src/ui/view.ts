@@ -1077,12 +1077,17 @@ const pauseCode = (state: OverlayState): string => sayOf(state, "message")?.code
 /** A pause that says something to act on, such as a step that may have clicked Delete; so does one this page does not know. */
 const warnsOnPause = (state: OverlayState): boolean => state.phase === "paused" && !PLAIN_PAUSES.includes(pauseCode(state));
 
-/** Whether voice is on and the pill tells the person what to do now: beside the voice's badge that takes more than a line. */
-const tellsBesideBadge = (state: OverlayState): boolean => voiceActive(state) && (state.voiceAlert !== "" || (state.phase === "paused" && pauseCode(state) === "paused.byVoice"));
+/** Whether voice paused the task and says how to go on. The words of a person who speaks then stay one line, its newest in view. */
+const asksToGoOn = (state: OverlayState): boolean =>
+  voiceActive(state) && state.phase === "paused" && pauseCode(state) === "paused.byVoice" && wordsSaid(state) === "";
+
+/** Whether the pill tells the person something to act on, which takes more than a line. After a task the microphone keeps its place. */
+const tellsToAct = (state: OverlayState): boolean =>
+  state.handsNotice !== "" || (isRunning(state.phase) && state.voiceAlert !== "") || asksToGoOn(state);
 
 /** What must be read shows in full, on more lines if it needs them; so does a plan with its button to run it. */
 const showsInFull = (state: OverlayState): boolean =>
-  tellsBesideBadge(state) || state.phase === "confirm" || asksNumber(state) || state.phase === "failed" || state.hands !== null || warnsOnPause(state) || (canRunForReal(state) && !folded(state));
+  tellsToAct(state) || state.phase === "confirm" || asksNumber(state) || state.phase === "failed" || state.hands !== null || warnsOnPause(state) || (canRunForReal(state) && !folded(state));
 
 /** A finished or stopped task's pill after its first seconds: how it ended, and a way back to the rest. */
 const folded = (state: OverlayState): boolean =>
@@ -1190,7 +1195,7 @@ const stopKey = (state: OverlayState): string =>
 
 /** Whether the pill has nothing to say but a step, which may be cut: what tells the person to do something may not. */
 const saysOnlyStep = (state: OverlayState): boolean =>
-  ["thinking", "working"].includes(state.phase) && state.handsNotice === "" && !showsInFull(state);
+  ["thinking", "working"].includes(state.phase) && !showsInFull(state);
 
 /** The same on the pill. The voice's badge leaves room for it only beside a step, and with Pause on Linux not even there. */
 const pillStopKey = (state: OverlayState): string =>

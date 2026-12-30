@@ -66,6 +66,17 @@ it("gives the room beside the voice's badge to what tells the person to do somet
   expect(besideStop()).toBeNull();
 });
 
+it("shows the whole of a notice about the bar and of an alert, also without voice", () => {
+  const full = (): boolean => bar.part("[data-part=pill]")!.hasAttribute("data-full");
+  bar.run();
+  bar.apply({ type: "helper_ended", reason: "The helper stopped" });
+  expect([text("[data-part=title]"), full(), besideStop()]).toEqual(["The helper stopped", true, "Esc Esc to stop"]);
+  bar = new WholeBar();
+  bar.run();
+  bar.apply({ type: "hands", task: bar.state.task!, agreement: "a1", state: "free", notice: "The bar takes no clicks" });
+  expect([text("[data-part=title]"), full(), besideStop()]).toEqual(["The bar takes no clicks", true, "Esc Esc to stop"]);
+});
+
 it("shows the whole of what voice asks for beside its badge", () => {
   const full = (): boolean => bar.part("[data-part=pill]")!.hasAttribute("data-full");
   bar.run();
@@ -74,10 +85,15 @@ it("shows the whole of what voice asks for beside its badge", () => {
   bar.says({ type: "paused", task: bar.state.task, reason: "Paused by voice", resumable: true, say: { reason: { code: "paused.byVoice", values: {} } } });
   bar.says({ type: "voice_activity", state: "listening", text: "", resumes: true });
   expect([text("[data-part=title]"), full()]).toEqual(["Paused. Say “continue” or press Resume", true]);
+  bar.hears("no, make it the report of last week and send it to Anna");
+  expect([text("[data-part=title]"), full()]).toEqual(["“no, make it the report of last week and send it to Anna”", false]);
   bar.says({ type: "paused", task: bar.state.task, reason: "Paused", resumable: true, say: { reason: { code: "paused.byButton", values: {} } } });
   expect(full()).toBe(false);
   bar.says({ type: "voice_alert", text: "Say it again" });
   expect(full()).toBe(true);
+  bar.says({ type: "resumed", task: bar.state.task });
+  bar.done();
+  expect([bar.state.voiceAlert, full()]).toEqual(["Say it again", false]); // the microphone stays beside the cross
 });
 
 it("has room for Pause but not for the key as well beside the voice's badge on Linux", () => {

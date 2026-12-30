@@ -371,6 +371,7 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("number read back, from right to left", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("“حوّل ألفًا وخمسمئة إلى آنا”")] }),
   ["number read back under a question", bar({ inputs: [...working, ...cloud, readBack("1500"), ask()], more: { view: "panel" } })],
   ["paused by voice", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening")], more: { view: "pill" } })],
+  ["paused by voice, a change is said", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("hearing", SENTENCE)], more: { view: "pill" } })],
   ["paused by voice, may go on", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening", "", true)], more: { view: "pill" } })],
   ...(["held", "cut", "erased", "deaf", "paused", "doubt", "stopped", "waits"] as const).map((why): [string, Screen] => [`dictation, ${why}`, (root, tag) =>
     bar({ inputs: [open], voice: { available: true, held: fill(textIn(tag).dictation[why], { words: "sort it" }) } })(root, tag)]),

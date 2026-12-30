@@ -99,6 +99,8 @@ body {
 .pill[data-full] .grip { margin-top: 9px; }
 .pill[data-full] .dot { margin-top: 11.5px; }
 .pill[data-full] .cloud-badge { margin-top: 6px; }
+/* Beside the key an app's long name leaves the step its room. */
+.pill:not([data-full]):has(.keys) .tag { max-width: 120px; }
 /* Beside a long note the title keeps room for a word such as "Paused", and the buttons stay whole. The note is whole on hover. */
 .pill:not([data-size="chip"], [data-full]) .title { min-width: 4em; }
 .pill .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

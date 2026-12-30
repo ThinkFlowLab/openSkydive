@@ -3310,10 +3310,21 @@ title: Expand: Opens the bar: the steps, the result, and a box for what you ask 
 aria-label: Expand
 data-chip: Expand · K1
 
-## paused by voice, may go on
+## paused by voice, a change is said
 (as before, but)
+- Listening
 - title: Paused. Repeat your change, or Resume
 - Paused. Repeat your change, or Resume
++ Hearing you
++ title: “open the report from last week and copy the total of every month into the table that I sent to Anna”
++ “open the report from last week and copy the total of every month into the table that I sent to Anna”
+
+## paused by voice, may go on
+(as before, but)
+- Hearing you
+- title: “open the report from last week and copy the total of every month into the table that I sent to Anna”
+- “open the report from last week and copy the total of every month into the table that I sent to Anna”
++ Listening
 + title: Paused. Say “continue” or press Resume
 + Paused. Say “continue” or press Resume
 
