@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
-import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick, unseenRows, watchStop } from "./screens";
+import { farthest, keyApart, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick, unseenRows, watchStop } from "./screens";
 
 const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
@@ -140,4 +140,16 @@ it("tells of a row whose move cannot be seen, only where a button in it waits to
   };
   const [seen, unseen, waitsForNothing] = [row("primary", 1), row("primary", 0), row("", 0)];
   expect(unseenRows([seen!, unseen!, waitsForNothing!].flatMap((each) => [...each.querySelectorAll("button")]))).toEqual([unseen]);
+});
+
+it("tells of a key with something between it and Stop, and not where one of them is missing", () => {
+  const at = (kind: string, left: number, right: number): HTMLElement => {
+    const node = document.createElement("span");
+    node.className = kind;
+    if (kind === "btn") node.dataset["intent"] = "stop";
+    node.getBoundingClientRect = () => ({ left, right }) as DOMRect;
+    return node;
+  };
+  const stop = at("btn", 389, 421);
+  expect([[at("keys", 296, 381), stop], [at("keys", 274, 359), stop], [stop], [at("keys", 0, 10)]].map(keyApart)).toEqual([false, true, false, false]);
 });

@@ -1,7 +1,7 @@
 // Every screen of tests/screens.ts, drawn with the real stylesheet in one language. The driver asks what does not fit.
 import "../../../src/styles/glass.css";
 import { LOCALES, textIn } from "../../../src/i18n";
-import { farthest, overruns, SCREENS, stopGone, tooThick, unseenRows, watchStop, wordBoxes, type Tag } from "../../../tests/screens";
+import { farthest, keyApart, overruns, SCREENS, stopGone, tooThick, unseenRows, watchStop, wordBoxes, type Tag } from "../../../tests/screens";
 
 // WebKit runs the timers of a page that is not on screen once a second. The screens only wait for what is next.
 const soon = new MessageChannel();
@@ -166,7 +166,7 @@ const screens = {
       ["hint cut", hintCut], ["two lines", wraps], ["no picture", missing],
       ["not visible", unseen], ["covered", covered], ["thick icon", heavy],
     ];
-    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...(stopMoved(drawn) ? ["Stop moved"] : []), ...unseenRows(drawn).map((row) => `moves unseen: ${named(row)}`), ...errors];
+    return [...drawn.flatMap((node) => flaws.filter(([, has]) => has(node)).map(([flaw]) => `${flaw === "cut" ? `cut (${farthest(wordBoxes(node), node.getBoundingClientRect())} px past its box)` : flaw}: ${named(node)}`)), ...overlaps(drawn), ...(stopGone(shown, root, drawn, tag) ? ["no Stop"] : []), ...(stopMoved(drawn) ? ["Stop moved"] : []), ...(keyApart(drawn) ? ["the key is apart from Stop"] : []), ...unseenRows(drawn).map((row) => `moves unseen: ${named(row)}`), ...errors];
   },
   /** The part of the page that has something on it. */
   extent(): number[] {

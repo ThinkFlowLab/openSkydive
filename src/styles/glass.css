@@ -88,7 +88,8 @@ body {
 /* A question, a warning or a failure shows in full: its title takes the lines it needs beside the key. What belongs to it
    stands under it, and then its buttons, all on the title's left edge. */
 .pill[data-full] .pill-row { flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; height: auto; min-height: 46px; padding-block: 7px 10px; }
-.pill[data-full] .keys { order: 1; flex: none; align-self: flex-start; line-height: 32px; }
+.pill[data-full] .deaf { order: 1; margin-top: 9px; }
+.pill[data-full] .keys { order: 2; flex: none; align-self: flex-start; line-height: 32px; }
 /* A line of its own, however short it is. */
 .pill[data-full] .tag { order: 5; margin-left: 31px; }
 .pill[data-full] .pill-row:has(.tag)::before { content: ""; order: 4; flex: 0 0 100%; margin-top: -4px; }
@@ -100,7 +101,7 @@ body {
 .pill[data-full] .dot { margin-top: 11.5px; }
 .pill[data-full] .cloud-badge { margin-top: 6px; }
 /* Beside the key an app's long name leaves the step its room. */
-.pill:not([data-full]):has(.keys) .tag { max-width: 120px; }
+.pill:not([data-full]):has(.keys) .tag { box-sizing: border-box; max-width: 110px; }
 /* Beside a long note the title keeps room for a word such as "Paused", and the buttons stay whole. The note is whole on hover. */
 .pill:not([data-size="chip"], [data-full]) .title { min-width: 4em; }
 .pill .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

@@ -44,6 +44,12 @@ export function watchStop(bar: Element): (drawn: HTMLElement[]) => boolean {
   };
 }
 
+/** Whether something stands between Stop and the words for its key, which then seem to be about that. */
+export function keyApart(drawn: HTMLElement[]): boolean {
+  const [stop, key] = [drawn.find((node) => node.dataset["intent"] === "stop"), drawn.find((node) => node.matches(".keys"))];
+  return stop !== undefined && key !== undefined && Math.abs(stop.getBoundingClientRect().left - key.getBoundingClientRect().right) > 8;
+}
+
 /** The rows with a button that waits until it can be aimed at (`ButtonRow.look`) but no box, so that a move of theirs goes unseen. */
 export const unseenRows = (drawn: HTMLElement[]): HTMLElement[] =>
   [...new Set(drawn.filter((node) => node.matches(".btn.primary")).map((node) => node.closest<HTMLElement>(".actions")))]
@@ -312,6 +318,7 @@ const BAR: [string, Screen][] = [
   ["a yes to a missing picture", bar({ inputs: [...working, ...cloud, ask({ preview: "" }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes behind new words", bar({ inputs: [...working, ...cloud, ask(), { type: "ui/steer", text: "to Bob" }, { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes while paused", bar({ inputs: [...working, ...cloud, ask(), paused("Paused"), { type: "ui/unseenYes" }], more: { view: "pill" } })],
+  ["the helper ended, no voice", bar({ inputs: [...working, { type: "helper_ended", reason: "R1" }], more: { view: "pill" } })],
   ["clicks go through", bar({ inputs: [...working, { type: "hands", task: "t1", state: "busy", agreement: "a1" }] })],
   ...pillAndPanel("done", { inputs: [...working, done] }),
   ["done, folded", bar({ inputs: [...working, { type: "ui/close" }, done, { type: "ui/settle" }] })],

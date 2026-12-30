@@ -2094,6 +2094,20 @@ title: Expand: Opens the bar: the steps, the result, and a box for what you ask 
 aria-label: Expand
 data-chip: Expand · K1
 
+## the helper ended, no voice
+title: R1
+R1
+Esc Esc to stop
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+data-chip: Not listening
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
 ## clicks go through
 title: Clicking in the area: press Esc to stop (moving the mouse also stops it)
 Clicking in the area: press Esc to stop (moving the mouse also stops it)
