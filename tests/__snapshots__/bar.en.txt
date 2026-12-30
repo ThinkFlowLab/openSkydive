@@ -1083,8 +1083,8 @@ data-chip: Expand · K1
 - title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
-+ title: Didn't catch that request: say it again: “改成蓝色”
-+ Didn't catch that request: say it again: “改成蓝色”
++ title: Heard “改成蓝色” but the request did not run. Repeat or type the full request.
++ Heard “改成蓝色” but the request did not run. Repeat or type the full request.
 
 ## private mode, no app
 Failed
@@ -4900,10 +4900,17 @@ data-chip: Expand · K1
 + title: Didn't catch that
 + Didn't catch that
 
-## voiceSaid.sayAgain
+## voiceSaid.notSubmitted
 (as before, but)
 - title: Didn't catch that
 - Didn't catch that
++ title: Request not sent. Check the words before submitting or say it again.
++ Request not sent. Check the words before submitting or say it again.
+
+## voiceSaid.sayAgain
+(as before, but)
+- title: Request not sent. Check the words before submitting or say it again.
+- Request not sent. Check the words before submitting or say it again.
 + title: Didn't catch that request: say it again
 + Didn't catch that request: say it again
 
@@ -4911,13 +4918,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Didn't catch that request: say it again
 - Didn't catch that request: say it again
-+ title: Didn't catch that request: say it again: “E1”
-+ Didn't catch that request: say it again: “E1”
++ title: Heard “E1” but the request did not run. Repeat or type the full request.
++ Heard “E1” but the request did not run. Repeat or type the full request.
 
 ## voiceSaid.undelivered
 (as before, but)
-- title: Didn't catch that request: say it again: “E1”
-- Didn't catch that request: say it again: “E1”
+- title: Heard “E1” but the request did not run. Repeat or type the full request.
+- Heard “E1” but the request did not run. Repeat or type the full request.
 + title: Didn't catch that: paused. Repeat the instruction or press Resume.
 + Didn't catch that: paused. Repeat the instruction or press Resume.
 

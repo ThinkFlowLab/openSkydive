@@ -1151,10 +1151,20 @@ function resultButtons(state: OverlayState): ButtonSpec[] {
 /** Whether dictation listens now: it is wanted, and has not stopped on its own. */
 const dictates = (state: OverlayState, voice: VoiceInfo): boolean => voice.available && !voice.stopped && takesDictation(state);
 
-/** The microphone of a finished task's pill, only while it listens: what is on can always be turned off. */
+/** Keep the mic within reach after a task even if listening has stopped. */
 function pillMic(state: OverlayState, voice: VoiceInfo): ButtonSpec[] {
   const cloud = voiceActive(state);
-  if (followedUp(state) === "" || !(cloud || dictates(state, voice))) return [];
+  if (followedUp(state) === "") return [];
+  if (!cloud && !dictates(state, voice)) {
+    if (state.fromAgent || state.typed || !state.talkRead) return [];
+    const label = barText(state).notListening.click;
+    if (picksCloud(state) && !takesDictation(state)) {
+      const intent = micIntent(state);
+      return intent?.type === "toggleLiveVoice" ? [{ label, intent, icon: "micOff", listens: false }] : [];
+    }
+    if (!state.keepListening || !voice.available) return [];
+    return [{ label, intent: { type: "listen", restart: takesDictation(state) }, icon: "micOff", listens: false }];
+  }
   return [{ label: barText(state).mic.on, intent: cloud ? { type: "toggleLiveVoice" } : { type: "listen" }, icon: "wave", listens: true }];
 }
 

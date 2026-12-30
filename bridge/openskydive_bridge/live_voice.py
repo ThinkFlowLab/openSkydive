@@ -4308,6 +4308,10 @@ class LiveVoice:
             # The ear made no call and said nothing aloud (it may have answered in text, which is never played):
             # never silence for words the user said. Any ear; a running task is paused by the default instead.
             note = SAY_AGAIN_ZH if _SYLLABLE.search(heard) else SAY_AGAIN
+            # Only offer an editable transcript when no earlier request or question is waiting.
+            if (self._got_nothing(turn) and not self._must_wait() and not self._request_waits()
+                    and not (turn.question or turn.withheld or turn.overlapped or turn.why or vd.hold(heard))):
+                note = Message("voiceSaid.notSubmitted")
             self._mark("live_no_call", turn=turn.n)
             self._emit(Event("voice_intent", {"intent": START_TASK, "text": "", "heard": heard, "done": False,
                                               "note": note}))
