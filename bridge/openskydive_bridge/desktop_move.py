@@ -32,8 +32,8 @@ def parse(words: str) -> tuple[str, list[str]] | None:
     if not portable_name(folder) or not 2 <= len(names) <= 10 or len(set(map(str.casefold, names))) != len(names):
         return None
     for name in names:
-        stem, dot, suffix = name.partition(".")
-        if not portable_name(stem) or not dot or not suffix.isalnum() or suffix.lower() in {"tmp", "part", "crdownload", "download"}:
+        item = Path(name)
+        if item.name != name or not item.suffix or not selected_zip._eligible(item, Path(".")):
             return None
     return folder, names
 

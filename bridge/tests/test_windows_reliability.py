@@ -155,7 +155,7 @@ _MOVE = f"On the Desktop, create a folder {_FOLDER} and move these three files i
 _MOVE_ZH = f"在桌面新建文件夹{_FOLDER}，并将{'、'.join(_FILES)}移动到该文件夹。"
 
 
-@pytest.mark.parametrize("words,allow", [(_MOVE, True), (_MOVE_ZH, True), (_MOVE, False)])
+@pytest.mark.parametrize("words,allow", [(_MOVE, True), (_MOVE_ZH, True), (_MOVE, False), (_MOVE, None)])
 async def test_move_desktop_files_as_one_confirmed_task(tmp_path, monkeypatch, words, allow):
     from pathlib import Path
     from openskydive_bridge import selected_rename, session, windows_folders
@@ -181,19 +181,24 @@ async def test_move_desktop_files_as_one_confirmed_task(tmp_path, monkeypatch, w
         event = await _wait_for(trial._events, "confirm", "done", "failed")
         assert event.type == "confirm" and not (desktop / _FOLDER).exists()
         assert all(name in event.fields["question"] for name in (*_FILES, _FOLDER))
-        await trial.session.handle(Command("answer", {"id": event.fields["id"], "allow": allow}))
+        if allow is None:  # Confirmation cannot outlive a change of privacy mode.
+            for on in (True, False):
+                await trial.session.handle(Command("private_mode", {"on": on}))
+        await trial.session.handle(Command("answer", {"id": event.fields["id"], "allow": allow is not False}))
         end = await _wait_for(trial._events, "done", "failed")
-        assert end.type == "done" and not trial.planner.queries and not trial.desktop.calls
-        assert (desktop / _FOLDER).exists() == allow
+        assert end.type == ("done" if allow else "failed")
+        assert not trial.planner.queries and not trial.desktop.calls
+        assert (desktop / _FOLDER).exists() == bool(allow)
         assert (desktop / "other.txt").exists()
         for name in _FILES:
-            assert (desktop / name).exists() != allow
+            assert (desktop / name).exists() != bool(allow)
             assert (desktop / (_FOLDER if allow else "") / name).read_text(encoding="utf-8") == name
     finally:
         await trial.session.close()
 
 
 @pytest.mark.parametrize("words", [
+    _MOVE.replace(_FILES[0], "archive.zip"),
     _MOVE.replace(_FILES[0], "../note.txt"), _MOVE.replace(_FILES[0], "CON.txt"),
     _MOVE.replace(_FILES[0], _FILES[1]), _MOVE.replace("three", "two"),
     _MOVE.replace(_FOLDER, "D:/Other"), _MOVE + " Then delete the folder.",

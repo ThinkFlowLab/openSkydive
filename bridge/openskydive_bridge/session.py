@@ -36,7 +36,7 @@ from .page_focus import PageFocus
 from .preamble import private_preamble, with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
-from .openjiuwen_shapes import AgentFailed
+from .openjiuwen_shapes import AgentFailed, NothingSent
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather
@@ -927,7 +927,16 @@ class Session:
             title = title.worded(f"在桌面新建文件夹“{folder}”并移入{'、'.join(names)}")
             result = result.worded(f"文件已移入桌面文件夹“{folder}”。")
         page = Page(folder, title, result, chinese)
-        make = partial(AskingAgent, title, self._confirm_local, page)
+
+        async def confirm_move(question: Message) -> bool:
+            # Skipping this one step leaves the entire request undone, including for MCP callers.
+            if not await self._confirm_local(question):
+                raise NothingSent(Message("done.skipped", title=title))
+            if self._desktop_epoch() != self._desktop_start:
+                raise NothingSent(Message("done.interrupted"))
+            return True
+
+        make = partial(AskingAgent, title, confirm_move, page)
         return await self._send_through(make, command, partial(desktop_move.move, names))
 
     async def _rename_selected(self, command: Command) -> bool:
