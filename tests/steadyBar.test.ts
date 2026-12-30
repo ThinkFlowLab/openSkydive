@@ -74,7 +74,7 @@ it("shows the whole of what voice asks for beside its badge", () => {
   bar.says({ type: "paused", task: bar.state.task, reason: "Paused by voice", resumable: true, say: { reason: { code: "paused.byVoice", values: {} } } });
   bar.says({ type: "voice_activity", state: "listening", text: "", resumes: true });
   expect([text("[data-part=title]"), full()]).toEqual(["Paused. Say “continue” or press Resume", true]);
-  bar.pause();
+  bar.says({ type: "paused", task: bar.state.task, reason: "Paused", resumable: true, say: { reason: { code: "paused.byButton", values: {} } } });
   expect(full()).toBe(false);
   bar.says({ type: "voice_alert", text: "Say it again" });
   expect(full()).toBe(true);
