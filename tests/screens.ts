@@ -31,6 +31,19 @@ const NO_STOP = "clicks go through";
 export const stopGone = (name: string, root: HTMLElement, drawn: HTMLElement[], tag: Tag): boolean =>
   name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.getAttribute("aria-label") === textIn(tag).bar.buttons.stop.label);
 
+/** Tells of each screen whether Stop is elsewhere on the bar than on the first one that had it: a hand on its way to it would miss it. */
+export function watchStop(bar: Element): (drawn: HTMLElement[]) => boolean {
+  let first: string | undefined;
+  return (drawn) => {
+    const stop = drawn.find((node) => node.dataset["intent"] === "stop");
+    if (stop === undefined) return false;
+    const [own, from] = [stop.getBoundingClientRect(), bar.getBoundingClientRect()];
+    const place = `${Math.round(own.left - from.left)}, ${Math.round(own.top - from.top)}`;
+    first ??= place;
+    return place !== first;
+  };
+}
+
 /** Where each word of the node is, for a page with a layout: without the space a line that wraps may end in, which hangs over the edge. */
 export const wordBoxes = (node: Element): DOMRect[] =>
   [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>

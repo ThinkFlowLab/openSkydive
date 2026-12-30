@@ -2,7 +2,9 @@
 // qa/overlay-webkit checks that on every screen.
 import { beforeEach, expect, it } from "vitest";
 import type { HistoryItem } from "../src/settings/api";
+import { NO_KEY_LABELS } from "../src/core/shortcuts";
 import { HistoryDrawer } from "../src/ui/historyDrawer";
+import { createView } from "../src/ui/view";
 import { WholeBar } from "./wholeBar";
 
 let bar: WholeBar;
@@ -70,25 +72,26 @@ it("holds the step that a pause interrupted, and ticks only those before it", ()
 it("says while dictation listens that the words run by themselves, and not where they do not", () => {
   const note = (): string => text("[data-part=runs-note]") ?? "";
   bar.do({ type: "open" });
-  expect(note()).toBe("Runs when you stop talking");
+  expect([note(), bar.part("[data-part=runs-note]")?.title]).toEqual(["Runs when you stop talking", "Runs when you stop talking"]);
+  const listening = bar.state;
   bar.do({ type: "typed", text: "a" });
-  expect(note()).toBe("");
+  expect([note(), bar.part("[data-part=runs-note]")?.title]).toEqual(["", ""]);
   bar.do({ type: "typed", text: "" }, { type: "toggleMic" });
   expect(note()).toBe("");
   bar = new WholeBar();
   bar.do({ type: "open" });
   bar.cloudVoice();
   expect(note()).toBe("");
+  const show = createView(bar.root, () => {}, () => NO_KEY_LABELS, true, async () => []);
+  show({ ...listening, midSentence: true }); // these words wait in the box
+  expect(note()).toBe("");
 });
 
 it("comes in once, and does not come in again as it opens", () => {
-  bar.run();
-  bar.do({ type: "dismiss" }, { type: "close" });
-  bar = new WholeBar();
   bar.do({ type: "open" });
-  expect(bar.root.dataset["swapped"]).toBeUndefined();
+  expect(bar.root.hasAttribute("data-swapped")).toBe(false);
   bar.run();
-  expect(bar.root.dataset["swapped"]).toBe("true");
+  expect(bar.root.hasAttribute("data-swapped")).toBe(true);
 });
 
 it("writes how a task in the history ended, unless it was done", async () => {

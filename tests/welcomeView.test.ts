@@ -1149,6 +1149,17 @@ describe("a key that the provider refused", () => {
     expect([said(), key().hasAttribute("aria-invalid"), button("Connect").disabled]).toEqual([[], false, false]);
   });
 
+  it("names a server of the person's own as the app does", async () => {
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")], storeKey: async () => void (api.keyFound = true) });
+    await start();
+    await connectTo("custom");
+    modelRow().querySelector("input")!.value = "m1";
+    modelRow("Address").querySelector("input")!.value = "https://a.test/v1";
+    key().value = "sk-test";
+    await click("Connect");
+    expect(said()).toEqual(["Custom server refused this key. Paste a new one."]);
+  });
+
   it("is said again after the next try, once", async () => {
     await connect(answer("failed.keyRefused"));
     await click("Try again");

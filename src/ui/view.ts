@@ -2076,9 +2076,7 @@ class Panel {
   /** The one button that starts and stops listening, with the voice picked in Settings. */
   private updateMic(state: OverlayState, labels: KeyLabels): void {
     setText(this.listeningSaid, this.dictates(state) ? barText(state).mic.listens : "");
-    const runs = this.dictates(state) && !state.midSentence ? barText(state).mic.runs : ""; // the end of a sentence begun before waits in the box
-    setText(this.runsNote, runs);
-    setAttr(this.runsNote, "title", runs || null);
+    this.updateRunsNote(state);
     const on = voiceActive(state) ? "cloud" : this.dictates(state) ? "dictation" : null;
     const usable = micIntent(state) !== null && (on === "cloud" || picksCloud(state) || this.voice.available);
     if (this.mic.disabled === usable) this.mic.disabled = !usable;
@@ -2086,6 +2084,13 @@ class Panel {
     setAttr(this.mic, "aria-pressed", String(on !== null));
     setAttr(this.mic, "data-on", on);
     this.nameMic(state, on !== null, labels);
+  }
+
+  /** Not over the end of a sentence begun before: that waits in the box. */
+  private updateRunsNote(state: OverlayState): void {
+    const runs = this.dictates(state) && !state.midSentence ? barText(state).mic.runs : "";
+    setText(this.runsNote, runs);
+    setAttr(this.runsNote, "title", runs);
   }
 
   private nameMic(state: OverlayState, on: boolean, labels: KeyLabels): void {
@@ -2435,8 +2440,9 @@ export function createView(
   const aim = new Aim(root, () => seeing.now(), (ms, run) => seeing.after(ms, run));
   const put = (node: HTMLElement): void => {
     if (root.firstChild === node) return;
-    if (root.firstChild !== null) aim.swapped();
-    setAttr(root, "data-swapped", root.firstChild === null ? null : "true"); // it does not come in again
+    const swaps = root.firstChild !== null;
+    if (swaps) aim.swapped();
+    root.toggleAttribute("data-swapped", swaps); // the bar does not come in again
     root.replaceChildren(node);
   };
 

@@ -1,7 +1,8 @@
 // The setup page that connects a model: one button saves what was entered and sends the model one short request.
 import { formatModelRef } from "../core/modelRef";
+import { PROVIDER_LIST, providerName, type ProviderInfo } from "../core/providers";
 import { codesOf, englishOf, reasonOf, wordsOf } from "../core/said";
-import { fill, fillParts, type OnboardingText, type UiLocale } from "../i18n";
+import { fill, fillParts, textIn, type OnboardingText, type UiLocale } from "../i18n";
 import { classifyModelConnection, modelCheckHint, type LocalModelStatus, type ModelConnectionState } from "../settings/api";
 import { realtimeInUse, type TaskChoice } from "../settings/inUse";
 import { createModelPicker, TASKS_CHANGED, type ModelChoice, type ModelPickerApi } from "../settings/modelPicker";
@@ -47,14 +48,16 @@ function onlyKeyRefused(found: LocalModelStatus[]): boolean {
   return wrong.length > 0 && wrong.every(({ text }) => codesOf(text).some((code) => KEY_REFUSED.includes(code)));
 }
 
-/** Says at the key's field that the provider refused the key. */
-function refusalAt(field: HTMLInputElement, copy: OnboardingText) {
+/** Says at the key's field that the provider refused the key, and takes the keyboard there. */
+function refusalAt(field: HTMLInputElement, locale: UiLocale) {
+  const text = textIn(locale);
   const words = el("span", { class: "key-error", role: "alert" });
   return {
-    show(provider: string): void {
-      setText(words, fill(copy.keyRefusedBy, { provider }));
+    show(provider: ProviderInfo): void {
+      setText(words, fill(text.onboarding.keyRefusedBy, { provider: providerName(provider, text) }));
       field.after(words);
       field.setAttribute("aria-invalid", "true");
+      field.focus();
     },
     hide(): void {
       words.remove();
@@ -102,6 +105,13 @@ function resultBox({ copy, locale }: ConnectOptions) {
   };
 }
 
+/** At the key's field if only the key is wrong, or else in the box. */
+function showAnswer(box: ReturnType<typeof resultBox>, refusal: ReturnType<typeof refusalAt>, asked: TaskChoice, verdict: ModelConnectionState, found: LocalModelStatus[]): void {
+  if (!onlyKeyRefused(found)) return box.answered(asked, verdict, found);
+  setShown(box.node, false);
+  refusal.show(PROVIDER_LIST.find(({ id }) => id === asked.model.provider) as ProviderInfo);
+}
+
 const headings = (copy: OnboardingText): Record<ModelRoute, [title: string, lead: string]> => ({
   cloud: [copy.connectCloudTitle, copy.connectCloudLead],
   own: [copy.connectOwnTitle, copy.connectOwnLead],
@@ -145,8 +155,7 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     picker.dispatchEvent(new Event(TASKS_CHANGED));
   });
   const connect = picker.querySelector("button[type=submit]") as HTMLButtonElement;
-  const keyField = picker.querySelector("input[type=password]") as HTMLInputElement;
-  const refusal = refusalAt(keyField, copy);
+  const refusal = refusalAt(picker.querySelector("input[type=password]") as HTMLInputElement, locale);
 
   /** Continue stands in for Connect once the model answered. */
   const showConnected = (on: boolean): void => {
@@ -154,18 +163,6 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
     setShown(connect, !on);
     setShown(skip, !on);
   };
-
-  function showFound(asked: TaskChoice, verdict: ModelConnectionState, found: LocalModelStatus[]): void {
-    const refused = onlyKeyRefused(found);
-    if (refused) refusal.show(providersFor(route).find(({ id }) => id === asked.model.provider)?.name ?? asked.model.provider);
-    else result.answered(asked, verdict, found);
-    setShown(result.node, !refused);
-    const connected = verdict === "verified";
-    showConnected(connected);
-    if (!connected) setText(connect, copy.tryAgain);
-    if (connected) goOn.focus();
-    else if (refused) keyField.focus();
-  }
 
   async function test(): Promise<void> {
     const mine = (turn = {});
@@ -179,7 +176,11 @@ export function connectPage(api: ConnectApi, options: ConnectOptions): HTMLEleme
       if (stale()) return;
       const verdict = classifyModelConnection(found, true);
       options.tested(stillTested(verdict, asked, inUse));
-      showFound(asked, verdict, found);
+      showAnswer(result, refusal, asked, verdict, found);
+      const connected = verdict === "verified";
+      showConnected(connected);
+      if (connected) goOn.focus();
+      else setText(connect, copy.tryAgain);
     } catch (failure) {
       if (stale()) return;
       options.tested("not_tested");

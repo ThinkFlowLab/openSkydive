@@ -1,7 +1,7 @@
 // Every screen of tests/screens.ts, drawn with the real stylesheet in one language. The driver asks what does not fit.
 import "../../../src/styles/glass.css";
 import { LOCALES, textIn } from "../../../src/i18n";
-import { farthest, overruns, SCREENS, stopGone, tooThick, wordBoxes, type Tag } from "../../../tests/screens";
+import { farthest, overruns, SCREENS, stopGone, tooThick, watchStop, wordBoxes, type Tag } from "../../../tests/screens";
 
 // WebKit runs the timers of a page that is not on screen once a second. The screens only wait for what is next.
 const soon = new MessageChannel();
@@ -144,18 +144,7 @@ function hintCut(node: HTMLElement): boolean {
 /** Whether one of the node's icons is drawn bold. A hidden icon has no width and so no line. */
 const heavy = (node: HTMLElement): boolean => [...node.querySelectorAll(":scope > .glyph")].some((glyph) => tooThick(getComputedStyle(glyph.firstElementChild as Element), glyph.getBoundingClientRect().width));
 
-/** Where Stop is on the bar on the first screen that has it. */
-let stopPlace: string | null = null;
-/** Whether Stop is elsewhere on the bar than on the screens before: a hand on its way to it would miss it. */
-function stopMoved(drawn: HTMLElement[]): boolean {
-  const stop = drawn.find((node) => node.dataset["intent"] === "stop");
-  if (stop === undefined) return false;
-  const [own, bar] = [stop.getBoundingClientRect(), root.getBoundingClientRect()];
-  const place = `${Math.round(own.left - bar.left)}, ${Math.round(own.top - bar.top)}`;
-  stopPlace ??= place;
-  return place !== stopPlace;
-}
-
+const stopMoved = watchStop(root);
 const named = (node: HTMLElement): string => wordsOf(node) || node.getAttribute("placeholder") || node.getAttribute("aria-label") || node.textContent?.trim() || node.tagName;
 let shown = "";
 const screens = {

@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
-import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick } from "./screens";
+import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick, watchStop } from "./screens";
 
 const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
@@ -109,4 +109,23 @@ it("finds an icon whose line grew with it, and none whose line keeps its width",
   expect(thick("1.7px", "non-scaling-stroke")).toEqual([false, false, false]);
   expect(thick("1.8px", "non-scaling-stroke")).toEqual([false, false, false]);
   expect(thick("1.9px", "non-scaling-stroke")).toEqual([true, true, true]);
+});
+
+it("tells of a Stop that is elsewhere on the bar than before, and of nothing else", () => {
+  const at = (left: number, top: number): DOMRect => ({ left, top }) as DOMRect;
+  const bar = document.createElement("div");
+  const stop = document.createElement("button");
+  stop.dataset["intent"] = "stop";
+  const other = document.createElement("button");
+  other.dataset["intent"] = "open";
+  other.getBoundingClientRect = () => at(0, 0);
+  const moved = watchStop(bar);
+  const drawnAt = (from: DOMRect, place: DOMRect): boolean => {
+    bar.getBoundingClientRect = () => from;
+    stop.getBoundingClientRect = () => place;
+    return moved([other, stop]);
+  };
+  expect(moved([other])).toBe(false);
+  expect([drawnAt(at(10, 5), at(110, 13)), drawnAt(at(40, 25), at(140.3, 33)), moved([other])]).toEqual([false, false, false]); // with the whole bar
+  expect([drawnAt(at(10, 5), at(111, 13)), drawnAt(at(10, 5), at(110, 14)), drawnAt(at(10, 5), at(110, 13))]).toEqual([true, true, false]);
 });
