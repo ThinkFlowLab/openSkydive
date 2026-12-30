@@ -104,6 +104,9 @@ async def test_reported_write_failure_cannot_finish_as_done(words, summary, expe
 
 
 @pytest.mark.parametrize("tree,blocked", [
+    ('Window: "File", App: "WINWORD".\nTree: full\n1 pane Document Recovery', "app-modal"),
+    ('Window: "File", App: "Notepad".\nTree: full\n1 text Cannot find the file.\n2 button OK', "app-modal"),
+    ('Window: "Word", App: "Browser".\nTree: full\n1 pane Document Recovery', None),
     ('Window 0: "File", App: "WINWORD"; window=0\nTree: full\n1 pane Document Recovery', "app-modal"),
     ('Window 0, App: "Microsoft Word".\nTree: full\n1 窗格 文档恢复', "app-modal"),
     ('Window 1, App: "Word".\nTree: full\n1 dialog Microsoft Word\n2 text Keep recovered files?', "app-modal"),

@@ -230,7 +230,7 @@ def recovery_dialog(result) -> bool:
     if len(text) > MAX_TEXT or "Tree: full" not in text:
         return False
     tree = without_element_reads(text)
-    apps = re.findall(r'(?m)^(?:Window \d+[:,] (?:".*?", )?)?App: "([^"\n]+)"', tree)
+    apps = re.findall(r'(?m)^(?:Window(?: \d+)?[:,] (?:".*?", )?)?App: "([^"\n]+)"', tree)
     if len(apps) != 1 or tree.count("Tree:") != 1:
         return False
     app = apps[0].casefold().removesuffix(".exe")
