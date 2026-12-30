@@ -819,8 +819,9 @@ mod tests {
             app.saves_a_mode();
             app.agent.send(START);
             // The bridge from before may still echo that Private mode changed.
-            let heard = std::iter::from_fn(|| Some(app.next())).find(|line| !line.contains(r#""type":"private_mode""#));
-            assert_eq!(heard.as_deref(), Some(then), "started with {started}");
+            let mut heard = std::iter::repeat_with(|| app.next()).filter(|line| !line.contains(r#""type":"private_mode""#));
+            assert_eq!(heard.next().unwrap(), then, "started with {started}");
+            assert_eq!(heard.next().unwrap(), START);
         }
     }
 
