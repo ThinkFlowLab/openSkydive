@@ -3,7 +3,8 @@
     python qa/release/release_compare.py --last COMMIT PYTHON --new COMMIT PYTHON --out DIR --summary FILE
 
 PYTHON is the bridge environment of that version, with its own driver. The model key comes from OPENROUTER_API_KEY.
-It takes the desktop and calls a paid model. Exit code: 0 not worse, 1 worse or not comparable.
+It takes the desktop and calls a paid model. A run that the provider or the desktop spoiled is repeated once.
+Exit code: 0 not worse, 1 worse or no result.
 """
 
 from __future__ import annotations
@@ -27,9 +28,11 @@ from release_verdict import NotComparable, Reason, Run, flags  # noqa: E402
 ITEMS = ("calc", "calc-long", "form", "export", "whiteboard", "inbox")
 WARM = 5  # counted runs of a task for each version
 Side = Literal["last", "new"]
+Verdict = Literal["fine", "worse", "no result"]
 # Counted runs in each start of run_demo.py. The new version is in the middle: a machine that gets slower slows both.
 PASSES: tuple[tuple[Side, int], ...] = (("last", 3), ("new", WARM), ("last", 2))
 NAMES: dict[Side, str] = {"last": "last release", "new": "new version"}
+HEADLINES: dict[Verdict, str] = {"fine": "not worse", "worse": "WORSE", "no result": "NO RESULT"}
 WORDS: dict[Reason, str] = {"right": "fewer right runs", "time": "slower", "calls": "more model calls"}
 
 
@@ -49,6 +52,12 @@ class Pass:
     usd: float
     hosts: Counter[str]  # which hosts of the model answered, and how many calls
     exit_code: int
+    reasons: dict[str, list[str]]  # by task, why each run says nothing about the version; empty for one that counts
+    repeated: list[tuple[str, str]]  # task and reason of the runs that a second start replaced
+
+    @property
+    def spoiled(self) -> list[tuple[str, str]]:
+        return [(name, why) for name, whys in self.reasons.items() for why in whys if why]
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,8 @@ class Task:
     name: str
     old: list[Run]
     new: list[Run]
-    problem: str
+    verdict: Verdict
+    why: str
 
 
 @dataclass(frozen=True)
@@ -64,11 +74,16 @@ class Report:
     last: Version
     new: Version
     tasks: list[Task]
-    passes: list[Pass]
+    passes: list[tuple[Side, Pass]]
+
+    @property
+    def verdict(self) -> Verdict:
+        found = {task.verdict for task in self.tasks}
+        return "worse" if "worse" in found else "no result" if "no result" in found else "fine"
 
     @property
     def ok(self) -> bool:
-        return not any(task.problem for task in self.tasks)
+        return self.verdict == "fine"
 
 
 def _words(worse: frozenset[Reason]) -> str:
@@ -91,15 +106,26 @@ def on_this_desktop(version: Version, items: Sequence[str], warm: int, out: Path
 def read_pass(version: Version, out: Path, exit_code: int) -> Pass:
     calls = sorted(_lines(out / "proxy.jsonl"), key=lambda call: call["start"])  # a call is logged when it ends
     runs: dict[str, list[Run]] = {}
+    reasons: dict[str, list[str]] = {}
     for run in _lines(out / "runs.jsonl"):
         if run["cold"]:
             continue
         own = [call for call in calls if run["start"] <= call["start"] <= run["end"]]
+        reason = _spoiled_by(run, own)
+        reasons.setdefault(run["item"], []).append(reason)
         runs.setdefault(run["item"], []).append(
-            Run(ok=bool(run["ok"]), valid=bool(run["valid"]) and _answered(own, bool(run["ok"])), wall_s=run["wall_s"], calls=len(own), model=version.model))
+            Run(ok=bool(run["ok"]), valid=not reason, wall_s=run["wall_s"], calls=len(own), model=version.model))
     return Pass(runs=runs, model_s=sum(call.get("ms") or 0 for call in calls) / 1000,
                 usd=sum((call.get("usage") or {}).get("cost") or 0 for call in calls),
-                hosts=Counter(call.get("served_by") or "no host named" for call in calls), exit_code=exit_code)
+                hosts=Counter(call.get("served_by") or "no host named" for call in calls), exit_code=exit_code,
+                reasons=reasons, repeated=[])
+
+
+def _spoiled_by(run: dict, calls: Sequence[dict]) -> str:
+    """Why this run says nothing about the version; empty when it counts."""
+    if not run["valid"]:
+        return "the task was paused" if run.get("paused") else "the app was not ready before the task"
+    return "" if _answered(calls, bool(run["ok"])) else "the model's provider did not answer"
 
 
 def _answered(calls: Sequence[dict], ok: bool) -> bool:
@@ -116,15 +142,37 @@ def compare(last: Version, new: Version, items: Sequence[str], run: Runner, out:
     if not items or len(set(items)) != len(items) or not set(items).issubset(ITEMS):
         raise ValueError("Select each release task at most once")
     if last.model != new.model:  # known before the first paid call
-        unlike = f"not comparable: two models, {last.model} and {new.model}"
-        return Report(last, new, [Task(name, [], [], unlike) for name in items], [])
+        unlike = f"two models, {last.model} and {new.model}"
+        return Report(last, new, [Task(name, [], [], "no result", unlike) for name in items], [])
     passes: list[tuple[Side, Pass]] = []
     for turn, (side, warm) in enumerate(PASSES, 1):
         version, folder = last if side == "last" else new, out / f"{turn}-{side}"
-        passes.append((side, read_pass(version, folder, run(version, items, warm, folder))))
+        passes.append((side, started(version, items, warm, run, folder)))
         if not _complete(passes[-1][1], items, warm):  # the check cannot pass any more, so it pays for no further start
             break
-    return Report(last, new, [_judged(name, passes) for name in items], [one for _, one in passes])
+    return Report(last, new, [_judged(name, passes) for name in items], passes)
+
+
+def started(version: Version, items: Sequence[str], warm: int, run: Runner, folder: Path) -> Pass:
+    one = read_pass(version, folder, run(version, items, warm, folder))
+    if one.spoiled and _finished(one, items, warm):
+        return _repeated(one, version, run, folder.with_name(f"{folder.name}-again"))
+    return one
+
+
+def _finished(one: Pass, items: Sequence[str], warm: int) -> bool:
+    return not one.exit_code and all(len(one.runs.get(name, [])) == warm for name in items)
+
+
+def _repeated(first: Pass, version: Version, run: Runner, out: Path) -> Pass:
+    """``first`` with each spoiled run replaced by one more run, spoiled again or not. The good runs stay."""
+    missing = Counter(name for name, _ in first.spoiled)
+    warm = max(missing.values())
+    again = read_pass(version, out, run(version, list(missing), warm, out))
+    runs = {name: [one for one in done if one.valid] + again.runs.get(name, [])[:missing[name]] for name, done in first.runs.items()}
+    reasons = {name: again.reasons.get(name, [])[:count] for name, count in missing.items()}
+    return Pass(runs=runs, model_s=first.model_s + again.model_s, usd=first.usd + again.usd, hosts=first.hosts + again.hosts,
+                exit_code=again.exit_code, reasons=reasons, repeated=first.spoiled)
 
 
 def _complete(one: Pass, items: Sequence[str], warm: int) -> bool:
@@ -142,26 +190,48 @@ def _judged(name: str, passes: Sequence[tuple[Side, Pass]]) -> Task:
     missing = [f"{NAMES[side]}: {_valid(runs[side])} of {WARM} valid runs{f', exit code {codes[side]}' if side in codes else ''}"
                for side in NAMES if _valid(runs[side]) != WARM or side in codes]
     if missing:
-        return Task(name, old, new, f"not comparable: {'; '.join(missing)}")
+        return Task(name, old, new, "no result", "; ".join(missing))
+    return judged(name, old, new)
+
+
+def judged(name: str, old: list[Run], new: list[Run]) -> Task:
     try:
         worse = flags(old, new)
     except NotComparable as why:
-        return Task(name, old, new, f"not comparable: {why}")
-    return Task(name, old, new, f"worse: {_words(worse)}" if worse else "")
+        return Task(name, old, new, "no result", str(why))
+    return Task(name, old, new, "worse", _words(worse)) if worse else Task(name, old, new, "fine", "")
 
 
 def summary(report: Report) -> str:
-    answered = sum((one.hosts for one in report.passes), Counter[str]())
+    passes = [one for _, one in report.passes]
+    answered = sum((one.hosts for one in passes), Counter[str]())
     hosts = ", ".join(f"{host} {calls}" for host, calls in answered.most_common())
-    head = (f"## Release check on {sys.platform}: {'not worse' if report.ok else 'WORSE OR NOT COMPARABLE'}\n\n"
+    head = (f"## Release check on {sys.platform}: {HEADLINES[report.verdict]}\n\n"
             f"Last release `{report.last.commit[:8]}`, new version `{report.new.commit[:8]}`, model `{report.new.model}`. "
-            f"Model time {sum(one.model_s for one in report.passes):.0f} s, cost ${sum(one.usd for one in report.passes):.3f}. "
-            f"Answered by: {hosts or 'nobody'}.\n\n"
+            f"Model time {sum(one.model_s for one in passes):.0f} s, cost ${sum(one.usd for one in passes):.3f}. "
+            f"Answered by: {hosts or 'nobody'}.\n\n{_spoiled_runs(report)}"
             "| Task | Version | Right | Seconds, each run | Median s | Model calls | Result |\n"
             "|---|---|---|---|---|---|---|\n")
     return head + "".join(f"| {task.name} | last | {_numbers(task.old)} | |\n"
-                          f"| {task.name} | new | {_numbers(task.new)} | {task.problem or 'fine'} |\n"
+                          f"| {task.name} | new | {_numbers(task.new)} | {_result(task)} |\n"
                           for task in report.tasks)
+
+
+def _spoiled_runs(report: Report) -> str:
+    said = [f"{when}: {name}, {NAMES[side]}: {reason}.\n\n" for side, one in report.passes
+            for when, found in (("Repeated once", one.repeated), ("Spoiled again" if one.repeated else "Spoiled", one.spoiled))
+            for name, reason in found]
+    return "".join(said)
+
+
+def _result(task: Task) -> str:
+    return f"{task.verdict}: {task.why}" if task.why else task.verdict
+
+
+def _annotation(report: Report) -> str:
+    """The line that GitHub shows at the top of the run's page."""
+    tasks = "; ".join(f"{task.name} ({task.why})" for task in report.tasks if task.verdict == report.verdict)
+    return f"::error title=Release check on {sys.platform}::{HEADLINES[report.verdict]}: {tasks}"
 
 
 def _numbers(runs: Sequence[Run]) -> str:
@@ -192,7 +262,10 @@ def main() -> int:
     print(text)
     with args.summary.open("a", encoding="utf-8") as file:
         file.write(text)
-    return 0 if report.ok else 1
+    if report.ok:
+        return 0
+    print(_annotation(report))
+    return 1
 
 
 if __name__ == "__main__":
