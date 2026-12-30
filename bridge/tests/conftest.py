@@ -60,6 +60,12 @@ def pass_time(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
     return forward
 
 
+@pytest.fixture
+def no_front_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As on Linux: no app's keys go through the person's keyboard, so the window in front is not read or asked about."""
+    monkeypatch.setattr(sys, "platform", "linux")
+
+
 @pytest.fixture(autouse=True)
 def _no_earlier_imports():
     """code_check.KNOWN holds what earlier calls imported, process-wide: each test starts with none."""

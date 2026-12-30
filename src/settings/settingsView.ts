@@ -675,7 +675,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async voice(into) {
       into.append(voicePane.node);
-      into.append(dictationToggle(settingsText().keepListening, "keepListening"));
+      const { dictationTitle, keepListening } = settingsText();
+      into.append(el("h3", {}, [dictationTitle]), dictationToggle(keepListening, "keepListening"));
       follow((now) => voicePane.draw(now));
       voicePane.open();
     },
@@ -765,8 +766,13 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
       };
       const clear = el("button", { type: "button", class: "btn" }, [text.clear]);
       clear.addEventListener("click", async () => {
-        await api.clearHistory();
-        show([]);
+        refusals.clear();
+        try {
+          await api.clearHistory();
+          show([]);
+        } catch (error) {
+          refusals.say(reasonOf(error, locale()), clear);
+        }
       });
       show(await api.history());
       into.append(list, clear);

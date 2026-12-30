@@ -926,9 +926,8 @@ async def test_an_enter_is_asked_about_when_the_window_with_the_agreed_text_has_
     assert len(steps.questions) == asked
 
 
-@pytest.mark.parametrize("safe", [False, True])
-async def test_a_close_question_includes_a_command_in_the_same_step(safe: bool) -> None:
-    steps = in_terminal(confirm=safe)
+async def test_a_close_question_includes_a_command_in_the_same_step() -> None:
+    steps = in_terminal(confirm=True)
     await steps.step("Close Notes", 'computer.app("Notes").close_window(0)\ncomputer.app("Terminal").type_text("pwd\\n")')
     question, = steps.questions
     assert "Notes" in question and "Terminal" in question and "pwd" in question

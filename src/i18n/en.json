@@ -85,6 +85,8 @@
     "planNotYet": "Not available yet",
     "planOptionNotYet": "{name} (not available yet)",
     "plansNotYet": "Claude and Gemini plans can't be used yet. Ideas and news: {link}",
+    "plansNews": "News on both plans: {link}",
+    "keyRefusedBy": "{provider} refused this key. Paste a new one.",
     "repository": "openSkydive on GitHub",
     "otherServer": "Other server",
     "keyFound": "Key found",
@@ -287,6 +289,7 @@
       "onNamed": "Stop listening ({name})",
       "start": "Start listening",
       "listens": "Listening",
+      "runs": "Runs when you stop talking",
       "talk": "Talk. {goes}"
     },
     "said": {
@@ -307,6 +310,8 @@
       "dryRun": "Dry run",
       "paused": "Paused",
       "sharing": "Sharing: {app}",
+      "stopKey": "Esc Esc to stop",
+      "asked": "You asked: {request}",
       "pausedMayGoOn": "Paused. Say “continue” or press Resume",
       "pausedByVoice": "Paused. Repeat your change, or Resume",
       "queued": "Request queued. Open the panel for options.",
@@ -584,7 +589,19 @@
     "keyFound": "Found {variables} on this computer. Your {keyName} account is billed for its use.",
     "useKey": "Use this key",
     "serverReady": "Your chat server is set up",
-    "serverMissing": "Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.",
+    "chat": {
+      "address": "Chat server address",
+      "model": "Chat model",
+      "key": "Chat API key",
+      "edit": "Edit server",
+      "save": "Save and use this server",
+      "update": "Save server",
+      "reset": "Use environment settings",
+      "cancel": "Cancel",
+      "about": "Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).",
+      "keep": "Leave the key blank to keep this address’s key. A local server can work without one.",
+      "needed": "Remote servers require a key. It stays in the system keychain for this address."
+    },
     "serverFound": "Found your chat server's variables on this computer.",
     "useServer": "Use this server",
     "save": "Save",
@@ -750,9 +767,11 @@
       "showScreen": "Show my screen when no task runs",
       "test": "Test connection",
       "aboutTest": "The test opens a connection and closes it. It sends no sound.",
+      "aboutChatTest": "Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.",
       "connecting": "Connecting…",
       "connected": "Connected. The connection is closed again."
     },
+    "dictationTitle": "Dictation",
     "keepListening": {
       "label": "Keep listening",
       "help": "Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar."

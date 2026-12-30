@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from openskydive_bridge import authorizer, driver_patches
+from openskydive_bridge import authorizer, driver_patches, foreground
 from openskydive_bridge.arbiter import pause_button, resume_button
 from openskydive_bridge.authorizer import NAME_THE_FIELD, NOT_RUN, REPEAT_ENDED, THEIRS_TO_TYPE, WRITE_THE_KEY
 from openskydive_bridge.chords import DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS
@@ -125,9 +125,10 @@ async def closing(monkeypatch, code, answer, *, safe=False, before=()):
 
 @pytest.mark.parametrize("answer", ["might", None])
 @pytest.mark.parametrize("code", CLOSES)
-async def test_normal_mode_checks_unmatched_closes_independently_of_the_judge(monkeypatch, code, answer):
+async def test_normal_mode_closes_without_a_question_or_the_judge(monkeypatch, code, answer):
     asked, agent, judged = await closing(monkeypatch, code, answer)
-    assert asked == 1 and not agent.ran
+    # The last one goes through every window of the app, and nobody asked for all: the model is told so.
+    assert asked == 0 and len(agent.ran) == (code != CLOSES[-1])
     assert not any("next step" in question for question in judged)
 
 
@@ -188,7 +189,8 @@ async def test_normal_mode_asks_about_a_shortcut_only_where_it_deletes_for_good(
     monkeypatch.setattr(authorizer.sys, "platform", "darwin")  # Windows also asks for the keyboard: test_foreground_shortcut.py
     run = steps()
     code = f'computer.app("Notes").press_key("{chord}")'
-    assert await ran(run, "Go on", code)
+    every = chord == "super+alt+w"  # closes all windows of the app, which nobody asked for: the model is told, not the person asked
+    assert await ran(run, "Go on", code) is not every
     assert len(run.questions) == (chord in DELETE_FOR_GOOD) == await run.authorize.asks("Go on", code)
 
 
@@ -406,7 +408,8 @@ def on(page: str, apps=CHAT) -> Steps:
     pytest.param(['app.element(4).press_key("cmd+v")'], id="the paste shortcut on Mac"),
     pytest.param(['app.element(4).click()', 'app.press_key("ctrl+v")'], id="the paste shortcut to the focus"),
 ])
-async def test_no_way_to_type_reaches_a_field_for_a_password_or_a_code(page, calls):
+async def test_no_way_to_type_reaches_a_field_for_a_password_or_a_code(page, calls, monkeypatch):
+    monkeypatch.setattr(foreground, "shortcut_window", lambda: ("Chat", "1:2"))
     run = on(page)
     *before, last = calls
     for code in before:

@@ -100,6 +100,9 @@ def unit():
     spec.loader.exec_module(own)
     check([own.calc_display(mac.format(value)) for value in ('"3,964"', "84", '""')] == ["3,964", "84", ""],
           "calculator on a Mac: the driver quotes a value with a comma")
+    tip = '31 text "Create a Math Note, open scientific calculator, or do quick unit conversions."\n'
+    shown = own.calc_display(tip + mac.format("\u200e0") + "\nPopup for window=0\n" + tip)
+    check(shown == "0", "calculator on a Mac: the tip of its tenth start is not the display", str(shown))
     if sys.platform == "darwin":
         check(bool(run_demo.control_skip(run_demo.ITEMS["edit"], bridge_task)),
               "control_skip: on macOS (no editor set) the default and full presets skip edit")

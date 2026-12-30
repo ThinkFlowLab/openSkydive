@@ -1123,3 +1123,99 @@ it("says that a model is saved and not tested where the check could not run", as
   await click("Not now");
   expect(root.textContent).toContain("saved. Connection not tested.");
 });
+
+describe("a key that the provider refused", () => {
+  const answer = (code: string): LocalModelStatus => ({ name: "model_reply", status: "missing", text: { text: "Model reply: E1", say: { code: "core.setup.reply.failed", values: { reason: { text: "E1", say: { code, values: {} } } } } }, fix: null, tested: true });
+  const key = (): HTMLInputElement => root.querySelector<HTMLInputElement>("input[type=password]")!;
+  const box = (): HTMLElement => root.querySelector<HTMLElement>("[data-part=model-verify]")!;
+  const said = (): string[] => [...root.querySelectorAll(".key-error")].map((each) => each.textContent ?? "");
+  let rows: LocalModelStatus[];
+  let checks: number;
+  const connect = async (...first: LocalModelStatus[]): Promise<void> => {
+    [rows, checks] = [first, 0];
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => (checks++, rows), storeKey: async () => void (api.keyFound = true) });
+    await start();
+    await connectTo("anthropic");
+    key().value = "sk-test";
+    await click("Connect");
+  };
+
+  it.each(["failed.keyRefused", "failed.keyRefusedMac"])("is said at its field, which gets the keyboard, until it is changed: %s", async (code) => {
+    await connect({ name: "model", status: "ok", text: "fine", fix: null, tested: true }, answer(code));
+    expect([said(), key().getAttribute("aria-invalid"), document.activeElement === key(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], "true", true, true]);
+    expect(button("Try again").disabled).toBe(false);
+    key().value = "sk-other";
+    key().dispatchEvent(new Event("input", { bubbles: true }));
+    expect([said(), key().hasAttribute("aria-invalid"), button("Connect").disabled]).toEqual([[], false, false]);
+  });
+
+  it("names a server of the person's own as the app does", async () => {
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")], storeKey: async () => void (api.keyFound = true) });
+    await start();
+    await connectTo("custom");
+    modelRow().querySelector("input")!.value = "m1";
+    modelRow("Address").querySelector("input")!.value = "https://a.test/v1";
+    key().value = "sk-test";
+    await click("Connect");
+    expect(said()).toEqual(["Custom server refused this key. Paste a new one."]);
+  });
+
+  it("is said again after the next try, once", async () => {
+    await connect(answer("failed.keyRefused"));
+    await click("Try again");
+    expect([checks, said()]).toEqual([2, ["Anthropic refused this key. Paste a new one."]]);
+  });
+
+  it("leaves the box to every other failure, also beside a refused key", async () => {
+    await connect(answer("failed.keyRefused"), answer("failed.noCredits"));
+    expect([said(), box().hidden]).toEqual([[], false]);
+  });
+
+  const computer = (name: string, status: LocalModelStatus["status"]): LocalModelStatus => ({ name, status, text: name, fix: null, tested: true });
+  it.each([
+    ["a Mac that has given no permission yet", [computer("accessibility_permission", "missing"), computer("screen_recording_permission", "missing")]],
+    ["a Mac whose permissions cannot be read", [computer("permissions", "warn")]],
+    ["a Linux session that the agent cannot use", [computer("desktop_session", "missing")]],
+  ])("is said at its field on %s", async (_, about) => {
+    await connect(...about, answer("failed.keyRefused"));
+    expect([said(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
+  });
+
+  it.each([
+    ["alone", []],
+    ["beside another failure of the model", [answer("failed.noCredits")]],
+  ])("leaves the box to a computer that is not ready where no key was refused: %s", async (_, about) => {
+    await connect(computer("desktop_session", "missing"), ...about);
+    expect([said(), box().hidden, box().textContent?.includes("desktop_session")]).toEqual([[], false, true]);
+  });
+
+  it("leaves the box to an agent that does not start, also beside a refused key", async () => {
+    await connect(computer("agent_runtime", "missing"), answer("failed.keyRefused"));
+    expect([said(), box().hidden]).toEqual([[], false]);
+  });
+
+  it("is said in the box where there is no field for a key", async () => {
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")] });
+    await start();
+    await connectTo("lmstudio");
+    modelRow().querySelector("input")!.value = "m1";
+    await click("Connect");
+    expect([said(), box().hidden]).toEqual([[], false]);
+  });
+
+  it("is said in the box where the key is from the environment, which wins over a pasted one", async () => {
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")] });
+    api.inEnvironment.add("ANTHROPIC_API_KEY");
+    await start();
+    await connectTo("anthropic");
+    await click("Connect");
+    expect([key().disabled, said(), box().hidden]).toEqual([true, [], false]);
+  });
+
+  it("goes once the model answers", async () => {
+    await connect(answer("failed.keyRefused"));
+    rows = [{ name: "model_reply", status: "ok", text: "fine", fix: null, tested: true }];
+    await click("Try again");
+    expect([said(), key().hasAttribute("aria-invalid"), button("Continue").hidden]).toEqual([[], false, false]);
+  });
+});

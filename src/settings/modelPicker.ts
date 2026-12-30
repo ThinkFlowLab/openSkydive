@@ -251,7 +251,7 @@ class ModelPicker {
     this.modelPart = el("div", {}, this.model.nodes);
     this.savePart = el("span", {}, [this.saveButton]);
     this.fields = el("fieldset", {}, [
-      options.chooser === undefined ? row(this.copy.providerLabel, this.select, plansNote(api.openRepository, options.locale)) : options.chooser.node,
+      options.chooser === undefined ? row(this.copy.providerLabel, this.select, plansNote(api.openRepository, options.locale, this.copy.plansNotYet)) : options.chooser.node,
       this.addressRow,
       this.plan.node,
       this.modelPart,

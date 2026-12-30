@@ -99,6 +99,7 @@ Qwen
 GPT-Live-1.2
 Local ASR + Chat
 Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
+Dictation
 Keep listening
 Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
 
@@ -1136,6 +1137,7 @@ Qwen
 GPT-Live-1.2
 Local ASR + Chat
 Your words appear in the box as you speak. They are turned into text on this Mac.
+Dictation
 Keep listening
 Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
 
@@ -1146,80 +1148,80 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
 
 ## models, setup checked
-(as before, but)
-- Voice
-- Voice is on or a task runs. Stop it in the panel to change this page.
-- Talk through
-- Dictation
-- Gemini
-- GPT Realtime
-- Qwen
-- GPT-Live-1.2
-- Local ASR + Chat
-- Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
-- Keep listening
-- Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
-+ Models
-+ In use
-+ OpenRouter · qwen/qwen4-35b-a3b
-+ Add a model or change a key
-+ Provider
-+ aria-label: Provider
-+ Anthropic
-+ OpenAI
-+ Google
-+ DeepSeek
-+ Ollama
-+ LM Studio
-+ Custom server
-+ ChatGPT plan
-+ Claude plan (not available yet)
-+ Gemini plan (not available yet)
-+ Claude and Gemini plans can't be used yet. Ideas and news:
-+ openSkydive on GitHub
-+ aria-label: Model
-+ Model
-+ qwen/qwen4-35b-a3b
-+ Suggested
-+ Another model
-+ Model ID
-+ placeholder: Type any model ID
-+ Use the provider's exact ID. The model needs to read images and call tools.
-+ API key
-+ placeholder: Paste your OpenRouter key
-+ OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
-+ Save
-+ Use Demo
-+ Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
-+ Live models (experimental)
-+ How tasks run
-+ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
-+ aria-label: How tasks run
-+ Cloud model
-+ The model you connected decides each step. More reliable.
-+ Streaming
-+ Experimental
-+ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
-+ Another realtime model
-+ Qwen Omni (realtime)
-+ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
-+ Change Qwen setup
-+ aria-label: Qwen setup
-+ Advanced · Environment variables
-+ DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
-+ Click helper on this computer (fast local model)
-+ Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
-+ Fast local model: on (locate and watch_and_click).
-+ Check the whole setup
-+ Check setup
-+ Include connection tests (may incur charges)
-+ Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
-+ Action needed · HTTP 401 — Check the provider and API key.
-+ Action needed · HTTP 404 — Check the model ID, endpoint and model access.
-+ Action needed · 402 — Check your balance and usage limits.
-+ Action needed · timed out — Check the network and endpoint, then retry.
-+ OK · fine
-+ Check · hm
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+English
+Models
+In use
+OpenRouter · qwen/qwen4-35b-a3b
+Add a model or change a key
+Provider
+aria-label: Provider
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+Ollama
+LM Studio
+Custom server
+ChatGPT plan
+Claude plan (not available yet)
+Gemini plan (not available yet)
+Claude and Gemini plans can't be used yet. Ideas and news:
+openSkydive on GitHub
+aria-label: Model
+Model
+qwen/qwen4-35b-a3b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+API key
+placeholder: Paste your OpenRouter key
+OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
+Save
+Use Demo
+Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
+Live models (experimental)
+How tasks run
+Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
+aria-label: How tasks run
+Cloud model
+The model you connected decides each step. More reliable.
+Streaming
+Experimental
+One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
+Another realtime model
+Qwen Omni (realtime)
+Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
+Change Qwen setup
+aria-label: Qwen setup
+Advanced · Environment variables
+DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
+Click helper on this computer (fast local model)
+Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
+Fast local model: on (locate and watch_and_click).
+Check the whole setup
+Check setup
+Include connection tests (may incur charges)
+Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
+Action needed · HTTP 401 — Check the provider and API key.
+Action needed · HTTP 404 — Check the model ID, endpoint and model access.
+Action needed · 402 — Check your balance and usage limits.
+Action needed · timed out — Check the network and endpoint, then retry.
+OK · fine
+Check · hm
 
 ## models, every line of the setup check
 (as before, but)
@@ -1616,6 +1618,7 @@ Qwen
 GPT-Live-1.2
 Local ASR + Chat
 Voice is not available here
+Dictation
 Keep listening
 Voice is not available here.
 
@@ -1658,7 +1661,9 @@ Voice is not available here.
 - Speech models are on this computer
 - Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
 + Cloud voice is off. 2 things left to set up
-+ Needs your Gemini key. Get one at aistudio.google.com/apikey. It is kept in the system keychain. A key set in your shell wins over it.
++ Needs your Gemini key. Get one at
++ aistudio.google.com/apikey
++ . It is kept in the system keychain. A key set in your shell wins over it.
 + placeholder: Paste your Gemini key
 + aria-label: Gemini key
 + Save key
@@ -1670,7 +1675,9 @@ Voice is not available here.
 (as before, but)
 - Speech goes to Gemini. It listens whenever you open the bar, unless you turn it off or pick Dictation. Billed to your Gemini key. Speak over a reply to interrupt.
 - Cloud voice is off. 2 things left to set up
-- Needs your Gemini key. Get one at aistudio.google.com/apikey. It is kept in the system keychain. A key set in your shell wins over it.
+- Needs your Gemini key. Get one at
+- aistudio.google.com/apikey
+- . It is kept in the system keychain. A key set in your shell wins over it.
 - placeholder: Paste your Gemini key
 - aria-label: Gemini key
 - Save key
@@ -1701,7 +1708,9 @@ Voice is not available here.
 - Speech models are on this computer
 - Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
 + Cloud voice is off. 2 things left to set up
-+ Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
++ Needs your OpenAI key. Get one at
++ platform.openai.com/api-keys
++ . It is kept in the system keychain. A key set in your shell wins over it.
 + placeholder: Paste your OpenAI key
 + aria-label: OpenAI key
 + Save key
@@ -1713,7 +1722,9 @@ Voice is not available here.
 (as before, but)
 - Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
 - Cloud voice is off. 2 things left to set up
-- Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
+- Needs your OpenAI key. Get one at
+- platform.openai.com/api-keys
+- . It is kept in the system keychain. A key set in your shell wins over it.
 - placeholder: Paste your OpenAI key
 - aria-label: OpenAI key
 - Save key
@@ -1744,7 +1755,9 @@ Voice is not available here.
 - Speech models are on this computer
 - Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
 + Cloud voice is off. 2 things left to set up
-+ Needs your OpenRouter key. Get one at openrouter.ai/keys. It is kept in the system keychain. A key set in your shell wins over it.
++ Needs your OpenRouter key. Get one at
++ openrouter.ai/keys
++ . It is kept in the system keychain. A key set in your shell wins over it.
 + placeholder: Paste your OpenRouter key
 + aria-label: OpenRouter key
 + Save key
@@ -1755,7 +1768,9 @@ Voice is not available here.
 ## voice, qwen
 (as before, but)
 - Speech goes to OpenRouter and OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenRouter key. Speak over a reply to interrupt.
-- Needs your OpenRouter key. Get one at openrouter.ai/keys. It is kept in the system keychain. A key set in your shell wins over it.
+- Needs your OpenRouter key. Get one at
+- openrouter.ai/keys
+- . It is kept in the system keychain. A key set in your shell wins over it.
 - placeholder: Paste your OpenRouter key
 - aria-label: OpenRouter key
 - Save key
@@ -1857,7 +1872,9 @@ Voice is not available here.
 - OpenAI key added
 - Change
 + Cloud voice is off. 1 thing left to set up
-+ Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
++ Needs your OpenAI key. Get one at
++ platform.openai.com/api-keys
++ . It is kept in the system keychain. A key set in your shell wins over it.
 + placeholder: Paste your OpenAI key
 + aria-label: OpenAI key
 + Save key
@@ -1865,7 +1882,9 @@ Voice is not available here.
 ## voice, asr-chat
 (as before, but)
 - Speech goes to OpenAI. A conversation: it cannot control your desktop, and stops playback and pauses a running task when you speak. The panel asks before each session. Billed by time, up to 60 seconds per session: $0.05/min for audio or $0.07/min with video.
-- Needs your OpenAI key. Get one at platform.openai.com/api-keys. It is kept in the system keychain. A key set in your shell wins over it.
+- Needs your OpenAI key. Get one at
+- platform.openai.com/api-keys
+- . It is kept in the system keychain. A key set in your shell wins over it.
 - placeholder: Paste your OpenAI key
 - aria-label: OpenAI key
 - Save key
@@ -1873,8 +1892,11 @@ Voice is not available here.
 - While no task runs, send OpenAI up to 1 frame per second of your whole screen.
 + The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
 + Your chat server is set up
++ Edit server
 + Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
 + Download
++ Test connection
++ Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 + Listen when the bar opens
 + Finish the setup above first.
 + With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
@@ -1894,10 +1916,19 @@ Voice is not available here.
 (as before, but)
 - Cloud voice is ready
 - Your chat server is set up
+- Edit server
 - Speech models are on this computer
 - Starts the voice each time you open the bar. Turning the voice on or off in the panel changes this too.
 + Cloud voice is off. 2 things left to set up
-+ Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
++ Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
++ placeholder: Chat server address
++ aria-label: Chat server address
++ placeholder: Chat model
++ aria-label: Chat model
++ Remote servers require a key. It stays in the system keychain for this address.
++ placeholder: Chat API key
++ aria-label: Chat API key
++ Save and use this server
 + Needs local speech models, 135 MB from GitHub. They hear “stop” without the cloud.
 + Download
 + Finish the setup above first.
@@ -1905,13 +1936,21 @@ Voice is not available here.
 ## voice, picked but not set up
 (as before, but)
 - The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
-- Set your chat server up with the OPENSKYDIVE_LIVE variables in docs/live-voice.md, then start openSkydive again.
+- Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
+- placeholder: Chat server address
+- aria-label: Chat server address
+- placeholder: Chat model
+- aria-label: Chat model
+- Remote servers require a key. It stays in the system keychain for this address.
+- placeholder: Chat API key
+- aria-label: Chat API key
+- Save and use this server
+- Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 - With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
 - With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
 + Speech goes to OpenAI. Not in use yet: finish the setup below.
 + Found OPENAI_API_KEY on this computer. Your OpenAI account is billed for its use.
 + Use this key
-+ Test connection
 + The test opens a connection and closes it. It sends no sound.
 + With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
 + With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.
@@ -1978,7 +2017,7 @@ Voice is not available here.
 - Paste your DashScope key.
 + Pick a region.
 
-## voice, own server found
+## voice, set up a chat server
 (as before, but)
 - Speech goes to Qwen. Left on, it listens whenever you open the bar. Billed to your DashScope key. Speak over a reply to interrupt. Silent screen tasks are unavailable.
 - Qwen tasks and voice share this workspace. The key is kept in the system keychain. A key set in your shell wins over it.
@@ -1992,26 +2031,64 @@ Voice is not available here.
 - aria-label: Workspace ID
 - Save
 - Pick a region.
-- Test connection
 - The test opens a connection and closes it. It sends no sound.
 - With each sentence you say while a task runs, one small picture of the task's window goes to Qwen.
 - With each sentence you say while no task runs, one picture of your whole screen goes to Qwen.
 + The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
-+ Found your chat server's variables on this computer.
-+ Use this server
++ Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
++ placeholder: Chat server address
++ aria-label: Chat server address
++ placeholder: Chat model
++ aria-label: Chat model
++ Remote servers require a key. It stays in the system keychain for this address.
++ placeholder: Chat API key
++ aria-label: Chat API key
++ Save and use this server
++ Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 + With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
 + With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
+
+## voice, edit a saved chat server
+(as before, but)
+- Cloud voice is off. 2 things left to set up
+- Remote servers require a key. It stays in the system keychain for this address.
+- Save and use this server
++ Cloud voice is off. 1 thing left to set up
++ Leave the key blank to keep this address’s key. A local server can work without one.
++ Save server
++ Use environment settings
++ Cancel
+
+## voice, own server found
+(as before, but)
+- Cloud voice is off. 1 thing left to set up
+- Use HTTPS, or HTTP on this computer. Only api.deepseek.com has a default model (deepseek-flash).
+- placeholder: Chat server address
+- aria-label: Chat server address
+- placeholder: Chat model
+- aria-label: Chat model
+- Leave the key blank to keep this address’s key. A local server can work without one.
+- placeholder: Chat API key
+- aria-label: Chat API key
+- Save server
+- Use environment settings
+- Cancel
++ Cloud voice is off. 2 things left to set up
++ Found your chat server's variables on this computer.
++ Use this server
++ Edit server
 
 ## voice, demo model
 (as before, but)
 - The text of your speech goes to your chat server. This computer transcribes your speech. You can start, change and stop tasks by voice. Replies appear in the panel. Click to approve steps.
 - Found your chat server's variables on this computer.
 - Use this server
+- Edit server
+- Sends “Hi” to the saved chat model. Your server may charge for this test. No speech or pictures are sent.
 - With each sentence you say while a task runs, one small picture of the task's window goes to your chat server.
 - With each sentence you say while no task runs, one picture of your whole screen goes to your chat server.
 + Speech goes to OpenAI. Left on, it listens whenever you open the bar. Billed to your OpenAI key. Speak over a reply to interrupt.
 + Cloud voice does not work with the Demo model. Pick another in Settings → Models.
-+ Test connection
 + The test opens a connection and closes it. It sends no sound.
 + With each sentence you say while a task runs, one small picture of the task's window goes to OpenAI.
 + With each sentence you say while no task runs, one picture of your whole screen goes to OpenAI.

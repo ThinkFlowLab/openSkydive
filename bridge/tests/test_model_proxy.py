@@ -235,3 +235,12 @@ def test_a_socks4_proxy_is_never_replaced_for_a_model_elsewhere(system):
     model_proxy.give_to(urls)
     assert urls.get_global_proxy_url(f"http://{HOST}/v1") == "socks4://127.0.0.1:1"
     assert urls.get_global_proxy_url("http://127.0.0.1:1234/v1") == model_proxy.TAKEN_OUT
+
+
+def test_http_all_proxy_also_carries_the_model_check(monkeypatch):
+    with serving() as proxy:
+        monkeypatch.setattr(model_proxy, "getproxies", lambda: {"all": f"http://127.0.0.1:{proxy.server_port}"})
+        monkeypatch.setattr(model_proxy, "proxy_bypass", lambda host: False)
+        env = custom(81)
+        assert doctor._ping(from_env(env), env, doctor.send_request).ok
+        assert proxy.seen == [f"http://{HOST}:81/v1/chat/completions"]

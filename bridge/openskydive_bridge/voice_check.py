@@ -20,7 +20,7 @@ from .voice_refusal import NO_CREDIT, TOO_MANY, refusal
 from .voice_refusal import why as refused_because
 
 LIMIT_S = 35.0  # the handshake and the setup have 15 s each
-NAMES = {"gemini": "Gemini", "openai": "OpenAI", "openrouter": "OpenRouter", "qwen": "DashScope"}
+NAMES = {"gemini": "Gemini", "openai": "OpenAI", "openrouter": "OpenRouter", "qwen": "DashScope", "asr-chat": "Local ASR + Chat"}
 BAD_KEY, NO_ACCESS, TIMED_OUT = "bad_key", "no_access", "timeout"
 # HTTP statuses, and the codes for a refused key; ``voice_refusal`` knows each provider's codes for credit and limits.
 KINDS = {**dict.fromkeys(("401", "403", "invalid_api_key", "InvalidApiKey"), BAD_KEY), "402": NO_CREDIT, "429": TOO_MANY}
@@ -36,6 +36,26 @@ async def _ignore(_: LiveEvent) -> None:
 
 async def problem(provider: str, env: Mapping[str, str]) -> str | None:
     """Why no session opens, in words for the person; None when one did."""
+    if provider == "asr-chat":
+        # Opening this backend only starts the local recognizer. Test the saved model directly.
+        import httpx
+        from .live_asr_chat import Reply, Server
+
+        try:
+            server = Server.of(env)
+            async with asyncio.timeout(LIMIT_S), server.client(None, LIMIT_S) as client:
+                response = await client.post(server.url, json={
+                    "model": server.model, "messages": [{"role": "user", "content": "Hi"}],
+                })
+                response.raise_for_status()
+                Reply.of(response.json(), server)
+        except httpx.HTTPStatusError as error:
+            return Message("voiceLink.chatServer", why=f"HTTP {error.response.status_code}")
+        except (TimeoutError, httpx.TimeoutException):
+            return Message("voiceLink.late", provider=NAMES[provider])
+        except Exception as error:  # noqa: BLE001 - server text and request details must stay out of errors
+            return Message("voiceLink.chatServer", why=type(error).__name__)
+        return None
     if provider == "qwen-omni":
         from .live_brain import BRAIN_PROMPT, BRAIN_TOOLS, QwenWire
 

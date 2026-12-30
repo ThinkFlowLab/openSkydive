@@ -428,12 +428,88 @@ describe("a voice unlike the others", () => {
     expect([row("voiceOn").hidden, tested()]).toEqual([false, true]);
   });
 
-  it("a chat server gets the text of the speech, and has no test yet", async () => {
+  it("a chat server gets the text of the speech and explicitly warns that a test may cost money", async () => {
     setup.keys["asr-chat"] = { state: "ready", variables: [], demo: false };
     await open();
     await pick("asr-chat");
     expect(text("[data-part=voice-goes]")).toContain("The text of your speech goes to your chat server");
-    expect([setup.source, tested()]).toEqual(["asr-chat", false]);
+    expect([setup.source, tested()]).toEqual(["asr-chat", true]);
+    expect(text("[data-part=voice-check]")).toContain("may charge");
+    button("Test connection").click();
+    expect(setup.checked).toEqual(["asr-chat"]);
+    setup.endCheck();
+    await settle();
+    expect(text("[data-part=voice-check]")).toContain("Connected.");
+  });
+
+  it("saves a chat server and edits its model without picking the voice again", async () => {
+    setup.keys["asr-chat"] = { state: "missing", variables: [], demo: false };
+    await open();
+    await pick("asr-chat");
+    fill("Chat server address", " http://localhost:8000/v1 ");
+    fill("Chat model", "local");
+    button("Save and use this server").click();
+    await settle();
+    expect(setup.chat).toEqual({ address: "http://localhost:8000/v1", model: "local" });
+    expect([setup.source, setup.picks]).toEqual(["asr-chat", 1]);
+    button("Edit server").click();
+    expect(button("Test connection").disabled).toBe(true);
+    expect((document.querySelector('[aria-label="Chat model"]') as HTMLInputElement).value).toBe("local");
+    fill("Chat model", "second");
+    button("Save server").click();
+    await settle();
+    expect(setup.chat?.model).toBe("second");
+    expect([setup.picks, kept]).toEqual([1, []]);
+    button("Edit server").click();
+    button("Use environment settings").click();
+    await settle();
+    expect([setup.chat, setup.picks, kept]).toEqual([null, 1, []]);
+    expect(button("Test connection").disabled).toBe(true);
+  });
+
+  it("a delayed server save cannot switch back to chat after another voice was picked", async () => {
+    setup.keys["asr-chat"] = { state: "missing", variables: [], demo: false };
+    const store = setup.saveChatServer;
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    setup.saveChatServer = async (...values) => {
+      await held;
+      await store(...values);
+    };
+    await open();
+    await pick("asr-chat");
+    fill("Chat server address", "http://localhost:8000/v1");
+    fill("Chat model", "local");
+    button("Save and use this server").click();
+    await settle();
+    await pick("openrouter");
+    expect(setup.source).toBe("openrouter");
+    finish();
+    await settle();
+    expect(setup.chat?.model).toBe("local");
+    expect([setup.source, select().value, setup.picks]).toEqual(["openrouter", "openrouter", 1]);
+  });
+
+  it("clears a pasted key on address changes and on refused saves without picking the voice", async () => {
+    setup.keys["asr-chat"] = { state: "missing", variables: [], demo: false };
+    await open();
+    await pick("asr-chat");
+    const key = document.querySelector("input[type=password]") as HTMLInputElement;
+    key.value = "example";
+    fill("Chat server address", "https://other.example");
+    document.querySelector('[aria-label="Chat server address"]')!.dispatchEvent(new Event("input"));
+    expect(key.value).toBe("");
+    button("Save and use this server").click();
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("Enter the chat model name");
+    fill("Chat model", "second");
+    setup.refuse = "Server refused";
+    key.value = "example";
+    button("Save and use this server").click();
+    await settle();
+    expect(key.value).toBe("");
+    expect(text("[data-part=voice-key]")).toContain("Server refused");
+    expect(setup.picks).toBe(0);
   });
 });
 

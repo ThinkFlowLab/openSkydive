@@ -99,8 +99,8 @@ class Desktop(FakeDesktop):
         super().__init__()
         self.browser = browser
 
-    async def call(self, title: str, code: str, *, real_keys: str | None = None) -> dict:
-        await super().call(title, code, real_keys=real_keys)
+    async def call(self, title: str, code: str, *, real_keys: str | None = None, front_keys: bool = False) -> dict:
+        await super().call(title, code, real_keys=real_keys, front_keys=front_keys)
         said, error = io.StringIO(), ""
         with contextlib.redirect_stdout(said):
             try:
@@ -419,6 +419,7 @@ async def test_other_shortcuts_do_not_ask_what_has_the_keyboard(monkeypatch):
     await said.session.close()
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_the_look_at_the_keyboard_comes_after_the_bar_let_go_of_it(monkeypatch):
     order: list[str] = []
     looks = iter((True, True))

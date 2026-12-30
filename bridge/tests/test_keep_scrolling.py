@@ -1,5 +1,7 @@
 import asyncio
 import io
+import itertools
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from types import SimpleNamespace
@@ -18,7 +20,7 @@ from openskydive_bridge.instant import InstantStep, Target, build_step, match
 from openskydive_bridge.instant_agent import InstantAgent
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp, OneApp
-from tests.test_instant import _wait_for
+from tests.test_instant import SLOWEST_READ_SEEN_S, _wait_for
 from tests.test_scroll_commands import CHROME, Browser, Conversation, Desktop, EDGE, GONE, IN_THE_PAGE
 
 
@@ -69,6 +71,30 @@ async def test_stop_between_turns_sends_no_more_input(monkeypatch: pytest.Monkey
             await said.session.handle(Command("resume", {"task": "t"}))
         await _wait_for(said.events, "done", "stopped", "failed")
         assert len(page.scrolled) == 1 and not said.planner.queries
+    finally:
+        await said.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slow", [2, 4], ids=["before the first turn", "between turns"])
+async def test_a_window_that_is_named_late_does_not_end_the_scroll(monkeypatch: pytest.MonkeyPatch, slow: int) -> None:
+    page, reads = Browser(), itertools.count(1)
+    said = Conversation(monkeypatch, "darwin", Desktop(page))
+    read = said.session._instant_target
+
+    def late() -> Target | None:
+        if next(reads) == slow:
+            time.sleep(SLOWEST_READ_SEEN_S)
+        return read()
+
+    said.session._instant_target = late
+    try:
+        await said.session.handle(Command("start", {"task": "t", "text": "keep scrolling down", "mode": "act"}))
+        async with asyncio.timeout(6):
+            while len(page.scrolled) < 4 and not said.planner.queries:
+                await asyncio.sleep(0.01)
+        assert next(reads) > slow and not said.planner.queries
+        assert "done" not in [event.type for event in said.events]
     finally:
         await said.session.close()
 

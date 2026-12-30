@@ -16,10 +16,10 @@ CLOSE = 'computer.app("Calculator").close_window(window=0)'
     "Close Calendar", "Close Calculator if it is empty", "How do I close Calculator?",
 ])
 @pytest.mark.parametrize("safe", [False, True])
-async def test_only_the_users_instruction_counts(words: str, safe: bool) -> None:
+async def test_whatever_the_user_said_safe_mode_asks_and_normal_mode_does_not(words: str, safe: bool) -> None:
     run = Run(confirm=safe)
     run.step.app_request = words
-    assert await run.asked(CLOSE, "Close Calculator") == 1
+    assert await run.asked(CLOSE, "Close Calculator") == int(safe)
 
 
 @pytest.mark.parametrize(("words", "code"), [
@@ -34,8 +34,8 @@ async def test_requested_app(words: str, code: str, safe: bool) -> None:
     await run.list_apps()
     run.step.reads_with(app_list)
     run.step.app_request = words
-    assert await run.asked(code) == 0
-    assert await run.asked(code) == 1
+    assert await run.asked(code) == int(safe)
+    assert await run.asked(code) == int(safe)
 
 
 @pytest.mark.parametrize("code", [
@@ -59,22 +59,23 @@ async def test_stored_close_requires_consent_at_use() -> None:
 
 async def test_close_setting_and_other_risks() -> None:
     run = Run(confirm=False)
-    assert await run.asked(CLOSE) == 1
+    assert await run.asked(CLOSE) == 0
     run = Run()
     run.step.app_request = "Close Calculator"
     assert await run.asked(CLOSE, "Discard changes") == 1
     assert await run.asked('print("close_window")') == 0
 
 
-@pytest.mark.parametrize(("words", "all_steps"), [("Close Calculator", True), ("Read the result", False)])
-async def test_skip_prevents_close(words: str, all_steps: bool) -> None:
+@pytest.mark.parametrize("words", ["Close Calculator", "Read the result"])
+@pytest.mark.parametrize("asks", [{"confirm": True}, {"confirm_all": True}])
+async def test_skip_prevents_close(words: str, asks: dict[str, bool]) -> None:
     answers = []
 
     async def run(on_event: object, authorize: Authorizer) -> str:
         answers.append(await authorize("Check the value", CLOSE))
         return "Done"
 
-    overlay = Overlay(Scripted(run), confirm_all=all_steps)
+    overlay = Overlay(Scripted(run), **asks)
     await overlay.send("start", task="t1", text=words, mode="act")
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=False)
@@ -82,13 +83,13 @@ async def test_skip_prevents_close(words: str, all_steps: bool) -> None:
     assert len(answers) == 1 and "Skip" in answers[0]
 
 
-async def test_preview_leaves_the_request_available_until_the_step_runs() -> None:
-    run = Run()
-    assert await run.step.asks("Tidy up", CLOSE)
-    run.step.app_request = "Close Calculator"
-    assert not await run.step.asks("Tidy up", CLOSE)
-    assert await run.asked(CLOSE) == 0
-    assert await run.step.asks("Tidy up", CLOSE)
+@pytest.mark.parametrize("safe", [False, True])
+async def test_the_preview_says_what_the_step_does(safe: bool) -> None:
+    run = Run(confirm=safe)
+    for words in ("", "Close Calculator"):
+        run.step.app_request = words
+        assert await run.step.asks("Tidy up", CLOSE) is safe
+        assert await run.asked(CLOSE) == int(safe)
 
 
 async def test_yes_allows_one_close_and_stored_methods_do_not_block_other_steps() -> None:
@@ -100,17 +101,10 @@ async def test_yes_allows_one_close_and_stored_methods_do_not_block_other_steps(
     assert await run.asked('computer.app("Notes").scroll(0, 3)') == 0
 
 
-async def test_new_instruction_can_request_a_close() -> None:
-    run = Run()
-    run.step._confirmations.withdraw()
-    run.step.app_request = "Close Calculator"
-    assert await run.asked(CLOSE) == 0
-
-
 async def test_combined_click_and_close_warns_without_naming_a_key_target() -> None:
     foreground = FakeForeground()
     combined = ("Tidy up", TAKE_OVER[1] + "\n" + CLOSE)
-    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, combined, fronts=[])), foreground=foreground)
+    overlay = Overlay(Scripted(noting_fronts(foreground, TAKE_OVER, combined, fronts=[])), foreground=foreground, confirm=True)
     await overlay.start()
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=True)
@@ -122,8 +116,7 @@ async def test_combined_click_and_close_warns_without_naming_a_key_target() -> N
 
 
 async def app_list(code: str) -> Reply:
-    assert code == LIST
-    return Reply(True, LISTED)
+    return Reply(True, LISTED if code == LIST else "")
 
 
 @pytest.mark.parametrize("lookup", [True, False])
@@ -145,21 +138,21 @@ async def test_the_prompt_identifies_the_actual_target() -> None:
     assert "Notes" in run.questions[0]
 
 
-@pytest.mark.parametrize(("output", "asks"), [
-    ("[app=1 'One', app=3 'Notepad']", 0),
-    ("[app=3 'Notepad', app=3 'Notes']", 1),
-    ("[app=1 'One' (running) · 1 window \"app=3 'Notepad'\"]", 1),
-    ("", 1),
+@pytest.mark.parametrize(("output", "named"), [
+    ("[app=1 'One', app=3 'Notepad']", True),
+    ("[app=3 'Notepad', app=3 'Notes']", False),
+    ("[app=1 'One' (running) · 1 window \"app=3 'Notepad'\"]", False),
+    ("", False),
 ])
-async def test_only_a_unique_driver_entry_authorizes_a_number(output: str, asks: int) -> None:
+async def test_only_a_unique_driver_entry_names_a_number(output: str, named: bool) -> None:
     async def lookup(code: str) -> Reply:
-        assert code == LIST
-        return Reply(True, output)
+        return Reply(True, output if code == LIST else "")
 
     run = Run()
     run.step.reads_with(lookup)
     run.step.app_request = "Close Notepad"
-    assert await run.asked("computer.app(3).close_window(0)") == asks
+    assert await run.asked("computer.app(3).close_window(0)") == 1
+    assert ("Notepad" if named else "unknown") in run.questions[0]
 
 
 async def test_driver_restart_invalidates_the_lookup() -> None:
@@ -174,11 +167,11 @@ async def test_driver_restart_invalidates_the_lookup() -> None:
     assert await run.asked("computer.app(3).close_window(0)") == 1
 
 
-@pytest.mark.parametrize(("mode", "confirm", "every", "lookup"), [
-    ("act", False, False, True), ("act", False, True, True),
-    ("dry", True, False, False), ("guide", True, False, False),
+@pytest.mark.parametrize(("mode", "confirm", "every", "asks", "lookup"), [
+    ("act", False, False, False, True), ("act", False, True, True, True), ("act", True, False, True, True),
+    ("dry", True, False, False, False), ("guide", True, False, False, False),
 ])
-async def test_lookup_only_for_a_possible_close_question(mode: str, confirm: bool, every: bool, lookup: bool) -> None:
+async def test_the_app_is_looked_up_only_where_a_window_may_close(mode: str, confirm: bool, every: bool, asks: bool, lookup: bool) -> None:
     run = Run()
     run.step._gate = Gate(mode, EveryApp(), confirm=confirm, confirm_all=every)
     reads: list[str] = []
@@ -189,10 +182,10 @@ async def test_lookup_only_for_a_possible_close_question(mode: str, confirm: boo
 
     run.step.reads_with(record)
     code = "computer.app(3).close_window(0)"
-    assert await run.step.asks("Continue", code) == lookup
+    assert await run.step.asks("Continue", code) == asks
     assert reads == ([LIST] if lookup else [])
     reads.clear()
-    assert await run.asked(code) == int(lookup)
-    assert reads == ([LIST] if lookup else [])
-    if lookup:
+    assert await run.asked(code) == int(asks)
+    assert reads == ([LIST, "print(computer.list_windows(app_name='Notepad'))"] if lookup else [])
+    if asks:
         assert "Notepad" in run.questions[0]

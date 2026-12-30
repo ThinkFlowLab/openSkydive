@@ -1173,6 +1173,26 @@ async def test_watch_and_clicks_hooks_reach_the_runs_authorizer_and_only_a_stand
     assert await hooks["hands_busy"](token, 5.0) == NO_OVERLAY and agent.holds() == 0
 
 
+async def test_the_run_log_says_how_a_close_that_was_not_run_is_written_and_nothing_of_it():
+    from .test_one_close_check import TWO_WINDOWS, run_with
+
+    agent, marks = JiuwenAgent({}), []
+    agent._mark = lambda event, **fields: marks.append((event, fields))  # noqa: SLF001
+    run = run_with(TWO_WINDOWS, safe=True)
+    agent._authorize = run.step  # noqa: SLF001
+    close = 'x = computer.app("Notepad")\nx.close_window(2 if x else 5)'
+    await agent._gated("Close it", close)  # noqa: SLF001 - the person says yes
+    assert marks == []
+    for step in (close, "print(1)"):
+        run.step._ask = _says_no  # noqa: SLF001
+        await agent._gated("Close it", step)  # noqa: SLF001
+    assert marks == [("close_not_run", {"outcome": "declined", "ways": "method:IfExp", "unnamed": "several_windows"})]
+
+
+async def _says_no(*_args) -> bool:
+    return False
+
+
 # --- the driver's agent cursor: off where the area mode can run ---------------------------------------------------
 
 def test_the_agent_cursor_is_off_only_where_the_area_mode_can_run_and_an_explicit_setting_wins():

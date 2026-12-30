@@ -32,6 +32,14 @@ def _windows_locked() -> bool:
         api.WTSFreeMemory(record)
 
 
+def session_locked() -> bool:
+    """Only a positive lock observation can end a task. A failed query proves neither state."""
+    try:
+        return _windows_locked()
+    except (AttributeError, OSError):
+        return False
+
+
 def _windows(allowed: Callable[[], bool]) -> bool:
     return allowed() and bool(ctypes.windll.user32.LockWorkStation()) and settled(_windows_locked)
 

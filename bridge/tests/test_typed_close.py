@@ -5,7 +5,7 @@ import pytest
 
 from openskydive_bridge import close_app, session
 from openskydive_bridge.driver import Driving
-from openskydive_bridge.protocol import Command
+from openskydive_bridge.protocol import Command, Event
 from openskydive_bridge.scope import EveryApp, OneApp
 from tests.test_close_window import Desk
 from tests.test_local_answers import Told, _wait_for
@@ -14,29 +14,68 @@ from tests.test_mac_theme import WaitingPlanner
 
 def ready(monkeypatch: pytest.MonkeyPatch, desk: Desk, system: str) -> Told:
     monkeypatch.setattr(session, "PLATFORM", system)
-    trial = Told()
+    trial = Told(confirm=False)
     trial.session._driving = Driving(desk, lambda _: None)
     return trial
 
 
-async def prompt(trial: Told, words: str) -> str:
+async def ended(trial: Told, words: str = "close Calculator") -> Event:
+    """How a typed close ends in Normal mode, which asks nothing on the way."""
     await trial.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
-    event = await _wait_for(trial._events, "confirm", "done", "failed")
-    assert event.type == "confirm"
-    assert "Calculator" in event.fields["question"]
-    return event.fields["id"]
+    event = await _wait_for(trial._events, "done", "failed", "stopped", "incomplete")
+    assert not [event for event in trial._events if event.type == "confirm"]
+    return event
+
+
+class Looks(Desk):
+    """Holds the ``nth`` look for the window until ``go`` is set."""
+
+    def __init__(self, nth: int, found: tuple = ("one", "Calculator", 7, 3)) -> None:
+        super().__init__(found)
+        self.nth, self.looks = nth, 0
+
+    async def call(self, title: str, code: str, **more: object) -> dict:
+        if title == close_app.FIND_TITLE:
+            self.looks += 1
+            if self.looks == self.nth:
+                self.at.set()
+                await self.go.wait()
+        return await super().call(title, code, **more)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("system", ["win32", "darwin"])
 @pytest.mark.parametrize("words", ["close Calculator", "关闭Calculator"])
-@pytest.mark.parametrize("change", ["yes", "no", "window", "app", "several", "pause", "private", "stop"])
-async def test_only_the_confirmed_window_can_close(monkeypatch: pytest.MonkeyPatch, words: str, system: str, change: str) -> None:
-    desk = Desk(("one", "Calculator", 7, 3))
-    trial = ready(monkeypatch, desk, system)
+async def test_normal_mode_closes_without_a_question(monkeypatch: pytest.MonkeyPatch, words: str, system: str) -> None:
+    trial = ready(monkeypatch, desk := Desk(("one", "Calculator", 7, 3)), system)
     try:
-        token = await prompt(trial, words)
-        assert not desk.closes
+        event = await ended(trial, words)
+        assert event.type == "done" and "Calculator" in event.fields["summary"]
+        assert desk.closes == 1 and not trial.planner.queries
+        assert desk.calls[-1][1] == close_app.close_code(close_app.Found("one", "Calculator", 7, 3))
+    finally:
+        await trial.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("words", "told"), [
+    ("close Calculator", "Closed the Calculator window used last. Windows still open: 2"),
+    ("关闭Calculator", "已关闭最近用的Calculator窗口，还剩 2 个窗口")])
+async def test_the_user_hears_which_of_several_windows_was_closed(monkeypatch: pytest.MonkeyPatch, words: str, told: str) -> None:
+    trial = ready(monkeypatch, desk := Desk(("one", "Calculator", 7, 3, "", 2)), "win32")
+    try:
+        assert (await ended(trial, words)).fields["summary"] == told and desk.closes == 1
+    finally:
+        await trial.session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["window", "app", "several", "pause", "private", "stop"])
+async def test_only_the_window_found_first_can_close(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+    trial = ready(monkeypatch, desk := Looks(2), "win32")
+    try:
+        await trial.session.handle(Command("start", {"task": "t", "text": "close Calculator", "mode": "act"}))
+        await asyncio.wait_for(desk.at.wait(), 2)
         match change:
             case "window":
                 desk.found = ("one", "Calculator", 7, 4)
@@ -51,21 +90,28 @@ async def test_only_the_confirmed_window_can_close(monkeypatch: pytest.MonkeyPat
                 await trial.session.handle(Command(change, {"task": "t"}))
                 if change == "pause":
                     await trial.session.handle(Command("resume", {"task": "t"}))
-        await trial.session.handle(Command("answer", {"id": token, "allow": change != "no"}))
-        event = await _wait_for(trial._events, "done", "failed", "stopped", "incomplete")
-        assert desk.closes == int(change == "yes") and not trial.planner.queries
-        if change == "yes":
-            assert event.type == "done" and "Calculator" in event.fields["summary"]
-            assert desk.calls[-1][1] == close_app.close_code(close_app.Found("one", "Calculator", 7, 3))
+        desk.go.set()
+        await _wait_for(trial._events, "done", "failed", "stopped", "incomplete")
+        assert not desk.closes and not trial.planner.queries
     finally:
+        desk.go.set()
         await trial.session.close()
+
+
+@pytest.mark.asyncio
+async def test_safe_mode_leaves_the_close_to_the_task_that_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(session, "PLATFORM", "win32")
+    trial = Told()
+    trial.session._driving = Driving(desk := Desk(("one", "Calculator", 7, 3)), lambda _: None)
+    await trial.says("close Calculator")
+    assert not desk.closes and len(trial.planner.queries) == 1
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["missing", "ambiguous", "unmatched", "lookup", "linux", "partial", "scope", "all", "off"])
 async def test_a_request_that_cannot_bind_goes_to_the_planner(monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
     monkeypatch.setattr(session, "PLATFORM", "linux" if reason == "linux" else "darwin")
-    trial = Told(confirm_all=reason == "all", instant=reason != "off", scope=OneApp("Notes") if reason == "scope" else EveryApp())
+    trial = Told(confirm=False, confirm_all=reason == "all", instant=reason != "off", scope=OneApp("Notes") if reason == "scope" else EveryApp())
     found = {"missing": ("none", "", 0, 0), "ambiguous": ("several", "", 0, 0), "unmatched": ("one", "Other", 7, 3)}
     desk = Desk(found.get(reason, ("one", "Calculator", 7, 3)))
     desk.find_fails = reason == "lookup"
@@ -90,9 +136,7 @@ async def test_a_save_prompt_or_driver_error_never_repeats_a_close(monkeypatch: 
     desk = Desk(("one", "Calculator", 7, 3), came=outcome)
     trial = ready(monkeypatch, desk, "win32")
     try:
-        token = await prompt(trial, "close Calculator")
-        await trial.session.handle(Command("answer", {"id": token, "allow": True}))
-        event = await _wait_for(trial._events, "done", "failed")
+        event = await ended(trial)
         assert event.type == "failed" and desk.closes == 1 and not trial.planner.queries
     finally:
         await trial.session.close()
@@ -124,9 +168,7 @@ async def test_a_queued_driver_call_cannot_outlive_the_request(monkeypatch: pyte
 
     monkeypatch.setattr(trial.session, "_ask_driver", record)
     try:
-        token = await prompt(trial, "close Calculator")
-        await trial.session.handle(Command("answer", {"id": token, "allow": True}))
-        await _wait_for(trial._events, "done", "failed")
+        await ended(trial)
         assert len(pending) == 1 and not pending[0]()
     finally:
         await trial.session.close()
@@ -134,7 +176,7 @@ async def test_a_queued_driver_call_cannot_outlive_the_request(monkeypatch: pyte
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["private", "pause", "mode", "background", "ended"])
-async def test_interrupted_first_lookup_never_prompts_or_closes(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
+async def test_interrupted_first_lookup_never_asks_or_closes(monkeypatch: pytest.MonkeyPatch, change: str) -> None:
     desk = Desk(("one", "Calculator", 7, 3), wait_at=close_app.FIND_TITLE)
     trial = ready(monkeypatch, desk, "darwin")
     try:

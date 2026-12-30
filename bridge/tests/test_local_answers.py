@@ -98,6 +98,7 @@ def test_no_sentence_is_both_a_shortcut_and_a_question():
 class Told:
     mode: str = "act"
     scope: Scope = EveryApp()
+    confirm: bool = True
     confirm_all: bool = False
     instant: bool = True
     sound: Sound | None = None
@@ -105,7 +106,7 @@ class Told:
     def __post_init__(self) -> None:
         self._events, self.kinds, self.said = [], [], []
         self.planner, self.desktop = RecordingPlanner(), FakeDesktop()
-        self.session = Session(self.planner, lambda _: None, confirm=True, confirm_all=self.confirm_all, scope=self.scope, instant=self.instant,
+        self.session = Session(self.planner, lambda _: None, confirm=self.confirm, confirm_all=self.confirm_all, scope=self.scope, instant=self.instant,
                                driving=Driving(self.desktop, lambda _: None), instant_target=lambda: CHROME)
         if self.sound is not None:
             self.session.use_output(lambda: self.sound)

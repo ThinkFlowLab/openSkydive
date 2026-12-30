@@ -114,8 +114,8 @@ class VoiceBridge:
                 raise SystemExit("The bridge exited; see bridge.stderr.log") from None
             return None
 
-    def voice_on(self) -> None:
-        self.send({"type": "set_live_voice", "on": True, "voice_provider": "gemini"})
+    def voice_on(self, ear: str) -> None:
+        self.send({"type": "set_live_voice", "on": True, "voice_provider": ear})
         until = time.time() + READY_S
         while time.time() < until:
             match self.take(0.1):
@@ -255,14 +255,14 @@ def run_once(bridge: VoiceBridge, name: str, n: int, pcm: bytes, page: DryPage |
             **run_profile.totals(run), "seen": seen.model_dump()}
 
 
-def run(name: str, runs: int, root: Path, browser: Path | None, voice: str, out: Path) -> Iterator[dict]:
+def run(name: str, runs: int, root: Path, browser: Path | None, voice: str, ear: str, out: Path) -> Iterator[dict]:
     task, logs = SENTENCES[name], out / "logs" / name
     logs.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="spoken-") as scratch:
         pcm = recording(task.words, voice, Path(scratch))
     apps = (BROWSER,) if task.page else (CALCULATOR, DICTIONARY)
     with closing(VoiceBridge(root, logs, apps)) as bridge:
-        bridge.voice_on()
+        bridge.voice_on(ear)
         for n in range(runs):
             with test_page(task, browser) as page:
                 yield run_once(bridge, name, n, pcm, page, out)
@@ -276,6 +276,7 @@ def main() -> None:
     parser.add_argument("--bridge-root", type=Path, default=HERE.parents[1], help="the checkout whose bridge runs")
     parser.add_argument("--browser", type=Path, help=f"path of {BROWSER}.app, for the sentences about a page")
     parser.add_argument("--voice", default="Samantha", help="the macOS voice that says the sentences")
+    parser.add_argument("--ear", default="gemini", help="the voice_provider; asr-chat is the one that MiniCPM answers")
     args = parser.parse_args()
     names = args.tasks.split(",")
     if unknown := set(names) - set(SENTENCES):
@@ -286,7 +287,7 @@ def main() -> None:
     commit = subprocess.check_output(["git", "-C", str(args.bridge_root), "rev-parse", "HEAD"], text=True).strip()
     with (args.out / "runs.jsonl").open("w", encoding="utf-8") as results:
         for name in names:
-            for result in run(name, args.runs, args.bridge_root.resolve(), args.browser, args.voice, args.out):
+            for result in run(name, args.runs, args.bridge_root.resolve(), args.browser, args.voice, args.ear, args.out):
                 print(json.dumps({"commit": commit, **result}, ensure_ascii=False), file=results, flush=True)
                 print(name, "ok" if result["ok"] else f"failed: {result['why']}", f"{result['ended_s']:.1f} s", flush=True)
     print(run_profile.page(args.out))

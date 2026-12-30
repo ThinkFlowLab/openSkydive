@@ -31,6 +31,30 @@ const NO_STOP = "clicks go through";
 export const stopGone = (name: string, root: HTMLElement, drawn: HTMLElement[], tag: Tag): boolean =>
   name !== NO_STOP && isRunning(root.dataset["phase"] as Phase) && !drawn.some((node) => node.matches("button") && node.getAttribute("aria-label") === textIn(tag).bar.buttons.stop.label);
 
+/** Tells of each screen whether Stop is elsewhere on the bar than on the first one that had it: a hand on its way to it would miss it. */
+export function watchStop(bar: Element): (drawn: HTMLElement[]) => boolean {
+  let first: string | undefined;
+  return (drawn) => {
+    const stop = drawn.find((node) => node.dataset["intent"] === "stop");
+    if (stop === undefined) return false;
+    const [own, from] = [stop.getBoundingClientRect(), bar.getBoundingClientRect()];
+    const place = `${Math.round(own.left - from.left)}, ${Math.round(own.top - from.top)}`;
+    first ??= place;
+    return place !== first;
+  };
+}
+
+/** Whether something stands between Stop and the words for its key, which then seem to be about that. */
+export function keyApart(drawn: HTMLElement[]): boolean {
+  const [stop, key] = [drawn.find((node) => node.dataset["intent"] === "stop"), drawn.find((node) => node.matches(".keys"))];
+  return stop !== undefined && key !== undefined && Math.abs(stop.getBoundingClientRect().left - key.getBoundingClientRect().right) > 8;
+}
+
+/** The rows with a button that waits until it can be aimed at (`ButtonRow.look`) but no box, so that a move of theirs goes unseen. */
+export const unseenRows = (drawn: HTMLElement[]): HTMLElement[] =>
+  [...new Set(drawn.filter((node) => node.matches(".btn.primary")).map((node) => node.closest<HTMLElement>(".actions")))]
+    .filter((row): row is HTMLElement => row !== null && row.getClientRects().length === 0);
+
 /** Where each word of the node is, for a page with a layout: without the space a line that wraps may end in, which hangs over the edge. */
 export const wordBoxes = (node: Element): DOMRect[] =>
   [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>
@@ -275,6 +299,9 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("dry run", { inputs: [open, { type: "ui/setMode", mode: "dry" }, ...sent.slice(1), step(1, true)] }),
   ...pillAndPanel("plan done", { inputs: [open, { type: "ui/setMode", mode: "dry" }, ...sent.slice(1), step(1, true), done] }),
   ...pillAndPanel("sharing one app", { start: { sharing: { kind: "app", app: "A1" } }, inputs: working }),
+  ...pillAndPanel("sharing an app with a long name", { start: { sharing: { kind: "app", app: "Microsoft PowerPoint" } }, inputs: working }),
+  ...pillAndPanel("question while sharing an app with a long name", { start: { sharing: { kind: "app", app: "Microsoft PowerPoint" } }, inputs: [...working, ask()] }),
+  ...pillAndPanel("question while sharing, with cloud voice", { start: { sharing: { kind: "app", app: "Microsoft PowerPoint" } }, inputs: [...working, ...cloud, ask()] }),
   ...pillAndPanel("configured model", { inputs: [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }] }),
   ...pillAndPanel("realtime model", { inputs: [...working, { type: "task_model", task: "t1", model: "gemini-live-1", brain: true }] }),
   ...pillAndPanel("Qwen model", { inputs: [...working, { type: "task_model", task: "t1", model: "qwen3.8-omni-1", brain: true }] }),
@@ -291,6 +318,7 @@ const BAR: [string, Screen][] = [
   ["a yes to a missing picture", bar({ inputs: [...working, ...cloud, ask({ preview: "" }), { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes behind new words", bar({ inputs: [...working, ...cloud, ask(), { type: "ui/steer", text: "to Bob" }, { type: "ui/unseenYes" }], more: { view: "pill" } })],
   ["a yes while paused", bar({ inputs: [...working, ...cloud, ask(), paused("Paused"), { type: "ui/unseenYes" }], more: { view: "pill" } })],
+  ["the helper ended, no voice", bar({ inputs: [...working, { type: "helper_ended", reason: "R1" }], more: { view: "pill" } })],
   ["clicks go through", bar({ inputs: [...working, { type: "hands", task: "t1", state: "busy", agreement: "a1" }] })],
   ...pillAndPanel("done", { inputs: [...working, done] }),
   ["done, folded", bar({ inputs: [...working, { type: "ui/close" }, done, { type: "ui/settle" }] })],
@@ -350,6 +378,7 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("number read back, from right to left", { inputs: [...working, ...cloud, paused("Paused by voice"), readBack("“حوّل ألفًا وخمسمئة إلى آنا”")] }),
   ["number read back under a question", bar({ inputs: [...working, ...cloud, readBack("1500"), ask()], more: { view: "panel" } })],
   ["paused by voice", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening")], more: { view: "pill" } })],
+  ["paused by voice, a change is said", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("hearing", SENTENCE)], more: { view: "pill" } })],
   ["paused by voice, may go on", bar({ inputs: [...working, ...cloud, paused("Paused by voice"), activity("listening", "", true)], more: { view: "pill" } })],
   ...(["held", "cut", "erased", "deaf", "paused", "doubt", "stopped", "waits"] as const).map((why): [string, Screen] => [`dictation, ${why}`, (root, tag) =>
     bar({ inputs: [open], voice: { available: true, held: fill(textIn(tag).dictation[why], { words: "sort it" }) } })(root, tag)]),
@@ -559,6 +588,12 @@ const SETTINGS: [string, Screen][] = [
       pressNamed((text) => text.voiceSetup.save)(item);
     } }),
   ]),
+  ["voice, set up a chat server", page({ pane: "voice", set: (api) => { api.voiceSetup.source = "asr-chat"; api.voiceSetup.keys["asr-chat"] = { state: "missing", variables: [], demo: false }; } })],
+  ["voice, edit a saved chat server", page({ pane: "voice", set: (api) => {
+    api.voiceSetup.source = "asr-chat";
+    api.voiceSetup.keys["asr-chat"] = { state: "ready", variables: [], demo: false };
+    api.voiceSetup.chat = { address: "https://your-server/v1", model: "qwen3.5:9b" };
+  }, after: pressNamed((text) => text.voiceSetup.chat.edit) })],
   ["voice, own server found", page({ pane: "voice", set: (api) => { api.voiceSetup.source = "asr-chat"; api.voiceSetup.key = async () => ({ state: "found", variables: [], demo: false }); } })],
   ["voice, demo model", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.keys["openai"] = { state: "missing", variables: [], demo: true }; } })],
   ["voice, still checking", page({ pane: "voice", set: (api) => { api.settings.voiceSource = "openai"; api.voiceSetup.source = "openai"; api.voiceSetup.key = () => new Promise(() => {}); } })],
@@ -701,6 +736,11 @@ const WIZARD: [string, Screen][] = [
   ["connected", wizard(answers("ok"), connects())],
   ["not connected", wizard(answers("missing"), connects())],
   ["not connected, no such model", wizard(answers("missing", (api) => (api.checkSetup = async () => [row("model_reply", "missing", "404")])), connects())],
+  ["not connected, key refused", wizard((api) => { windows(api); api.checkSetup = async () => [row("model_reply", "missing", asCore("core.setup.model.problem", { model: "m1", problem: { text: "R1", say: { code: "failed.keyRefused", values: {} } } }))]; }, async (root) => {
+    await go(CLOUD)(root);
+    typeIn(root, "fieldset input[type=password]", "k");
+    await go(CONNECT)(root);
+  })],
   ["not tested", wizard(answers("warn"), connects())],
   ["the test failed", wizard(answers("ok", (api) => (api.checkSetup = async () => { throw new Error("E1"); })), connects())],
   ["connected, another model runs", wizard(answers("ok", (api) => (api.taskModel = "gemini-live")), connects())],

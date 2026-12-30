@@ -427,7 +427,7 @@ def open_window_stream(caption: str, title: str, content: tuple[int, int], area=
     if app is None:
         return "the driver's picture does not name its app"
     try:
-        found = match_window(module.list_windows(), app, title, content, by_app=not sys.platform.startswith("linux"))
+        found = match_window(module.list_windows(), app, title, content, by_app=not system.startswith("linux"))
         if isinstance(found, str):
             return found
         window, scale = found

@@ -298,3 +298,24 @@ fn a_voice_picked_while_the_models_are_looked_for_wins() {
     });
     assert_eq!(starts, Ok(None));
 }
+
+#[cfg(unix)]
+#[test]
+fn only_a_ready_chat_voice_can_send_a_connection_test() {
+    let dir = runtime("voice_check asr-chat", r#"{"problem":null}"#, 0);
+    let check = |settings: &Settings| {
+        check_connection(dir.path(), VoiceSource::AsrChat, settings, &nothing, &Vault(&[]))
+            .map_err(|why| why.code().map(String::from))
+    };
+    let mut settings = Settings {
+        voice_chat_address: Some("http://localhost:8080/v1".into()),
+        voice_chat_model: Some("local".into()),
+        ..picked(VoiceSource::AsrChat)
+    };
+    assert_eq!(check(&settings), Ok(()));
+    let refused = Err(Some("core.voice.setUpFirst".to_string()));
+    assert_eq!(check(&Settings { private_mode: true, ..settings.clone() }), refused);
+    assert_eq!(check(&Settings { voice_source: Some(VoiceSource::Gemini), ..settings.clone() }), refused);
+    settings.voice_chat_address = Some("https://remote.example/v1".into());
+    assert_eq!(check(&settings), refused);
+}

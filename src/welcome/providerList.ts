@@ -53,7 +53,7 @@ export class ProviderList implements ProviderChooser {
         ...this.rows.map(({ node }) => node),
         ...(route === "cloud" ? PLANS_NOT_YET.map((name) => this.notYet(name)) : []),
       ]),
-      ...(route === "cloud" ? [plansNote(api.openRepository, locale)] : []),
+      ...(route === "cloud" ? [plansNote(api.openRepository, locale, this.copy.plansNews)] : []),
       this.lookAgain,
       this.goes,
     ]);

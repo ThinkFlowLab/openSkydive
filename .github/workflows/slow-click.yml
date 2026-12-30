@@ -13,6 +13,7 @@ on:
       - qa/live/form_page.py
       - qa/live/instant_bench.py
       - qa/live/local_server.py
+      - qa/live/screen_fit.py
       - qa/live/slow_click.*
       - scripts/computer-use*
       - scripts/computer-use-patches/**

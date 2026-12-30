@@ -606,7 +606,7 @@ def test_choice_and_relay_address_are_checked():
     assert live_brain.chosen({}) is None and live_brain.model_name({}) is None
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": " Qwen-Omni "}) == live_brain.QWEN_OMNI
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini-live"}) == live_brain.GEMINI_LIVE
-    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live' or 'qwen4-local', or leave it"):
+    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live' or 'qwen4-local' or 'minicpm-live', or leave it"):
         live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini"})
     assert live_qwen.address({"OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18521/api-ws/v1/realtime?model=m"})
     with pytest.raises(ValueError):
@@ -2609,6 +2609,18 @@ def test_the_model_is_told_of_the_other_window_and_stays_in_the_one_it_chooses()
     assert 'app.read(view="both", window=1, full=True)' in ask(b, history).calls[0]["args"]["code"]
     history += result("c4", OTHER, png(1000, 1000))
     assert 'app.read(view="both", window=0, full=True)' in ask(b, history).calls[0]["args"]["code"]
+
+
+@pytest.mark.parametrize("others", [('Window 1: "苹果.txt"', ), ('Window 1: "苹果.txt"', 'Window 3: "苹果.txt"'), ('Window 1: "香蕉.txt"',)])
+def test_the_model_sees_the_names_of_all_the_windows_when_the_user_names_one(others):
+    """One, two or none of that name: the model is given them all at its first look, so it can take the one or ask."""
+    b = gemini([[act(1, "look", app=1)], [act(2, "look", app=1, window=1)]])
+    history = [SYSTEM, {"role": "user", "content": "把记事本里叫苹果的那个窗口关掉"}]
+    ask(b, history)
+    shown = "\n".join(f"{line} (not expanded); window={line[7]}" for line in others)
+    ask(b, history + result("c1", FRONT.replace('Window 1: "Mock Travel" (not expanded); window=1', shown), png(1000, 1000)))
+    told = next(s[-1] for s in sent() if "Its other windows: " in s[-1])
+    assert all(line[7:].replace(": ", " ") in told for line in others)
 
 
 def test_a_chosen_window_that_is_gone_is_chosen_no_more():

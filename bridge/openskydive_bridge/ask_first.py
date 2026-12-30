@@ -121,7 +121,7 @@ def described(title: str, code: str, reading: Reading | None, apps: Iterable[str
         "" if not windows else str(only) if len(windows) == 1 and type(only := next(iter(windows))) is int else None,
         once and one is not None and one.path == () and not kept and reading.ordered and _pressed_once(tree, one),
         bool(input_sites) and all(site.method in TYPES for site in input_sites),
-        not withheld and not kept and reading is not None and not input_sites and only_closes(tree, code))
+        not withheld and not kept and reading is not None and only_closes(tree, code))
 
 
 _PRESSES = frozenset({"AXPress", "doDefault"})  # the named actions that are the same as a click

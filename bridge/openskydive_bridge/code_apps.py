@@ -23,9 +23,9 @@ from __future__ import annotations
 import ast
 import builtins
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 
 from .code_check import MEMBERS
 from .code_check import _NAMES as REFUSED_NAMES
@@ -38,8 +38,10 @@ HARMLESS = frozenset({"scroll", "focus", "reopen", "close", "close_window", "rel
 # end in any app, one an app began stays in that app's window.
 MOVES = frozenset({"move_to", "move_and_observe"})
 POINTS = frozenset(INPUT_METHODS) - TYPES - HARMLESS - MOVES
+PRESSES = frozenset({"click", "double_click", "invoke", "perform_action"})  # what presses the element it is done on
 
 # These leave the keys in another place than before, though they send nothing themselves.
+CLOSE_ACTION = "window.close"  # what a window's own element is told to do, in any case
 REFOCUS = frozenset({"focus", "reopen", "close", "close_window"})
 
 # The driver's own methods that only look, and what the worker has beside Python's own functions.
@@ -57,7 +59,7 @@ class App:
 
 
 @dataclass(frozen=True)
-class _Text:
+class Text:
     value: str
 
 
@@ -71,11 +73,37 @@ class _Element:
     """Beside its app: the element of it this is, by the number or name the code gives."""
 
     ref: object
+    window: object = field(default=None, compare=False)  # the window it was asked of, by number
+
+
+@dataclass(frozen=True)
+class Aim:
+    """Which element the code may mean, whichever way it asks for one."""
+
+    what: frozenset[int | tuple[str, str]] | None  # numbers, and roles with names; None when the code does not show it
+    window: object = None  # the window it was asked of: a number, or ``UNKNOWN``
+
+
+@dataclass(frozen=True)
+class _Press:
+    """The method that presses an element, kept in a name, or a function whose body does."""
+
+    aim: Aim
 
 
 @dataclass(frozen=True)
 class _Input:
     """An input method kept in a name, or a function whose body holds input."""
+
+
+@dataclass(frozen=True)
+class _Closes:
+    """The method that closes a window, kept in a name."""
+
+
+@dataclass(frozen=True)
+class _ActsByName:
+    """The method that does an element's action, whichever it is given by name, kept in a name."""
 
 
 @dataclass(frozen=True)
@@ -89,9 +117,15 @@ FRONT = _Mark("the app in front")  # keys through computer go there
 _COMPUTER = _Mark("computer")
 _HELD = _Mark("a drag held through computer")
 _MAKES_APP = _Mark("computer.app")
+_MAKES_ELEMENT = _Mark("app.element")
 _LISTS_APPS = _Mark("computer.list_apps")
 _LISTS_WINDOWS = _Mark("computer.list_windows")
 _COMPUTED = _Mark("a text made as the code runs")
+_OTHER = _Mark("None, a yes or no, or what is not followed here")
+_ITSELF = _Mark("an app, not an element of it")
+_CODE = _Mark("code that may do more than its value shows")  # a function, or what one or an iterator gave
+_MARKS = frozenset({_ITSELF, _CODE})
+_EMPTY = (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Starred)
 _PUT = " put"  # no name in code: what the functions read so far put into lists and objects
 
 Values = frozenset
@@ -101,6 +135,23 @@ _IS_APP = (UNKNOWN, UNNAMED)
 
 def _apps(values: Iterable) -> Values:
     return frozenset(v for v in values if isinstance(v, App) or v in _IS_APP)
+
+
+def _aims(values: Iterable) -> Values:
+    return frozenset(v for v in values if isinstance(v, Aim))
+
+
+@dataclass(frozen=True)
+class Closing:
+    """One place in the code that closes a window, whichever way that is written."""
+
+    apps: Values
+    window: object  # its number, ``UNKNOWN`` when the code does not show it, None when the call names none
+    place: tuple[int, int]
+    called: bool = True  # False for the method alone, kept to be called later
+    sure: bool = True  # False where the code makes up the method's name as it runs
+    may: Values | None = None  # each window it may be: a number, or None for a call that names none. None: any of the app
+    way: str = "unread"  # how it is written, for the run log: never what it says
 
 
 @dataclass
@@ -119,6 +170,9 @@ class Site:
     plain: bool = False  # a left click, once
     path: tuple[int, ...] = ()  # the branches of the code it is in, from the outside in: () runs whenever the code does
     quoted: bool = False  # the call itself writes the text or key: one a name holds may be spelled, a letter at a time
+    aims: Values = _NONE  # each ``Aim`` it may be done on
+    may: Values | None = None  # each window it may be in, as ``Closing.may``
+    kept: bool = False  # the use of a method or a function that a name holds
 
     def surely_after(self, other: "Site") -> bool:
         """Whether the other has run whenever this does. Only where the reading is ``ordered``."""
@@ -142,6 +196,15 @@ class Reading:
     carriers: frozenset[str] = frozenset()  # names that may hold something that moves the focus when it is used
     functions: frozenset[str] = frozenset()  # names of functions and modules that do not
     renewed: frozenset[str] = frozenset()  # names given another value before any use
+    closes: tuple[Closing, ...] = ()
+    loose: Mapping[str, Values] = field(default_factory=dict)  # by method: the apps it is taken of where its calls are not all seen
+    clear: frozenset[str] = frozenset()  # names from earlier calls of which all that they hold and do here is known
+    earlier: Values = _NONE  # the apps that what earlier calls left may close a window of
+    shared: frozenset[str] = frozenset()  # names that some function gives a value outside it
+
+
+def closes_by_text(code: str) -> bool:
+    return "close_window" in code or CLOSE_ACTION in code.casefold()
 
 
 class CodeApps:
@@ -153,18 +216,23 @@ class CodeApps:
         self._ran: Reading | None = None
         self._carriers: frozenset[str] = frozenset()
         self._functions: frozenset[str] = frozenset()
+        self._shared: frozenset[str] = frozenset()
+        self._closed: Values = _NONE  # the apps that the calls so far may close a window of, now or later
 
     def read(self, code: str, name_of: Callable[[int], str | None] = lambda number: None) -> Reading:
         """``name_of``: the app a number of the driver's stands for, None when no app list showed it."""
         try:
             tree = ast.parse(code)
-            return _Reader(self._names, name_of, self._holders, self._carriers, self._functions).run(tree, code)
+            reading = _Reader(self._names, name_of, self._holders, self._carriers, self._functions, self._shared).run(tree, code)
+            reading.earlier = self._closed.union(reading.named, *map(_apps, self._names.values()))
+            return reading
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             # Python does not run most of these either; should the worker's Python do so, the input goes to some app.
             methods = [m for m in INPUT_METHODS if m in code and m not in HARMLESS]
             sites = [Site(m, frozenset({UNNAMED}), None, None, (0, 0)) for m in methods]
+            closes = (Closing(frozenset({UNNAMED}), UNKNOWN, (0, 0), sure=False),) if closes_by_text(code) else ()
             return Reading(code, sites, dict(self._names), dict(self._names), frozenset({UNNAMED}), True,
-                           self._holders)
+                           self._holders, closes=closes, earlier=frozenset({UNKNOWN}), shared=self._shared)
 
     def left_before(self, names: Iterable[str]) -> None:
         """Names from before this run that may hold an input method of some app. One this run gave itself is known."""
@@ -178,6 +246,8 @@ class CodeApps:
         self._holders = reading.holders
         self._carriers |= reading.carriers
         self._functions = reading.functions
+        self._shared = reading.shared
+        self._closed = self._closed.union(*(close.apps for close in reading.closes))
         self._names = _both(self._names, _opened(reading.any))
 
     def ran(self, code: str, whole: bool) -> None:
@@ -203,21 +273,31 @@ def _both(a: dict[str, Values], b: dict[str, Values]) -> dict[str, Values]:
 class _Reader:
     def __init__(self, names: dict[str, Values], name_of: Callable[[int], str | None],
                  holders: frozenset[str] = frozenset(), carriers: frozenset[str] = frozenset(),
-                 functions: frozenset[str] = frozenset()) -> None:
+                 functions: frozenset[str] = frozenset(), shared: frozenset[str] = frozenset()) -> None:
         self.name_of = name_of
+        self.shared = shared
+        self.loose: dict[str, Values] = {}
+        self.direct: _Direct | None = None
         self.carriers, self.kept_functions = carriers, functions
         self.holders = set(holders)
         self.refocuses = False
         self.env = dict(names)
         self.ever = dict(names)
         self.sites: dict[tuple[int, str], Site] = {}
+        self.closes: dict[int, Closing] = {}
         self.functions: list[ast.AST] = []
         self.seen: set[int] = set()  # the expressions read so far
         self.opened: dict[int, Values] = {}  # what each call of ``computer.app`` gives
         self.in_play: Values = _NONE  # every app the code names, for a function's parameters
+        self.aimed: Values = _NONE  # and every element
         self.module: dict[str, Values] | None = None  # inside a function: the names outside it
 
     def run(self, tree: ast.Module, code: str) -> Reading:
+        nodes, start = list(ast.walk(tree)), self.env.copy()
+        self.direct = _Direct(nodes)
+        self.shared |= {name for node in nodes if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names}
+        for method in self.direct.spelled:
+            self.loose[method] = frozenset({UNKNOWN})
         self.block(tree.body, sure=True)
         # A function may run after names it uses were given again: read its body once more with all they ever held.
         for _ in range(2):
@@ -230,7 +310,10 @@ class _Reader:
         return Reading(code, sorted(self.sites.values(), key=lambda s: s.place), self.env,
                        _both(self.env, self.ever), self.in_play, self.refocuses, frozenset(self.holders),
                        order.known, order.known and not any(order.paths.values()), tuple(order.after(moves)),
-                       frozenset(moves.carriers), moves.functions, moves.renewed)
+                       frozenset(moves.carriers), moves.functions, moves.renewed,
+                       tuple(sorted(self.closes.values(), key=lambda c: c.place)), self.loose,
+                       frozenset(name for name, held in start.items() if held and all(map(_is_clear, held - {_Closes()}))
+                                 and (_Closes() not in held or name in self.direct.only_called)), shared=self.shared)
 
     def left_out(self, tree: ast.Module) -> bool:
         """Reads what was not come across so far (an annotation, a base of a class, what ``del`` is given), as it may hold
@@ -349,11 +432,13 @@ class _Reader:
             # A parameter left out has its default, which is read where the function is made.
             defaults = self.union(d for d in [*arguments.defaults, *arguments.kw_defaults] if d is not None)
             for one in [*every, *(a for a in (arguments.vararg, arguments.kwarg) if a is not None)]:
-                self.env[one.arg] = self.in_play | defaults | {UNKNOWN, _COMPUTED}
+                self.env[one.arg] = self.in_play | self.aimed | defaults | {UNKNOWN, _COMPUTED, _ITSELF, _CODE}
                 self.holders.add(one.arg)
         given: Values = _NONE
         if isinstance(node, ast.Lambda):
             given = self.value(node.body)
+        elif isinstance(node, ast.GeneratorExp):
+            given = self.comprehension(node)
         else:
             self.block(node.body, False)
             for part in ast.walk(node):
@@ -363,13 +448,14 @@ class _Reader:
             given |= {_MAKES_APP}
         found = {key: site for key, site in self.sites.items() if key not in found_before or final}
         inner = frozenset(app for site in found.values() for app in site.apps)
+        inner |= {_Press(aim) for site in found.values() if site.kept or site.method in PRESSES for aim in site.aims}
         self.env, self.module = outside, module
         if final:
             for key, site in found.items():
                 sites[key] = _merged(sites.get(key), site)
             self.sites = sites
         name = getattr(node, "name", None)
-        values = given | (_input_to(inner) if found else _NONE)
+        values = given | (_input_to(inner) if found else _NONE) | {_CODE}
         if final and name:
             self.bind_name(name, values, False, holds=False)
         return values
@@ -407,6 +493,7 @@ class _Reader:
     def bind_name(self, name: str, values: Values, sure: bool, holds: bool = True) -> None:
         if holds:
             self.holders.add(name)
+        sure = sure and name not in self.shared  # a function may give it another value at any call
         self.env[name] = values if sure else self.env.get(name, _NONE) | values
         self.ever[name] = self.ever.get(name, _NONE) | values
         if self.module is not None:  # inside a function, which may say ``global``
@@ -417,17 +504,22 @@ class _Reader:
     def value(self, node: ast.expr) -> Values:
         self.seen.add(id(node))
         values = self._value(node)
+        if not values and not isinstance(node, _EMPTY):
+            values = frozenset({_OTHER})
+        if _apps(values) and not _aims(values):
+            values |= {_ITSELF}
         self.in_play |= _apps(values)
-        texts = sum(isinstance(v, _Text) for v in values)
+        self.aimed |= _aims(values)
+        texts = sum(isinstance(v, Text) for v in values)
         if texts > MAX_TEXTS:
             # Kept as "made as the code runs": an app named by one of so many texts counts as unnamed.
-            values = frozenset(v for v in values if not isinstance(v, _Text)) | {_COMPUTED}
+            values = frozenset(v for v in values if not isinstance(v, Text)) | {_COMPUTED}
         return values
 
     def _value(self, node: ast.expr) -> Values:
         match node:
             case ast.Constant(value=str() as text):
-                return frozenset({_Text(text)})
+                return frozenset({Text(text)})
             case ast.Constant(value=int() as number) if not isinstance(number, bool):
                 return frozenset({_Number(number)})
             case ast.Constant():
@@ -438,7 +530,7 @@ class _Reader:
                     return frozenset({_COMPUTER})
                 values = values if values is not None else _NONE
                 if _Input() in values:  # an input method or a function with input in it, used here
-                    self.site(node, "type_text", _apps(values) | (values & {FRONT}), None, None)
+                    self.site(node, "type_text", _apps(values) | (values & {FRONT}), None, None, aims=_pressed(values), kept=True)
                 return values
             case ast.Attribute(value=inner, attr=attribute):
                 return self.attribute(node, self.value(inner), attribute, inner, None)
@@ -451,7 +543,10 @@ class _Reader:
                 values = self.value(value)
                 self.bind(target, values, False, value)
                 return values
-            case ast.ListComp() | ast.SetComp() | ast.GeneratorExp() | ast.DictComp():
+            case ast.GeneratorExp():  # it runs when something goes through it
+                self.functions.append(node)
+                return self.comprehension(node) | {_CODE}
+            case ast.ListComp() | ast.SetComp() | ast.DictComp():
                 return self.comprehension(node)
             case ast.IfExp(test=test, body=body, orelse=orelse):
                 self.value(test)
@@ -500,19 +595,39 @@ class _Reader:
 
     def attribute(self, node: ast.expr, base: Values, name: str, inner: ast.expr, call: ast.Call | None) -> Values:
         self.refocuses = self.refocuses or name in REFOCUS
+        if name == "close_window":
+            if call is None:
+                self.closing(node, base, None, called=False, way="kept")
+                self.take(node, name, base)
+            return _computed(base - {_Input(), _COMPUTER, _MAKES_APP, FRONT}) | {_Closes()}
+        if any(map(_is_method, base)):  # what it gives may be one of them
+            base |= {_CODE}
+        base = frozenset(v for v in base if not isinstance(v, (_Closes, _ActsByName, _Press)) and v != _MAKES_ELEMENT)
         if name in _ADDS and call is None:
             self.puts_unseen()
         if name in MOVES:
             self.move(node, base, name, inner, call)
             return _input_to(_apps(base))
         if name in TYPES or name in POINTS:
+            if call is None:
+                self.take(node, name, base)
             self.input(node, base, name, inner, call)
-            return _input_to(_apps(base) | ({FRONT} if _COMPUTER in base and name in TYPES else _NONE))
+            acts = {_ActsByName()} if name in ("perform_action", "invoke") else _NONE
+            if name in PRESSES and _COMPUTER not in base:
+                acts |= {_Press(aim) for aim in _aims(base)}
+            return _input_to(_apps(base) | ({FRONT} if _COMPUTER in base and name in TYPES else _NONE)) | acts
         if _COMPUTER in base:
             special = {"app": _MAKES_APP, "list_apps": _LISTS_APPS, "list_windows": _LISTS_WINDOWS}.get(name)
             if special is not None:
                 return frozenset({special}) | _apps(base)
+        if name == "element":
+            return _computed(base - {_Input(), _COMPUTER, _MAKES_APP, FRONT, _ITSELF}) | {_MAKES_ELEMENT}
         return _computed(base - {_Input(), _COMPUTER, _MAKES_APP, FRONT})
+
+    def take(self, node: ast.expr, method: str, base: Values) -> None:
+        """Notes a method that is taken without a call. Where all its calls are seen, they say what it does."""
+        if id(node) not in self.direct.taken:
+            self.loose[method] = self.loose.get(method, _NONE) | (_apps(base) or frozenset({UNKNOWN}))
 
     def move(self, node: ast.expr, base: Values, method: str, inner: ast.expr, call: ast.Call | None) -> None:
         if _HELD not in base and _only_apps(base):
@@ -523,16 +638,18 @@ class _Reader:
 
     def input(self, node: ast.expr, base: Values, method: str, inner: ast.expr, call: ast.Call | None) -> None:
         given: Values = _NONE
+        aims = _aims(base)
         text = pointed = None
         if call is not None:
             text = self.text(method, call)
             # computer.click(target=...); the text itself, read from another app, is no target.
-            aims = _arguments(call) if method in POINTS else [
-                k.value for k in call.keywords if k.arg not in ("text", "key")]
-            aimed = self.union(aims)
+            aimed = self.union(_arguments(call) if method in POINTS else [
+                k.value for k in call.keywords if k.arg not in ("text", "key")])
             given = _apps(aimed)
             if _COMPUTER in base and method == "click":  # its target is where the element is
                 pointed = _one_element(aimed)
+            if _COMPUTER in base:
+                aims |= _aims(aimed)
         apps = _apps(base) | given
         if _COMPUTER in base and method in ("drag", "drag_point"):  # from one app to another: both ends count
             apps |= _each_told([self.value(a) for a in _arguments(call)] if call is not None else [])
@@ -545,7 +662,60 @@ class _Reader:
         self.site(node, method, apps, text, pointed or _element_of(inner), _COMPUTER in base, elements,
                   self.number(window) if window is not None else None,
                   call is not None and _plain_click(call),
-                  call is not None and any(isinstance(a, ast.Constant) and a.value == text for a in _arguments(call)))
+                  call is not None and any(isinstance(a, ast.Constant) and a.value == text for a in _arguments(call)),
+                  aims, may=self.windows(call, window, base))
+
+    def closing(self, node: ast.expr, base: Values, window: object, called: bool = True, sure: bool = True,
+                may: Values | None = None, way: str = "unread") -> None:
+        old, apps = self.closes.get(id(node)), _apps(base) or frozenset({UNKNOWN})
+        if old is not None:
+            apps, window = apps | old.apps, window if window == old.window else UNKNOWN
+            may = _either(may, old.may)
+        self.closes[id(node)] = Closing(apps, window, _place(node), called, sure or old is not None and old.sure, may, way)
+
+    def close(self, node: ast.Call, base: Values, what: Values) -> None:
+        """Notes a call that closes a window: ``close_window``, or an element's action of that name."""
+        by_method = _Closes() in what
+        acts = _Input() in what and not by_method and any(
+            isinstance(v, Text) and v.value.casefold() == CLOSE_ACTION for v in self.union(_arguments(node)))
+        unsure = not (by_method or acts) and self.may_be_close(node, what)
+        if not (by_method or acts or unsure):
+            return
+        named = next((k.value for k in node.keywords if k.arg == "window"), None)
+        if named is None and by_method and node.args:
+            named = node.args[0]
+        open_ended = any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords)
+        window = self.number(named) if named is not None else UNKNOWN if open_ended else None
+        if window is None and not by_method:  # the element says which window it is in
+            windows = {v.window for v in base if isinstance(v, _Element)}
+            window = windows.pop() if len(windows) == 1 else UNKNOWN if windows else None
+        self.closing(node, _apps(what) or _apps(base), window if type(window) is int or window is None else UNKNOWN,
+                     sure=not unsure, may=self.windows(node, named, _NONE if by_method else base | _pressed(what)),
+                     way=("method:" if by_method else "action:") + ("none" if named is None else type(named).__name__))
+
+    def windows(self, call: ast.Call | None, named: ast.expr | None, held_by: Values) -> Values | None:
+        """Each window that this call may be for (``Closing.may``). ``named``: what it gives as the window.
+        ``held_by``: the app or the elements it is done on."""
+        if call is None or any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+            return None
+        if named is None or isinstance(named, ast.Constant) and named.value is None:
+            if not all(isinstance(v, (App, _Element, Aim)) or v in _IS_APP or v in _MARKS for v in held_by):
+                return None
+            held = {aim.window for aim in _aims(held_by)}  # an element's own
+            if _ITSELF in held_by or not held:  # and of an app the one in front
+                held.add(None)
+        else:
+            held = {v.value if isinstance(v, _Number) else UNKNOWN for v in self.value(named)} or {UNKNOWN}
+        return frozenset(held) if all(window is None or type(window) is int for window in held) else None
+
+    def may_be_close(self, node: ast.Call, what: Values) -> bool:
+        """Whether this does an action, or hands on the method that does, and the code does not show which action."""
+        given = [_told(self.value(argument)) for argument in node.args]
+        given += [_told(self.value(k.value)) for k in node.keywords if k.arg not in ("window", "delivery", "timeout")]
+        if _ActsByName() in what:
+            open_ended = any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords)
+            return open_ended or any(not v or not all(isinstance(each, Text) for each in v) for v in given[:1])
+        return any(_ActsByName() in v for v in given)
 
     def number(self, node: ast.expr) -> object:
         """The one number this is, or ``UNKNOWN``."""
@@ -560,14 +730,15 @@ class _Reader:
             return None
         named = (k.value for k in call.keywords if k.arg in ("text", "key"))
         written = call.args[0] if call.args else next(named, None)
-        values = self.value(written) if written is not None else _NONE
-        texts = [v.value for v in values if isinstance(v, _Text)]
+        values = _told(self.value(written)) if written is not None else _NONE
+        texts = [v.value for v in values if isinstance(v, Text)]
         return texts[0] if len(values) == 1 and texts else None
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
              shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False,
-             quoted: bool = False) -> None:
-        new = Site(method, apps, text, element, _place(node), shared, elements, window, plain, quoted=quoted)
+             quoted: bool = False, aims: Values = _NONE, kept: bool = False, may: Values | None = None) -> None:
+        new = Site(method, apps, text, element, _place(node), shared, elements, window, plain, quoted=quoted, aims=aims,
+                   may=may, kept=kept)
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
@@ -581,15 +752,22 @@ class _Reader:
             return self.looked_up(node)
         else:
             base, what = _NONE, self.value(function)
+        self.close(node, base, what)
+        makes, pressed = _MAKES_ELEMENT in what, _pressed(what)
+        what = frozenset(v for v in what if not isinstance(v, (_Closes, _ActsByName, _Press)) and v != _MAKES_ELEMENT)
         given = self.union(_arguments(node))
+        marks = (what - {_ITSELF} if makes else what) & _MARKS | given & _MARKS
+        if any(map(_is_method, given)):  # it may give back what calls them later
+            marks |= {_CODE}
         if (put := self.env.get(_PUT)) or isinstance(function, ast.Name) and function.id == "setattr":
             self.put(given | (put or _NONE))  # a function of the code's own may put its arguments anywhere
         if _Input() in what and not isinstance(function, ast.Attribute):  # a kept method, or a function with input
-            self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None)
+            self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None,
+                      aims=pressed, kept=True)
         if _MAKES_APP in what:
             apps = self.app(node) | _apps(what)
             self.opened[id(node)] = self.opened.get(id(node), _NONE) | apps
-            return apps
+            return apps | what & {_CODE}
         if _LISTS_WINDOWS in what or _LISTS_APPS in what:
             named = next((k.value for k in node.keywords if k.arg == "app_name"), None)
             if named is not None:
@@ -598,16 +776,49 @@ class _Reader:
         if _Input() in what:
             if isinstance(function, ast.Attribute) and function.attr == "begin_drag" and _COMPUTER in base:
                 return _apps(given) | {_HELD}
-            return _apps(what) | _apps(given)  # what it answers with (an element, a result) belongs to that app
+            # What it answers with (an element, a result) belongs to that app.
+            return _apps(what) | _apps(given) | _aims(what) | (_aims(given) if not isinstance(function, ast.Attribute) else _NONE) | marks
+        aims = frozenset({self.aim(node)}) if makes else _aims(given)
+        if _MAKES_ELEMENT in given:  # handed on, to be called with what is not followed here
+            aims |= {Aim(None)}
         if isinstance(function, ast.Attribute) and function.attr == "element" and _only_apps(base):
             # An app's element is in that app, whichever number it has.
             ref = ast.unparse(node.args[0]) if node.args else None
-            return frozenset(v for v in base if isinstance(v, App)) | {_Element(ref)}
+            named = next((k.value for k in node.keywords if k.arg == "window"), None)
+            window = self.number(named) if named is not None else None
+            return frozenset(v for v in base if isinstance(v, App)) | {_Element(ref, window)} | aims | marks
         if isinstance(function, ast.Attribute) and function.attr in _ADDS:
             if root := _root(function.value):
                 self.bind_name(root, given, False)
             self.put(given)
-        return _computed(what) | _apps(given)
+        return _computed(what - _MARKS) | _apps(given) | aims | marks
+
+    def aim(self, node: ast.Call) -> Aim:
+        """Which element ``app.element(...)`` gives: by its number, its name, or a path to it."""
+        named = {k.arg: k.value for k in node.keywords}
+        window = self.number(named["window"]) if "window" in named else None
+        target = node.args[0] if node.args else named.get("target")
+        if target is None or isinstance(target, ast.Starred):
+            return Aim(None, window)
+        if isinstance(target, (ast.List, ast.Tuple)) and target.elts:
+            target = target.elts[-1]  # the parts before it say where it is
+        if isinstance(target, ast.Dict):
+            return Aim(self.described(target), window)
+        values = _told(self.value(target))
+        read = bool(values) and all(isinstance(v, (Text, _Number)) for v in values)
+        return Aim(frozenset(v.value if isinstance(v, _Number) else ("", v.value) for v in values) if read else None, window)
+
+    def described(self, part: ast.Dict) -> frozenset[tuple[str, str]] | None:
+        """The roles and names that the last part of a path may give, "" for one that it leaves out."""
+        given: dict[str, list[str]] = {"role": [""], "name": [""]}
+        for key, value in zip(part.keys, part.values):
+            if not isinstance(key, ast.Constant) or key.value not in given:
+                return None
+            values = _told(self.value(value))
+            if not values or not all(isinstance(v, Text) for v in values):
+                return None
+            given[key.value] = [v.value for v in values]
+        return frozenset((role, name) for role in given["role"] for name in given["name"])
 
     def looked_up(self, node: ast.Call) -> Values:
         """``getattr(obj, "name")``, or a name made as the code runs, which may be any method."""
@@ -619,7 +830,8 @@ class _Reader:
         self.puts_unseen()
         apps = _apps(frozenset().union(*held)) | ({FRONT} if _COMPUTER in base else _NONE) or frozenset({UNKNOWN})
         self.site(node, "type_text", apps, None, None)
-        return _input_to(apps)
+        self.closing(node, apps, UNKNOWN, sure=False)
+        return _input_to(apps) | {_CODE}
 
     def app(self, node: ast.Call) -> Values:
         """What ``computer.app(...)`` may be."""
@@ -632,12 +844,35 @@ class _Reader:
         return self.selected(self.value(given))
 
     def selected(self, values: Values) -> Values:
-        apps = {App(v.value) for v in values if isinstance(v, _Text)} | _apps(values)
+        values = _told(values)
+        apps = {App(v.value) for v in values if isinstance(v, Text)} | _apps(values)
         for number in (v.value for v in values if isinstance(v, _Number)):
             name = self.name_of(number)
             apps.add(App(name) if name else UNNAMED)
-        read = all(isinstance(v, (_Text, _Number, App)) or v in _IS_APP for v in values)
+        read = all(isinstance(v, (Text, _Number, App)) or v in _IS_APP for v in values)
         return frozenset(apps) if apps and read else frozenset(apps) | {UNNAMED}
+
+
+class _Direct:
+    """Which methods the code takes without a call and yet uses in no other way than by calls that can be seen: the method
+    itself is called, or it is given to a name that is only ever called."""
+
+    def __init__(self, nodes: list[ast.AST]) -> None:
+        self.taken = {id(node.func) for node in nodes if isinstance(node, ast.Call)}
+        loaded = [node for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)]
+        self.only_called = {node.id for node in loaded} - {node.id for node in loaded if id(node) not in self.taken}
+        otherwise = {node.id for node in loaded} - self.only_called
+        in_class = {id(part) for node in nodes if isinstance(node, ast.ClassDef) for part in ast.walk(node)}  # read as its attribute
+        self.taken |= {id(node.value) for node in nodes if isinstance(node, ast.Assign) and id(node) not in in_class
+                       and getattr(node.value, "attr", "") != "press_key"  # its key is not read where the name is called
+                       and all(isinstance(target, ast.Name) and target.id not in otherwise for target in node.targets)}
+        # A method may also be named by a text, or by a pattern that takes it from an object.
+        named = {id(node.args[1]) for node in nodes if isinstance(node, ast.Call) and len(node.args) > 1
+                 and isinstance(node.func, ast.Name) and node.func.id == "getattr"}
+        names = {node.value.rpartition(".")[2] for node in nodes if isinstance(node, ast.Constant)
+                 and isinstance(node.value, str) and id(node) not in named}
+        names |= {name for node in nodes if isinstance(node, ast.MatchClass) for name in node.kwd_attrs}
+        self.spelled = names & {"close_window", "press_key", "perform_action", "invoke"}
 
 
 class _Order:
@@ -958,12 +1193,29 @@ def _merged(old: Site | None, new: Site) -> Site:
     text = new.text if old.text == new.text else None
     window = new.window if old.window == new.window else UNKNOWN
     return Site(new.method, old.apps | new.apps, text, new.element, new.place, new.shared,
-                old.elements | new.elements, window, old.plain and new.plain, quoted=old.quoted and new.quoted)
+                old.elements | new.elements, window, old.plain and new.plain, quoted=old.quoted and new.quoted,
+                aims=old.aims | new.aims, may=_either(old.may, new.may), kept=new.kept)
+
+
+def _either(one: Values | None, other: Values | None) -> Values | None:
+    return None if one is None or other is None else one | other
+
+
+def _told(values: Values) -> Values:
+    return values - {_OTHER} - _MARKS
+
+
+def _is_method(value: object) -> bool:
+    return isinstance(value, (_Closes, _ActsByName, _Press, _Input)) or value == _CODE
+
+
+def _is_clear(value: object) -> bool:
+    return isinstance(value, (App, Text, _Number, _Element, Aim)) or value in _IS_APP or value == _ITSELF
 
 
 def _only_apps(values: Values) -> bool:
     """Whether these are apps the code names, or elements of them, and nothing else."""
-    return bool(_apps(values)) and all(isinstance(v, (App, _Element)) for v in values)
+    return bool(_apps(values)) and all(isinstance(v, (App, _Element, Aim)) for v in _told(values))
 
 
 def _plain_click(call: ast.Call) -> bool:
@@ -994,13 +1246,17 @@ def _input_to(apps: Values) -> Values:
     return frozenset(apps) | {_Input()}
 
 
+def _pressed(values: Values) -> Values:
+    return frozenset(v.aim for v in values if isinstance(v, _Press))
+
+
 def _has_text(values: Values) -> bool:
-    return any(isinstance(v, _Text) for v in values)
+    return any(isinstance(v, Text) for v in values)
 
 
 def _computed(values: Values) -> Values:
     """What an operation on these gives: their apps stay, a text or a number is another one now."""
-    kept = frozenset(v for v in values if not isinstance(v, (_Text, _Number)))
+    kept = frozenset(v for v in values if not isinstance(v, (Text, _Number)))
     return kept | {_COMPUTED} if kept != values else kept
 
 

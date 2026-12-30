@@ -35,14 +35,10 @@ def launch(app: str) -> None:
         assert settled(lambda: (target := app_switch.lookup(app)) is not None and front.front() == target.pid)
 
 
-async def confirm(trial: Told, app: str, words: str) -> None:
+async def close(trial: Told, app: str, words: str) -> None:
     await trial.session.handle(Command("start", {"task": "t", "text": words, "mode": "act"}))
-    prompt = await _wait_for(trial._events, "confirm", "failed", "done", timeout=12)
-    assert prompt.type == "confirm" and f"“{app}”" in prompt.fields["question"]
-    await trial.session.handle(Command("answer", {"id": prompt.fields["id"], "allow": True}))
-    result = await _wait_for(trial._events, "done", "failed", "incomplete", timeout=12)
+    result = await _wait_for(trial._events, "confirm", "done", "failed", "incomplete", timeout=12)
     assert result.type == "done" and app.casefold() in result.fields["summary"].casefold()
-    assert sum(event.type == "confirm" for event in trial._events) == 1
     assert not trial.planner.queries
 
 
@@ -58,7 +54,7 @@ async def test_close_app() -> None:
         raise RuntimeError("requires a manual hosted login")
     app = APPS[sys.platform]
     words = request(sys.platform, os.environ["DESKTOP_LANGUAGE"])
-    trial = Told()
+    trial = Told(confirm=False)
     desktop = ComputerUseDesktop()
     trial.session._driving = Driving(desktop, lambda _: None)
     try:
@@ -67,9 +63,9 @@ async def test_close_app() -> None:
         query = close_app.find_code((close_app.plain(app),))
         before = close_app.found_in(await desktop.call(close_app.FIND_TITLE, query))
         assert before.what == close_app.ONE and before.app.casefold() == app.casefold()
-        await confirm(trial, app, words)
+        await close(trial, app, words)
         assert await empty(desktop, app)
-        print("Verified one prompt, zero planner calls and no remaining window for", words)
+        print("Verified no question, zero planner calls and no remaining window for", words)
     finally:
         await trial.session.close()
         await desktop.close()

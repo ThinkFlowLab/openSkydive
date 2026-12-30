@@ -864,13 +864,17 @@ fn coded(code: &str) -> Said {
     serde_json::from_value(json!({ "text": "In words", "say": { "code": code, "values": {} } })).unwrap()
 }
 
-/// A keychain that asks the person, who takes a moment and refuses.
-struct Refusing(Arc<AtomicU64>);
+/// A keychain that asks the person, who refuses once `answer` is free.
+#[derive(Default)]
+struct Refusing {
+    asked: AtomicU64,
+    answer: Mutex<()>,
+}
 
 impl Entries for Refusing {
     fn read(&self, _: &str) -> Result<Option<String>, Said> {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        drop(self.answer.lock());
         Err(refusal())
     }
     fn write(&self, _: &str, _: &str) -> Result<(), Said> {
@@ -886,18 +890,30 @@ impl Entries for Refusing {
     fn forget(&self) {}
 }
 
+fn wait_for(what: &str, happened: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !happened() {
+        assert!(std::time::Instant::now() < end, "never happened: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn a_person_who_refused_is_asked_again_only_when_they_want_something() {
     let desk = Desk::new([]);
-    let asked = Arc::new(AtomicU64::new(0));
-    let known = Arc::new(Remembered::new(Arc::new(Refusing(asked.clone()))));
-    let app = Plan::new(known.clone(), desk.helper.clone(), desk.folder.path().join("chatgpt.lock"), || NOW);
-    let times = || asked.swap(0, Ordering::SeqCst);
+    let keychain = Arc::new(Refusing::default());
+    let known = Arc::new(Remembered::new(keychain.clone()));
+    let turn = desk.folder.path().join("chatgpt.lock");
+    let app = Plan::new(known.clone(), desk.helper.clone(), turn.clone(), || NOW);
+    let times = || keychain.asked.swap(0, Ordering::SeqCst);
     let refused = "core.chatgpt.keychainRefused";
     std::thread::scope(|scope| {
+        let _on_screen = keychain.answer.lock().unwrap();
         (0..3).for_each(|_| drop(scope.spawn(|| assert_eq!(code(app.status(false)), refused))));
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        scope.spawn(|| assert_eq!(code(app.access(0)), refused)); // while the question is on the screen
+        wait_for("the question", || keychain.asked.load(Ordering::SeqCst) == 1);
+        scope.spawn(|| assert_eq!(code(app.access(0)), refused));
+        // The call takes its turn only after it has looked whether the person refused before.
+        wait_for("the call's turn", || std::fs::File::open(&turn).is_ok_and(|turn| turn.try_lock().is_err()));
     });
     assert_eq!(times(), 1);
     assert_eq!((known.look_up("OPENSKYDIVE_CHATGPT"), code(app.status(false)), code(app.check())), (None, refused.into(), refused.into()));

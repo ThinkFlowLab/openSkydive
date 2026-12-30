@@ -1,7 +1,7 @@
 import type { VoiceProvider, VoiceSource } from "../core/protocol";
 import { PROVIDER_LIST, type ProviderInfo } from "../core/providers";
 import { reasonOf, wordsOf, type Said } from "../core/said";
-import { counted, fill, textIn, type UiLocale, type UiText } from "../i18n";
+import { counted, fill, fillParts, textIn, type UiLocale, type UiText } from "../i18n";
 import { el, setShown, setText } from "./dom";
 
 export type { VoiceSource };
@@ -42,6 +42,11 @@ export interface VoiceSetupApi {
   /** The Qwen workspace saved in Settings, or null while the shell's variables decide. */
   workspace(): Promise<QwenWorkspace | null>;
   saveWorkspace(workspace: QwenWorkspace): Promise<void>;
+  /** The saved chat server, without its key. Null when the environment decides. */
+  chatServer(): Promise<{ address: string; model: string } | null>;
+  saveChatServer(address: string, model: string, key: string): Promise<void>;
+  /** Opens the page where this provider (`PROVIDER_LIST`) gives out keys. */
+  openKeyPage(provider: string): Promise<void>;
   /** Opens one session with the voice in use and closes it. Rejects with why none opened. */
   check(source: VoiceSource): Promise<void>;
   models(): Promise<VoiceModels>;
@@ -148,8 +153,11 @@ export class VoiceChecklist {
     this.title, this.keyItem, this.modelsItem,
   ]);
   private source: CloudSource | null = null;
+  /** Even a return to the same voice starts a new selection. */
+  private selection = 0;
   private key: Checked<VoiceKey> = null;
   private workspace: QwenWorkspace | null = null;
+  private chat: { address: string; model: string } | null = null;
   private models: Checked<VoiceModels> = null;
   /** How much of the download is done, from 0 to 100, or null when none goes on. */
   private percent: number | null = null;
@@ -175,6 +183,7 @@ export class VoiceChecklist {
 
   /** Checks again for this provider; `null` needs nothing from here. */
   show(source: CloudSource | null): void {
+    this.selection++;
     this.source = source;
     setShown(this.modelsItem, source?.id !== "gpt-live"); // `scripts/start.sh --gpt-live` gets what it uses
     this.key = null;
@@ -210,13 +219,18 @@ export class VoiceChecklist {
   }
 
   private async checkKey(): Promise<void> {
-    const asked = this.source;
+    const { source: asked, selection } = this;
     if (asked === null) return;
-    const looked = Promise.all([this.api.key(asked.id as VoiceSource, false), asked.id === "qwen" ? this.api.workspace() : null]);
-    const key = await looked.then(([is, workspace]) => ({ is, workspace }), (error: unknown) => ({ failed: reasonOf(error, this.locale) }));
-    if (this.source !== asked) return;
+    const looked = Promise.all([
+      this.api.key(asked.id as VoiceSource, false),
+      asked.id === "qwen" ? this.api.workspace() : null,
+      asked.id === "asr-chat" ? this.api.chatServer() : null,
+    ]);
+    const key = await looked.then(([is, workspace, chat]) => ({ is, workspace, chat }), (error: unknown) => ({ failed: reasonOf(error, this.locale) }));
+    if (this.selection !== selection) return;
     this.key = key;
     this.workspace = "workspace" in key ? key.workspace : null;
+    this.chat = "chat" in key ? key.chat : null;
     this.drawKey("");
   }
 
@@ -254,11 +268,68 @@ export class VoiceChecklist {
     return this.keyFields(variables);
   }
 
-  /** The chat server is set up by environment variables alone. */
+  /** Show the saved chat server or offer to replace the environment settings. */
   private chatServer(state: VoiceKey["state"]): (HTMLElement | string)[] {
-    if (state === "ready") return [this.text.serverReady];
-    if (state === "missing") return [this.text.serverMissing];
-    return [this.text.serverFound, action(this.text.useServer, () => void this.changeKey(() => this.choose("asr-chat")))];
+    if (state === "missing") return this.chatFields(false);
+    const edit = action(this.text.chat.edit, () => {
+      this.keyItem.replaceChildren(...this.chatFields(true));
+      this.changed();
+    });
+    const destination = this.chat ? [el("span", { class: "chat-destination" }, [this.chat.address, " · ", this.chat.model || "deepseek-flash"])] : [];
+    if (state === "ready") return [this.text.serverReady, ...destination, edit];
+    return [this.text.serverFound, ...destination, action(this.text.useServer, () => void this.changeKey(() => this.choose("asr-chat"))), edit];
+  }
+
+  get editingChat(): boolean {
+    return this.source?.id === "asr-chat" && this.keyItem.querySelector("input") !== null;
+  }
+
+  private chatFields(canCancel: boolean): HTMLElement[] {
+    const text = this.text.chat;
+    const field = (label: string, type = "text") => el("input", {
+      type, spellcheck: "false", autocomplete: "off", "aria-label": label, placeholder: label,
+    });
+    const address = field(text.address);
+    const model = field(text.model);
+    const key = field(text.key, "password");
+    address.value = this.chat?.address ?? "";
+    model.value = this.chat?.model ?? "";
+    const hint = el("span");
+    const serverChanged = (): void => {
+      key.value = "";
+      setText(hint, address.value.trim() === this.chat?.address ? text.keep : text.needed);
+    };
+    address.addEventListener("input", serverChanged);
+    serverChanged();
+    const error = el("p", { class: "voice-error", role: "alert" });
+    const save = async (reset: boolean): Promise<void> => {
+      const pasted = reset ? "" : key.value.trim();
+      key.value = "";
+      const base = address.value.trim();
+      if (!reset) {
+        const messages = textIn(this.locale).core.voice;
+        let url: URL;
+        try {
+          url = new URL(base);
+        } catch {
+          return setText(error, messages.chatAddress);
+        }
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || /[?#]/.test(base)) {
+          return setText(error, messages.chatAddress);
+        }
+        if (!model.value.trim() && url.hostname !== "api.deepseek.com") return setText(error, messages.chatModel);
+      }
+      const problem = await this.change(() => reset
+        ? this.api.saveChatServer("", "", "")
+        : this.choose("asr-chat", () => this.api.saveChatServer(base, model.value.trim(), pasted)));
+      setText(error, problem);
+    };
+    return [
+      el("span", {}, [text.about]), address, model, hint, key,
+      action(known(this.key)?.state === "ready" ? text.update : text.save, () => void save(false)),
+      ...(this.chat ? [action(text.reset, () => void save(true))] : []),
+      ...(canCancel ? [action(text.cancel, () => this.drawKey(""))] : []), error,
+    ];
   }
 
   /** The boxes for the picked voice's key, and for Qwen its workspace. `missing` names the variables not found. */
@@ -268,7 +339,7 @@ export class VoiceChecklist {
       (workspace, pasted) => this.change(() => this.keepWorkspace(workspace, pasted)));
     const variable = KEY_VARIABLES[id as keyof typeof KEY_VARIABLES];
     const provider = PROVIDER_LIST.find(({ keyVariable }) => keyVariable === variable) as ProviderInfo;
-    return this.keyField(id as VoiceSource, variable, keyName, provider.keyPage);
+    return this.keyField(id as VoiceSource, variable, keyName, provider);
   }
 
   /** The workspace is saved first: the core checks it, and a refused one stores no key. */
@@ -277,7 +348,7 @@ export class VoiceChecklist {
     await this.choose("qwen", async () => void (pasted !== "" && (await this.api.storeKey(QWEN_KEY, pasted))));
   }
 
-  private keyField(source: VoiceSource, variable: string, keyName: string, page: string | null): (HTMLElement | string)[] {
+  private keyField(source: VoiceSource, variable: string, keyName: string, provider: ProviderInfo): (HTMLElement | string)[] {
     const { text } = this;
     const input = el("input", { type: "password", spellcheck: "false", autocomplete: "off", "aria-label": fill(text.keyLabel, { keyName }), placeholder: fill(text.pasteKey, { keyName }) });
     const save = (): void => {
@@ -288,15 +359,31 @@ export class VoiceChecklist {
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter") save();
     });
-    return [page === null ? fill(text.needsKey, { keyName }) : fill(text.needsKeyFrom, { keyName, page }), input, action(text.saveKey, save)];
+    const problem = el("p", { class: "voice-error", role: "alert" });
+    return [el("span", {}, this.keyNeeded(keyName, provider, problem)), input, action(text.saveKey, save), problem];
+  }
+
+  /** That the voice needs this key, with a link to the page that gives one out. `problem` says why that did not open. */
+  private keyNeeded(keyName: string, { id, keyPage }: ProviderInfo, problem: HTMLElement): (HTMLElement | string)[] {
+    const { text } = this;
+    if (keyPage === null) return [fill(text.needsKey, { keyName })];
+    const page = el("button", { type: "button", class: "inline-link" }, [keyPage]);
+    page.addEventListener("click", () => {
+      setText(problem, "");
+      this.api.openKeyPage(id).catch((failure: unknown) => setText(problem, reasonOf(failure, this.locale)));
+    });
+    return fillParts(fill(text.needsKeyFrom, { keyName, page: "{page}" }), { page });
   }
 
   /** Stores what the voice needs and picks it. For the voice in use already this is no new pick, so it ends no stop. */
   private async choose(source: VoiceSource, store = async (): Promise<void> => {}): Promise<void> {
+    const { selection } = this;
     const inUse = (await this.api.chosen()) === source; // asked first: a stored key can make Gemini the voice by itself
     await store();
+    // Keep the saved settings but never override a more recent pick or undo its stop.
+    if (selection !== this.selection || this.source?.id !== source) return;
     if (!inUse) await this.api.choose(source);
-    this.chose(source);
+    if (selection === this.selection) this.chose(source);
   }
 
   private async changeKey(make: () => Promise<void>): Promise<void> {
@@ -307,16 +394,16 @@ export class VoiceChecklist {
   /** Makes one change to the key, its boxes off meanwhile, and shows what is true after. Returns why it was refused,
    *  or "", also when another voice was picked meanwhile. */
   private async change(make: () => Promise<void>): Promise<string> {
-    const asked = this.source;
+    const { selection } = this;
     const boxes = [...this.keyItem.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>("button, input, select")];
     for (const box of boxes) box.disabled = true;
     try {
       await make();
     } catch (error) {
       for (const box of boxes) box.disabled = false;
-      return this.source === asked ? reasonOf(error, this.locale) : "";
+      return this.selection === selection ? reasonOf(error, this.locale) : "";
     }
-    if (this.source === asked) await this.checkKey();
+    if (this.selection === selection) await this.checkKey();
     return "";
   }
 

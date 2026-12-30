@@ -28,6 +28,29 @@ describe("the checklist", () => {
     expect(text("[data-part=voice-key]")).toContain("Gemini key added");
   });
 
+  it("opens the page for a key, and says why it did not open, with the pasted key still there", async () => {
+    api.keys["gemini"] = { state: "missing", variables: ["GEMINI_API_KEY"], demo: false };
+    list.show(CLOUD_SOURCES.openai);
+    list.show(CLOUD_SOURCES.gemini);
+    await settle();
+    expect(text("[data-part=voice-key]")).toContain("Get one at aistudio.google.com/apikey. It is kept");
+    const key = document.querySelector<HTMLInputElement>("[data-part=voice-key] input")!;
+    key.value = "half a key";
+    button("aistudio.google.com/apikey").click();
+    await settle();
+    expect(api.pages).toEqual(["google"]);
+    api.refuse = "No browser";
+    button("aistudio.google.com/apikey").click();
+    button("aistudio.google.com/apikey").click();
+    await settle();
+    expect([...document.querySelectorAll("[data-part=voice-key] [role=alert]")].map((each) => each.textContent)).toEqual(["No browser"]);
+    expect([key.isConnected, key.value]).toEqual([true, "half a key"]);
+    api.refuse = null;
+    button("aistudio.google.com/apikey").click();
+    await settle();
+    expect(document.querySelector("[data-part=voice-key] [role=alert]")!.textContent).toBe("");
+  });
+
   it("downloads the models only on a click, shows how far it is, and is ready after", async () => {
     button("Use this key").click();
     await settle();
@@ -204,14 +227,15 @@ describe("the checklist", () => {
     api.keys["asr-chat"] = { state: "missing", variables: ["OPENSKYDIVE_LIVE_BACKEND"], demo: false };
     list.show(CLOUD_SOURCES["asr-chat"]);
     await settle();
-    expect(text("[data-part=voice-key]")).toContain("OPENSKYDIVE_LIVE variables in docs/live-voice.md");
+    expect(text("[data-part=voice-key]")).toContain("Use HTTPS");
     api.keys["asr-chat"] = { state: "found", variables: [], demo: false };
     list.show(CLOUD_SOURCES["asr-chat"]);
     await settle();
     expect(api.source).toBe("dictation");
     button("Use this server").click();
     await settle();
-    expect([api.source, text("[data-part=voice-key]")]).toEqual(["asr-chat", "Your chat server is set up"]);
+    expect(api.source).toBe("asr-chat");
+    expect(text("[data-part=voice-key]")).toContain("Your chat server is set up");
   });
 
   it("does not claim to know when it could not check", async () => {

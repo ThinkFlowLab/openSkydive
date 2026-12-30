@@ -62,6 +62,27 @@ it("says in Chinese why the notes cannot be read, with the system's error as it 
   expect(alerts()).toEqual(["无法读取应用备注：Permission denied (os error 13)"]);
 });
 
+it("says why the history was not cleared and keeps it listed, until it is cleared", async () => {
+  const denied = "Access is denied. (os error 5)";
+  const api = new FakeSettingsApi();
+  api.entries = [{ atMs: 1, request: "Export this report", mode: "act", outcome: "done", summary: "Saved it", steps: 4 }];
+  const clears = vi.spyOn(api, "clearHistory").mockImplementation(() => readable(Promise.reject(denied)));
+  await createSettingsView(root, api, "history", true);
+  const press = (): void => [...root.querySelectorAll("button")].find((each) => each.textContent === "Clear history")!.click();
+  const listed = (): string => root.querySelector("[data-part=history]")!.textContent!;
+  for (const times of [1, 2]) {
+    press();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(clears).toHaveBeenCalledTimes(times);
+    expect(alerts()).toEqual([denied]);
+    expect(listed()).toContain("Export this report");
+  }
+  clears.mockRestore();
+  press();
+  await vi.waitFor(() => expect(listed()).toBe("No tasks yet."));
+  expect(alerts()).toEqual([]);
+});
+
 it("says in Chinese why the setup was not checked, but not once other settings are saved", async () => {
   let refuse: () => void = () => {};
   const api = new FakeSettingsApi();
@@ -95,4 +116,16 @@ it("says why there is no dictation in the language the person switches to in Set
   expect(root.textContent).not.toContain("Dictation is off on this Mac.");
   await view.show("voice");
   expect(root.textContent).toContain("这台 Mac 的听写未开启。");
+});
+
+it("reads only the saved public chat fields and never asks to listen after a save", async () => {
+  const calls: string[] = [];
+  mockIPC((command) => {
+    calls.push(command);
+    if (command === "get_settings") return { voiceChatAddress: "https://api.deepseek.com", voiceChatModel: null };
+    return undefined;
+  });
+  expect(await tauriVoiceSetup.chatServer()).toEqual({ address: "https://api.deepseek.com", model: "" });
+  await tauriVoiceSetup.saveChatServer("https://api.deepseek.com", "", "");
+  expect(calls).toEqual(["get_settings", "save_voice_chat"]);
 });

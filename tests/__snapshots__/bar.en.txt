@@ -17,6 +17,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -33,6 +35,8 @@ data-chip: Collapse · K1
 - placeholder: Listening… try “list my windows”
 - title: Stop listening
 - data-chip: Stop listening · K2
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Listening
 + placeholder: Type what to do, or click the mic to talk
 + title: Start listening
@@ -111,6 +115,8 @@ data-chip: Collapse · K1
 + title: Stop listening
 + aria-label: Microphone
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 
 ## empty box after a first task, not listening
@@ -118,6 +124,8 @@ data-chip: Collapse · K1
 - placeholder: Listening… say or type what to do
 - title: Stop listening
 - data-chip: Stop listening · K2
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Listening
 + placeholder: Type what to do
 + title: Start listening
@@ -197,12 +205,16 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening (D1)
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 
 ## cloud voice hears words over typed ones
 (as before, but)
 - placeholder: Listening… try “list my windows”
 - title: Stop listening (D1)
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Listening
 + placeholder: Speak or type, like “list my windows”
 + title: Stop listening
@@ -286,6 +298,8 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 
 ## mode guide
@@ -316,6 +330,7 @@ data-chip: Collapse · K1
 + K8 does not open the bar. Another app may be using it.
 
 ## Esc lost, pill
+title: Esc Esc is off
 Esc Esc is off
 title: step 2
 step 2
@@ -367,6 +382,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -421,11 +438,15 @@ data-chip: Collapse · K1
 + Act · 1 step · 12s
 + Edit and run again
 + plan the trip
++ Failed
++ ·
 + Tuesday
 + Failed
 + Dry run · 22 steps
 + Edit and run again
 + open the notes
++ Stopped
++ ·
 + Feb 13, 2025
 + Stopped
 + Guide · 0 steps · 1h 1m
@@ -439,11 +460,15 @@ data-chip: Collapse · K1
 - Act · 1 step · 12s
 - Edit and run again
 - plan the trip
+- Failed
+- ·
 - Tuesday
 - Failed
 - Dry run · 22 steps
 - Edit and run again
 - open the notes
+- Stopped
+- ·
 - Feb 13, 2025
 - Stopped
 - Guide · 0 steps · 1h 1m
@@ -468,6 +493,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -517,6 +543,7 @@ data-chip: Collapse · K1
 ## paused where the mouse pauses nothing
 title: Paused
 Paused
+Esc Esc to stop
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
@@ -560,6 +587,7 @@ data-chip: Expand · K1
 ## paused over a click nobody was asked about
 title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
+Esc Esc to stop
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
@@ -630,6 +658,7 @@ The agent has your change.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -716,6 +745,8 @@ data-chip: Collapse · K1
 - aria-label: Mute spoken replies
 - data-chip: Mute spoken replies
 + placeholder: Listening… try “list my windows”
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Voice stopped with the agent. Turn Cloud voice on again.
 + Listening
 
@@ -1007,6 +1038,7 @@ data-chip: Collapse · K1
 ## the bar stays unclickable
 title: openSkydive could not be made clickable again: the bar may not take clicks (HTTP 401); Esc may still be held (HTTP 401). Restart it if it stays so.
 openSkydive could not be made clickable again: the bar may not take clicks (HTTP 401); Esc may still be held (HTTP 401). Restart it if it stays so.
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1033,6 +1065,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1083,8 +1117,8 @@ data-chip: Expand · K1
 - title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
-+ title: Didn't catch that request: say it again: “改成蓝色”
-+ Didn't catch that request: say it again: “改成蓝色”
++ title: Heard “改成蓝色” but the request did not run. Repeat or type the full request.
++ Heard “改成蓝色” but the request did not run. Repeat or type the full request.
 
 ## private mode, no app
 Failed
@@ -1144,6 +1178,8 @@ data-chip: Collapse · K1
 + placeholder: Listening… try “list my windows”
 + title: Stop listening
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Listening
 + Your settings could not be read
 + Check your provider, model ID, server address, or API key in Settings → Models.
@@ -1181,6 +1217,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1228,6 +1266,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1275,6 +1315,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -1293,6 +1335,7 @@ data-chip: Collapse · K1
 ## thinking, pill
 title: Thinking: export the report
 Thinking: export the report
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1312,6 +1355,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1322,6 +1366,7 @@ data-chip: Collapse · K1
 ## working, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1341,6 +1386,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1353,6 +1399,7 @@ data-chip: Collapse · K1
 ## working without a step, pill
 title: Working
 Working
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1372,6 +1419,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1380,9 +1428,11 @@ aria-label: Collapse
 data-chip: Collapse · K1
 
 ## dry run, pill
+title: Dry run
 Dry run
 title: step 1
 step 1
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1402,6 +1452,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1467,9 +1518,11 @@ aria-label: Collapse
 data-chip: Collapse · K1
 
 ## sharing one app, pill
+title: Sharing: A1
 Sharing: A1
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1488,8 +1541,10 @@ aria-label: What to do
 Not listening while the task runs.
 title: export the report
 export the report
+title: Sharing: A1
 Sharing: A1
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1499,9 +1554,139 @@ title: Collapse: Puts the bar away. A task that runs stays on screen as the smal
 aria-label: Collapse
 data-chip: Collapse · K1
 
+## sharing an app with a long name, pill
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+title: step 2
+step 2
+Esc Esc to stop
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+data-chip: Not listening
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## sharing an app with a long name, panel
+Working
+Act
+placeholder: Change course: type and press Enter
+aria-label: What to do
+Not listening while the task runs.
+title: export the report
+export the report
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+0:00
+Esc Esc to stop
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+step 1
+step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## question while sharing an app with a long name, pill
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+title: send it?
+send it?
+Esc Esc to stop
+title: You asked: export the report
+You asked: export the report
+title: send
+send
+title: Skip
+Skip
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## question while sharing an app with a long name, panel
+(as before, but)
+- title: send it?
+- title: You asked: export the report
+- You asked: export the report
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Waiting for you
++ Act
++ placeholder: Change course: type and press Enter
++ aria-label: What to do
++ Not listening while the task runs.
++ title: export the report
++ export the report
++ 0:00
++ step 2
++ Show all 2 steps
++ openSkydive
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
+## question while sharing, with cloud voice, pill
+title: Cloud voice on
+Starting voice…
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+title: send it?
+send it?
+title: You asked: export the report
+You asked: export the report
+title: send
+send
+title: Skip
+Skip
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## question while sharing, with cloud voice, panel
+(as before, but)
+- title: send it?
+- title: You asked: export the report
+- You asked: export the report
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Waiting for you
++ Act
++ placeholder: Wait for the microphone or type
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ data-chip: Stop listening · K2
++ Please wait for microphone access. Allow it in System Settings if prompted. Speech goes to Qwen.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ data-chip: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ Esc Esc to stop
++ step 2
++ Show all 2 steps
++ openSkydive
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
 ## configured model, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1523,6 +1708,7 @@ export the report
 title: maker/m1
 m1
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1535,6 +1721,7 @@ data-chip: Collapse · K1
 ## realtime model, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1556,6 +1743,7 @@ export the report
 title: gemini-live-1: a realtime model decides each step
 Streaming · Gemini Live
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1568,6 +1756,7 @@ data-chip: Collapse · K1
 ## Qwen model, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -1589,6 +1778,7 @@ export the report
 title: qwen3.8-omni-1: a realtime model decides each step
 Qwen Omni · realtime
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1601,6 +1791,7 @@ data-chip: Collapse · K1
 ## guiding, pill
 title: mark 1
 mark 1
+Esc Esc to stop
 title: Guide · 1 of 2
 Guide · 1 of 2
 title: Next: You did this one: go on.
@@ -1620,6 +1811,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1633,6 +1825,7 @@ data-chip: Collapse · K1
 ## last guide, pill
 title: mark 1
 mark 1
+Esc Esc to stop
 title: Guide · Step 1
 Guide · Step 1
 title: Done: You did this one: go on.
@@ -1650,6 +1843,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1718,6 +1912,7 @@ data-chip: Collapse · K1
 ## paused, pill
 title: Paused
 Paused
+Esc Esc to stop
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
@@ -1751,6 +1946,9 @@ data-chip: Expand · K1
 ## question, pill
 title: send it?
 send it?
+Esc Esc to stop
+title: You asked: export the report
+You asked: export the report
 title: send
 send
 title: Skip
@@ -1765,6 +1963,8 @@ data-chip: Expand · K1
 ## question, panel
 (as before, but)
 - title: send it?
+- title: You asked: export the report
+- You asked: export the report
 - title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
 - aria-label: Expand
 - data-chip: Expand · K1
@@ -1786,6 +1986,9 @@ data-chip: Expand · K1
 ## question collapsed
 title: Needs your OK
 Needs your OK
+Esc Esc to stop
+title: You asked: export the report
+You asked: export the report
 title: Review: Shows the whole question. You can allow it there.
 Review
 title: Skip
@@ -1806,6 +2009,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1840,6 +2044,8 @@ title: Needs your OK
 Needs your OK
 title: Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
 Not allowed yet: the whole question was not in view. Read it, then say yes again or press send
+title: You asked: export the report
+You asked: export the report
 title: Review: Shows the whole question. You can allow it there.
 Review
 title: Skip
@@ -1881,6 +2087,20 @@ Not allowed yet: the task is paused. Say “continue”, then answer the questio
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## the helper ended, no voice
+title: R1
+R1
+Esc Esc to stop
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+data-chip: Not listening
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2042,6 +2262,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -2098,6 +2320,8 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
+title: Runs when you stop talking
+Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -2247,6 +2471,7 @@ Sending your change…
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2361,6 +2586,8 @@ data-chip: Collapse · K1
 + title: Stop listening
 + aria-label: Microphone
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Starting cloud voice with Qwen.
 + title: Mute spoken replies
 + aria-label: Mute spoken replies
@@ -2370,6 +2597,8 @@ data-chip: Collapse · K1
 ## cloud voice waits for quiet
 (as before, but)
 - placeholder: Listening… try “list my windows”
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Starting cloud voice with Qwen.
 - Listening
 + placeholder: Wait for GPT-Live to connect or type
@@ -2419,6 +2648,7 @@ title: Cloud voice on
 Listening
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2456,6 +2686,7 @@ title: Cloud voice on
 Hearing you
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2493,6 +2724,7 @@ title: Cloud voice on
 Waiting for Qwen…
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2530,6 +2762,7 @@ title: Cloud voice on
 Speaking
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2567,6 +2800,7 @@ title: Cloud voice on
 Waiting for a reply…
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2641,12 +2875,16 @@ data-chip: Collapse · K1
 - aria-label: Mute spoken replies
 - data-chip: Mute spoken replies
 + placeholder: Listening… try “list my windows”
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Cloud voice could not connect, so it is off.
 + Listening
 
 ## GPT-Live waits
 (as before, but)
 - placeholder: Listening… try “list my windows”
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Cloud voice could not connect, so it is off.
 - Listening
 + placeholder: Wait for the microphone or type
@@ -2747,6 +2985,7 @@ data-chip: Mute spoken replies
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2765,6 +3004,7 @@ title: Cloud voice on
 Cloud voice on
 title: step 2
 step 2
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2844,6 +3084,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused
@@ -2887,6 +3128,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused by voice
@@ -2936,6 +3178,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused by voice
@@ -2953,6 +3196,7 @@ data-chip: Expand · K1
 - title: export the report
 - export the report
 - 0:00
+- Esc Esc to stop
 - title: Stop: Ends the task at once. Its key works in any app.
 - aria-label: Stop
 - data-chip: Stop
@@ -3035,6 +3279,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused by voice
@@ -3079,10 +3324,21 @@ title: Expand: Opens the bar: the steps, the result, and a box for what you ask 
 aria-label: Expand
 data-chip: Expand · K1
 
-## paused by voice, may go on
+## paused by voice, a change is said
 (as before, but)
+- Listening
 - title: Paused. Repeat your change, or Resume
 - Paused. Repeat your change, or Resume
++ Hearing you
++ title: “open the report from last week and copy the total of every month into the table that I sent to Anna”
++ “open the report from last week and copy the total of every month into the table that I sent to Anna”
+
+## paused by voice, may go on
+(as before, but)
+- Hearing you
+- title: “open the report from last week and copy the total of every month into the table that I sent to Anna”
+- “open the report from last week and copy the total of every month into the table that I sent to Anna”
++ Listening
 + title: Paused. Say “continue” or press Resume
 + Paused. Say “continue” or press Resume
 
@@ -3160,6 +3416,7 @@ aria-label: What to do
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -3173,6 +3430,7 @@ data-chip: Collapse · K1
 (as before, but)
 - Working
 - placeholder: Change course: type and press Enter
+- Esc Esc to stop
 - title: Stop: Ends the task at once. Its key works in any app.
 - aria-label: Stop
 - data-chip: Stop
@@ -3597,9 +3855,19 @@ data-chip: Collapse · K1
 - A step was not done. openSkydive could not tell what would happen to its input.
 + openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
 
-## failed.noSdk, panel
+## failed.sessionLocked, panel
 (as before, but)
 - openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
++ Windows is locked. Unlock it and check the last step before retrying.
+
+## failed.appModal, panel
+(as before, but)
+- Windows is locked. Unlock it and check the last step before retrying.
++ A recovery or file dialog is blocking the app. Review it before retrying.
+
+## failed.noSdk, panel
+(as before, but)
+- A recovery or file dialog is blocking the app. Review it before retrying.
 + Select an SDK before creating the project.
 
 ## failed.blockedSave, panel
@@ -3642,9 +3910,24 @@ data-chip: Collapse · K1
 - TextEdit denied permission to save here. Please choose a writable folder.
 + Could not verify the save location. Check the folder, filename and extension.
 
-## failed.saveText, panel
+## failed.fileExists, panel
 (as before, but)
 - Could not verify the save location. Check the folder, filename and extension.
++ The Desktop file already exists. Nothing was saved.
+
+## failed.textMismatch, panel
+(as before, but)
+- The Desktop file already exists. Nothing was saved.
++ The saved text does not match the requested text. Check the file before continuing.
+
+## failed.unverifiedFile, panel
+(as before, but)
+- The saved text does not match the requested text. Check the file before continuing.
++ Could not verify the new Desktop file. Check the path and access permissions.
+
+## failed.saveText, panel
+(as before, but)
+- Could not verify the new Desktop file. Check the path and access permissions.
 + Could not verify the exact text. Check the content and capitalization.
 
 ## failed.pressUnsure, panel
@@ -3660,8 +3943,8 @@ data-chip: Collapse · K1
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
 The agent stopped unexpectedly
-title: something may have changed; check the app
-something may have changed; check the app
+title: Something may have changed; check the app
+Something may have changed; check the app
 title: Retry: Runs the same request again.
 aria-label: Retry
 data-chip: Retry
@@ -4106,10 +4389,24 @@ data-chip: Expand · K1
 + title: openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
 + openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
 
-## failed.noSdk, pill
+## failed.sessionLocked, pill
 (as before, but)
 - title: openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
 - openSkydive could not confirm that the whole password was entered, so it went no further. Look at the password field, then say to go on.
++ title: Windows is locked. Unlock it and check the last step before retrying.
++ Windows is locked. Unlock it and check the last step before retrying.
+
+## failed.appModal, pill
+(as before, but)
+- title: Windows is locked. Unlock it and check the last step before retrying.
+- Windows is locked. Unlock it and check the last step before retrying.
++ title: A recovery or file dialog is blocking the app. Review it before retrying.
++ A recovery or file dialog is blocking the app. Review it before retrying.
+
+## failed.noSdk, pill
+(as before, but)
+- title: A recovery or file dialog is blocking the app. Review it before retrying.
+- A recovery or file dialog is blocking the app. Review it before retrying.
 + title: Select an SDK before creating the project.
 + Select an SDK before creating the project.
 
@@ -4169,10 +4466,31 @@ data-chip: Expand · K1
 + title: Could not verify the save location. Check the folder, filename and extension.
 + Could not verify the save location. Check the folder, filename and extension.
 
-## failed.saveText, pill
+## failed.fileExists, pill
 (as before, but)
 - title: Could not verify the save location. Check the folder, filename and extension.
 - Could not verify the save location. Check the folder, filename and extension.
++ title: The Desktop file already exists. Nothing was saved.
++ The Desktop file already exists. Nothing was saved.
+
+## failed.textMismatch, pill
+(as before, but)
+- title: The Desktop file already exists. Nothing was saved.
+- The Desktop file already exists. Nothing was saved.
++ title: The saved text does not match the requested text. Check the file before continuing.
++ The saved text does not match the requested text. Check the file before continuing.
+
+## failed.unverifiedFile, pill
+(as before, but)
+- title: The saved text does not match the requested text. Check the file before continuing.
+- The saved text does not match the requested text. Check the file before continuing.
++ title: Could not verify the new Desktop file. Check the path and access permissions.
++ Could not verify the new Desktop file. Check the path and access permissions.
+
+## failed.saveText, pill
+(as before, but)
+- title: Could not verify the new Desktop file. Check the path and access permissions.
+- Could not verify the new Desktop file. Check the path and access permissions.
 + title: Could not verify the exact text. Check the content and capitalization.
 + Could not verify the exact text. Check the content and capitalization.
 
@@ -4225,7 +4543,7 @@ title: export the report
 export the report
 0:00
 E1
-nothing changed
+Nothing changed
 title: Retry: Runs the same request again.
 aria-label: Retry
 data-chip: Retry
@@ -4248,13 +4566,15 @@ data-chip: Collapse · K1
 - export the report
 - 0:00
 - E1
-- nothing changed
+- Nothing changed
 - title: Retry: Runs the same request again.
 - aria-label: Retry
 - data-chip: Retry
 + placeholder: Listening… try “list my windows”
 + title: Stop listening
 + data-chip: Stop listening · K2
++ title: Runs when you stop talking
++ Runs when you stop talking
 + Cloud voice is off in Private mode
 + Listening
 
@@ -4356,6 +4676,8 @@ data-chip: Collapse · K1
 ## voiceLink.failed
 (as before, but)
 - placeholder: Listening… try “list my windows”
+- title: Runs when you stop talking
+- Runs when you stop talking
 - Could not connect to GPT-Live.
 - Listening
 + placeholder: Type, or speak to try the voice again
@@ -4679,10 +5001,24 @@ data-chip: Expand · K1
 + title: Closed E1. Still paused: say continue to go on
 + Closed E1. Still paused: say continue to go on
 
-## voiceSaid.windowStillOpen
+## voiceSaid.latestWindowClosed
 (as before, but)
 - title: Closed E1. Still paused: say continue to go on
 - Closed E1. Still paused: say continue to go on
++ title: Closed the E1 window used last. Windows still open: E1
++ Closed the E1 window used last. Windows still open: E1
+
+## voiceSaid.latestWindowClosedPaused
+(as before, but)
+- title: Closed the E1 window used last. Windows still open: E1
+- Closed the E1 window used last. Windows still open: E1
++ title: Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
++ Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
+
+## voiceSaid.windowStillOpen
+(as before, but)
+- title: Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
+- Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
 + title: E1 may still be open. See if it asks you something
 + E1 may still be open. See if it asks you something
 
@@ -4826,10 +5162,31 @@ data-chip: Expand · K1
 + title: Didn't catch that
 + Didn't catch that
 
-## voiceSaid.sayAgain
+## voiceSaid.taskRunning
 (as before, but)
 - title: Didn't catch that
 - Didn't catch that
++ title: Running · Steps started: E1
++ Running · Steps started: E1
+
+## voiceSaid.taskPaused
+(as before, but)
+- title: Running · Steps started: E1
+- Running · Steps started: E1
++ title: Paused · Steps started: E1
++ Paused · Steps started: E1
+
+## voiceSaid.notSubmitted
+(as before, but)
+- title: Paused · Steps started: E1
+- Paused · Steps started: E1
++ title: Request not sent. Check the words before submitting or say it again.
++ Request not sent. Check the words before submitting or say it again.
+
+## voiceSaid.sayAgain
+(as before, but)
+- title: Request not sent. Check the words before submitting or say it again.
+- Request not sent. Check the words before submitting or say it again.
 + title: Didn't catch that request: say it again
 + Didn't catch that request: say it again
 
@@ -4837,13 +5194,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Didn't catch that request: say it again
 - Didn't catch that request: say it again
-+ title: Didn't catch that request: say it again: “E1”
-+ Didn't catch that request: say it again: “E1”
++ title: Heard “E1” but the request did not run. Repeat or type the full request.
++ Heard “E1” but the request did not run. Repeat or type the full request.
 
 ## voiceSaid.undelivered
 (as before, but)
-- title: Didn't catch that request: say it again: “E1”
-- Didn't catch that request: say it again: “E1”
+- title: Heard “E1” but the request did not run. Repeat or type the full request.
+- Heard “E1” but the request did not run. Repeat or type the full request.
 + title: Didn't catch that: paused. Repeat the instruction or press Resume.
 + Didn't catch that: paused. Repeat the instruction or press Resume.
 
@@ -5101,6 +5458,7 @@ Not listening while the task runs.
 title: export the report
 export the report
 0:00
+Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -5126,9 +5484,29 @@ data-chip: Collapse · K1
 - Continue?
 + E1 (this step may close a window in E1)
 
-## ask.unknownWindow, panel
+## ask.closesNamedWindow, panel
 (as before, but)
 - E1 (this step may close a window in E1)
++ E1 (this step may close the window “E1” in E1)
+
+## ask.closesUnreadWindow, panel
+(as before, but)
+- E1 (this step may close the window “E1” in E1)
++ E1 (this step may close a window in E1; its title could not be read)
+
+## ask.closesOneOfWindows, panel
+(as before, but)
+- E1 (this step may close a window in E1; its title could not be read)
++ E1 (this step may close one or more of these windows in E1: E1)
+
+## ask.andAnUnreadWindow, panel
+(as before, but)
+- E1 (this step may close one or more of these windows in E1: E1)
++ E1, and one whose title could not be read
+
+## ask.unknownWindow, panel
+(as before, but)
+- E1, and one whose title could not be read
 + E1 (this step may close a window in an unknown app)
 
 ## ask.takeOver, panel
@@ -5484,6 +5862,9 @@ data-chip: Collapse · K1
 ## ask.question, pill
 title: E1?
 E1?
+Esc Esc to stop
+title: You asked: export the report
+You asked: export the report
 title: send
 send
 title: Skip
@@ -5509,10 +5890,38 @@ data-chip: Expand · K1
 + title: E1 (this step may close a window in E1)
 + E1 (this step may close a window in E1)
 
-## ask.unknownWindow, pill
+## ask.closesNamedWindow, pill
 (as before, but)
 - title: E1 (this step may close a window in E1)
 - E1 (this step may close a window in E1)
++ title: E1 (this step may close the window “E1” in E1)
++ E1 (this step may close the window “E1” in E1)
+
+## ask.closesUnreadWindow, pill
+(as before, but)
+- title: E1 (this step may close the window “E1” in E1)
+- E1 (this step may close the window “E1” in E1)
++ title: E1 (this step may close a window in E1; its title could not be read)
++ E1 (this step may close a window in E1; its title could not be read)
+
+## ask.closesOneOfWindows, pill
+(as before, but)
+- title: E1 (this step may close a window in E1; its title could not be read)
+- E1 (this step may close a window in E1; its title could not be read)
++ title: E1 (this step may close one or more of these windows in E1: E1)
++ E1 (this step may close one or more of these windows in E1: E1)
+
+## ask.andAnUnreadWindow, pill
+(as before, but)
+- title: E1 (this step may close one or more of these windows in E1: E1)
+- E1 (this step may close one or more of these windows in E1: E1)
++ title: E1, and one whose title could not be read
++ E1, and one whose title could not be read
+
+## ask.unknownWindow, pill
+(as before, but)
+- title: E1, and one whose title could not be read
+- E1, and one whose title could not be read
 + title: E1 (this step may close a window in an unknown app)
 + E1 (this step may close a window in an unknown app)
 
@@ -6174,6 +6583,7 @@ data-chip: Expand · K1
 ## step.working
 title: Working
 Working
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
@@ -6947,10 +7357,31 @@ data-chip: Expand · K1
 + title: Zip the selected file in Downloads
 + Zip the selected file in Downloads
 
-## step.renameSelected
+## step.verifyFile
 (as before, but)
 - title: Zip the selected file in Downloads
 - Zip the selected file in Downloads
++ title: Allow local checks that Desktop/E1 is new, without reading its contents
++ Allow local checks that Desktop/E1 is new, without reading its contents
+
+## step.verifyText
+(as before, but)
+- title: Allow local checks that Desktop/E1 is new, without reading its contents
+- Allow local checks that Desktop/E1 is new, without reading its contents
++ title: Allow local checks that Desktop/E1 is new and read it to compare its text
++ Allow local checks that Desktop/E1 is new and read it to compare its text
+
+## step.moveFiles
+(as before, but)
+- title: Allow local checks that Desktop/E1 is new and read it to compare its text
+- Allow local checks that Desktop/E1 is new and read it to compare its text
++ title: Create “E1” on the Desktop and move these files into it: E1
++ Create “E1” on the Desktop and move these files into it: E1
+
+## step.renameSelected
+(as before, but)
+- title: Create “E1” on the Desktop and move these files into it: E1
+- Create “E1” on the Desktop and move these files into it: E1
 + title: Rename the selected download to “E1”
 + Rename the selected download to “E1”
 
@@ -7814,9 +8245,24 @@ data-chip: Collapse · K1
 - Opening “E1”.
 + Created a ZIP in Downloads.
 
-## done.renameSelected
+## done.verifiedFile
 (as before, but)
 - Created a ZIP in Downloads.
++ Verified the new Desktop file. Its text was not checked.
+
+## done.verifiedText
+(as before, but)
+- Verified the new Desktop file. Its text was not checked.
++ Verified the new Desktop file and its exact text.
+
+## done.movedFiles
+(as before, but)
+- Verified the new Desktop file and its exact text.
++ Moved the files into “E1” on the Desktop.
+
+## done.renameSelected
+(as before, but)
+- Moved the files into “E1” on the Desktop.
 + Renamed to “E1” and kept the extension.
 
 ## done.showDownload

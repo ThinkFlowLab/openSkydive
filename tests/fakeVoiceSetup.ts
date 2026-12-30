@@ -19,6 +19,12 @@ export class FakeVoiceSetup implements VoiceSetupApi {
   private ended: { ok: () => void; bad: (error: Error) => void } | null = null;
   private held: Promise<void> | null = null;
 
+  /** The providers whose key page was opened. */
+  pages: string[] = [];
+  openKeyPage = async (provider: string): Promise<void> => {
+    if (this.refuse !== null) throw new Error(this.refuse);
+    this.pages.push(provider);
+  };
   chosen = async (): Promise<VoiceSource> => this.source;
   /** The voices whose key the person wanted now. */
   wanted: VoiceSource[] = [];
@@ -44,6 +50,13 @@ export class FakeVoiceSetup implements VoiceSetupApi {
     if (this.refuse !== null) throw new Error(this.refuse);
     this.stored.push([variable, key]);
     for (const found of Object.values(this.keys)) if (found.variables[0] === variable) found.state = "found";
+  };
+  chat: { address: string; model: string } | null = null;
+  chatServer = async () => this.chat;
+  saveChatServer = async (address: string, model: string, _key: string): Promise<void> => {
+    if (this.refuse !== null) throw new Error(this.refuse);
+    this.chat = address ? { address, model } : null;
+    this.keys["asr-chat"] = { state: address ? "found" : "missing", variables: [], demo: false };
   };
   saved: QwenWorkspace | null = null;
   refuseWorkspace: string | null = null;

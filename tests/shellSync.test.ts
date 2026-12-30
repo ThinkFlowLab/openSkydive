@@ -113,3 +113,20 @@ it.each(["macos", "windows", "linux"])("preserves other shell effects on %s", (p
   sync(initialState());
   expect(shell.calls.map(([name]) => name)).toContain("return_focus");
 });
+
+it("keeps the Windows app active through a passive approval and restores normal clicks afterwards", () => {
+  const shell = recorder();
+  const sync = createShellSync(shell, "windows");
+  const running = after(initialState(), [
+    { type: "ui/open" },
+    { type: "ui/submit", task: "t1", text: "Filter", at: 0 },
+  ]);
+  const asked = reduce(running, { type: "confirm", task: "t1", id: "c", question: "Apply?", allow: "Allow" });
+  sync(running);
+  sync(asked);
+  sync(running);
+  const changes = shell.calls.filter(([name]) => name === "forward_state").map(([, args]) => (args as { focusable?: boolean }).focusable);
+  expect(changes).toEqual([undefined, false, true]);
+  expect(shell.calls.map(([name]) => name)).not.toContain("take_focus");
+  expect(shell.calls.map(([name]) => name)).not.toContain("return_focus");
+});

@@ -1,0 +1,1370 @@
+What: on Linux, in a desktop without a clipboard manager, such as Ubuntu with GNOME, `paste` was refused whenever the
+  clipboard held anything: "Existing clipboard needs an X11 clipboard manager". An X11 clipboard lives in the program
+  that owns it, so what the driver puts back after a paste would be gone when the driver ends. Without a manager, a small
+  process now holds it. It is started before the paste, which is refused if it does not start. After the paste it takes
+  the clipboard over, unless something newer was copied or the clipboard was emptied, and with the time of the paste, so
+  that a copy asked for since then still wins when its program is late. If it fails during the paste, another one is
+  started; if the driver is killed, it puts the content back. It ends at the next copy or paste, later if a program is
+  still reading, or when the X server ends. It gets only DISPLAY, XAUTHORITY and HOME, no open files, and the content
+  through a pipe. Formats that arrive in parts (INCR) are read and handed out in parts, up to 32 MB in all and within 2 s,
+  0.8 s for one answer. Beyond that, or after a Stop, the paste is refused before the clipboard changes, and the driver
+  reads on for up to 1 s, because some programs end when a reader leaves in the middle. A copy that its program hands out
+  only once is used up by the reading. A format that its program does not hand out is left out, and so is
+  GTK_TEXT_BUFFER_CONTENTS, an address inside the program. The names of all formats are checked before any content is
+  read, so a password that a password manager marked is refused unread. The refusal says to type the text instead.
+  When no program takes the pasted text, the earlier content is not put back (0078). So a paste is also refused while a
+  menu of the program is open, by the type of its window, or when the control with the keyboard focus is neither editable
+  nor a terminal. In GTK 4 only the focus counts: it moves into an open menu, and a panel with a text field has the type
+  MENU too. When the driver cannot tell which control has the focus, the paste is sent.
+Default behaviour changed: yes, on Linux. Without a clipboard manager a paste that was refused is carried out. With one,
+  GTK_TEXT_BUFFER_CONTENTS no longer stops a paste, and a program that does not answer delays the refusal by up to 1 s.
+Cost: one process of about 25 MB, and the size of the content, while the earlier content is in the clipboard.
+Systems: Linux with X11.
+Needs: 0041-keep-pasted-text-until-the-control-has-it-on-linux.patch and
+  0078-do-not-bring-back-the-old-clipboard-after-an-untaken-paste-on-linux.patch
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit keeps the clipboard without a manager upstream.
+Test: tests/regression/test_linux_keep_the_clipboard.py; most of it needs an X server and COMPUTER_USE_TEST_CLIPBOARD=1
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
+index e594ef85..65eb699b 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
+@@ -17,6 +17,8 @@ import time
+ from collections import deque
+ 
+ from computer_use_linux.contracts.protocol import Failure, Request, require
++from computer_use_linux.system.clipboard_holder import MAX_BYTES as MAX_KEPT
++from computer_use_linux.system.clipboard_holder import ClipboardHolder
+ 
+ 
+ class NativeClipboard:
+@@ -26,6 +28,9 @@ class NativeClipboard:
+     TRANSFER_TIMEOUT = 1.5
+     CLEANUP_TIMEOUT = 1.5
+     CONVERSION_TIMEOUT = 0.8
++    READ_SECONDS = 2.0
++    PART_SECONDS = 10.0
++    REST_SECONDS = 1.0
+     HOLD = 1.0  # how long the text stays when no control reports an insertion
+     SETTLED = 0.05  # after an insertion, how long the target process must have asked for nothing
+     SPARE = 0.15
+@@ -66,6 +71,7 @@ class NativeClipboard:
+             self.asked = 0.0  # when the target process last asked for anything, after its first transfer
+             self.active = None
+             self.broken = False
++            self.parts = {}
+             mask = (
+                 xfixes.XFixesSetSelectionOwnerNotifyMask
+                 | xfixes.XFixesSelectionWindowDestroyNotifyMask
+@@ -92,6 +98,9 @@ class NativeClipboard:
+     def owner(self, selection=None):
+         return self.xid(self.d.get_selection_owner(self.selection if selection is None else selection))
+ 
++    def unmanaged(self):
++        return bool(self.owner()) and not self.owner(self.manager)
++
+     @staticmethod
+     def older(left, right):
+         # X timestamps are unsigned 32-bit milliseconds and wrap every 49 days.
+@@ -114,6 +123,8 @@ class NativeClipboard:
+                     elif event.state == self.xlib.PropertyDelete and self.pending[key]:
+                         self.transferred = True
+                         del self.pending[key]
++                if key in self.parts and event.state == self.xlib.PropertyDelete:
++                    self.send_part(key)
+                 if self.xid(event.window) == self.window.id:
+                     self.properties.append(event)
+         if service:
+@@ -207,11 +218,59 @@ class NativeClipboard:
+         )
+         return value
+ 
++    def receive_parts(self, window, prop, limit, until, ctx):
++        pieces, size = [], 0
++        while True:
++            window.delete_property(prop)
++            self.d.flush()
++            piece = self.wait(
++                lambda: window.get_property(prop, self.xlib.AnyPropertyType, 0, (limit - size + 3) // 4 + 1),
++                ctx,
++                max(0, min(self.CONVERSION_TIMEOUT, until - time.monotonic())),
++            )
++            length = len(piece.value) * piece.format // 8
++            size += length
++            require(size <= limit, "too large")
++            if not length:
++                break
++            pieces.append(piece)
++        window.delete_property(prop)
++        self.d.flush()
++        require(pieces, "empty")
++        if pieces[0].format == 8:
++            return pieces[0].property_type, 8, b"".join(piece.value for piece in pieces)
++        value = pieces[0].value[:]
++        for piece in pieces[1:]:
++            value += piece.value
++        return pieces[0].property_type, pieces[0].format, value
++
++    def take_the_rest(self, window, target, prop, stamp, event, in_parts):
++        ctx = Request(time.monotonic() + self.REST_SECONDS, threading.Event())
++        try:
++            if event is None:
++                event = self.notify(window, self.selection, target, stamp, ctx, self.REST_SECONDS)
++            if not in_parts:
++                first = window.get_property(prop, self.xlib.AnyPropertyType, 0, 0)
++                if first is None or first.property_type != self.atom["INCR"]:
++                    return
++                window.delete_property(prop)
++                self.d.flush()
++            while self.wait(
++                lambda: window.get_property(prop, self.xlib.AnyPropertyType, 0, 0), ctx, self.REST_SECONDS
++            ).bytes_after:
++                window.delete_property(prop)
++                self.d.flush()
++            window.delete_property(prop)
++            self.d.flush()
++        except Failure:
++            pass
++
+     def convert(self, selection, target, ctx):
+         # A fresh requestor distinguishes delayed replies after a timeout, without
+         # creating unbounded atoms on the server.
+         window = self.new_window()
+         prop = self.atom["_COMPUTER_USE_CLIPBOARD_DATA"]
++        stamp = event = None
+         try:
+             stamp = self.timestamp(ctx)
+             window.convert_selection(selection, target, prop, stamp)
+@@ -223,6 +282,44 @@ class NativeClipboard:
+             self.d.flush()
+             return value
+         finally:
++            if stamp is not None and event is None and selection == self.selection:
++                self.take_the_rest(window, target, prop, stamp, None, False)
++            window.destroy()
++            self.d.flush()
++
++    def convert_kept(self, target, name, limit, until, ctx):
++        window = self.new_window()
++        prop = self.atom["_COMPUTER_USE_CLIPBOARD_DATA"]
++        stamp = event = None
++        in_parts = whole = False
++        try:
++            stamp = self.timestamp(ctx)
++            window.convert_selection(self.selection, target, prop, stamp)
++            self.d.flush()
++            seconds = max(0, min(self.CONVERSION_TIMEOUT, until - time.monotonic()))
++            event = self.notify(window, self.selection, target, stamp, ctx, seconds)
++            if event.property != prop:
++                return None
++            value = window.get_property(prop, self.xlib.AnyPropertyType, 0, (limit + 3) // 4 + 1)
++            require(value is not None and not value.bytes_after, "too large")
++            in_parts = value.property_type == self.atom["INCR"]
++            kept = (
++                self.receive_parts(window, prop, limit, until, ctx)
++                if in_parts
++                else (value.property_type, value.format, value.value[:])
++            )
++            whole = True
++            return kept
++        except Failure as error:
++            if error.code in ("cancelled", "deadline_exceeded"):
++                raise
++            raise Failure(
++                f"The existing clipboard could not be kept: its format {name} is too large or did not arrive in time.",
++                "input_unavailable",
++            ) from error
++        finally:
++            if stamp is not None and not whole:
++                self.take_the_rest(window, target, prop, stamp, event, in_parts)
+             window.destroy()
+             self.d.flush()
+ 
+@@ -231,20 +328,17 @@ class NativeClipboard:
+         version = self.version()
+         if not version[0]:
+             return stamp, version, {}
+-        manager = self.owner(self.manager)
+-        require(
+-            manager,
+-            "Existing clipboard needs an X11 clipboard manager for durable restoration; paste was not started.",
+-            "input_unavailable",
+-        )
+-        manager_targets = self.convert(self.manager, self.atom["TARGETS"], ctx)
+-        require(
+-            manager_targets.property_type == self.atoms.ATOM
+-            and manager_targets.format == 32
+-            and self.atom["SAVE_TARGETS"] in manager_targets.value,
+-            "Clipboard manager does not declare durable restoration (SAVE_TARGETS); paste was not started.",
+-            "input_unavailable",
+-        )
++        managed = bool(self.owner(self.manager))
++        if managed:
++            manager_targets = self.convert(self.manager, self.atom["TARGETS"], ctx)
++            require(
++                manager_targets.property_type == self.atoms.ATOM
++                and manager_targets.format == 32
++                and self.atom["SAVE_TARGETS"] in manager_targets.value,
++                "Clipboard manager does not declare durable restoration (SAVE_TARGETS); paste was not started.",
++                "input_unavailable",
++            )
++        limit, until = self.MAX_BYTES if managed else MAX_KEPT, time.monotonic() + self.READ_SECONDS
+         targets = self.convert(self.selection, self.atom["TARGETS"], ctx)
+         require(
+             targets.property_type == self.atoms.ATOM
+@@ -262,12 +356,13 @@ class NativeClipboard:
+             "DELETE",
+             "INSERT_PROPERTY",
+             "INSERT_SELECTION",
++            "INCR",
+             "_NET_MAX_SELECTION_SIZE",
++            "GTK_TEXT_BUFFER_CONTENTS",
+         }
+         text = {"UTF8_STRING", "STRING", "TEXT", "COMPOUND_TEXT"}
+-        saved, size = {}, 0
++        saved, size, wanted = {}, 0, []
+         for target in dict.fromkeys(int(value) for value in targets.value):
+-            ctx.check()
+             name = self.d.get_atom_name(target)
+             if name in metadata:
+                 continue
+@@ -278,21 +373,31 @@ class NativeClipboard:
+                 "Clipboard target cannot be safely preserved: " + name,
+                 "input_unavailable",
+             )
+-            value = self.convert(self.selection, target, ctx)
+-            type_name = self.d.get_atom_name(value.property_type)
++            wanted.append((target, name))
++        for target, name in wanted:
++            ctx.check()
++            if managed:
++                value = self.convert(self.selection, target, ctx)
++                type_, format_, content = value.property_type, value.format, value.value[:]
++            else:
++                kept = self.convert_kept(target, name, limit - size, until, ctx)
++                if kept is None:
++                    continue
++                type_, format_, content = kept
++            type_name = self.d.get_atom_name(type_)
+             require(
+                 type_name not in {"PIXMAP", "DRAWABLE", "BITMAP", "WINDOW", "COLORMAP"},
+                 "Clipboard format refers to external X resources; paste was not started.",
+                 "input_unavailable",
+             )
+-            size += len(value.value) * value.format // 8
+-            require(size <= self.MAX_BYTES, "Clipboard exceeds the preservation budget.", "input_unavailable")
++            size += len(content) * format_ // 8
++            require(size <= limit, "Clipboard exceeds the preservation budget.", "input_unavailable")
+             require(
+-                len(value.value) * value.format // 8 <= self.max_property,
++                not managed or len(content) * format_ // 8 <= self.max_property,
+                 "Clipboard format needs incremental restoration; paste was not started.",
+                 "input_unavailable",
+             )
+-            saved[target] = (value.property_type, value.format, value.value[:])
++            saved[target] = (type_, format_, content)
+         require(saved, "Existing clipboard has no safely preservable data.", "input_unavailable")
+         require(
+             self.version() == version, "Clipboard changed during preservation; paste was not started.", "stale_target"
+@@ -312,8 +417,8 @@ class NativeClipboard:
+             raise Failure("X server rejected a clipboard transfer.", "execution_unknown") from errors[0]
+ 
+     def watch(self, requestor):
+-        if requestor.id not in self.watches:
+-            mask = requestor.get_attributes().your_event_mask
++        mask = requestor.get_attributes().your_event_mask
++        if not mask & self.xlib.PropertyChangeMask:
+             self.checked(requestor.change_attributes, event_mask=mask | self.xlib.PropertyChangeMask)
+             self.watches[requestor.id] = mask
+ 
+@@ -335,11 +440,32 @@ class NativeClipboard:
+                 self.watch(requestor)
+                 self.pending[(requestor.id, prop)] = False
+             type_, format_, value = self.data[target]
+-            self.checked(requestor.change_property, prop, type_, format_, value)
++            size = len(value) * format_ // 8
++            if size > self.max_property:
++                self.watch(requestor)
++                self.parts[requestor.id, prop] = [requestor, type_, format_, value, 0, time.monotonic()]
++                self.checked(requestor.change_property, prop, self.atom["INCR"], 32, [size])
++            else:
++                self.checked(requestor.change_property, prop, type_, format_, value)
+         else:
+             return False
+         return True
+ 
++    def send_part(self, key):
++        requestor, type_, format_, value, start, _ = self.parts[key]
++        end = start + self.max_property * 8 // format_
++        try:
++            self.checked(requestor.change_property, key[1], type_, format_, value[start:end])
++        except Exception:
++            start = len(value)
++        if start >= len(value):
++            self.drop_part(key)
++        else:
++            self.parts[key][4:] = [end, time.monotonic()]
++
++    def drop_part(self, key):
++        del self.parts[key]
++
+     def respond(self, event):
+         requestor = self.d.create_resource_object("window", self.xid(event.requestor))
+         prop = event.property or event.target
+@@ -442,6 +568,38 @@ class NativeClipboard:
+             "stale_target",
+         )
+ 
++    def hold(self, data, previous, stamp=None):
++        ctx = Request(time.monotonic() + self.CLEANUP_TIMEOUT, threading.Event())
++        current = self.version()
++        if current[0] != previous:
++            return False
++        try:
++            self.change_owner(current, stamp or self.timestamp(ctx), data, "restore", ctx)
++        except Failure as error:
++            if error.code == "stale_target":
++                return False
++            raise
++        return True
++
++    def given(self, holder):
++        try:
++            holder.take(self.window.id, self.stamp)
++        except Failure:
++            if self.owner() == holder.window:
++                holder.leave()
++            else:
++                holder.stop()
++        return self.owner() != self.window.id
++
++    def held(self, lease):
++        if self.given(lease["holder"]):
++            return True
++        try:
++            lease["holder"] = ClipboardHolder(lease["saved"])
++        except Failure:
++            return False
++        return self.given(lease["holder"])
++
+     def handoff(self, expected, ctx):
+         manager = self.owner(self.manager)
+         require(manager, "Clipboard manager disappeared before restoration completed.", "input_unavailable")
+@@ -479,6 +637,9 @@ class NativeClipboard:
+             "Clipboard generation changed unexpectedly during cleanup.",
+             "stale_target",
+         )
++        if lease.get("holder") is not None and lease["saved"]:
++            require(self.held(lease), "The earlier clipboard was not put back.", "input_unavailable")
++            return
+         stamp = self.timestamp(ctx)
+         try:
+             lease["owned"] = self.change_owner(
+@@ -539,10 +700,22 @@ class NativeClipboard:
+             "X11 paste supports at most 64 KiB per operation.",
+             "input_unavailable",
+         )
+-        stamp, previous, saved = self.snapshot(ctx)
+         targets = [self.d.intern_atom(name) for name in ("UTF8_STRING", "text/plain;charset=utf-8", "text/plain")]
+         data = {target: (target, 8, encoded) for target in targets}
+-        lease = dict(previous=previous, saved=saved, changing=False, owned=None)
++        try:
++            stamp, previous, saved = self.snapshot(ctx)
++            holder = ClipboardHolder(saved, ctx.check) if saved and not self.owner(self.manager) else None
++        except Failure as failure:
++            if failure.code != "input_unavailable":
++                raise
++            raise Failure(
++                f"{str(failure).rstrip('.').removesuffix('; paste was not started')}. Nothing was pasted."
++                " Type the text instead, with keys for line breaks and tabs."
++                " If the keyboard cannot type it, finish and ask the person to copy something else.",
++                failure.code,
++                effect=failure.effect,
++            ) from failure
++        lease = dict(previous=previous, saved=saved, changing=False, owned=None, holder=holder)
+         self.active, self.consumer, self.transferred = lease, consumer, False
+         error, cleanup = None, "complete"
+         try:
+@@ -573,6 +746,8 @@ class NativeClipboard:
+                 if error is None:
+                     error = failure
+             self.consumer = None
++            if lease["holder"] is not None:
++                lease["holder"].stop()
+             try:
+                 self.unwatch()
+             except Exception as failure:
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_paste.py b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
+index efbe7c41..c9a16cf2 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_paste.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
+@@ -105,6 +105,18 @@ class NativePaste(NativeKeyboard):
+         roles = [self.target.call("Accessible", "get_role_name", obj) for obj in receivers if obj is not None]
+         return "terminal" in roles
+ 
++    def takes_text(self, obj, window, ctx):
++        menus = {self.desktop.atom("_NET_WM_WINDOW_TYPE_" + kind) for kind in ("MENU", "DROPDOWN_MENU", "POPUP_MENU")}
++        for item in self.desktop.windows(ctx):
++            if item.override_redirect and item.pid == window.pid and (obj is None or not self.ax._gtk4(obj)):
++                if menus & set(self.desktop.prop(self.desktop.native(item.key), "_NET_WM_WINDOW_TYPE", [])):
++                    return False
++        return (
++            obj is None
++            or self.terminal(obj)
++            or self.target.state(obj).contains(self.ax.atspi.StateType.EDITABLE)
++        )
++
+     @staticmethod
+     def supported(receiver, target):
+         return receiver["editable"] and NativeKeyboard.supported(receiver, target)
+@@ -174,6 +186,13 @@ class NativePaste(NativeKeyboard):
+                     shortcut = "ctrl+shift+v"
+                     self.desktop.keycode("shift")
+                 clipboard = self.b.get_clipboard()
++                require(
++                    not clipboard.unmanaged()
++                    or self.takes_text(receiver["obj"] or sequence.obj, receiver["window"], ctx),
++                    "Nothing was pasted: no text field has the keyboard focus, and what was copied before would be lost."
++                    " Close an open menu or list, then click the field. If that does not help, type the text.",
++                    "input_unavailable",
++                )
+                 consumer = self.desktop.clipboard_consumer(receiver["selected"])
+ 
+                 def send(clipboard_guard):
+diff --git a/os_adapter/linux/src/computer_use_linux/system/clipboard_holder.py b/os_adapter/linux/src/computer_use_linux/system/clipboard_holder.py
+new file mode 100644
+index 00000000..63d772e2
+--- /dev/null
++++ b/os_adapter/linux/src/computer_use_linux/system/clipboard_holder.py
+@@ -0,0 +1,134 @@
++# coding: utf-8
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import os
++import pickle
++import select
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++from computer_use_linux.contracts.protocol import Failure
++
++MAX_BYTES = 32 * 1024 * 1024
++START_SECONDS = 4.0
++ANSWER_SECONDS = 1.5
++STEP_SECONDS = 0.05
++IDLE_SECONDS = 1.0
++ORPHAN_SECONDS = 2.0
++
++
++class ClipboardHolder:
++    def __init__(self, data, check=lambda: None):
++        names = ("DISPLAY", "XAUTHORITY", "HOME")
++        source = str(Path(__file__).resolve().parents[2])
++        start = (
++            "import sys; sys.path.insert(0, sys.argv[1]); "
++            "from computer_use_linux.system.clipboard_holder import main; main()"
++        )
++        try:
++            self.process = subprocess.Popen(
++                [sys.executable, "-I", "-c", start, source],
++                stdin=subprocess.PIPE,
++                stdout=subprocess.PIPE,
++                stderr=subprocess.DEVNULL,
++                start_new_session=True,
++                cwd="/",
++                env={name: os.environ[name] for name in names if name in os.environ},
++            )
++        except OSError as error:
++            raise self.unavailable() from error
++        ready, until = False, time.monotonic() + START_SECONDS
++        try:
++            self.send(pickle.dumps(data), until, check)
++            self.window = int(self.answer(until, check) or 0)
++            ready = self.window > 0
++        except OSError as error:
++            raise self.unavailable() from error
++        finally:
++            if not ready:
++                self.stop()
++        if not ready:
++            raise self.unavailable()
++
++    @staticmethod
++    def unavailable():
++        return Failure("The existing clipboard could not be kept; paste was not started.", "input_unavailable")
++
++    @staticmethod
++    def reachable(reads, writes, until, check):
++        while True:
++            check()
++            left = max(0, until - time.monotonic())
++            if any(select.select(reads, writes, [], min(left, STEP_SECONDS))):
++                return True
++            if not left:
++                return False
++
++    def send(self, data, until, check=lambda: None):
++        channel, view = self.process.stdin.fileno(), memoryview(data)
++        os.set_blocking(channel, False)
++        while view:
++            if not self.reachable([], [channel], until, check):
++                raise self.unavailable()
++            view = view[os.write(channel, view) :]
++
++    def answer(self, until, check=lambda: None):
++        if not self.reachable([self.process.stdout], [], until, check):
++            return None
++        return self.process.stdout.readline().decode().strip()
++
++    def take(self, owner, stamp):
++        answer, until = None, time.monotonic() + ANSWER_SECONDS
++        if self.process is not None:
++            try:
++                self.send(b"%d %d\n" % (owner, stamp), until)
++                answer = self.answer(until)
++            except (OSError, Failure):
++                pass
++        if answer not in ("held", "newer"):
++            raise Failure("The process that keeps the earlier clipboard did not answer.", "input_unavailable")
++        self.leave()
++
++    def leave(self):
++        self.process.stdin.close()
++        self.process.stdout.close()
++        self.process = None
++
++    def stop(self):
++        if self.process is None:
++            return
++        self.process.kill()
++        self.process.wait()
++        self.leave()
++
++
++def main():
++    from computer_use_linux.control.native_clipboard import NativeClipboard
++
++    source = sys.stdin.buffer
++    data = pickle.load(source)
++    board = NativeClipboard()
++    print(board.window.id, flush=True)
++    line = source.readline()
++    if line:
++        held = board.hold(data, *map(int, line.split()))
++    else:
++        until = time.monotonic() + ORPHAN_SECONDS
++        while board.owner() and time.monotonic() < until:
++            time.sleep(0.05)
++        held = board.hold(data, 0)
++    try:
++        print("held" if held else "newer", flush=True)
++    except OSError:
++        pass
++    while held:
++        board.pump()
++        if board.owner() != board.window.id and not board.parts:
++            break
++        for key, part in tuple(board.parts.items()):
++            if time.monotonic() - part[5] > board.PART_SECONDS:
++                board.drop_part(key)
++        if not board.d.pending_events():
++            select.select([board.d.fileno()], [], [], IDLE_SECONDS)
+diff --git a/tests/regression/test_linux_keep_the_clipboard.py b/tests/regression/test_linux_keep_the_clipboard.py
+new file mode 100644
+index 00000000..b6855455
+--- /dev/null
++++ b/tests/regression/test_linux_keep_the_clipboard.py
+@@ -0,0 +1,763 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import importlib
++import os
++import signal
++import subprocess
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++SOURCE = str(Path(__file__).resolve().parents[2] / "os_adapter/linux/src")
++BIG = bytes(range(256)) * 4096 + b"end"
++ADVICE = (
++    ". Nothing was pasted. Type the text instead, with keys for line breaks and tabs."
++    " If the keyboard cannot type it, finish and ask the person to copy something else."
++)
++TEXT = "earlier text ж".encode()
++OWNER = """
++import sys, time
++sys.path.insert(0, {source!r})
++from computer_use_linux.control.native_clipboard import NativeClipboard
++board = NativeClipboard()
++atom = board.d.intern_atom
++big = bytes(range(256)) * 4096 + b"end"
++kinds = dict(
++    plain={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "text/html": (atom("text/html"), 8, b"<b>x</b>")}},
++    big={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "image/bmp": (atom("image/bmp"), 8, big),
++         "image/numbers": (atom("INTEGER"), 32, list(range(200000)))}},
++    closed={{"image/ico": None}},
++    refused={{"image/png": (atom("image/png"), 8, b"png"), "image/ico": None}},
++    address={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "GTK_TEXT_BUFFER_CONTENTS": (atom("INTEGER"), 8, b"12345678")}},
++    slow={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "image/slow": (atom("image/slow"), 8, big)}},
++    silent={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "image/late": None}},
++    single={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "image/bmp": (atom("image/bmp"), 8, big)}},
++    strict={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r})}},
++    named={{"UTF8_STRING": (atom("UTF8_STRING"), 8, {text!r}), "INCR": None}},
++    secret={{"UTF8_STRING": (atom("UTF8_STRING"), 8, b"hunter2"), "x-kde-passwordManagerHint": (atom("STRING"), 8, b"secret")}},
++)
++kind = sys.argv[1]
++data = {{atom(name): value for name, value in kinds[kind].items()}}
++first = board.conversion
++def conversion(requestor, target, prop):
++    if kind == "secret" and target in data:
++        print("read", flush=True)
++    if data.get(target, 0) is None:
++        if kind == "silent":
++            time.sleep(4)
++        return False
++    return first(requestor, target, prop)
++board.conversion = conversion
++if kind == "slow":
++    board.max_property = len(big) // 8
++    part = board.send_part
++    board.send_part = lambda key: (time.sleep(0.6), part(key))
++if kind == "single":
++    board.max_property = len(big) // 8
++    part, answer, drop = board.send_part, board.respond, board.drop_part
++    board.drop_part = lambda key: board.parts[key][4] >= len(big) and drop(key)
++    board.send_part = lambda key: (time.sleep(0.05), part(key), setattr(board, "sent", True))
++    board.sent = False
++    def respond(event):
++        time.sleep(0.2 * (event.target == atom("image/bmp")))
++        answer(event)
++        while board.parts or (event.target == atom("image/bmp") and not board.sent):
++            board.pump(service=False)
++            time.sleep(0.002)
++    board.respond = respond
++if kind == "strict":
++    answer = board.respond
++    def respond(event):
++        time.sleep(0.2)
++        board.d.create_resource_object("window", board.xid(event.requestor)).get_attributes()
++        answer(event)
++    board.respond = respond
++while not board.hold(data, board.owner()):
++    pass
++print("ready", flush=True)
++while board.owner() == board.window.id:
++    board.pump()
++    time.sleep(0.002)
++print("lost", flush=True)
++"""
++
++
++MANAGER = """
++import sys, time, threading
++sys.path.insert(0, {source!r})
++from computer_use_linux.contracts.protocol import Request
++from computer_use_linux.control.native_clipboard import NativeClipboard
++serve, board = NativeClipboard(), NativeClipboard()
++def request():
++    return Request(time.monotonic() + 5, threading.Event())
++def respond(event):
++    window = serve.d.create_resource_object("window", event.requestor.id)
++    if event.target == serve.atom["TARGETS"]:
++        window.change_property(event.property, serve.atoms.ATOM, 32, [serve.atom["SAVE_TARGETS"]])
++    else:
++        wanted = window.get_property(event.property, 0, 0, 1000).value
++        data = {{target: board.convert_kept(target, "", 10**7, time.monotonic() + 3, request()) for target in wanted}}
++        assert board.hold(data, board.owner())
++        print("saved", flush=True)
++    window.send_event(serve.event.SelectionNotify(
++        time=event.time, requestor=window, selection=event.selection, target=event.target, property=event.property))
++    serve.d.flush()
++serve.respond = respond
++serve.window.set_selection_owner(serve.manager, serve.timestamp(request()))
++serve.d.sync()
++print("ready", flush=True)
++while True:
++    serve.pump()
++    board.pump()
++    time.sleep(0.002)
++"""
++
++
++def load(name):
++    with patch.object(sys, "path", [SOURCE, *sys.path]):
++        return importlib.import_module(name)
++
++
++@pytest.fixture
++def modules():
++    return SimpleNamespace(
++        board=load("computer_use_linux.control.native_clipboard"),
++        holder=load("computer_use_linux.system.clipboard_holder"),
++        protocol=load("computer_use_linux.contracts.protocol"),
++    )
++
++
++@pytest.mark.parametrize("code, kept", [("stale_target", False), ("input_unavailable", None)])
++def test_a_copy_at_the_last_moment_is_not_replaced(modules, code, kept):
++    def change_owner(*_):
++        raise modules.protocol.Failure("changed", code)
++
++    board = object.__new__(modules.board.NativeClipboard)
++    board.version, board.timestamp, board.change_owner = lambda: (5, 1), lambda _: 1, change_owner
++    if kept is None:
++        with pytest.raises(modules.protocol.Failure):
++            board.hold({}, 5)
++    else:
++        assert board.hold({}, 5) is kept
++
++
++@pytest.mark.parametrize(
++    "role, editable, popup, pid, unmanaged, pasted",
++    [
++        ("text", True, None, 7, True, True),
++        ("text", True, "POPUP_MENU", 7, True, False),
++        ("text", True, "POPUP_MENU", 7, False, True),
++        ("text", True, "POPUP_MENU", 8, True, True),
++        ("text", True, "UTILITY", 7, True, True),
++        ("GTK 4 text", True, "MENU", 7, True, True),
++        ("terminal", False, None, 7, True, True),
++        ("push button", False, None, 7, True, False),
++        (None, False, None, 7, True, True),
++        (None, False, "MENU", 7, True, False),
++    ],
++)
++def test_a_paste_that_nothing_would_take_leaves_the_copy(modules, monkeypatch, role, editable, popup, pid, unmanaged, pasted):
++    module = load("computer_use_linux.control.native_paste")
++    receiver = {"ready": True, "editable": True, "obj": None, "selected": "window", "window": SimpleNamespace(pid=7)}
++    receipt = {"prepared": True, "transferred": True, "landed": True, "cleanup": "complete", "error": None}
++    texts = []
++    unit = object.__new__(module.NativePaste)
++    unit.guard, unit.preflight, unit.recipients = lambda *_: receiver, lambda *_: None, None
++    unit.ax = SimpleNamespace(
++        begin=lambda _: None, native_key=str, _gtk4=lambda obj: obj.startswith("GTK 4"),
++        atspi=SimpleNamespace(StateType=SimpleNamespace(EDITABLE="EDITABLE")),
++    )
++    unit.target = SimpleNamespace(call=lambda *_: role, state=lambda _: SimpleNamespace(contains=lambda _: editable))
++    unit.desktop = SimpleNamespace(
++        keys=(), buttons=(), require_idle_input=lambda: None, keycode=str, clipboard_consumer=lambda _: lambda _: True,
++        windows=lambda _: [SimpleNamespace(key=9, override_redirect=True, pid=pid)] if popup else [],
++        atom=str, native=str, prop=lambda *_: [f"_NET_WM_WINDOW_TYPE_{popup}"],
++    )
++    unit.b = SimpleNamespace(
++        get_clipboard=lambda: SimpleNamespace(unmanaged=lambda: unmanaged, paste=lambda text, *_: texts.append(text) or receipt)
++    )
++    monkeypatch.setattr(module, "NativeSequenceReceiver", lambda *_, **__: SimpleNamespace(obj=role))
++    monkeypatch.setattr(module, "require_global_input", lambda _: None)
++    contract = {"unit": "clipboard_paste", "supported": True, "target": {}}
++    operation = SimpleNamespace(contracts={"id": contract}, intent={"parameters": {"text": "new"}}, dispatched=False)
++    command = {"primitiveId": "id", "kind": "clipboard_paste", "target": {}, "foreground": False}
++    result = unit.execute(operation, command, modules.protocol.Request(time.monotonic() + 5, threading.Event()))
++    assert texts == ["new"] * pasted
++    assert result["errorCode"] == (None if pasted else "input_unavailable")
++    assert pasted or "Nothing was pasted" in result["detail"]
++
++
++def display_answers():
++    if not os.environ.get("DISPLAY"):
++        return False
++    try:
++        importlib.import_module("Xlib.display").Display().close()
++    except Exception:
++        return False
++    return True
++
++
++needs_display = pytest.mark.skipif(
++    os.environ.get("COMPUTER_USE_TEST_CLIPBOARD") != "1" or not display_answers(),
++    reason="needs a display whose clipboard may be replaced",
++)
++
++
++@pytest.fixture
++def desk(modules):
++    board = modules.board.NativeClipboard()
++    programs = []
++
++    def request(seconds=30):
++        return modules.protocol.Request(time.monotonic() + seconds, threading.Event())
++
++    def copy(kind, code=OWNER):
++        code = code.format(source=SOURCE, text=TEXT)
++        program = subprocess.Popen([sys.executable, "-c", code, kind], stdout=subprocess.PIPE, text=True)
++        programs.append(program)
++        assert program.stdout.readline() == "ready\n"
++        return program
++
++    def paste(text="new text", during=lambda: None, reads=True):
++        reader = modules.board.NativeClipboard()
++        seen = []
++
++        def send(guard):
++            guard()
++            during()
++            if reads:
++                window = reader.new_window()
++                prop = reader.atom["_COMPUTER_USE_CLIPBOARD_DATA"]
++                window.convert_selection(reader.selection, reader.d.intern_atom("UTF8_STRING"), prop, 0)
++                reader.d.flush()
++
++                def take():
++                    until = time.monotonic() + 3
++                    while time.monotonic() < until:
++                        value = window.get_property(prop, 0, 0, 1000)
++                        if value is not None:
++                            seen.append(value.value)
++                            window.delete_property(prop)
++                            reader.d.flush()
++                            return
++                        time.sleep(0.01)
++
++                threading.Thread(target=take).start()
++
++        receipt = board.paste(text, request(), send, lambda _: True)
++        time.sleep(0.05)
++        reader.close()
++        return receipt, seen
++
++    def read(limit=modules.holder.MAX_BYTES, names=False):
++        look = modules.board.NativeClipboard()
++        try:
++            targets = look.convert(look.selection, look.atom["TARGETS"], request()).value
++            found = {look.d.get_atom_name(target): target for target in targets}
++            if names:
++                return set(found)
++            kept = {
++                name: look.convert_kept(target, name, limit, time.monotonic() + 5, request())
++                for name, target in found.items()
++                if "/" in name or name == "UTF8_STRING"
++            }
++            return {name: value[2] for name, value in kept.items() if value is not None}
++        finally:
++            look.close()
++
++    def clear():
++        other = modules.board.NativeClipboard()
++        other.request.SetSelectionOwner(display=other.d.display, window=0, selection=other.selection, time=0)
++        other.d.sync()
++        other.close()
++
++    yield SimpleNamespace(board=board, copy=copy, paste=paste, read=read, request=request, clear=clear, failure=modules.protocol.Failure)
++    for program in programs:
++        program.kill()
++        program.wait()
++    board.close()
++    empty = modules.board.NativeClipboard()
++    if empty.owner():
++        empty.hold({}, empty.owner())
++    empty.close()
++
++
++def holders():
++    found = []
++    for entry in Path("/proc").glob("[0-9]*"):
++        try:
++            state, parent = (entry / "stat").read_text().rpartition(")")[2].split()[:2]
++            mine = int(parent) == os.getpid() and state != "Z"
++            if mine and b"clipboard_holder" in (entry / "cmdline").read_bytes():
++                found.append(entry)
++        except OSError:
++            continue
++    return found
++
++
++def gone(until=3):
++    until += time.monotonic()
++    while holders() and time.monotonic() < until:
++        time.sleep(0.05)
++    return not holders()
++
++
++@needs_display
++def test_the_earlier_clipboard_comes_back_after_a_paste(desk):
++    program = desk.copy("plain")
++    before = desk.read()
++    receipt, seen = desk.paste()
++    assert (receipt["error"], receipt["cleanup"], receipt["transferred"]) == (None, "complete", True)
++    assert seen == [b"new text"]
++    assert program.wait(3) == 0
++    assert desk.read() == before == {"UTF8_STRING": TEXT, "text/html": b"<b>x</b>"}
++
++
++@needs_display
++def test_a_large_format_comes_back_byte_for_byte(desk):
++    desk.copy("big")
++    receipt, _ = desk.paste()
++    assert receipt["error"] is None
++    content = desk.read()
++    assert content["image/bmp"] == BIG
++    assert list(content["image/numbers"]) == list(range(200000))
++    assert content["UTF8_STRING"] == TEXT
++
++
++@needs_display
++def test_the_clipboard_outlives_the_driver_and_a_second_paste(desk):
++    desk.copy("plain")
++    desk.paste()
++    desk.paste("second")
++    assert len(holders()) == 1
++    desk.board.close()
++    assert desk.read()["UTF8_STRING"] == TEXT
++
++
++@needs_display
++def test_the_holder_ends_when_something_new_is_copied(desk):
++    desk.copy("plain")
++    desk.paste()
++    assert len(holders()) == 1
++    assert os.getsid(int(holders()[0].name)) != os.getsid(0)
++    desk.copy("refused")
++    assert gone()
++    assert desk.read()["image/png"] == b"png"
++
++
++@needs_display
++def test_the_holder_has_no_files_and_no_settings_of_the_driver(desk, tmp_path):
++    opened = tmp_path.joinpath("open").open("w")
++    os.set_inheritable(opened.fileno(), True)
++    with opened, patch.dict(os.environ, {"COMPUTER_USE_SECRET": "1"}):
++        desk.copy("plain")
++        desk.paste()
++    holder, = holders()
++    names = {line.split(b"=")[0] for line in (holder / "environ").read_bytes().split(b"\0") if line}
++    assert names <= {b"DISPLAY", b"XAUTHORITY", b"HOME"}
++    links = [os.readlink(link) for link in (holder / "fd").iterdir()]
++    assert sorted(link.split(":")[0] for link in links) == ["/dev/null", "pipe", "pipe", "socket"]
++    assert TEXT not in (holder / "cmdline").read_bytes()
++
++
++@needs_display
++def test_a_newer_copy_is_not_replaced(desk):
++    desk.copy("plain")
++    receipt, _ = desk.paste(during=lambda: desk.copy("refused"), reads=False)
++    assert receipt["cleanup"] == "complete"
++    assert desk.read()["image/png"] == b"png"
++    assert gone()
++
++
++@needs_display
++def test_a_copy_asked_for_during_the_paste_wins_even_when_its_program_is_late(desk, modules):
++    desk.copy("plain")
++    person, asked = modules.board.NativeClipboard(), []
++    receipt, _ = desk.paste(during=lambda: asked.append(person.timestamp(desk.request())))
++    assert receipt["cleanup"] == "complete" and person.owner() != person.window.id
++    person.request.SetSelectionOwner(
++        display=person.d.display, window=person.window.id, selection=person.selection, time=asked[0]
++    )
++    person.d.sync()
++    assert person.owner() == person.window.id
++    assert gone()
++    person.close()
++
++
++@needs_display
++def test_a_content_in_many_small_parts_is_put_together_at_once(desk, modules):
++    size, part = 10_000_000, 4000
++    piece = SimpleNamespace(value=b"x" * part, format=8, property_type=7, bytes_after=0)
++    last = SimpleNamespace(value=b"", format=8, property_type=7, bytes_after=0)
++    pieces = [piece] * (size // part) + [last]
++    window = SimpleNamespace(delete_property=lambda _: None, get_property=lambda *_: pieces.pop(0))
++    began = time.monotonic()
++    value = desk.board.receive_parts(window, 1, modules.holder.MAX_BYTES, began + 60, desk.request())
++    assert value == (7, 8, b"x" * size)
++    assert time.monotonic() - began < 2
++
++
++@needs_display
++def test_a_format_that_its_program_refuses_is_left_out(desk):
++    desk.copy("refused")
++    receipt, _ = desk.paste()
++    assert receipt["error"] is None
++    assert desk.read() == {"image/png": b"png"}
++
++
++@needs_display
++@pytest.mark.parametrize("kind, word", [("silent", "image/late"), ("slow", "image/slow")])
++def test_a_clipboard_that_cannot_be_kept_is_not_touched(desk, modules, kind, word):
++    program = desk.copy(kind)
++    with pytest.raises(modules.protocol.Failure) as error:
++        desk.paste()
++    assert word in str(error.value)
++    assert str(error.value).endswith(ADVICE) and str(error.value).count("Type the") == 1
++    assert (error.value.code, error.value.effect) == ("input_unavailable", "none")
++    assert program.poll() is None
++    assert not holders()
++
++
++@needs_display
++@pytest.mark.parametrize("manager", [False, True])
++def test_a_marked_password_is_refused_before_it_is_read(desk, modules, manager):
++    if manager:
++        desk.copy("", MANAGER)
++    program = desk.copy("secret")
++    with pytest.raises(modules.protocol.Failure) as error:
++        desk.paste()
++    assert "x-kde-passwordManagerHint" in str(error.value)
++    program.kill()
++    assert program.stdout.read() == ""
++
++
++@needs_display
++def test_a_clipboard_over_the_limit_is_not_touched(desk, modules):
++    program = desk.copy("big")
++    with patch.object(modules.board, "MAX_KEPT", 100000), pytest.raises(modules.protocol.Failure) as error:
++        desk.paste()
++    assert "image/bmp" in str(error.value) and str(error.value).endswith("did not arrive in time" + ADVICE)
++    assert program.poll() is None
++
++
++@needs_display
++def test_a_refusal_because_of_a_stopped_program_says_that_nothing_was_pasted(desk):
++    program = desk.copy("plain")
++    program.send_signal(signal.SIGSTOP)
++    with pytest.raises(desk.failure) as error:
++        desk.paste()
++    assert str(error.value) == "X11 clipboard transfer timed out" + ADVICE
++    program.send_signal(signal.SIGCONT)
++    assert desk.read()["UTF8_STRING"] == TEXT
++
++
++@needs_display
++def test_a_refused_content_can_still_be_read(desk, modules):
++    desk.copy("single")
++    with patch.object(modules.board, "MAX_KEPT", 200000), pytest.raises(modules.protocol.Failure) as error:
++        desk.paste()
++    assert "image/bmp" in str(error.value)
++    assert desk.read() == {"UTF8_STRING": TEXT, "image/bmp": BIG}
++
++
++@needs_display
++@pytest.mark.parametrize("seconds", [0.1, 0.5])
++def test_a_content_can_still_be_read_after_a_stop(desk, modules, seconds):
++    desk.copy("single")
++    request, begun = desk.request(), time.monotonic()
++    threading.Timer(seconds, request.stopped.set).start()
++    with pytest.raises(modules.protocol.Failure) as error:
++        desk.board.paste("new text", request, lambda guard: None, lambda _: True)
++    assert error.value.code == "cancelled" and time.monotonic() - begun < seconds + 1.5
++    assert "Type the" not in str(error.value)
++    assert desk.read() == {"UTF8_STRING": TEXT, "image/bmp": BIG}
++
++
++@needs_display
++def test_a_stop_before_the_first_answer_leaves_the_program_its_copy(desk, modules):
++    desk.copy("strict")
++    request, begun = desk.request(), time.monotonic()
++    threading.Timer(0.1, request.stopped.set).start()
++    with pytest.raises(modules.protocol.Failure) as error:
++        desk.board.paste("new text", request, lambda guard: None, lambda _: True)
++    assert error.value.code == "cancelled" and time.monotonic() - begun < 1.5
++    assert desk.read() == {"UTF8_STRING": TEXT}
++
++
++@needs_display
++def test_a_protocol_name_among_the_formats_is_passed_over(desk):
++    desk.copy("named")
++    receipt, _ = desk.paste()
++    assert receipt["error"] is None
++    assert desk.read() == {"UTF8_STRING": TEXT}
++
++
++@needs_display
++def test_a_program_that_reads_gets_the_whole_content_when_something_new_is_copied(desk, modules):
++    desk.copy("big")
++    desk.paste()
++    look = modules.board.NativeClipboard()
++    first, waits = look.wait, []
++
++    def wait(*arguments):
++        waits.append(arguments)
++        if len(waits) == 4:
++            desk.copy("refused")
++        return first(*arguments)
++
++    target = look.d.intern_atom("image/bmp")
++    with patch.object(look, "wait", wait):
++        value = look.convert_kept(target, "image/bmp", modules.holder.MAX_BYTES, time.monotonic() + 5, desk.request())
++    look.close()
++    assert len(waits) > 4 and value[2] == BIG
++    assert gone()
++    assert desk.read() == {"image/png": b"png"}
++
++
++@needs_display
++@pytest.mark.parametrize("manager", [False, True])
++def test_a_text_that_was_not_taken_leaves_the_clipboard_empty_and_the_next_paste_works(desk, manager):
++    if manager:
++        desk.copy("", MANAGER)
++    desk.copy("plain")
++    receipt, _ = desk.paste(reads=False)
++    assert (receipt["error"].code, receipt["cleanup"]) == ("execution_unknown", "complete")
++    assert desk.board.owner() == 0 and gone()
++    assert desk.paste("second")[1] == [b"second"]
++    assert desk.board.owner() == 0
++
++
++@needs_display
++def test_an_owner_whose_content_is_not_known_is_not_taken_for_an_empty_clipboard(desk, modules):
++    program = desk.copy("closed")
++    with pytest.raises(modules.protocol.Failure):
++        desk.paste()
++    assert program.poll() is None and not holders()
++
++
++@needs_display
++def test_nothing_is_pasted_when_the_holder_does_not_start(desk, modules):
++    program = desk.copy("plain")
++    with patch.object(modules.holder.sys, "executable", "/bin/false"), pytest.raises(modules.protocol.Failure) as error:
++        desk.paste()
++    assert str(error.value) == "The existing clipboard could not be kept" + ADVICE
++    assert program.poll() is None
++    assert desk.read()["UTF8_STRING"] == TEXT
++
++
++@needs_display
++def test_the_holder_ends_without_a_word_when_the_driver_stops_before_the_paste(desk, modules):
++    program = desk.copy("plain")
++    holder = modules.holder.ClipboardHolder({1: (31, 8, b"x")})
++    holder.leave()
++    assert gone(5)
++    assert program.poll() is None
++    assert desk.read()["UTF8_STRING"] == TEXT
++
++
++@needs_display
++def test_the_earlier_clipboard_comes_back_when_the_driver_ends_during_the_paste(desk, modules):
++    driver = desk.copy("closed")
++    text = desk.board.d.intern_atom("UTF8_STRING")
++    holder = modules.holder.ClipboardHolder({text: (text, 8, TEXT)})
++    holder.leave()
++    time.sleep(0.5)
++    driver.kill()
++    driver.wait()
++    until = time.monotonic() + 3
++    while not desk.board.owner() and time.monotonic() < until:
++        time.sleep(0.05)
++    assert desk.read() == {"UTF8_STRING": TEXT}
++
++
++@needs_display
++def test_a_clipboard_manager_keeps_the_clipboard_as_before(desk):
++    manager = desk.copy("", MANAGER)
++    desk.copy("plain")
++    receipt, seen = desk.paste()
++    assert (receipt["error"], receipt["cleanup"], seen) == (None, "complete", [b"new text"])
++    assert manager.stdout.readline() == "saved\n"
++    assert not holders()
++    assert desk.read() == {"UTF8_STRING": TEXT, "text/html": b"<b>x</b>"}
++
++
++@needs_display
++def test_a_large_format_is_still_refused_when_there_is_a_clipboard_manager(desk, modules):
++    desk.copy("", MANAGER)
++    program = desk.copy("big")
++    with pytest.raises(modules.protocol.Failure):
++        desk.paste()
++    assert program.poll() is None
++
++
++@needs_display
++def test_an_address_inside_a_program_is_not_kept(desk):
++    desk.copy("address")
++    receipt, _ = desk.paste()
++    assert receipt["error"] is None
++    look = desk.read(names=True)
++    assert "UTF8_STRING" in look and "GTK_TEXT_BUFFER_CONTENTS" not in look
++
++
++@needs_display
++def test_a_reader_that_leaves_in_the_middle_of_a_large_format_does_not_lose_it(desk, modules):
++    desk.copy("big")
++    desk.paste()
++    look = modules.board.NativeClipboard()
++    window, prop = look.new_window(), look.atom["_COMPUTER_USE_CLIPBOARD_DATA"]
++    window.convert_selection(look.selection, look.d.intern_atom("image/bmp"), prop, 0)
++    until = time.monotonic() + 5
++    while (first := window.get_property(prop, 0, 0, 1)) is None and time.monotonic() < until:
++        time.sleep(0.01)
++    assert first.property_type == look.atom["INCR"]
++    window.delete_property(prop)
++    window.destroy()
++    look.d.sync()
++    look.close()
++    assert desk.read()["image/bmp"] == BIG
++    assert len(holders()) == 1
++
++
++@needs_display
++def test_several_programs_can_read_a_large_format_at_once(desk):
++    desk.copy("big")
++    desk.paste()
++    results = []
++    readers = [threading.Thread(target=lambda: results.append(desk.read()["image/bmp"])) for _ in range(3)]
++    for reader in readers:
++        reader.start()
++    for reader in readers:
++        reader.join(20)
++    assert results == [BIG] * 3
++
++
++@needs_display
++@pytest.mark.parametrize("newer", [False, True])
++def test_a_clipboard_emptied_during_the_paste_stays_empty(desk, newer):
++    def during():
++        if newer:
++            desk.copy("refused")
++        desk.clear()
++
++    desk.copy("plain")
++    desk.paste(during=during, reads=False)
++    assert desk.board.owner() != desk.board.window.id
++    time.sleep(2.5)
++    assert desk.board.owner() != desk.board.window.id and not holders()
++
++
++@needs_display
++def test_a_clipboard_emptied_before_the_paste_stays_empty(desk, modules):
++    first = modules.board.ClipboardHolder
++
++    def start(*arguments):
++        holder = first(*arguments)
++        desk.clear()
++        return holder
++
++    desk.copy("plain")
++    with patch.object(modules.board, "ClipboardHolder", start):
++        receipt, seen = desk.paste()
++    assert receipt["error"].code == "stale_target" and not seen
++    time.sleep(2.5)
++    assert desk.board.owner() == 0 and not holders()
++
++
++@needs_display
++def test_a_copy_made_while_the_clipboard_is_read_stops_the_paste(desk, modules):
++    first = desk.board.convert_kept
++
++    def convert_kept(*arguments):
++        value = first(*arguments)
++        if desk.read().get("image/png") is None:
++            desk.copy("refused")
++        return value
++
++    desk.copy("plain")
++    with patch.object(desk.board, "convert_kept", convert_kept), pytest.raises(modules.protocol.Failure) as error:
++        desk.paste()
++    assert error.value.code == "stale_target"
++    assert desk.read() == {"image/png": b"png"}
++
++
++@needs_display
++@pytest.mark.parametrize("sign", ["SIGKILL", "SIGSTOP"])
++def test_the_earlier_clipboard_comes_back_when_the_holder_fails_during_the_paste(desk, sign):
++    desk.copy("plain")
++    before = desk.read()
++    receipt, seen = desk.paste(during=lambda: os.kill(int(holders()[0].name), getattr(signal, sign)))
++    assert (receipt["error"], receipt["cleanup"], seen) == (None, "complete", [b"new text"])
++    assert desk.read() == before
++    assert len(holders()) == 1
++    assert desk.paste("second")[1] == [b"second"]
++
++
++@needs_display
++def test_closing_puts_the_earlier_clipboard_back_when_the_paste_could_not(desk, modules):
++    def during():
++        os.kill(int(holders()[0].name), signal.SIGKILL)
++        modules.holder.sys.executable = "/bin/false"
++
++    desk.copy("plain")
++    with patch.object(modules.holder.sys, "executable", sys.executable):
++        receipt, _ = desk.paste(during=during)
++    assert receipt["cleanup"] == "failed"
++    assert str(receipt["error"]) == "The earlier clipboard was not put back."
++    desk.board.close()
++    assert desk.read()["UTF8_STRING"] == TEXT
++
++
++@needs_display
++def test_a_stop_does_not_wait_for_the_holder_to_start(desk, modules, tmp_path):
++    program = desk.copy("plain")
++    slow = tmp_path / "slow"
++    slow.write_text(f"#!/bin/sh\nexec {sys.executable} -c 'import time; time.sleep(30)' clipboard_holder\n")
++    slow.chmod(0o755)
++    request = desk.request()
++    threading.Timer(0.5, request.stopped.set).start()
++    begun = time.monotonic()
++    with patch.object(modules.holder.sys, "executable", str(slow)), pytest.raises(modules.protocol.Failure) as error:
++        desk.board.paste("new text", request, lambda guard: None, lambda _: True)
++    assert error.value.code == "cancelled" and time.monotonic() - begun < 1.5
++    assert not holders()
++    assert program.poll() is None
++
++
++@pytest.mark.parametrize("mask, changes", [(1, 1), (4194304, 0)])
++def test_a_window_number_used_again_is_watched_again(modules, mask, changes):
++    board = object.__new__(modules.board.NativeClipboard)
++    board.xlib, board.watches = SimpleNamespace(PropertyChangeMask=4194304), {7: 0}
++    board.checked = lambda call, **values: call(**values)
++    seen = []
++    window = SimpleNamespace(
++        id=7, get_attributes=lambda: SimpleNamespace(your_event_mask=mask), change_attributes=lambda **values: seen.append(values)
++    )
++    board.watch(window)
++    assert seen == [{"event_mask": mask | 4194304}] * changes
++    assert board.watches == {7: mask if changes else 0}
++
++
++@needs_display
++@pytest.mark.parametrize("newer", [False, True])
++def test_a_holder_whose_answer_is_lost_is_kept_only_while_it_holds_the_clipboard(desk, modules, newer):
++    first = modules.holder.ClipboardHolder.answer
++
++    def answer(holder, until, check=None):
++        if check is not None:
++            return first(holder, until, check)
++        first(holder, until)
++        if newer:
++            desk.copy("refused")
++        return None
++
++    desk.copy("plain")
++    with patch.object(modules.holder.ClipboardHolder, "answer", answer):
++        receipt, _ = desk.paste()
++    assert (receipt["error"], receipt["cleanup"]) == (None, "complete")
++    assert len(holders()) == (0 if newer else 1)
++    assert desk.read() == ({"image/png": b"png"} if newer else {"UTF8_STRING": TEXT, "text/html": b"<b>x</b>"})
+diff --git a/tests/regression/test_linux_paste_into_a_terminal.py b/tests/regression/test_linux_paste_into_a_terminal.py
+index ffac1fa2..20e1a097 100644
+--- a/tests/regression/test_linux_paste_into_a_terminal.py
++++ b/tests/regression/test_linux_paste_into_a_terminal.py
+@@ -69,7 +69,7 @@ def paste(linux, monkeypatch, text, *, role="terminal", focused="box", focused_r
+         send(lambda: None)
+         return {"prepared": True, "transferred": True, "landed": True, "cleanup": "complete", "error": None}
+ 
+-    unit.b = SimpleNamespace(get_clipboard=lambda: SimpleNamespace(paste=clipboard_paste))
++    unit.b = SimpleNamespace(get_clipboard=lambda: SimpleNamespace(unmanaged=lambda: False, paste=clipboard_paste))
+     contract = {"unit": "clipboard_paste", "supported": True, "target": {"node": "box"}}
+     intent = module.paste_intent({"kind": "paste", "parameters": {"text": text, **parameters}})
+     operation = SimpleNamespace(contracts={"id": contract}, intent=intent, dispatched=False)
+diff --git a/tests/regression/test_linux_paste_until_taken.py b/tests/regression/test_linux_paste_until_taken.py
+index 7a6108c6..c5d52da2 100644
+--- a/tests/regression/test_linux_paste_until_taken.py
++++ b/tests/regression/test_linux_paste_until_taken.py
+@@ -345,7 +345,7 @@ def test_the_paste_listens_for_the_report_of_its_target(linux, monkeypatch, repo
+             unit.ax.text_inserted("box", text)
+         return {"prepared": True, "transferred": True, "landed": landed(), "cleanup": "complete", "error": None}
+ 
+-    unit.b = SimpleNamespace(get_clipboard=lambda: SimpleNamespace(paste=paste))
++    unit.b = SimpleNamespace(get_clipboard=lambda: SimpleNamespace(unmanaged=lambda: False, paste=paste))
+     contract = {"unit": "clipboard_paste", "supported": True, "target": {"node": "box"}}
+     operation = SimpleNamespace(
+         contracts={"id": contract}, intent={"kind": "paste", "parameters": {"text": "测试"}}, dispatched=False
