@@ -80,6 +80,7 @@ _LOG = logging.getLogger(__name__)
 QWEN_OMNI = "qwen-omni"
 GEMINI_LIVE = "gemini-live"
 QWEN4_LOCAL = "qwen4-local"
+MINICPM_LIVE = "minicpm-live"
 KEY_VARIABLE = "DASHSCOPE_API_KEY"
 CAP_VARIABLE = "OPENSKYDIVE_BRAIN_CAP_USD"
 LOG_VARIABLE = "OPENSKYDIVE_BRAIN_LOG"  # QA: one JSON line per model call (no text, no pictures, no key)
@@ -3518,6 +3519,19 @@ def _local_wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
     return lambda: wire
 
 
+def _minicpm_wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
+    from .minicpm_session import MiniCpmSession  # with chat_wire's httpx, as above
+
+    session = MiniCpmSession(env)  # made now: an address that is not this computer's is refused before the model is asked
+    return lambda: session
+
+
+def _minicpm_name(env: Mapping[str, str]) -> str:
+    from .minicpm_session import MODEL
+
+    return MODEL
+
+
 def _local_name(env: Mapping[str, str]) -> str:
     return PurePath(env.get(MODEL_VARIABLE) or "").name or QWEN4_LOCAL
 
@@ -3525,7 +3539,8 @@ def _local_name(env: Mapping[str, str]) -> str:
 # Every brain that OPENSKYDIVE_BRAIN can name.
 BRAINS = {QWEN_OMNI: Brain(lambda env: live_qwen.MODEL, _qwen_wires),
           GEMINI_LIVE: Brain(live_gemini.model_of, _shared_session),
-          QWEN4_LOCAL: Brain(_local_name, _local_wires)}
+          QWEN4_LOCAL: Brain(_local_name, _local_wires),
+          MINICPM_LIVE: Brain(_minicpm_name, _minicpm_wires)}
 
 
 def wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
