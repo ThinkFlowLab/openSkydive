@@ -232,6 +232,14 @@ On Windows, the ZIP command reads the selected file in Downloads. It checks the 
 and selection again before saving the ZIP beside the original. The archive contains the file name and contents.
 Guide and Dry run leave the selection unread. A service that syncs Downloads can copy the ZIP elsewhere.
 
+On Windows, an explicit request such as “Use Notepad to create Desktop/demo.txt containing hello world”
+asks first to check that single file locally. Declining stops the task. In Act mode outside Private mode,
+the check requires the standard Desktop under your home folder. It stops before the editor runs if the
+file already exists or the location cannot be checked. Afterward it checks the new file, looking once more
+if needed. Only a request specifying literal text asks to read and compare it (UTF-8, with or without BOM).
+The check does not list the folder, log or upload the bytes it reads, or retry Save. The original request
+and editor window are still subject to the usual model settings. Guide and Dry run skip this check.
+
 On Windows, a request naming several Desktop files and a new Desktop folder can run locally. After confirmation,
 openSkydive checks the named files, creates the folder, moves the files without overwriting and checks their identities.
 It does not read their contents. If interrupted, files already moved stay in the new folder. Desktop sync can copy the changes.

@@ -3642,9 +3642,24 @@ data-chip: Collapse · K1
 - TextEdit denied permission to save here. Please choose a writable folder.
 + Could not verify the save location. Check the folder, filename and extension.
 
-## failed.saveText, panel
+## failed.fileExists, panel
 (as before, but)
 - Could not verify the save location. Check the folder, filename and extension.
++ The Desktop file already exists. Nothing was saved.
+
+## failed.textMismatch, panel
+(as before, but)
+- The Desktop file already exists. Nothing was saved.
++ The saved text does not match the requested text. Check the file before continuing.
+
+## failed.unverifiedFile, panel
+(as before, but)
+- The saved text does not match the requested text. Check the file before continuing.
++ Could not verify the new Desktop file. Check the path and access permissions.
+
+## failed.saveText, panel
+(as before, but)
+- Could not verify the new Desktop file. Check the path and access permissions.
 + Could not verify the exact text. Check the content and capitalization.
 
 ## failed.pressUnsure, panel
@@ -4169,10 +4184,31 @@ data-chip: Expand · K1
 + title: Could not verify the save location. Check the folder, filename and extension.
 + Could not verify the save location. Check the folder, filename and extension.
 
-## failed.saveText, pill
+## failed.fileExists, pill
 (as before, but)
 - title: Could not verify the save location. Check the folder, filename and extension.
 - Could not verify the save location. Check the folder, filename and extension.
++ title: The Desktop file already exists. Nothing was saved.
++ The Desktop file already exists. Nothing was saved.
+
+## failed.textMismatch, pill
+(as before, but)
+- title: The Desktop file already exists. Nothing was saved.
+- The Desktop file already exists. Nothing was saved.
++ title: The saved text does not match the requested text. Check the file before continuing.
++ The saved text does not match the requested text. Check the file before continuing.
+
+## failed.unverifiedFile, pill
+(as before, but)
+- title: The saved text does not match the requested text. Check the file before continuing.
+- The saved text does not match the requested text. Check the file before continuing.
++ title: Could not verify the new Desktop file. Check the path and access permissions.
++ Could not verify the new Desktop file. Check the path and access permissions.
+
+## failed.saveText, pill
+(as before, but)
+- title: Could not verify the new Desktop file. Check the path and access permissions.
+- Could not verify the new Desktop file. Check the path and access permissions.
 + title: Could not verify the exact text. Check the content and capitalization.
 + Could not verify the exact text. Check the content and capitalization.
 
@@ -7009,10 +7045,24 @@ data-chip: Expand · K1
 + title: Zip the selected file in Downloads
 + Zip the selected file in Downloads
 
-## step.moveFiles
+## step.verifyFile
 (as before, but)
 - title: Zip the selected file in Downloads
 - Zip the selected file in Downloads
++ title: Allow local checks that Desktop/E1 is new, without reading its contents
++ Allow local checks that Desktop/E1 is new, without reading its contents
+
+## step.verifyText
+(as before, but)
+- title: Allow local checks that Desktop/E1 is new, without reading its contents
+- Allow local checks that Desktop/E1 is new, without reading its contents
++ title: Allow local checks that Desktop/E1 is new and read it to compare its text
++ Allow local checks that Desktop/E1 is new and read it to compare its text
+
+## step.moveFiles
+(as before, but)
+- title: Allow local checks that Desktop/E1 is new and read it to compare its text
+- Allow local checks that Desktop/E1 is new and read it to compare its text
 + title: Create “E1” on the Desktop and move these files into it: E1
 + Create “E1” on the Desktop and move these files into it: E1
 
@@ -7883,9 +7933,19 @@ data-chip: Collapse · K1
 - Opening “E1”.
 + Created a ZIP in Downloads.
 
-## done.movedFiles
+## done.verifiedFile
 (as before, but)
 - Created a ZIP in Downloads.
++ Verified the new Desktop file. Its text was not checked.
+
+## done.verifiedText
+(as before, but)
+- Verified the new Desktop file. Its text was not checked.
++ Verified the new Desktop file and its exact text.
+
+## done.movedFiles
+(as before, but)
+- Verified the new Desktop file and its exact text.
 + Moved the files into “E1” on the Desktop.
 
 ## done.renameSelected
