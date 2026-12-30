@@ -20,7 +20,7 @@ Remove when: the pinned commit reports both itself.
 Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 72badc4..73b5fd6 100644
+index 72badc4..79e6341 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -12,6 +12,7 @@ import sys
@@ -31,6 +31,15 @@ index 72badc4..73b5fd6 100644
  from typing import Literal
  from urllib.parse import quote
  from uuid import uuid4
+@@ -36,7 +37,7 @@ from computer_use.interaction.agent.requests import (
+ )
+ from computer_use.interaction.requests import ComputerInput
+ from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
+-from computer_use.native.contracts import Intent
++from computer_use.native.contracts import Binding, Intent
+ from computer_use.native.scopes import is_place
+ from computer_use.session import ask_first
+ from computer_use.protocol.captures import discard_visual_text
 @@ -44,6 +45,7 @@ from computer_use.protocol.primitives import nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
  from computer_use.session import events
@@ -39,7 +48,7 @@ index 72badc4..73b5fd6 100644
  from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
  from computer_use.session.operations import operation
-@@ -200,6 +202,20 @@ def _key(key, controller):
+@@ -200,6 +202,23 @@ def _key(key, controller):
          raise local_failure(str(error)) from error
  
  
@@ -47,10 +56,13 @@ index 72badc4..73b5fd6 100644
 +    """Where a press goes. One through the computer goes to whatever is in front, which is no known place of an app."""
 +    # The handles share this module's bindings, not a public accessor.
 +    # pylint: disable=protected-access
-+    if isinstance(handle, App):
-+        return handle._instance, window
-+    if isinstance(handle, Element):
-+        return handle._owner._instance, handle._snapshot["binding"].surface
++    match handle:
++        case App():
++            return handle._instance, window
++        case Element(_snapshot={"binding": Binding(surface=surface)}):
++            return handle._owner._instance, surface
++        case Element():
++            return handle._owner._instance, None
 +    return None, None
 +
 +
@@ -60,7 +72,7 @@ index 72badc4..73b5fd6 100644
  def _on_windows(controller):
      platform = getattr(getattr(controller, "transport", None), "platform", None)
      return platform == "windows" or (platform is None and sys.platform == "win32")
-@@ -408,6 +424,7 @@ class Computer:
+@@ -408,6 +427,7 @@ class Computer:
          return self._global_input("insert", {"text": text})
  
      @synchronous
@@ -68,7 +80,7 @@ index 72badc4..73b5fd6 100644
      def press_key(self, key):
          return self._global_input("key", {"key": _key(key, self._controller)})
  
-@@ -1151,6 +1168,7 @@ class App:
+@@ -1151,6 +1171,7 @@ class App:
  
      @_on_bound_app
      @synchronous
@@ -76,7 +88,7 @@ index 72badc4..73b5fd6 100644
      def press_key(self, key, *, window=None, observe="default"):
          _window(window)
          if observe not in ("default", "none"):
-@@ -1323,6 +1341,7 @@ class Element:
+@@ -1323,6 +1344,7 @@ class Element:
          return self._act("paste", dict(text=text))
  
      @synchronous
@@ -86,10 +98,10 @@ index 72badc4..73b5fd6 100644
  
 diff --git a/computer_use_engine/session/unsent_keys.py b/computer_use_engine/session/unsent_keys.py
 new file mode 100644
-index 0000000..acf3e19
+index 0000000..bb09ce2
 --- /dev/null
 +++ b/computer_use_engine/session/unsent_keys.py
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,74 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The shortcuts of the call under way that were not sent. Its code can catch that error, and the call then looks like one that did it all."""
@@ -107,17 +119,24 @@ index 0000000..acf3e19
 +
 +# In the worker: by where the shortcut was meant to go and by the chord, however the code wrote it, until the same one is sent
 +# there. A chord of None is for a name that cannot be read: it may be a slip that the code puts right with the next shortcut, so
-+# any shortcut that is sent there ends it. The application is kept beside it, so that its id names no other one.
-+_unsent: dict[tuple[int, object, Chord | None], tuple[str, ComputerUseError, object]] = {}
++# any shortcut that is sent there ends it. The application is kept beside it, so that its id names no other one. None between
++# calls: nobody would ask.
++_unsent: dict[tuple[int, object, Chord | None], tuple[str, ComputerUseError, object]] | None = None
 +
 +
 +def run_started() -> None:
-+    _unsent.clear()
++    global _unsent
++    _unsent = {}
++
++
++def run_ended() -> None:
++    global _unsent
++    _unsent = None
 +
 +
 +def first() -> tuple[str, ComputerUseError] | None:
 +    """The shortcut as the code wrote it, and its error."""
-+    return next(((key, error) for key, error, _application in _unsent.values()), None)
++    return next(((key, error) for key, error, _application in (_unsent or {}).values()), None)
 +
 +
 +def went_on(key: str) -> str:
@@ -144,20 +163,21 @@ index 0000000..acf3e19
 +            try:
 +                result = await press(self, key, **options)
 +            except ComputerUseError as error:
-+                if error.effect == "none":
++                if _unsent is not None and error.effect == "none":
 +                    application, window = place_of(self, options.get("window"))
 +                    _unsent.setdefault((id(application), window, chord), (key, error, application))
 +                raise
-+            application, window = place_of(self, options.get("window"))  # after the press, which can bind the application
-+            _unsent.pop((id(application), window, chord), None)
-+            _unsent.pop((id(application), window, None), None)
++            if _unsent:
++                application, window = place_of(self, options.get("window"))  # after the press, which can bind the application
++                _unsent.pop((id(application), window, chord), None)
++                _unsent.pop((id(application), window, None), None)
 +            return result
 +
 +        return pressed
 +
 +    return around
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index 127deff..0438b9f 100644
+index 127deff..db848f3 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
 @@ -58,6 +58,7 @@ from computer_use.json import utf8
@@ -205,6 +225,14 @@ index 127deff..0438b9f 100644
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
+@@ -1369,6 +1378,7 @@ class Runtime:
+             return await self.finish(script_error)
+         finally:
+             real_keys.run_ended()
++            unsent_keys.run_ended()
+             _runs.reset(token)
+             application_activity_scope.reset(scope)
+             self.executions.discard(execution)
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 index e2ccaae..228c645 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
