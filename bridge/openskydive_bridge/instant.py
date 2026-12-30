@@ -62,6 +62,7 @@ SWITCH = "OPENSKYDIVE_INSTANT"
 MAX_CHARS = 80
 VERIFIED_PLATFORMS = frozenset({"darwin", "win32", "linux"})
 
+MARKERS = "INSTANT_"  # each line that a script prints about itself begins with it
 ABORT_PREFIX = "INSTANT_ABORT:"
 MARKER_VERIFIED = "INSTANT_VERIFIED"
 MARKER_SENT = "INSTANT_SENT"
@@ -527,7 +528,8 @@ def _presses(app: str, chord: str, rest: str, retry: bool) -> list[str]:
     """The lines that press the keys, each to the app and never to whatever is in front.
 
     With ``retry`` the press is tried once more when the driver says that it sent nothing: its first call can come before
-    it is ready. Not on Windows, where the permission for the real keyboard ends with the first try."""
+    it is ready. The driver's answer is an error then too, and what the script printed last counts. Not on Windows,
+    where the permission for the real keyboard ends with the first try."""
     press = f"{app}.press_key({json.dumps(chord)}{rest})"
     return _retry_press(press, []) if retry else [press, f"print({json.dumps(MARKER_PRESSED)})"]
 

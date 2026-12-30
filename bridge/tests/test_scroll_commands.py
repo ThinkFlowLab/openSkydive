@@ -320,6 +320,21 @@ async def test_a_turn_without_a_picture_after_it_is_told_as_unsure(monkeypatch):
     await said.session.close()
 
 
+async def test_a_turn_whose_answer_is_an_error_is_told_as_a_turn_and_its_missing_picture_is_not_looked_for(monkeypatch):
+    class Unpublished(Desktop):
+        async def call(self, title: str, code: str, *, real_keys: str | None = None, front_keys: bool = False) -> dict:
+            answer = await super().call(title, code, real_keys=real_keys, front_keys=front_keys)
+            if not self.browser.scrolled:
+                return answer
+            return {"content": [*answer["content"][:1], {"type": "text", "text": "the picture could not be given"}], "isError": True}
+
+    browser = Browser()
+    said = Conversation(monkeypatch, "darwin", Unpublished(browser))
+    done = await said.say("scroll down")
+    assert (done.type, done.fields["summary"].code, len(browser.scrolled), said.planner.queries) == ("done", "done.notMoved", 1, [])
+    await said.session.close()
+
+
 @pytest.mark.parametrize("words", ("scroll down", "scroll left"))
 async def test_a_pause_between_the_look_and_the_turn_waits_with_the_turn(monkeypatch, words):
     class Pausing(Desktop):
