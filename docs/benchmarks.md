@@ -13,7 +13,7 @@ machine and the model. A number not measured is not given. Raw results and recor
 | Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline recorded with v1 | yes | no | no |
 | Spoken tasks | [`qa/live/spoken.py`](../qa/live/spoken.py) | nine spoken sentences through cloud voice: tasks done, and nothing started that was not asked for | not run yet | no | no |
 | Comparison demo | [`qa/demo/`](../qa/demo/README.md) | everyday tasks on v1, v2 and v2 with the local model | yes | yes | yes |
-| Tasks from user reports | [`qa/live/file_tasks.py`](../qa/live/file_tasks.py), run by the comparison demo | Word, Excel's filter menu and moving files on the Desktop, judged by the files on the disk | not run yet | not run yet | not run yet |
+| Tasks from user reports | [`qa/live/file_tasks.py`](../qa/live/file_tasks.py), run by the comparison demo | Word, Excel's filter menu and moving files on the Desktop, judged by the files on the disk | not run yet | yes | not run yet |
 | Replay bench | [`qa/replay/`](../qa/replay/README.md) | the area loop on replayed screens, and how fast a pause from a voice stops it; draws each run's clock row. No desktop, driver or cloud model | yes | not run yet | not run yet |
 
 All of them except the replay bench take the mouse and the front window while they run: keep your hands off the desk. Each one has a
@@ -330,9 +330,19 @@ wordings. Each item makes its own files, and a check reads the result from the d
 | `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it, in the report's words | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
 | `move-files-model` | the same | the same, with "named" and "from the Desktop" added | the same | not in the report |
 
-The numbers in the last column are the reporter's, with another model and other files. One run of each file item on 2026-12-30 (Windows 11,
-`db29fdba`, `qwen/qwen4-35b-a3b`) was right: `move-files` in 0.04 s with no model call, `move-files-model` in 68 s. `word` and `excel-filter` have no
-result yet with their window in front.
+The numbers in the last column are the reporter's, with another model and other files. One run of each item on 2026-12-30 (Windows 11, Office in
+Russian, `db29fdba`, `qwen/qwen4-35b-a3b`), Word and Excel with their window in front. One run does not say how often an item is right:
+
+| Item | Result | Time | Model calls |
+|---|---|---|---|
+| `word` | wrong: no Title style, not centered, sentence not saved | 170 s, stopped at the step limit | 41 |
+| `excel-filter` | right | 179 s | 38 |
+| `move-files` | right | 0.04 s | 0 |
+| `move-files-model` | right | 68 s | 19 |
+
+In the `word` run the agent sent the sentence to Word's window four times, twice as typing and twice as a paste, and the document did not
+change, as in #1086. The fifth try went through the real keyboard and put the sentence in, before the last full stop of the text. Four
+earlier runs of `word` and two of `excel-filter`, with the window behind the terminal, were all wrong.
 
 **Why two items move files.** Since [#1121](https://github.com/ThinkFlowLab/openSkydive/pull/1121) openSkydive on Windows recognizes the
 report's words, asks once, and moves the files itself. `move-files` shows what that person gets: a version before #1121 does it
