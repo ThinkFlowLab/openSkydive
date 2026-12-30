@@ -7009,10 +7009,17 @@ data-chip: Expand · K1
 + title: Zip the selected file in Downloads
 + Zip the selected file in Downloads
 
-## step.renameSelected
+## step.moveFiles
 (as before, but)
 - title: Zip the selected file in Downloads
 - Zip the selected file in Downloads
++ title: Create “E1” on the Desktop and move these files into it: E1
++ Create “E1” on the Desktop and move these files into it: E1
+
+## step.renameSelected
+(as before, but)
+- title: Create “E1” on the Desktop and move these files into it: E1
+- Create “E1” on the Desktop and move these files into it: E1
 + title: Rename the selected download to “E1”
 + Rename the selected download to “E1”
 
@@ -7876,9 +7883,14 @@ data-chip: Collapse · K1
 - Opening “E1”.
 + Created a ZIP in Downloads.
 
-## done.renameSelected
+## done.movedFiles
 (as before, but)
 - Created a ZIP in Downloads.
++ Moved the files into “E1” on the Desktop.
+
+## done.renameSelected
+(as before, but)
+- Moved the files into “E1” on the Desktop.
 + Renamed to “E1” and kept the extension.
 
 ## done.showDownload
