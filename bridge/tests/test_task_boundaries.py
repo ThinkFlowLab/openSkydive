@@ -34,6 +34,9 @@ SDK = 'Window 0, App: "IntelliJ IDEA".\nTree: full\n1 text No SDK selected\n2 bu
     (DRAFT, [EMPTY.replace("textbox Message, Value: ", '编辑 (text-input) 消息, Value: ""')], "failed.wechatEmpty"),
     ("打开微信，给测试联系人发 hello 消息", [EMPTY.replace("1 text Test", "1 alert 发送失败")], "failed.wechatNotSent"),
     (PROJECT, [SDK.replace("Create, disabled", "(reported disabled) Create, Click: deferred")], "failed.noSdk"),
+    (PROJECT, [SDK.replace('Window 0,', 'Window 0: "New Project",')], "failed.noSdk"),
+    ("打开微信，给测试联系人发送消息", [
+        'Window 1: "WeChat", App: "WeChat".\nTree: full\n1 alert 发送失败'], "failed.wechatNotSent"),
     (PROJECT, [SDK], "failed.noSdk"), (PROJECT, [SDK, SDK.split("1 text")[0] + "1 text Main.java"], ""),
     (PROJECT, [SDK.replace("IntelliJ IDEA", "TextEdit")], ""),
     ("查看 IDEA 当前 SDK 状态", [SDK], ""),
@@ -266,3 +269,33 @@ async def test_idle_transcript_without_a_call_is_offered_for_review():
         assert not app.of("voice_request")
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("request_text,tree,expected", [
+    ("打开微信，给测试联系人发送消息", EMPTY, "recipient"),
+    ("用微信发送消息", EMPTY.split("3 textbox")[0], "Do not send from search"),
+    ("用微信发送消息", EMPTY + "\n5 alert 发送失败", "Do not resend"),
+    (DRAFT, EMPTY, "Do not send"),
+    (DRAFT, EMPTY.replace("Tree: full", "Tree: changes"), None),
+    (PROJECT, SDK, "Do not retry Create"),
+    (PROJECT, SDK.replace("No SDK selected", "New Project"), "project root"),
+    (PROJECT, EMPTY, None),
+    ("Open the editor and write Hello World", SDK, None),
+    (DRAFT, EMPTY + "\n" + SDK, None),
+])
+async def test_only_the_current_app_gets_step_advice(request_text, tree, expected):
+    from types import SimpleNamespace
+    from openskydive_bridge.real_agent import RealAgent
+
+    agent = RealAgent({})
+    agent._authorize = SimpleNamespace(app_request=request_text)
+
+    async def driver(name, inputs):
+        return SimpleNamespace(success=True, data={"content": tree}, error=None)
+
+    result = await agent._limited_call(driver, "computer_use", {"code": 'computer.app("Test").read()'})
+    advice = result.data["content"].removeprefix(tree)
+    if expected:
+        assert expected in advice
+    else:
+        assert not advice

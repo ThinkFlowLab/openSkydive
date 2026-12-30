@@ -274,27 +274,44 @@ def _can_ask(role: str, name: str) -> bool:
 
 def app_blocker(request: str, result) -> str:
     """Only explicit contrary evidence from a single app's full tree. Never retry a send."""
+    return app_step(request, result)[0]
+
+
+def app_step(request: str, result) -> tuple[str, str | None]:
+    """Contrary evidence for completion, and guidance for the model on this observation only."""
     chat = re.search(r"微信|wechat|weixin", request, re.I)
     project = re.search(r"(?<![a-z])idea\b|intellij", request, re.I) and re.search(
         r"(?:新建|创建)[^，。\n]{0,20}项目|(?:new|create) [^\n]{0,24}project", request, re.I)
     if not (chat or project):
-        return ""
+        return "", None
     text = result_text(result)
     if len(text) > MAX_TEXT or "Tree: full" not in text:
-        return ""
+        return "", None
     signs = _signs(text)
     app = signs.app
     if chat and app in ("wechat", "微信", "weixin"):
         # A successful send can clear the composer. Only a draft should still be there.
-        draft = re.search(r"草稿|不要发送|先别发|仅输入|draft|do not send", request, re.I)
+        draft = re.search(r"草稿|先别发|仅输入|draft|(?:不要|别|禁止)发送|do not send|don['’]t send|never send", request, re.I)
         if draft and re.search(r"输入|写入|填写|撰写|type|write|compose", request, re.I):
             if len(signs.composers) == 1 and signs.composers[0].strip() in ("", '""'):
-                return Message("failed.wechatEmpty")
-        elif re.search(r"发送|发.{0,80}消息|\bsend\b", request, re.I) and signs.not_sent:
-            return Message("failed.wechatNotSent")
-    if project and app.startswith("intellij idea") and signs.no_sdk:
-        return Message("failed.noSdk")
-    return ""
+                return Message("failed.wechatEmpty"), "Check the recipient and put the draft in the message box, not search. Do not send."
+            return "", "Verify the recipient and draft in the active chat. Do not send."
+        if re.search(r"发送|发.{0,80}消息|\bsend\b", request, re.I):
+            if signs.not_sent:
+                return Message("failed.wechatNotSent"), "Report the failed send. Do not resend."
+            if draft:
+                return "", None
+            if not signs.composers:
+                return "", ("Find the requested recipient. Search results alone do not identify the active chat. "
+                            "Ask which contact if more than one matches. Do not send from search.")
+            return "", ("Search results do not confirm the recipient. Verify the active chat and message. "
+                        "Ask if names match more than once. Require approval before sending and verify delivery without resending.")
+    if project and app.startswith("intellij idea"):
+        if signs.no_sdk:
+            return Message("failed.noSdk"), "Create is disabled. Ask which installed SDK to use. Do not retry Create."
+        return "", ("In the project wizard check the SDK and project root. In the editor verify the requested "
+                    "source file and its contents under that root before reporting success.")
+    return "", None
 
 
 def _right(click: ast.Call) -> bool:
@@ -315,12 +332,15 @@ class _Signs(NamedTuple):
 @ahead
 def _signs(text: str) -> _Signs:
     tree = without_element_reads(text)
-    headers = re.findall(r'(?m)^(?:Window \d+[:,] )?App: "([^"\n]+)"', tree)
+    if "Tree: full" not in tree:
+        return _Signs()
+    headers = [match[1] for line in tree.splitlines() if (match := _APP_SHOWN.match(line))]
     if len(headers) != 1 or tree.count("Tree:") != 1:
         return _Signs()
+    tree = tree.partition("Tree: full")[2]  # the window title is not evidence of a missing SDK
     # A line's own spaces only: one that also takes line ends goes through all the empty lines after it, from each of them.
     return _Signs(
-        headers[0].lower(),
+        headers[0].lower().removesuffix(".exe"),
         tuple(re.findall(r"(?im)^[^\S\n]*\d+ (?:textbox|edit|编辑|文本输入区) (?:\([^\n)]*\) )?"
                          r"(?:Message|消息|输入消息), Value:([^\n]*)", tree)),
         re.search(r"(?im)^[^\S\n]*\d+ (?:alert|警告) (?:发送失败|Message not sent|Send failed)\b", tree) is not None,
