@@ -134,15 +134,17 @@ Every change to cloud voice is checked against this rule.
   task ends only on an exit said while it is paused (the ear's stop, your words quoted), or the overlay's button.
 - **Closing something is not a stop.** "把计算器关掉" or "quit Notepad" closes that window at once, whether a task runs, is
   paused or none is there, and neither ends nor queues anything. It does so only when the ear says closing is all you
-  asked, your whole sentence is such an order, and exactly one open window of one running app has that name; every other
+  asked, your whole sentence is such an order, and one running app with an open window has that name. When the app has several
+  windows, the one used last is closed and you hear how many are left; "把记事本都关了" goes to the task's model. Every other
   sentence goes the usual way ("别关计算器" closes nothing, "把计算器关了，然后别做了" pauses the task). The computer looks the name up
   itself: no list of apps is sent. The name may be in the other language ("close the calculator" where the app is called
-  计算器): when no app has the word you said, the ear's English or Chinese name for it counts, for an app with one window. On Windows "关闭下载文件夹" or "close the Downloads window" closes that folder the same way,
+  计算器): when no app has the word you said, the ear's English or Chinese name for it counts. On Windows "关闭下载文件夹" or "close the Downloads window" closes that folder the same way,
   when exactly one File Explorer window shows it and no app has the name; a window with more tabs goes to the task's model.
   A running task waits meanwhile, its step under way gets 1.5 seconds to end, its model is told that you closed a window (not which), and it goes on by itself; a paused one stays paused. Where the app may
   be asking whether to save, the task stays paused and the answer is yours. Pause, Stop, Private mode, or speaking again
-  before the window is asked to close calls it off. With Ask before every action on, or outside Act mode, the task's
-  model gets the request instead. Not on Linux. On macOS "quit" goes to the model too: closing a window does not quit an app.
+  before the window is asked to close calls it off. In Safe mode, or outside Act mode, the task's
+  model gets the request instead, and in Safe mode it asks before the close. Not on Linux. "Quit" goes to the model too on
+  macOS, and for an app with several windows: closing one window does not quit it.
 - **Going on and answering a card are the ear's.** "继续" (or "好了，没问题了，你继续做吧") goes on only by the ear's resume
   with your words quoted, and only from a pause voice made. With Approve confirmations by voice on, "批准粘贴", "同意粘贴",
   "嗯，可以" answer the card yes and "跳过" no: the ear's answer, quoting your whole sentence, which is not a question. A
@@ -187,7 +189,11 @@ Every change to cloud voice is checked against this rule.
 - **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
   say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
-  asked about. A pause your mouse or keyboard made goes on by the ear's resume with your words, as a spoken pause does
+  asked about. The ear sees no window, so an order to close, open or switch to an app or a window that it calls vague is
+  first compared here with the names of this computer's apps and up to two window titles of each: where your own words
+  name one ("把记事本里叫苹果的那个窗口关掉"), the sentence goes to the task's model, which finds the window or asks. Which
+  thing in an app is meant ("把那张照片删了") is still asked about. Not in Private mode or on Linux: it is asked about
+  there. A pause your mouse or keyboard made goes on by the ear's resume with your words, as a spoken pause does
   (the user's decision, 2026-12-21: no wait after the touch; touch again to pause again). The pause button or a
   question on screen is never let go by voice. Clicks
   still ask first.
@@ -589,6 +595,8 @@ desktop agent still uses its own model and sharing settings.
   ("say it again"). With Gemini, a sentence that you spoke over before its reply began is lost. The bar names it, and the
   request, "continue" or answer after it does not run: say all of it again. With Qwen, one that you spoke over before
   its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
+- **The run log says whether the ear called a sentence vague** (`live_intent` field `needs_which`, true or false) and, then,
+  whether it is an order for an app or a window that this computer has (`live_which_checked`: `named`, `looked`, `ms`). No name, no title.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict` and `read_back`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how

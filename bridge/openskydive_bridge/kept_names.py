@@ -52,12 +52,12 @@ class KeptNames:
 
     def used_by(self, code: str) -> bool:
         """Whether the code uses one of these names, other than one it first gives a value of its own."""
-        if not self._may_send:
-            return False
-        tree = _parsed(code)
-        if tree is None:
-            return True
-        return any(name in self._may_send for name in _used(tree.body))
+        return bool(self.uses(code))
+
+    def uses(self, code: str) -> frozenset[str]:
+        """These names as far as the code uses them, all of them for code that cannot be read."""
+        tree = _parsed(code) if self._may_send else None
+        return self.may_send if tree is None else self.may_send.intersection(_used(tree.body))
 
     def may_press(self, code: str) -> bool:
         saved = (read_keys(step.code) for step in self.stored)

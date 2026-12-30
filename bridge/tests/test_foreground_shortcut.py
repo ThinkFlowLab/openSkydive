@@ -300,5 +300,6 @@ async def test_the_window_warning_includes_the_localized_risk(windows):
     assert await allow("Close tab", CODE.replace("ctrl+a", "ctrl+w"), risky=True) is None
     [question] = questions
     assert question.say == {"code": "ask.presses", "values": {
-        "question": {"code": "ask.shortcut", "values": {"app": "chrome", "keys": "Ctrl+W", "step": "Close tab"}},
+        "question": {"code": "ask.shortcut", "values": {"app": "chrome", "keys": "Ctrl+W",
+            "step": {"code": "ask.closesUnreadWindow", "values": {"step": "Close tab", "app": "Chrome"}}}},
         "keys": "Ctrl+W", "does": {"code": "shortcut.closes", "values": {}}}}

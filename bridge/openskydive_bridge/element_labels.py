@@ -41,6 +41,7 @@ from functools import lru_cache
 from itertools import chain
 from typing import Any, NamedTuple
 
+from .code_apps import Aim
 from .gate import _role_and_name, risky_element
 from .element_sets import ByNumber, InOrder, Label, Marked, OneByOne, Roles, TooMuch, Units, Work, first_labels, units_of
 from .read_ahead import ahead, while_wanted
@@ -388,6 +389,7 @@ class ElementLabels:
         # Numbers last seen as items of a menu or popup that belongs to a window (a context menu): it closes when the
         # person answers a question about one of them, so such an item is not asked about (authorizer.MENU_CLOSES).
         self._menu: OrderedDict[int, None] = OrderedDict()
+        self._closes: dict[int, _CloseButton] = {}  # the close buttons of windows
         self._newest: OrderedDict[int, str] = OrderedDict()
         self._current: set[int] | None = None  # the numbers seen since the driver last began anew; None: all of them
         self._app: dict[int, str] = {}  # the app of each number the gate asks about, where the read says one
@@ -403,6 +405,7 @@ class ElementLabels:
         one question too many is safe."""
         self._earlier, self.highest = _Seen(), 0
         self._newest.clear()
+        self._closes.clear()
         self._current = set()
         self._unread_before = self._read_since is not None
         self._read_since = set() if self._unread_before else None
@@ -459,6 +462,16 @@ class ElementLabels:
             self._menu.pop(number, None)
             if in_menu:
                 self._menu[number] = None
+        if not element:
+            for number in tree.in_menus.in_order(self._closes):
+                # Changes do not show what stands around an element, so one that is still the same stays what it was.
+                if tree.whole_window or self._closes[number].element not in _elements(self._newest_of(number, tree)):
+                    del self._closes[number]
+            for number, window in tree.closes.items():
+                element = next(iter(_elements(self._newest_of(number, tree))), ("", ""))
+                self._closes[number] = _CloseButton(window, element, tree.apps)
+            while len(self._closes) > MAX_ELEMENTS:
+                del self._closes[next(iter(self._closes))]
         while len(self._menu) > MAX_ELEMENTS:
             self._menu.popitem(last=False)
         self._task.trim()
@@ -477,6 +490,9 @@ class ElementLabels:
             self._newest[number] = tree.newest.get(number) or "\n".join(tree.found[number].all())
         while len(self._newest) > MAX_ELEMENTS:
             self._newest.popitem(last=False)
+
+    def _newest_of(self, number: int, tree: "_Tree") -> str:
+        return self._newest.get(number) or "\n".join(tree.found[number].all())
 
     def _menu_to_keep(self, tree: "_Tree") -> Mapping[int, bool]:
         if not tree.large:
@@ -518,6 +534,38 @@ class ElementLabels:
 
     def newest(self, code: str) -> str:
         return "\n".join(self._newest[number] for number in dict.fromkeys(_written_numbers(code)) if number in self._newest)
+
+    def closed_by(self, aim: Aim, apps: frozenset[str]) -> tuple[frozenset[int | None], bool]:
+        """The windows whose close button this element may be, and whether it can be nothing else. ``apps``: those it may
+        be in, none where that is not known."""
+        if aim.what is None:
+            return frozenset(button.window for button in self._closes.values() if button.may_be_in(apps, self._apps)), False
+        windows: set[int | None] = set()
+        sure = True
+        for one in aim.what:
+            held, only = self._numbered(one) if isinstance(one, int) else self._with_name(*one, aim.window, apps)
+            windows |= held
+            sure = sure and only
+        return frozenset(windows), sure and bool(windows)
+
+    def _numbered(self, number: int) -> tuple[set[int | None], bool]:
+        if number in self._closes:
+            return {self._closes[number].window}, True
+        told = any(map(_is_close_button, self._newest.get(number, "").splitlines()))
+        return {None} if told else set(), told
+
+    def _with_name(self, role: str, name: str, window: object, apps: frozenset[str]) -> tuple[set[int | None], bool]:
+        role, name = _role_in_tree(role), " ".join(name.casefold().split())
+        held = {number: button for number, button in self._closes.items()
+                if button.may_be_in(apps, self._apps) and _fits(button.element, role, name)}
+        if not held:
+            return set(), False
+        here = {number: button for number, button in held.items() if button.window in (window, None)} if window else held
+        others = any(_fits(element, role, name) for number, words in self._newest.items()
+                     if number not in self._closes and name in words.casefold()
+                     for element in _elements(words))
+        sure = bool(here) and not others and all(not apps or apps & button.apps for button in here.values())
+        return {button.window for button in (here or held).values()}, sure
 
     def to_ask_about(self, code: str, possible: Iterable[int] = (), apps: set[str] | None = None) -> str:
         """The same, with the elements the code may act on (``_guessed_numbers``, and ``possible``, those found by
@@ -640,8 +688,12 @@ def _segment(last: ast.Dict) -> tuple[str, str] | None:
     except (ValueError, TypeError):
         return None
     role, name = (value if isinstance(value := given.get(key), str) else "" for key in ("role", "name"))
-    # The driver takes "checkBox" and "check box" for the same role.
-    return " ".join(_CAMEL.sub(" ", role).replace("_", " ").casefold().split()), name
+    return _role_in_tree(role), name
+
+
+def _role_in_tree(role: str) -> str:
+    """The driver takes "checkBox" and "check box" for the same role."""
+    return " ".join(_CAMEL.sub(" ", role).replace("_", " ").casefold().split())
 
 
 def _makes_text(value: ast.AST | None) -> bool:
@@ -902,9 +954,143 @@ def _text(result: Any) -> str:
     return ""
 
 
+_CLOSE_BUTTON = "close button"
+_TITLE_BARS = ("title bar", "titlebar", "标题栏")
+_BUTTONS = frozenset({"button", "按钮"})
+_FRAMES = frozenset({"window", "窗口", "region", "区域", "pane", "窗格", "container", "容器", "group", "组"})
+_BESIDE = frozenset({"text", "static text", "文本", "image", "图像", "图片", "menu bar", "菜单栏", "menu item", "菜单项", "菜单项目"})
+
+
+class _CloseButton(NamedTuple):
+    window: int | None  # None where it is not told
+    element: tuple[str, str]  # its role and name
+    apps: frozenset[str]
+
+    def may_be_in(self, apps: frozenset[str], shown: Iterable[str]) -> bool:
+        """``shown``: every app a tree was read of. One that is not among them may be this one by another name."""
+        return not apps or bool(apps & self.apps) or not apps <= set(shown)
+
+
+def _elements(words: str) -> list[tuple[str, str]]:
+    """The role and the name in each line of these words, to compare."""
+    told = [_role_and_name(identity(line).casefold()) for line in words.splitlines()]
+    return [(role, " ".join(name.split())) for role, name in told]
+
+
+def _fits(element: tuple[str, str], role: str, name: str) -> bool:
+    """Whether a path's part with this role and name may mean the element. A role in another language is not compared."""
+    same = not role or element[0].endswith(role) or not (role + element[0]).isascii()
+    return same and (not name or name == element[1])
+
+
+def _is_close_button(words: str) -> bool:
+    """macOS gives the button a role of its own."""
+    return words[:12].casefold().startswith(_CLOSE_BUTTON)
+
+
+class _TitleBars:
+    """Finds the buttons that close windows by where they stand, whatever they are called: the last button of a title bar,
+    or, in a window that shows no title bar, the last of the three or four buttons that come before all it holds."""
+
+    def __init__(self) -> None:
+        self._found: dict[int, int | None] = {}
+        self._window: int | None = None
+        self.whole = True  # whether each tree so far shows all of its window
+        self._begin(False)
+
+    def _begin(self, whole: bool) -> None:
+        self._whole = whole  # a tree of changes does not show what stands around an element
+        self._path: list[tuple[int, str]] = []  # the indent and the kind of each element around this line
+        self._in_bars: list[int] = []  # the last button of each title bar
+        self._new_bar = self._titled = self._inside = False
+        self._row: list[int] = []
+        self._row_at: int | None = None
+        self._first: int | None = None
+
+    def _settle(self) -> None:
+        self._row_ends()
+        last = self._in_bars if self._titled else [] if self._first is None else [self._first]
+        self._found |= dict.fromkeys(last, self._window)
+
+    def _row_ends(self) -> None:
+        if self._first is None and 3 <= len(self._row) <= 4:
+            self._first = self._row[-1]
+        self._row, self._row_at = [], None
+
+    def all(self) -> dict[int, int | None]:
+        self._settle()
+        return self._found
+
+    def take(self, line: str, read: _Line) -> None:
+        if line.startswith(("App: ", "Window ")) and _HEADER_START.match(line):
+            self._settle()
+            self._begin(False)
+            number = re.match(r"Window (\d+)", line)
+            self._window = int(number[1]) if number else None
+            return
+        if line.startswith("Tree: "):
+            self._settle()
+            self._begin(line.startswith(("Tree: full", "Tree: partial")))
+            self.whole = self.whole and self._whole
+            return
+        # Each line of a tree comes by here, so only the start of an element's words is looked at where that is enough.
+        starts = [each.words[:12].casefold() for each in read.elements]
+        for each, start in zip(read.elements, starts):
+            if start.startswith(_CLOSE_BUTTON):
+                self._found[each.number] = self._window
+        if not self._whole:
+            return
+        while self._path and self._path[-1][0] >= read.indent:
+            self._path.pop()
+        if not self._inside and (not read.elements or read.heading):
+            self._row_ends()
+            if self._path:
+                self._goes_inside()
+            else:
+                self._path.append((read.indent, "other"))
+        for each, start in zip(read.elements, starts):
+            if not self._inside or self._path or start.startswith(_TITLE_BARS):
+                self._element(read.indent, identity(each.words).casefold(), each.number)
+
+    def _goes_inside(self) -> None:
+        """What the window holds has begun: from here on only a title bar still counts, and what is in one."""
+        self._inside = True
+        self._path = [(indent, kind) for indent, kind in self._path if kind == "bar"]
+
+    def _element(self, indent: int, words: str, number: int) -> None:
+        role = _role_and_name(words)[0]
+        kinds = [kind for _, kind in self._path]
+        if words.startswith(_TITLE_BARS):
+            self._titled = self._new_bar = True
+            self._path.append((indent, "bar"))
+        elif role in _BUTTONS:
+            if "bar" in kinds:
+                if not self._new_bar:
+                    self._in_bars.pop()
+                self._in_bars.append(number)
+                self._new_bar = False
+            elif not self._inside and kinds and set(kinds) == {"frame"}:
+                if self._row_at != indent:
+                    self._row_ends()
+                self._row_at = indent
+                self._row.append(number)
+        elif self._inside:
+            pass
+        elif role in _FRAMES:
+            self._row_ends()
+            self._path.append((indent, "frame"))
+        else:
+            self._row_ends()
+            if role in _BESIDE or "bar" in kinds:
+                self._path.append((indent, "other"))
+            else:
+                self._goes_inside()
+
+
 class _Tree(NamedTuple):
     """What a result with a tree says, whatever was read before it."""
 
+    whole_window: bool  # whether each tree in it shows all that stands around its elements, not only what changed
     whole: bool  # False: it takes more work than any window's, and nothing of it but the apps counts as read
     found: ByNumber[_Labels]
     in_menus: ByNumber[bool]  # whether each number was last shown as an item of a menu that belongs to a window
@@ -914,6 +1100,7 @@ class _Tree(NamedTuple):
     last: frozenset[int]  # those that would be kept if it were all there is
     last_in_menus: frozenset[int]
     newest: Mapping[int, str]  # of a result with several trees, the words in the last one that shows each number
+    closes: Mapping[int, int | None]  # the close buttons of windows, each with the number of its window if that is told
 
 
 def apps_read(text: str) -> frozenset[str]:
@@ -932,7 +1119,7 @@ def _read_tree(text: str) -> _Tree | None:
         return _tree_of(text, apps, Work(MAX_WORK))
     except TooMuch:
         nothing = ByNumber(OneByOne(), {})
-        return _Tree(False, nothing, nothing, apps, None, False, frozenset(), frozenset(), {})
+        return _Tree(True, False, nothing, nothing, apps, None, False, frozenset(), frozenset(), {}, {})
 
 
 def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
@@ -940,7 +1127,7 @@ def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
     units = _units_of(text, lines)
     shown = InOrder(units) if units else None
     reading, menus = (_SetReading(units, shown, work), _SetMenus(units, work)) if units else (_Reading(work), _Menus(work))
-    apart, again = [], Work(MAX_WORK)
+    apart, again, bars = [], Work(MAX_WORK), _TitleBars()
     several = not units and sum(map(bool, map(_TREE_LINE.match, lines))) > 1
     for line, whole in while_wanted(zip(lines, _outside_element_reads(lines))):
         if line.strip(" \t"):  # an empty line says nothing
@@ -951,6 +1138,7 @@ def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
                 apart[-1].take(read_line)
             if whole:  # where a menu can be seen whole
                 menus.take(line, read_line)
+                bars.take(line, read_line)
     if units:
         labels = reading.labels()
         found, in_menus = ByNumber(units, {unit: labels[unit] for unit in shown.units}), menus.found()
@@ -964,9 +1152,10 @@ def _tree_of(text: str, apps: frozenset[str], work: Work) -> _Tree:
         last_in_menus = frozenset(in_menus.last(MAX_ELEMENTS, bool))
         _ = found.highest, found.places, in_menus.places  # worked out here, on whichever thread this is
     read = _ELEMENT_READ.match(text)
-    return _Tree(True, found, in_menus, apps,
+    return _Tree(bars.whole, True, found, in_menus, apps,
                  int(read[1]) if read else None, large, last, last_in_menus,
-                 {number: "\n".join(labels.all()) for each in apart for number, labels in each.found.items()})
+                 {number: "\n".join(labels.all()) for each in apart for number, labels in each.found.items()},
+                 bars.all())
 
 
 # The driver's attributes after an element's name ("Value: ...", "Secondary Actions: ..."), and a child written

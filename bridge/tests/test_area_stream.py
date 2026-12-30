@@ -688,6 +688,25 @@ def test_on_linux_a_locked_read_from_another_write_than_the_stamp_is_read_again_
     assert known and why is None and tracked.asked == 3
 
 
+def test_open_window_stream_uses_system_arg_for_by_app_matching(monkeypatch):
+    monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
+    seen = {}
+    real_match = area_stream.match_window
+
+    def spy_match(*args, **kwargs):
+        seen["by_app"] = kwargs.get("by_app")
+        return real_match(*args, **kwargs)
+
+    monkeypatch.setattr(area_stream, "match_window", spy_match)
+    chrome = window(app="Chromium-browser", title="Board")
+    caption = 'Window 0: "Board", App: "Google Chrome for Testing"'
+    module = Module([chrome])
+    open_window_stream(caption, "Board", (600, 500), module=module, system="linux")
+    assert seen["by_app"] is False
+    open_window_stream(caption, "Board", (600, 500), module=module, system="darwin")
+    assert seen["by_app"] is True
+
+
 def test_on_linux_a_helper_whose_shared_memory_is_another_layout_ends_the_area_mode(monkeypatch):
     monkeypatch.setattr(area_stream, "own_app_pid", lambda: None)
     caption = 'Window 0: "Board", App: Board'

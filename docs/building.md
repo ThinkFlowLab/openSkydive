@@ -118,21 +118,30 @@ hand.
 
 The workflow `release-check` runs six demo tasks (calculator, long calculation, form, export, whiteboard, inbox) on the
 selected commit from `main`. Each machine first checks Background mode
-with scripted steps. A failure stops that job before the first paid call. Select `-f system=macos` for macOS,
-`-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux. Each system compares its own results.
-Each task gets one cold start and two warm attempts per system. A full run costs at most 18 attempts per system,
-54 across all three. The summary compares the two warm results with saved results for the previous release commit
-on the same OS and model. Reported cost includes the cold start. A lower success rate, a median time increase
-over 30% or a median increase of more than two model calls makes the comparison inconclusive. The job exits
-with an error for review. It never retries a task.
+with scripted steps of the selected commit. A failure stops that job before the first paid call. Select `-f system=macos` for macOS,
+`-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux.
+The last release and the selected commit run on the same machine in turn: the release, the commit, the release. Each task
+gets five counted runs per version, and an uncounted cold run at each of the three starts. A full run is 78 attempts per
+system, 234 across all three. The job never retries a task. It ends after the first start in which a run is missing, paused
+or not answered by the model's provider.
+
+A task is worse when one of these is true and chance does not explain it:
+
+- fewer right runs, such as one of five after five of five, or none after three or more
+- a median time more than 30% higher
+- more than two more model calls in the median
+
+"Chance" is the share of all ways to deal the ten runs to two versions that look at least as bad. It has to be 1% or less
+for time and calls, and 3% or less for right runs. Wrong runs have no time. When too few right runs are left to reach 1%,
+every right run of the new version has to be worse than every right run of the release. Below three and three, or five and
+two, right runs, time and calls are not judged. A slowdown that shows in only some of the runs can stay unnoticed: read
+the times in the summary too.
+
+The job also fails when a version did not finish its runs, the model's provider failed, the two versions use different
+models, or neither version got a task right.
 
 The artifact `release-check-<system>` has `speed-profile.html`: where each version's seconds went, how long each kind of
-action took, and every step of each run. The last release has no timings in it until its results were saved with them.
-
-GitHub caches the warm results of each complete, valid six-task run, including the first run with no baseline.
-A missing or incompatible baseline leaves the comparison inconclusive. To establish a baseline after cache
-eviction or on first use, run the manual check for the previous release commit with all six tasks on each
-required OS. This separate run costs money. A partial task selection cannot replace a baseline.
+action took, and every step of each run.
 
 Every release comparison also runs Instant commands in Chrome on Windows and macOS at the selected commit.
 These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.

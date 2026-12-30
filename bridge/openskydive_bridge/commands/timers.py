@@ -2,6 +2,7 @@
 
 import re
 from datetime import time
+from fractions import Fraction
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,15 +18,30 @@ _OPERATIONS: dict[str, Operation] = {
     "snooze the timer": "snooze_timer", "计时器稍后提醒": "snooze_timer",
     "snooze the alarm": "snooze", "闹钟稍后提醒": "snooze",
 }
-_SCALE = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "秒": 1, "分钟": 60, "小时": 3600, "天": 86400}
-_EN = r"([0-9]{1,6}|[a-z]+(?:[ -][a-z]+){0,4}) (second|minute|hour|day)s?"
-_ZH = r"([0-9]{1,6}|[零一二两三四五六七八九十百千万]{1,10}) *(秒|分钟|小时|天)"
+_SCALE = {
+    "second": 1, "sec": 1, "minute": 60, "min": 60, "hour": 3600, "hr": 3600, "day": 86400,
+    "秒": 1, "分钟": 60, "小时": 3600, "个小时": 3600, "天": 86400,
+}
+_SPOKEN = {
+    "a": Fraction(1), "an": Fraction(1),
+    "half a": Fraction(1, 2), "half an": Fraction(1, 2), "a half": Fraction(1, 2), "半": Fraction(1, 2),
+}
+_DECIMAL = r"[0-9]{1,6}\.[0-9]{1,2}"
+# The fewest words before a unit: the text of a reminder may name a unit too ("in two hours to take a min to rest").
+_EN = r"[0-9]{1,6}|[a-z]+(?:[ -][a-z]+){0,4}?"
+_EN_UNIT = r"(second|sec|minute|min|hour|hr|day)s?"
+_ZH = r"[0-9]{1,6}|[零一二两三四五六七八九十百千万]{1,10}|半(?! *天)"  # 半天 is also "a good while"
+_ZH_UNIT = r"(秒|分钟|个?小时|天)"
 _TIMER = (
-    re.compile(rf"(?:(?:set|start) a )?timer for {_EN}", re.I | re.ASCII),
-    re.compile(rf"设置(?:一个)? *{_ZH}的?(?:计时器|倒计时)"),
-    re.compile(rf"倒计时 *{_ZH}"),
+    re.compile(rf"(?:(?:set|start) a )?timer for ({_EN}) {_EN_UNIT}", re.I | re.ASCII),
+    # 一个半小时 is an hour and a half, or one timer of half an hour.
+    re.compile(rf"设置(?:一个(?! *半))? *({_ZH}) *{_ZH_UNIT}的?(?:计时器|倒计时)"),
+    re.compile(rf"倒计时 *({_ZH}) *{_ZH_UNIT}"),
 )
-_REMINDER = (re.compile(rf"remind +me +in +{_EN} +to +(.+)", re.I | re.ASCII), re.compile(rf"{_ZH}后提醒我 *(.+)"))
+_REMINDER = (
+    re.compile(rf"remind +me +in +({_DECIMAL}|{_EN}) {_EN_UNIT} +to +(.+)", re.I | re.ASCII),
+    re.compile(rf"({_DECIMAL}|{_ZH}) *{_ZH_UNIT}后提醒我 *(.+)"),
+)
 _ALARM = (re.compile(r"set an alarm for (.+)", re.I | re.ASCII), re.compile(r"设置(.+?)的?闹钟"))
 
 
@@ -46,13 +62,23 @@ def _quantity(text: str) -> int | None:
     return int(parts[0])
 
 
+def _amount(text: str) -> Fraction | None:
+    if spoken := _SPOKEN.get(text.lower()):
+        return spoken
+    if re.fullmatch(_DECIMAL, text):
+        return Fraction(text)
+    whole = _quantity(text)
+    return None if whole is None else Fraction(whole)
+
+
 def _relative(match: re.Match[str]) -> Request | None:
-    number = _quantity(match[1])
-    if not number:
+    amount = _amount(match[1])
+    if not amount:
         return None
-    seconds = number * _SCALE[match[2].lower()]
-    if seconds > MAX_DELAY:
+    exact = amount * _SCALE[match[2].lower()]
+    if exact > MAX_DELAY or exact.denominator != 1:
         return None
+    seconds = int(exact)
     if len(match.groups()) == 2:
         return Request(kind="timer", seconds=seconds)
     return Request(kind="reminder", seconds=seconds, text=match[3])

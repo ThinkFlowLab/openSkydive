@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, mac_player, open_first, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, driver_patches, mac_player, named_here, open_first, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -852,7 +852,7 @@ class Session:
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         access = replace(self._local_access(command), epoch=self._close_epoch)
         agent = typed_close.TypedClose(name, chinese, access, self._preview(), self._ask_driver,
-                                       self._gate_lets_close, self._confirm_local)
+                                       self._gate_lets_close)
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True
@@ -1674,6 +1674,7 @@ class Session:
             may_show_idle=self._may_show_idle,
             find_window=self._find_window,
             close_window=self._close_window,
+            names_here=self._names_here,
             screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
             progress=progress,
@@ -1715,11 +1716,12 @@ class Session:
                 and not self._nobody_sees_it and getattr(self._driving, "desktop", None) is not None)
 
     def _gate_lets_close(self, found: close_app.Found) -> bool:
-        """The gate as the settings are now, for exactly the call that would go out. Where it would ask, or this mode acts
+        """The gate as the settings are now, for exactly the call that would go out. Safe mode asks before every close,
+        Normal mode before none. Where it would ask, or this mode acts
         on nothing, the task's model is given the words instead, and its question comes as ever."""
         gate = Gate(self._mode, self._scope, self._confirm, self._confirm_all)
         code = close_app.close_code(found)
-        return self._mode == "act" and gate.check(close_app.CLOSE_TITLE, code) is Decision.ALLOW
+        return self._mode == "act" and gate.check(close_app.CLOSE_TITLE, code, risky=True) is Decision.ALLOW
 
     async def _find_window(self, words: str, meant: str) -> close_app.Found:
         """The one window that the user's sentence orders closed. ``SEVERAL`` also when the gate would
@@ -1736,9 +1738,23 @@ class Session:
             return close_app.Found(close_app.UNKNOWN)
         found = close_app.found_in(result)
         if found.what == close_app.ONE and (not self._gate_lets_close(found)
-                                            or sys.platform == "darwin" and close_app.quits(words)):
+                                            or close_app.quits(words) and (sys.platform == "darwin" or found.left)
+                                            or found.left and close_app.every(words)):
             return replace(found, what=close_app.SEVERAL)
         return found
+
+    async def _names_here(self, words: str, meant: named_here.Target) -> bool:
+        """Whether the user's words name an app or a window of this computer (named_here.py). False when it cannot be looked
+        for from here, one app being shared included, or no answer came."""
+        if not self._closes_here():
+            return False
+        if meant.place:
+            return True
+        if sys.platform != "darwin" and not driver_patches.offers_closed_apps():
+            meant = meant._replace(opens="")  # an app that does not run can be looked up only where the driver can tell
+        before = self._called_off
+        result = await self._ask_driver(named_here.TITLE, named_here.code(meant.opens), close_app.FIND_TIMEOUT_S, self._closes_here)
+        return result is not None and before == self._called_off and named_here.named(words, meant, result)
 
     def _close_window(self, found: close_app.Found, still: Callable[[], bool]) -> Awaitable[str]:
         """Holds the task from this call on, not from when the loop comes to it: the sentence may end in between, and that

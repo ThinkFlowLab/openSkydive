@@ -1,6 +1,7 @@
 """Only an explicit request can save a screen image to the screenshots folder."""
 
 import ctypes
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -114,7 +115,11 @@ def test_windows_resolves_the_users_screenshots_folder(tmp_path: Path, monkeypat
         capture(lambda: True)
 
 
-@pytest.mark.parametrize("name", ["Bilder", "Pictures ", " Images "])
+ENDS_IN_A_SPACE = pytest.mark.skipif(sys.platform == "win32", reason="Windows drops the space at the end of a folder's name")
+
+
+@pytest.mark.parametrize("name", [
+    "Bilder", pytest.param("Pictures ", marks=ENDS_IN_A_SPACE), pytest.param(" Images ", marks=ENDS_IN_A_SPACE)])
 def test_x11_uses_the_configured_pictures_directory(tmp_path: Path, monkeypatch, name: str) -> None:
     pictures = tmp_path / name
     read = Mock(return_value=Image.new("RGB", (4, 3)))

@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -126,16 +126,33 @@ impl History {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.path)?;
-        writeln!(file, "{}", serde_json::to_string(entry)?)
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&self.path)?;
+        // A write that was cut off leaves a line without its end; an entry joined to it could not be read either.
+        let mut last = *b"\n";
+        if file.metadata()?.len() > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+        }
+        let line_end = if last == *b"\n" { "" } else { "\n" };
+        writeln!(file, "{line_end}{}", serde_json::to_string(entry)?)
     }
 
     /// The most recent entries, newest first.
     pub fn list(&self, limit: usize) -> Vec<HistoryEntry> {
-        let text = fs::read_to_string(&self.path).unwrap_or_default();
-        text.lines()
+        let bytes = fs::read(&self.path).unwrap_or_else(|error| {
+            if error.kind() != io::ErrorKind::NotFound {
+                eprintln!("openSkydive: could not read History: {error}");
+            }
+            Vec::new()
+        });
+        bytes
+            .split(|byte| *byte == b'\n')
             .rev()
-            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter_map(|line| serde_json::from_slice(line).ok())
             .take(limit)
             .collect()
     }
@@ -202,6 +219,41 @@ mod tests {
         writeln!(file, "garbage").unwrap();
         history.append(&entry(2, "also good")).unwrap();
         assert_eq!(history.list(10).len(), 2);
+    }
+
+    #[test]
+    fn skips_a_line_that_is_no_utf_8() {
+        let (_dir, history) = history();
+        history.append(&entry(1, "first")).unwrap();
+        history.append(&entry(2, "second")).unwrap();
+        let mut file = OpenOptions::new().append(true).open(&history.path).unwrap();
+        file.write_all(&[0xE6, 0x89, 0x0A]).unwrap();
+        history.append(&entry(3, "third")).unwrap();
+        let requests: Vec<_> = history.list(10).into_iter().map(|e| e.request).collect();
+        assert_eq!(requests, ["third", "second", "first"]);
+    }
+
+    #[test]
+    fn a_write_that_was_cut_off_takes_no_other_entry_with_it() {
+        let (_dir, history) = history();
+        history.append(&entry(1, "first")).unwrap();
+        let whole = fs::read(&history.path).unwrap();
+        let cut_off = "{\"atMs\":2,\"request\":\"打".as_bytes();
+        fs::write(&history.path, [&whole[..], &cut_off[..cut_off.len() - 1]].concat()).unwrap();
+        history.append(&entry(3, "third")).unwrap();
+        history.append(&entry(4, "fourth")).unwrap();
+        let requests: Vec<_> = history.list(10).into_iter().map(|e| e.request).collect();
+        assert_eq!(requests, ["fourth", "third", "first"]);
+    }
+
+    #[test]
+    fn entries_follow_each_other_without_blank_lines() {
+        let (_dir, history) = history();
+        history.append(&entry(1, "first")).unwrap();
+        history.append(&entry(2, "second")).unwrap();
+        let text = fs::read_to_string(&history.path).unwrap();
+        let blank: Vec<_> = text.split('\n').map(str::is_empty).collect();
+        assert_eq!(blank, [false, false, true]);
     }
 
     #[test]

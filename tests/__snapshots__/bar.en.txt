@@ -4679,10 +4679,24 @@ data-chip: Expand · K1
 + title: Closed E1. Still paused: say continue to go on
 + Closed E1. Still paused: say continue to go on
 
-## voiceSaid.windowStillOpen
+## voiceSaid.latestWindowClosed
 (as before, but)
 - title: Closed E1. Still paused: say continue to go on
 - Closed E1. Still paused: say continue to go on
++ title: Closed the E1 window used last. Windows still open: E1
++ Closed the E1 window used last. Windows still open: E1
+
+## voiceSaid.latestWindowClosedPaused
+(as before, but)
+- title: Closed the E1 window used last. Windows still open: E1
+- Closed the E1 window used last. Windows still open: E1
++ title: Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
++ Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
+
+## voiceSaid.windowStillOpen
+(as before, but)
+- title: Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
+- Closed the E1 window used last. Windows still open: E1. The task is still paused: say continue to go on
 + title: E1 may still be open. See if it asks you something
 + E1 may still be open. See if it asks you something
 
@@ -5126,9 +5140,29 @@ data-chip: Collapse · K1
 - Continue?
 + E1 (this step may close a window in E1)
 
-## ask.unknownWindow, panel
+## ask.closesNamedWindow, panel
 (as before, but)
 - E1 (this step may close a window in E1)
++ E1 (this step may close the window “E1” in E1)
+
+## ask.closesUnreadWindow, panel
+(as before, but)
+- E1 (this step may close the window “E1” in E1)
++ E1 (this step may close a window in E1; its title could not be read)
+
+## ask.closesOneOfWindows, panel
+(as before, but)
+- E1 (this step may close a window in E1; its title could not be read)
++ E1 (this step may close one or more of these windows in E1: E1)
+
+## ask.andAnUnreadWindow, panel
+(as before, but)
+- E1 (this step may close one or more of these windows in E1: E1)
++ E1, and one whose title could not be read
+
+## ask.unknownWindow, panel
+(as before, but)
+- E1, and one whose title could not be read
 + E1 (this step may close a window in an unknown app)
 
 ## ask.takeOver, panel
@@ -5509,10 +5543,38 @@ data-chip: Expand · K1
 + title: E1 (this step may close a window in E1)
 + E1 (this step may close a window in E1)
 
-## ask.unknownWindow, pill
+## ask.closesNamedWindow, pill
 (as before, but)
 - title: E1 (this step may close a window in E1)
 - E1 (this step may close a window in E1)
++ title: E1 (this step may close the window “E1” in E1)
++ E1 (this step may close the window “E1” in E1)
+
+## ask.closesUnreadWindow, pill
+(as before, but)
+- title: E1 (this step may close the window “E1” in E1)
+- E1 (this step may close the window “E1” in E1)
++ title: E1 (this step may close a window in E1; its title could not be read)
++ E1 (this step may close a window in E1; its title could not be read)
+
+## ask.closesOneOfWindows, pill
+(as before, but)
+- title: E1 (this step may close a window in E1; its title could not be read)
+- E1 (this step may close a window in E1; its title could not be read)
++ title: E1 (this step may close one or more of these windows in E1: E1)
++ E1 (this step may close one or more of these windows in E1: E1)
+
+## ask.andAnUnreadWindow, pill
+(as before, but)
+- title: E1 (this step may close one or more of these windows in E1: E1)
+- E1 (this step may close one or more of these windows in E1: E1)
++ title: E1, and one whose title could not be read
++ E1, and one whose title could not be read
+
+## ask.unknownWindow, pill
+(as before, but)
+- title: E1, and one whose title could not be read
+- E1, and one whose title could not be read
 + title: E1 (this step may close a window in an unknown app)
 + E1 (this step may close a window in an unknown app)
 

@@ -38,6 +38,58 @@ def test_reminders_keep_case_without_displaying_text(words: str, text: str) -> N
     assert result.text == text and text not in repr(result) and text not in str(result)
 
 
+@pytest.mark.parametrize("words,seconds,text", [
+    ("remind me in an hour to call the dentist", 3600, "call the dentist"),
+    ("Remind me in A Minute to stretch", 60, "stretch"),
+    ("remind me in half an hour to stretch", 1800, "stretch"),
+    ("remind me in a half hour to stretch", 1800, "stretch"),
+    ("remind me in half a minute to stretch", 30, "stretch"),
+    ("remind me in 30 secs to stretch", 30, "stretch"),
+    ("remind me in 10 mins to stretch", 600, "stretch"),
+    ("remind me in 1 min to stretch", 60, "stretch"),
+    ("remind me in 2 hrs to call the dentist", 7200, "call the dentist"),
+    ("remind me in an hr to call the dentist", 3600, "call the dentist"),
+    ("remind me in 1.5 hours to call the dentist", 5400, "call the dentist"),
+    ("remind me in 1.1 hours to call the dentist", 3960, "call the dentist"),
+    ("remind me in two hours to take a min to rest", 7200, "take a min to rest"),
+    ("remind me in an hour to wait a minute to call", 3600, "wait a minute to call"),
+    ("两个小时后提醒我喝水", 7200, "喝水"), ("一个小时后提醒我喝水", 3600, "喝水"),
+    ("2 个小时后提醒我喝水", 7200, "喝水"), ("半小时后提醒我喝水", 1800, "喝水"),
+    ("半个小时后提醒我喝水", 1800, "喝水"), ("半分钟后提醒我喝水", 30, "喝水"),
+    ("1.5小时后提醒我喝水", 5400, "喝水"), ("1.5个小时后提醒我喝水", 5400, "喝水"),
+])
+def test_reminder_in_an_everyday_duration(words: str, seconds: int, text: str) -> None:
+    result = parse(words)
+    assert result is not None and result.kind == "reminder"
+    assert (result.seconds, result.text) == (seconds, text)
+
+
+@pytest.mark.parametrize("words,seconds", [
+    ("set a timer for half an hour", 1800), ("set a timer for an hour", 3600), ("timer for 10 mins", 600),
+    ("设置两个小时的计时器", 7200), ("设置一个小时的计时器", 3600), ("设置半小时的计时器", 1800),
+    ("设置一个两个小时的计时器", 7200), ("倒计时半小时", 1800),
+])
+def test_timer_for_an_everyday_duration(words: str, seconds: int) -> None:
+    result = parse(words)
+    assert result is not None and result.kind == "timer" and result.seconds == seconds
+
+
+@pytest.mark.parametrize("words", [
+    "remind me in 169 hrs to call", "remind me in 168.5 hours to call", "remind me in 7.01 days to call",
+    "remind me in 0.0 hours to call", "remind me in 1.5 seconds to call", "remind me in half a second to call",
+    "remind me in a few hours to call", "remind me in 1.5.5 hours to call", "remind me in -1.5 hours to call",
+    "remind me in the morning to call mom", "169个小时后提醒我喝水", "零个小时后提醒我喝水", "三四个小时后提醒我喝水",
+    "几个小时后提醒我喝水", "半秒后提醒我喝水", "两个分钟后提醒我喝水",
+])
+def test_everyday_forms_keep_the_limits(words: str) -> None:
+    assert parse(words) is None
+
+
+@pytest.mark.parametrize("words", ["设置一个半小时的计时器", "设置一个 半小时的倒计时", "一个半小时后提醒我喝水", "半天后提醒我喝水"])
+def test_half_that_reads_two_ways_is_not_guessed(words: str) -> None:
+    assert parse(words) is None
+
+
 @pytest.mark.parametrize("words,kind", [
     ("list my timers", "list"), ("查看计时器", "list"), ("how long is left?", "remaining"),
     ("计时器还剩多久", "remaining"), ("stop the timer", "stop"), ("取消计时器", "stop"),

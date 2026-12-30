@@ -1,4 +1,5 @@
-"""Eight harmless tasks a person gave on Windows (12-25), step by step: none may open a question.
+"""Eight harmless tasks a person gave on Windows (12-25), step by step: none may open a question,
+but the one before a window closes in Safe mode.
 
 They opened eight then. Each runs three ways: in the model's own code, through ``run_plan``, and with a real terminal
 open elsewhere. The apps are read by the reader the product uses, from made-up processes and windows.
@@ -55,6 +56,7 @@ def step(kind, title, **more):
     return {"kind": kind, "title": title, "expect": {"kind": "none"}, **more}
 
 
+CLOSE = "close Calculator"  # Safe mode, which these run in, asks before each window closes; Normal mode does not
 # The task: the model's own steps, then the app and the steps of a plan for it (None: no step kind does it).
 TASKS = {
     "work out 1+100": (
@@ -75,7 +77,7 @@ TASKS = {
         ["app = computer.app(1)\np = app.point((705, 512), window=1)\n"
          "r = app.click(at=p, options=ClickOption(count=2), window=1)"],
         ("explorer", [step("double_click", "打开 C 盘", element=5, label="本地磁盘 (C:)")])),
-    "close Calculator": (['computer.app(11).close_window(window=0)'], None),
+    CLOSE: (['computer.app(11).close_window(window=0)'], None),
     "make a folder and name it ABC": (
         ["app = computer.app(1)\np = app.point((800, 1000), window=1)\nprint(app.click(at=p, window=1).status)",
          'app = computer.app(1)\nprint(app.press_key("ctrl+shift+n", window=1).status)',
@@ -135,7 +137,7 @@ async def test_in_the_models_own_code(tmp_path, name, terminal, shows):
     run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, showing(code, shows), name) is None
-    assert run.questions == []
+    assert len(run.questions) == (name == CLOSE)
 
 
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
@@ -149,7 +151,7 @@ async def test_with_numbers_this_task_has_not_listed_every_step_runs_too(tmp_pat
     run.step.app_request = name
     for code in TASKS[name][0]:
         assert await go(run, code, name) is None
-    assert run.questions == []
+    assert len(run.questions) == (name == CLOSE)
 
 
 # --- one app under every name it has ----------------------------------------------------------------------------------
@@ -174,6 +176,7 @@ async def explorer(folder, terminal=False):
     return run
 
 
+@pytest.mark.usefixtures("no_front_keys")
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
 @pytest.mark.parametrize("name", EVERY_NAME)
 @pytest.mark.parametrize("sends, asks", [
@@ -278,6 +281,7 @@ class Desktop:
         return Reply(True, self.tree)
 
 
+@pytest.mark.usefixtures("no_front_keys")
 @pytest.mark.parametrize("terminal", [False, True], ids=["", "a terminal open"])
 @pytest.mark.parametrize("name", [name for name, (_, plan) in TASKS.items() if plan])
 @pytest.mark.parametrize("shows", SHOWS)
@@ -618,6 +622,7 @@ async def test_what_may_open_the_address_bar_and_typing_into_it_do_not_run_as_on
         assert note.startswith("Not run: a click or a shortcut") and run.questions == []
 
 
+@pytest.mark.usefixtures("no_front_keys")
 @pytest.mark.parametrize("key", ["delete", "del", "shift+delete", "ctrl+d", "shift+f10", "alt+h", "alt+d", "enter",
                                  "space", " ", "ctrl+z"])
 async def test_a_key_in_a_folder_that_may_delete_open_a_menu_or_start_a_file_is_asked_about(tmp_path, key):
@@ -629,6 +634,7 @@ TO_ADDRESS = [step("key", "Go to the address", text="ctrl+l"), step("type", "Typ
               step("key", "Open it", text="enter")]
 
 
+@pytest.mark.usefixtures("no_front_keys")
 @pytest.mark.parametrize("plan", [False, True], ids=["in code", "run_plan"])
 @pytest.mark.parametrize("app, asks", [("explorer", [0, 1, 0]), ("chrome", [0, 0, 0]), ("WindowsTerminal", [1, 1, 0])])
 async def test_the_key_that_goes_to_the_address_asks_nothing_and_what_is_typed_there_does(tmp_path, app, asks, plan):
@@ -655,6 +661,7 @@ async def test_the_key_that_goes_to_the_address_asks_nothing_and_what_is_typed_t
     assert asked == asks, run.questions
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_the_key_that_goes_to_the_address_asks_nothing_where_it_may_be_open_already(tmp_path):
     run = Run(computer(tmp_path, False, open_lines=[FOLDER]))
     assert await run.asked('computer.app("explorer").press_key("ctrl+l", window=1)') == 0
@@ -668,6 +675,7 @@ async def test_the_whole_folder_in_one_step_asks_nothing_and_a_line_with_no_name
     assert await run.asked('computer.app(1).type_text("setup\\n", window=1)') == 1
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_the_key_for_a_new_folder_asks_nothing_where_the_address_bar_cannot_be_told_from_the_files(tmp_path):
     """Windows 11, with Explorer behind another window: a line typed there asks, but this key starts none."""
     run = Run(computer(tmp_path, False, open_lines=[FOLDER]))
