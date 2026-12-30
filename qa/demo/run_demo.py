@@ -176,7 +176,7 @@ said = [l for l in lines if "watch_and_click" in l]
 }
 # The export (wait for the report, then click Download) needs "wait for a change, then click once", which no tool
 # does yet (watch_and_click repeats clicks; its area mode stops after 3 s without a target).
-EXPORT_NOTE = "等待后点一下的工具尚未实现，此项暂不体现快速路径的优势。"
+EXPORT_NOTE = "No tool yet waits for a change and then clicks once, so this item cannot show the gain of the fast path."
 
 
 def base_agent(agent: str) -> str:
@@ -1026,7 +1026,7 @@ def give_back(front: str | None) -> None:
     """After the last run: the app that was in front before the suite started is brought back in front."""
     if front:
         subprocess.run(["open", "-b", front], capture_output=True)
-    print(f"DESKTOP RETURNED (桌面已归还): front app {front or 'unknown'} brought back", flush=True)
+    print(f"DESKTOP RETURNED: front app {front or 'unknown'} brought back", flush=True)
 
 
 PUT_BACK_S = 200.0  # closing the Office app and the folder windows, each with its own limit in file_tasks.py
@@ -1131,7 +1131,7 @@ PRESETS = {
     # One pass tonight: three tasks and the calculator control, each configuration once, normal level, seed 12
     # (the export finishes after 18.9 s with a 4 s stall: long enough to show the wait).
     "tonight": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=0, seeds="12",
-                    informal="单次、非正式数据"),
+                    informal="One run each, informal"),
     # The demo: the same items, 1 cold + 1 warm run each (about half an hour on the desk).
     "demo": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=1, seeds="12",
                  informal=""),
@@ -1140,7 +1140,7 @@ PRESETS = {
     # The items made for the local model's tools (N0, N1a, N3), once each: does the cloud model call them, and do
     # they make the run faster or safer. The default preset changes when N2 is done too.
     "fast": dict(agents="default,jiuwen,jiuwen+local", items="grid,whack,counter", runs=0, seeds="12",
-                 informal="单次、非正式数据"),
+                 informal="One run each, informal"),
 }
 DEFAULTS = dict(agents="fake", items=",".join(k for k, v in ITEMS.items() if v["role"] not in ("voice", "report")), runs=2, seeds="1,2,3",
                 informal="")

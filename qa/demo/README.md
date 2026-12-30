@@ -61,7 +61,7 @@ Read from the branches before they were merged; to be confirmed on the desktop.
   The page and the measure (cloud calls while waiting) are ready for when such a tool exists.
 - `run_plan` has no drag: the whiteboard's two drags go through `computer_use` in every configuration.
 - `watch_and_click` does not judge: the inbox (tick only unread) is `run_plan` plus `locate` work. Any
-  question the bridge asks is answered by `--confirm` (default allow, as qa/live) and counted in "提问".
+  question the bridge asks is answered by `--confirm` (default allow, as qa/live) and counted under "Questions".
 
 ## Result format
 
@@ -239,7 +239,7 @@ there is no overlay bar here (the bridge is the runner's own process), so nothin
 holding Esc, the area mode stops on mouse movement only. Every question, the area mode's included, is answered
 through the protocol (`answer`, as `--confirm` says), never by clicking a button on screen.
 
-The export section carries the note "等待后点一下的工具尚未实现，此项暂不体现快速路径的优势": waiting for a change and
+The export section carries the note "No tool yet waits for a change and then clicks once, so this item cannot show the gain of the fast path": waiting for a change and
 then clicking once is still not a tool (`watch_and_click` clicks again and again; its area mode stops after 3 s with
 no target), so this item cannot show the fast path's gain yet.
 
@@ -287,7 +287,7 @@ commit and how it relates to the first one's.
 
 Every run has a time
 limit (export 150 s, whiteboard 300 s, inbox 360 s, calc 180 s); a run that reaches it is a failure,
-reported with how far it got (完成比例). Desk time: v1 took 4.6 minutes for one pass of these four
+reported with how far it got ("Share done"). Desk time: v1 took 4.6 minutes for one pass of these four
 items (pre-#18 commit, 2026-12-16, load average 9); `tonight` is about 10–15 minutes, `demo` about 20–30.
 
 Before it takes the desktop it checks, and stops otherwise: Google Chrome has quit, no other check or bridge is

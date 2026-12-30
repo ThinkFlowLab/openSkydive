@@ -139,7 +139,7 @@ def unit():
         check(c["latency_ms_median"] == 3000 and c["latency_ms_worst"] == 4000, "summary: latency median and worst")
         check(c["false_triggers"] == 1 and c["asked_total"] == 3, "summary: false triggers and questions counted")
         md = (out / "summary.md").read_text()
-        check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
+        check("| default | 3/3 | 67% |" in md and "Failed runs" in md, "summary.md: row and failures listed")
 
 
 class BridgeStarted(Exception):
@@ -384,7 +384,7 @@ def merged():
         check(len(s["anchors"]) == 1 and s["anchors"][0]["call_ms_ratio"] == 1.5,
               "merge: the anchor compares the same configuration across sessions (3000/2000 ms)", str(s["anchors"]))
         md = (out / "summary.md").read_text()
-        check("校准锚点" in md and "2fcaf06 @ `abc`" in md and "claude-sonnet-5-5" in md and "openrouter" in md,
+        check("Calibration" in md and "2fcaf06 @ `abc`" in md and "claude-sonnet-5-5" in md and "openrouter" in md,
               "merge: the table names each configuration's session, commit, model and its bridge's own default")
 
 

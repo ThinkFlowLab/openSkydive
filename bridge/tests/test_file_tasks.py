@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -498,7 +499,7 @@ def test_libreoffice_stands_in_only_when_it_is_named(office: Path, tmp_path: Pat
     assert file_tasks.unavailable("word") is None and file_tasks.unavailable("excel-filter") is None
 
 
-@pytest.mark.parametrize("answer", [subprocess.TimeoutExpired("powershell", 60), subprocess.CompletedProcess("powershell", 1, "", "other files are open in it")])
+@pytest.mark.parametrize("answer", [subprocess.TimeoutExpired(["powershell", "-Command", "$app.Quit()"], 60), subprocess.CompletedProcess("powershell", 1, "", "other files are open in it")])
 def test_an_office_that_does_not_close_is_left_open_and_said_so(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: Exception | subprocess.CompletedProcess[str]) -> None:
     def run(*_: object, **__: object) -> subprocess.CompletedProcess[str]:
@@ -509,7 +510,9 @@ def test_an_office_that_does_not_close_is_left_open_and_said_so(
     with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as office_process:
         monkeypatch.setattr(file_tasks.subprocess, "run", run)
         assert not file_tasks.close_file(file_tasks.App("Microsoft Word", Path("WINWORD.EXE"), "WINWORD.EXE"), tmp_path / "a.docx", office_process)
-        assert office_process.poll() is None and "close it by hand" in capsys.readouterr().err
+        said = capsys.readouterr().err
+        assert office_process.poll() is None and "Close it by hand" in said and str(tmp_path) in said
+        assert ("no answer in 60 s" if isinstance(answer, Exception) else "other files are open") in said and "$" not in said and said.count("\n") == 1
 
 
 _BOOK = """[pscustomobject]@{{Path = '{folder}'; Saved = ${saved}; Windows = @([pscustomobject]@{{Visible = ${shown}}})}}"""
@@ -600,7 +603,8 @@ def test_a_run_is_right_by_the_disk_and_not_by_what_the_agent_says(desktop: Path
     assert (counted["move-files"]["verified"], counted["move-files"]["false_done"], counted["word"]["verified"]) == (1, 1, 0)
     summarize_demo.summarize(tmp_path)
     report = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "### move-files" in report and "跳过：no Word" in report
+    assert "### move-files" in report and "skipped: no Word" in report
+    assert "the check: there is no folder" in report and "): None" not in report
 
 
 def test_a_picture_that_comes_with_a_question_is_not_written_to_the_record(desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -627,10 +631,26 @@ def test_a_skipped_run_does_not_hide_the_runs_that_were_made(tmp_path: Path) -> 
     report = (tmp_path / "summary.md").read_text(encoding="utf-8")
     row = next(line for line in report.splitlines() if line.startswith("| jiuwen | 2/3"))
     assert "50%" in row and "360" in row
-    assert "第 2 轮：Microsoft Word is running" in report
+    assert "jiuwen run 2: Microsoft Word is running" in report
     assert summary["configs"][0]["skipped"] is None and "| jiuwen | " + tmp_path.name in report  # its line among the configurations
     counted = {row["cold"]: row for row in measure_tasks.read(tmp_path)}
     assert counted[False]["calls"] == 5
+
+
+def test_the_report_says_in_english_how_the_agent_ended_and_what_the_check_found(tmp_path: Path) -> None:
+    common = {"item": "word", "agent": "jiuwen", "run": 0, "cold": True, "seed": 12, "role": "report", "model": "m", "ok": False, "valid": True}
+    run_demo.append(tmp_path, {**common, "ending": "failed", "wall_s": 242.0, "oracle_ok": False, "asked": 1, "oracle": {"problems": ["the sentence is missing"]},
+                               "end_event": {"type": "failed", "reason": "Max iterations reached"}})
+    run_demo.append(tmp_path, {**common, "item": "calc", "role": "control", "ending": "done", "wall_s": 9.0, "oracle_ok": False, "asked": 0,
+                               "oracle": {"display": "0"}, "end_event": {"type": "done", "summary": "Done"}})
+    (tmp_path / "meta.json").write_text(json.dumps({"agents": ["jiuwen"], "seeds": "12", "runs": 0, "commit": "a" * 40}), encoding="utf-8")
+    summarize_demo.summarize(tmp_path)
+    report = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "jiuwen run 0 (seed 12, ended failed): the agent: Max iterations reached; the check: the sentence is missing" in report
+    assert "jiuwen run 0 (seed 12, ended done): the check: the app is not in the goal state" in report
+    fixed = [*summarize_demo.ROLES.values(), *summarize_demo.NARRATION.values(), run_demo.EXPORT_NOTE, *(preset["informal"] for preset in run_demo.PRESETS.values()),
+             *(head for columns in summarize_demo.EXTRA_COLS.values() for _, head, _ in columns)]
+    assert not [text for text in (report, *fixed) if re.search("[\u3000-\u9fff\uff00-\uffef]", text)]
 
 
 def test_the_tasks_on_the_real_desktop_run_only_when_they_are_named() -> None:

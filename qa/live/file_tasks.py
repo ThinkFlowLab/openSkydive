@@ -94,7 +94,7 @@ def start(task: str, scratch: Path) -> Work:
     try:
         return _place_files() if task in _ON_THE_DESKTOP else _open_office_file(task, scratch)
     except (OSError, subprocess.SubprocessError) as error:
-        raise CannotStart(f"the starting files were not made: {error}") from error
+        raise CannotStart(f"the starting files were not made: {_why(error)}") from error
 
 
 @contextmanager
@@ -228,9 +228,20 @@ def close_file(app: App, path: Path, process: subprocess.Popen[bytes]) -> bool:
                 raise subprocess.SubprocessError(closed.stderr)
         process.wait(timeout=30)
     except subprocess.SubprocessError as error:
-        _say(f"{app.name} was not closed, close it by hand and then delete the task's folder {path.parent}: {error}")
+        _say(f"{app.name} was not closed: {_why(error)}. Close it by hand without saving, then delete {path.parent}")
         return False
     return True
+
+
+def _why(error: Exception) -> str:
+    """In one line and without the script that a helper program was given."""
+    match error:
+        case subprocess.TimeoutExpired():
+            return f"no answer in {error.timeout:.0f} s, perhaps because a menu or a dialog is open in it"
+        case subprocess.CalledProcessError():
+            program = error.cmd if isinstance(error.cmd, str) else error.cmd[0]
+            return " ".join(f"{program} failed ({error.returncode}) {error.stderr or ''}".split())
+    return " ".join(str(error).split())
 
 
 def _say(text: str) -> None:
@@ -539,7 +550,7 @@ def close_folder_windows(before: frozenset[int]) -> None:
         if sys.platform == "win32" and folder_windows() - before:
             _shell_windows(f"Where-Object {{ $_.HWND -notin @({','.join(map(str, before))}) }} | ForEach-Object {{ $_.Quit() }}")
     except subprocess.SubprocessError as error:
-        _say(f"Explorer windows of the run were not closed: {error}")
+        _say(f"Explorer windows of the run were not closed: {_why(error)}. Close them by hand")
 
 
 FileId = tuple[int, int]

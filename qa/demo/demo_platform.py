@@ -211,7 +211,7 @@ def front_app() -> str | None:
 
 def give_back(front: str | None) -> None:
     """Records only: on these desktops the suite does not bring an app back in front."""
-    print(f"DESKTOP RETURNED (桌面已归还): the app in front before the suite was {front or 'unknown'}; not brought back "
+    print(f"DESKTOP RETURNED: the app in front before the suite was {front or 'unknown'}; not brought back "
           "on this platform", flush=True)
 
 
