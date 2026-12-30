@@ -24,7 +24,7 @@ Remove when: the pinned commit reports both itself.
 Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 72badc4..daa847b 100644
+index 72badc4..62728d2 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -12,6 +12,7 @@ import sys
@@ -57,7 +57,7 @@ index 72badc4..daa847b 100644
 +
 +
 +def app_in_words(handle):
-+    """The app that a handle is for, and never the title of a window."""
++    """The app that a handle is for: its name, or what the code called it while the driver has not found it."""
 +    # The handles share this module's bindings, not a public accessor.
 +    # pylint: disable=protected-access
 +    if isinstance(handle, Element):
@@ -198,7 +198,7 @@ index 0000000..5ddcfbd
 +            said.append(f"Shortcuts that this call {what}: {named(some)}. Do not press them again because of this error.")
 +    return refusal, "\n".join(said)
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index 127deff..4c3063b 100644
+index 127deff..d975bc6 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
 @@ -26,6 +26,7 @@ from . import leftover as _leftover
@@ -221,7 +221,7 @@ index 127deff..4c3063b 100644
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
          point_hint = self.reconcile_image_hints(run, acknowledged, pending_point)
-+        # The code ran to its end, so its reads and output stand. Only what it caught is reported as the call's error.
++        # A shortcut that was not sent is named beside the error that ended the code. In a call that ran to its end it is the error.
 +        unsent = None
 +        if not run["cancellation"].cancelled.is_set():
 +            try:
