@@ -1077,9 +1077,12 @@ const pauseCode = (state: OverlayState): string => sayOf(state, "message")?.code
 /** A pause that says something to act on, such as a step that may have clicked Delete; so does one this page does not know. */
 const warnsOnPause = (state: OverlayState): boolean => state.phase === "paused" && !PLAIN_PAUSES.includes(pauseCode(state));
 
+/** Whether voice is on and the pill tells the person what to do now: beside the voice's badge that takes more than a line. */
+const tellsBesideBadge = (state: OverlayState): boolean => voiceActive(state) && (state.voiceAlert !== "" || (state.phase === "paused" && pauseCode(state) === "paused.byVoice"));
+
 /** What must be read shows in full, on more lines if it needs them; so does a plan with its button to run it. */
 const showsInFull = (state: OverlayState): boolean =>
-  state.phase === "confirm" || asksNumber(state) || state.phase === "failed" || state.hands !== null || warnsOnPause(state) || (canRunForReal(state) && !folded(state));
+  tellsBesideBadge(state) || state.phase === "confirm" || asksNumber(state) || state.phase === "failed" || state.hands !== null || warnsOnPause(state) || (canRunForReal(state) && !folded(state));
 
 /** A finished or stopped task's pill after its first seconds: how it ended, and a way back to the rest. */
 const folded = (state: OverlayState): boolean =>
@@ -1186,12 +1189,12 @@ const stopKey = (state: OverlayState): string =>
   isRunning(state.phase) && state.hands === null && !state.keyTrouble.stop ? barText(state).line.stopKey : "";
 
 /** Whether the pill has nothing to say but a step, which may be cut: what tells the person to do something may not. */
-const saysOnlyStep = (state: OverlayState, line: PillLine): boolean =>
-  (state.phase === "thinking" || state.phase === "working") && line.meta === "" && state.voiceAlert === "" && state.handsNotice === "" && !showsInFull(state);
+const saysOnlyStep = (state: OverlayState): boolean =>
+  ["thinking", "working"].includes(state.phase) && state.handsNotice === "" && !showsInFull(state);
 
 /** The same on the pill. The voice's badge leaves room for it only beside a step, and with Pause on Linux not even there. */
-const pillStopKey = (state: OverlayState, line: PillLine): string =>
-  voiceActive(state) && (onLinux() || !saysOnlyStep(state, line)) ? "" : stopKey(state);
+const pillStopKey = (state: OverlayState): string =>
+  voiceActive(state) && (onLinux() || !saysOnlyStep(state)) ? "" : stopKey(state);
 
 /** Why a task failed, below what failed: such as "nothing changed", which is a sentence of its own there. */
 function detailWords(state: OverlayState): string {
@@ -1269,13 +1272,13 @@ class Pill {
     setText(this.title, line.title);
     setAttr(this.title, "title", line.hover || line.title);
     this.tag.update(line.tag);
-    setAttr(this.tag.node, "title", line.tag || null);
-    this.keys.update(pillStopKey(state, line));
+    setAttr(this.tag.node, "title", line.tag);
+    this.keys.update(pillStopKey(state));
     this.meta.update(line.meta);
     setAttr(this.meta.node, "title", line.meta || null);
     const asked = askedLine(state);
     this.asked.update(asked);
-    setAttr(this.asked.node, "title", asked || null);
+    setAttr(this.asked.node, "title", asked);
     this.buttons.update(this.withMic(state, line.buttons), { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop });
     this.buttons.look();
     this.showNewest(line.title === quoted(saying));
@@ -2223,7 +2226,7 @@ class Panel {
     setText(this.elapsed, state.request === "" ? "" : elapsed(state.elapsedMs));
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);
-    setAttr(this.sharing, "title", sharing || null);
+    setAttr(this.sharing, "title", sharing);
     setShown(this.sharing, sharing !== "");
     const model = taskModelLabel(state);
     setText(this.model, model.text);

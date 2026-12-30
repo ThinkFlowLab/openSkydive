@@ -193,7 +193,7 @@ body {
   white-space: nowrap;
 }
 /* An app's name can be long: it is cut before the key is, and whole on hover. */
-:is(.pill, .now-head) .tag { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(.pill, .now-head) .tag { flex: 0 99999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .btn {
   font: inherit;

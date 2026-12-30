@@ -58,6 +58,26 @@ it("gives the room beside the voice's badge to what tells the person to do somet
   expect(besideStop()).toBe("Esc Esc to stop");
   bar.says({ type: "voice_alert", text: "Say it again" });
   expect(besideStop()).toBeNull();
+  bar.apply({ type: "ui/voiceAlertExpired", text: bar.state.voiceAlert });
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.apply({ type: "hands", task: bar.state.task!, agreement: "a1", state: "busy", until_ms: 3000 });
+  expect([besideStop(), bar.root.querySelector(".keys")]).toEqual([null, null]); // the bar says to press Esc
+  bar.apply({ type: "hands", task: bar.state.task!, agreement: "a1", state: "free", notice: "The bar takes no clicks" });
+  expect(besideStop()).toBeNull();
+});
+
+it("shows the whole of what voice asks for beside its badge", () => {
+  const full = (): boolean => bar.part("[data-part=pill]")!.hasAttribute("data-full");
+  bar.run();
+  bar.cloudVoice();
+  expect(full()).toBe(false);
+  bar.says({ type: "paused", task: bar.state.task, reason: "Paused by voice", resumable: true, say: { reason: { code: "paused.byVoice", values: {} } } });
+  bar.says({ type: "voice_activity", state: "listening", text: "", resumes: true });
+  expect([text("[data-part=title]"), full()]).toEqual(["Paused. Say “continue” or press Resume", true]);
+  bar.pause();
+  expect(full()).toBe(false);
+  bar.says({ type: "voice_alert", text: "Say it again" });
+  expect(full()).toBe(true);
 });
 
 it("has room for Pause but not for the key as well beside the voice's badge on Linux", () => {
