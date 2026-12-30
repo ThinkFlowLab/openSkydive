@@ -1013,7 +1013,7 @@
       "stepNotSentPlain": "有一步没有做成。openSkydive 无法确定输入会产生什么结果。",
       "passwordNotConfirmed": "openSkydive 无法确认密码是否完整输入，所以没有继续。请看一下密码框，然后告诉它继续。",
       "sessionLocked": "Windows 已锁屏，请解锁并核对上一步操作后再试。",
-      "appModal": "应用中有恢复窗格或文件提示，请先检查并处理后再试。",
+      "appModal": "应用中有恢复提示或文件提示，请先检查并处理后再试。",
       "noSdk": "项目尚未创建，请先选择 SDK。",
       "blockedSave": "已阻止未要求的保存，请核对编辑内容。",
       "blockedSubmit": "已阻止未要求的提交，请核对编辑内容。",

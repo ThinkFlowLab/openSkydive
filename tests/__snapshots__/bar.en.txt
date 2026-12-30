@@ -3605,11 +3605,11 @@ data-chip: Collapse · K1
 ## failed.appModal, panel
 (as before, but)
 - Windows is locked. Unlock it and check the last step before retrying.
-+ A recovery pane or file dialog is blocking the app. Review it before retrying.
++ A recovery or file dialog is blocking the app. Review it before retrying.
 
 ## failed.noSdk, panel
 (as before, but)
-- A recovery pane or file dialog is blocking the app. Review it before retrying.
+- A recovery or file dialog is blocking the app. Review it before retrying.
 + Select an SDK before creating the project.
 
 ## failed.blockedSave, panel
@@ -4142,13 +4142,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Windows is locked. Unlock it and check the last step before retrying.
 - Windows is locked. Unlock it and check the last step before retrying.
-+ title: A recovery pane or file dialog is blocking the app. Review it before retrying.
-+ A recovery pane or file dialog is blocking the app. Review it before retrying.
++ title: A recovery or file dialog is blocking the app. Review it before retrying.
++ A recovery or file dialog is blocking the app. Review it before retrying.
 
 ## failed.noSdk, pill
 (as before, but)
-- title: A recovery pane or file dialog is blocking the app. Review it before retrying.
-- A recovery pane or file dialog is blocking the app. Review it before retrying.
+- title: A recovery or file dialog is blocking the app. Review it before retrying.
+- A recovery or file dialog is blocking the app. Review it before retrying.
 + title: Select an SDK before creating the project.
 + Select an SDK before creating the project.
 

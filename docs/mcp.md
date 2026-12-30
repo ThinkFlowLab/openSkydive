@@ -117,8 +117,8 @@ task alone, and these limits do not apply to it.
 On Windows, an Act task with the default agent returns `outcome: "failed"` and `blocked: "session-locked"`
 when Windows reports a locked session, or `blocked: "app-modal"` for a recognized Word recovery dialog or
 Notepad missing-file dialog. Unlock the session or review the dialog and check the last step before retrying.
-The agent does not choose which recovered files to keep. Word's Document Recovery pane alone does
-not stop a task: the document beside it can still be edited.
+Word's Document Recovery pane alone does not stop a task: the document beside it can still be edited. The task stops
+when Word then asks whether to keep the recovered files, in English or Chinese. The agent does not answer that.
 
 A `run_task` that only says to open one app ("open Calculator") opens it without a model call, in Act mode and with
 openSkydive's default agent, when exactly one installed app has that name. On Windows the same goes for your own folders

@@ -128,6 +128,23 @@ async def test_reported_write_failure_cannot_finish_as_done(words, summary, expe
     ('Window 0, App: "Word".\nTree: full\n1 document Document Recovery', None),
     ('Window 0, App: "Word".\nTree: full\n1 dialog Save As\n2 text File name | 3 button OK', None),
     ('Window 0, App: "Word".\nTree: full\n1 pane Help\n2 text View these files later', None),
+    # the choice about recovered files is an option, in a dialog of any role
+    ('Window 0, App: "Word".\nTree: full\n1 window Microsoft Word\n2 radio button Yes, I want to view these files later (recommended)\n3 button OK', "app-modal"),
+    ('Window 0, App: "Word".\nTree: full\n1 窗口 Microsoft Word\n2 单选按钮 否，删除这些文件。我已保存所需的文件\n3 按钮 确定', "app-modal"),
+    ('Window 0, App: "Word".\nTree: full\n1 window Microsoft Word\n2 text Do you want to view these files later? | 3 button Yes', "app-modal"),
+    ('Window 0, App: "Word".\nTree: full\n1 pane Document Recovery\n2 group Keep the recovered files?', "app-modal"),
+    ('Window 0, App: "Word".\nTree: full\n1 window Report - Word\n2 document Keep recovered files, then remove these files', None),
+    ('Window 0, App: "Browser".\nTree: full\n1 radio button No, remove these files', None),
+    ('Window 0, App: "Word".\nTree: full\n1 window Report - Word\n2 text View these files later', None),
+    ('Window 0, App: "Word".\nTree: full\n1 document Document Recovery\n2 text View these files later', None),
+    ('Window 0, App: "Notepad".\nTree: full\n1 text File path does not exist.\n2 text OK', None),
+    ('Window 0, App: "Notepad".\nTree: full\n1 button File path does not exist.\n2 button OK', None),
+    ("Printed by the step:\n1 radio button No, remove these files", None),
+    # an action's reply shows only what changed, and may not name the app
+    ('Window 0, App: "Word".\nTree: diff\n+\t8 dialog Microsoft Word\n+\t\t9 text Keep recovered files?', "app-modal"),
+    ('Action [dispatched]: #1 Window 0 / Element 2 / click.\nWindow 0\nTree: diff\n+8 radio button No, remove the files. I have saved the files I need', "app-modal"),
+    ('Window 0, App: "Explorer".\nTree: full\n1 list Files\nWindow 1, App: "WINWORD.EXE".\nTree: full\n1 radio button No, remove these files', "app-modal"),
+    ('Window 0, App: "Word".\nTree: full\n1 pane Document Recovery\nWindow 1, App: "Explorer".\nTree: full\n1 text Keep recovered files?', None),
     ('Window 0, App: "Browser".\nTree: full\n1 dialog Document Recovery', None),
     (None, "session-locked"),
 ])
@@ -166,7 +183,22 @@ async def test_windows_blocker_stops_input_and_reaches_the_caller(monkeypatch, t
         await app.session.close()
 
 
-async def test_word_s_recovery_pane_can_be_closed_but_the_choice_of_files_is_the_person_s(monkeypatch):
+def test_a_recovery_dialog_is_read_up_to_the_longest_text():
+    from openskydive_bridge.task_outcome import MAX_TEXT, recovery_dialog
+
+    dialog = 'Window 0, App: "Word".\nTree: full\n1 dialog Document Recovery\n'
+    longest = dialog + "x" * (MAX_TEXT - len(dialog))
+    assert recovery_dialog({"content": [{"type": "text", "text": longest}]})
+    assert not recovery_dialog({"content": [{"type": "text", "text": longest + "x"}]})
+
+
+@pytest.mark.parametrize("dialog", [
+    'Window 0, App: "Word".\nTree: full\n1 pane Document Recovery\n4 dialog Microsoft Word\n5 radio button No, remove these files. I have saved the files I need\n6 button OK',
+    'Window 0, App: "Word".\nTree: diff\n+4 window Microsoft Word\n+5 radio button No, remove these files. I have saved the files I need\n+6 button OK',
+    "Action [dispatched]: #1 Window 0 / Element 2 / click.\nWindow 0\nTree: diff\n+5 radio button No, remove these files. I have saved the files I need | 6 button OK",
+])
+@pytest.mark.parametrize("confirm", [True, False])
+async def test_word_s_recovery_pane_can_be_closed_but_the_choice_of_files_is_the_person_s(monkeypatch, dialog, confirm):
     from openskydive_bridge import computer_lock, session
 
     monkeypatch.setattr(session, "PLATFORM", "win32")
@@ -174,17 +206,19 @@ async def test_word_s_recovery_pane_can_be_closed_but_the_choice_of_files_is_the
     answers = []
 
     async def script(emit, authorize):
-        for shown in ("1 pane Document Recovery\n2 button Close", "1 dialog Word\n2 text Keep recovered files? | 3 button OK"):
-            tree = f'Window 0, App: "Word".\nTree: full\n{shown}'
+        pane = 'Window 0, App: "Word".\nTree: full\n1 pane Document Recovery\n2 button Close'
+        for tree, numbers in ((pane, [2]), (dialog, [5, 6])):
             emit("tool_result", {"name": "computer_use", "result": {"content": [{"type": "text", "text": tree}]}})
-            answers.append(await authorize("Press the button", 'computer.app("Word").element(2).click()'))
+            for number in numbers:
+                answers.append(await authorize("Press it", f'computer.app("Word").element({number}).click()'))
         return "Done"
 
-    app = Overlay(Scripted(script), confirm=False)
+    app = Overlay(Scripted(script), confirm=confirm)
     try:
         await app.send("start", task="t", text="Close the Document Recovery pane in Word", mode="act")
         await asyncio.wait_for(asyncio.gather(app.session._worker, return_exceptions=True), 3)
-        assert answers[0] is None and answers[1].code == "failed.appModal"
+        assert answers[0] is None
+        assert [getattr(answer, "code", None) for answer in answers[1:]] == ["failed.appModal"] * 2
         assert app.events[-1].fields["reason"].code == "failed.appModal"
     finally:
         await app.session.close()
