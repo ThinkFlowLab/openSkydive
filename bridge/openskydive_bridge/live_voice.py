@@ -487,6 +487,7 @@ class VoiceHands:
     picture: Callable[[], Awaitable[bytes | None]] | None = None
     # One line on the running task's progress (its step count and last step), "" when none: the model is told.
     progress: Callable[[], str] = lambda: ""
+    status_step: Callable[[], int | None] = lambda: None
     # Explicit, per-session consent to negotiate a video track. Each frame also needs its own permission.
     screen_enabled: Callable[[], bool] = lambda: False
     # The words of the task that ran last, as the user typed or said them, once it ended by itself with its answer; ""
@@ -595,6 +596,7 @@ class _Turn:
     began: float = 0.0  # this machine's clock at its speech start and end
     ended: float = 0.0
     go_on: LiveEvent | None = None  # a yes to a step or a "continue", until its reply ends (``_take_call``)
+    extra_call: bool = False  # conflicting calls cannot establish a read-only question
     called: bool = False  # the model made its one call for this sentence: any later call came after a tool result
     playback_only: bool = False  # a reply kept audible through an acknowledgement has no more authority
     progress: float = 0.0  # event-loop time the model last heard more of this sentence
@@ -2714,11 +2716,38 @@ class LiveVoice:
     def _awaiting_approval(self) -> bool:
         return self._unchecked is not None or self._hands.asking()
 
+    def _progress_question(self, turn: _Turn) -> bool:
+        """Only a complete, corroborated question can release its own speech hold."""
+        intent = turn.intent or {}
+        if (turn.intents != ["question"] or intent.get("kind") != "question" or intent.get("complete", True) is not True
+                or intent.get("needs_which") or turn.task_epoch != self._task_epoch or not self.on
+                or turn.extra_call or turn.handled or turn.done or turn.failed or turn.why or turn.delivery_note or turn.asked
+                or turn.faint or turn.withheld or turn.overlapped or turn.cut_in or turn.keep_hold
+                or turn.unfinished_before or self._owed_pause or self._unsettled):
+            return False
+        heard = " ".join(turn.heard)
+        words = [heard, intent.get("evidence"), turn.local_words or heard]
+        if not all(isinstance(w, str) for w in words):
+            return False
+        phrases = {w.strip().casefold().rstrip("?？.。") for w in words}
+        if len(phrases) != 1 or phrases.pop() not in {
+            "how far along are you", "what's the task status", "现在做到哪一步了", "任务进度怎么样", "现在进度怎么样",
+        }:
+            return False
+        state = self._state(turn)
+        return state.running and not (state.echo or state.quiet or state.unfinished or state.overtaken)
+
     def _display_answer(self, turn: _Turn) -> None:
         # A click can dismiss the prompt while the model is answering the spoken response.
         if turn.approval_at_start or self._awaiting_approval():
             return
         intent = turn.intent or {}
+        if self._progress_question(turn):
+            step = self._hands.status_step()
+            if step is not None:
+                turn.handled = True
+                self._alert(Message("voiceSaid.taskPaused" if self._stays_paused() else "voiceSaid.taskRunning", count=step))
+                return
         if turn.handled and intent.get("kind") in ("question", "chat") and intent.get("complete") is not False:
             self._display_reply(self._app_said.get(turn.n, ""))
 
@@ -3141,6 +3170,8 @@ class LiveVoice:
                 if carried:
                     why, name = "", START_TASK
         if turn is not None:
+            if turn.called:
+                turn.extra_call = True
             turn.called = True
         if why in ("", ANSWERS_OFF) and self._answers_check(turn):  # a request read back needs no card, nor its setting
             heard = " ".join(turn.heard).strip()
@@ -4974,9 +5005,9 @@ class LiveVoice:
 
     def _handled(self, turn: "_Turn") -> bool:
         """The one release rule (a customer's requirement, 2026-12-21): a sentence said while a task ran lets it go on
-        only when what it said was handled (a change taken, a request queued, a control applied, a card answered),
+        only when what it said was handled (a change taken, a request queued, a control applied, a card answered, progress shown),
         when it was a backchannel, or when it was a short noise with no words. Anything else (a change not taken or
-        not caught, a sentence the ear made no call for, a question) leaves the task paused: it never goes on with
+        not caught, a sentence the ear made no call for, an unanswered question) leaves the task paused: it never goes on with
         the old plan. A missed change needs a retry or manual resume."""
         if turn.handled:
             return True

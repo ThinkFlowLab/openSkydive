@@ -213,6 +213,8 @@
     "notSentPaused": "Not sent: “{words}”. Paused: say continue, or press Resume",
     "notSentLost": "Not sent: “{words}”. {lost}",
     "notCaught": "Didn't catch that",
+    "taskRunning": "Running · Steps started: {count}",
+    "taskPaused": "Paused · Steps started: {count}",
     "notSubmitted": "Request not sent. Check the words before submitting or say it again.",
     "sayAgain": "Didn't catch that request: say it again",
     "sayAgainWords": "Heard “{words}” but the request did not run. Repeat or type the full request.",

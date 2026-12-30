@@ -4900,10 +4900,24 @@ data-chip: Expand · K1
 + title: Didn't catch that
 + Didn't catch that
 
-## voiceSaid.notSubmitted
+## voiceSaid.taskRunning
 (as before, but)
 - title: Didn't catch that
 - Didn't catch that
++ title: Running · Steps started: E1
++ Running · Steps started: E1
+
+## voiceSaid.taskPaused
+(as before, but)
+- title: Running · Steps started: E1
+- Running · Steps started: E1
++ title: Paused · Steps started: E1
++ Paused · Steps started: E1
+
+## voiceSaid.notSubmitted
+(as before, but)
+- title: Paused · Steps started: E1
+- Paused · Steps started: E1
 + title: Request not sent. Check the words before submitting or say it again.
 + Request not sent. Check the words before submitting or say it again.
 

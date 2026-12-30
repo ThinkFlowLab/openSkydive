@@ -1393,7 +1393,16 @@ export function reduce(state: OverlayState, input: OverlayInput): OverlayState {
   if (input.type === "hands") return settle(reduceHands(state, input));
   // The bar takes clicks again before a question or an ending is shown.
   const ready = ENDS_HANDS.includes(input.type) && input.task === state.task && state.hands !== null ? { ...state, hands: null } : state;
-  return settle(closeStaleConfirm(ready.confirm, reduceTaskEvent(ready, input)));
+  const next = settle(closeStaleConfirm(ready.confirm, reduceTaskEvent(ready, input)));
+  // A local progress snapshot belongs only to this task and pause state.
+  if (state.voiceAlert && input.task === state.task) {
+    const code = sayOf(state, "alert")?.code;
+    if ((code === "voiceSaid.taskRunning" || code === "voiceSaid.taskPaused") &&
+        (ENDS_HANDS.includes(input.type) || (input.type === "resumed" && code === "voiceSaid.taskPaused"))) {
+      return { ...next, voiceAlert: "" };
+    }
+  }
+  return next;
 }
 
 /**

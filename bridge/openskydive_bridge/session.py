@@ -1673,6 +1673,13 @@ class Session:
             except TimeoutError:
                 return False
 
+        def status_step() -> int | None:
+            # Local only. A step is announced before its action finishes.
+            if PLATFORM != "darwin" or not self._running():
+                return None
+            step = self._run.last_step
+            return step[0] if step else 0
+
         def progress() -> str:
             # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
             if not self._voice_screen or self.live.provider not in EARS:
@@ -1704,7 +1711,7 @@ class Session:
             names_here=self._names_here,
             screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
-            progress=progress,
+            progress=progress, status_step=status_step,
             question=self._open_question,
             question_words=self._question_words,
             answer=answer,
