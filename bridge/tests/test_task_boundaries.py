@@ -57,9 +57,15 @@ async def test_completion_checks_only_evidence_for_the_requested_app(request_tex
 
 
 @pytest.mark.parametrize("words,summary,expected", [
+    ("Append a paragraph in Word and save", "未能完成：已在指定句子后新起段落，但备注文字没有出现在文档中，保存快捷键也未能执行。", "failed"),
+    ("在文末追加备注并保存", "备注文字没有出现在文档中，已保存空段落。", "failed"),
+    ("在文末追加备注并保存", "备注文字没有出现在文档中，重试后已成功写入并保存。", "done"),
+    ("写入“文字没有出现在文档中”", "已写入“文字没有出现在文档中”。", "done"),
     ("在 Word 文末追加备注并保存", "备注文字未成功写入，文末目前只有一个新建的空段落。", "failed"),
     ("Append a note to report.docx and save", "The text was not written to the file.", "failed"),
     ("Write a note", "I couldn't insert the text.", "failed"),
+    ("保存文档", "保存快捷键未能执行。", "failed"),
+    ("保存文档", "保存快捷键未能执行，已通过菜单保存。", "done"),
     ("保存文档", "文件保存失败。", "failed"),
     ("保存文档", "保存失败，重试后未成功保存。", "failed"),
     ("写入备注，不要保存", "未成功写入", "failed"),

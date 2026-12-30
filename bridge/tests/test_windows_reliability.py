@@ -247,3 +247,52 @@ def test_batch_cannot_overwrite_or_claim_partial_success(case, tmp_path, monkeyp
     if case in ("missing", "directory"):
         assert not target.exists()
     assert (desktop / _FILES[1]).exists()
+
+
+@pytest.mark.parametrize("method,intent,status,effect,dispatch", [
+    ('press_key("Ctrl+End")', "key", None, "none", "refused"),
+    ('press_key("Ctrl+S")', "key", None, "partial", "unknown"),
+    ('press_key("Ctrl+S")', "key", "dispatched", None, "dispatched"),
+    ('type_text("private")', "insert", "dispatched", None, "dispatched"),
+    ('type_text("private")', "insert", "verified", None, "verified"),
+    ('type_text("private")', "insert", None, "possible", "unknown"),
+])
+async def test_windows_input_receipt(monkeypatch, method, intent, status, effect, dispatch):
+    from openskydive_bridge.real_agent import RealAgent
+
+    agent = RealAgent({})
+    agent._mark = Mock()
+    progress = {"completion": "finished", "receipts": []}
+    if status:
+        progress["receipts"].append({"intent": intent, "status": status, "target": "private"})
+    else:
+        progress.update(isError=True, failure={"effect": effect, "code": "input_unavailable"})
+    calls = []
+
+    async def driver(name, inputs):
+        calls.append(name)
+        # A clean envelope must not hide a structured refusal. Displayed text cannot prove delivery.
+        data = {"execution_progress": progress, "content": "Action [verified]: Window 0 / key."}
+        return SimpleNamespace(success=bool(status) or effect == "none", data=data, error=None)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    result = await agent._limited_call(driver, "computer_use", {"code": f'computer.app("Word").{method}'})
+    assert calls == ["computer_use"]
+    agent._mark.assert_any_call("windows_input", intent=intent, dispatch=dispatch)
+    assert "private" not in str(agent._mark.call_args_list)
+    assert result.success == bool(status)
+    if status != "verified":
+        assert f"{intent} dispatch: {dispatch}" in result.data["content"]
+        assert ("menu" if dispatch == "refused" else "verify") in result.data["content"]
+
+
+def test_windows_input_never_attributes_another_actions_refusal():
+    from openskydive_bridge.chords import windows_input
+
+    progress = {"completion": "finished", "isError": True, "failure": {"effect": "none"}}
+    assert windows_input('app.read()', progress) is None
+    assert windows_input('app.press_key("Ctrl+S")\napp.read()', progress) is None
+    assert windows_input('app.press_key(get_key())', progress) is None
+    progress["receipts"] = [{"intent": "click", "status": "verified"}]
+    assert windows_input('app.press_key("Ctrl+S")', progress)[1] == "unknown"
+    assert windows_input('app.press_key("Ctrl+S")', {"completion": "unknown"})[1] == "unknown"

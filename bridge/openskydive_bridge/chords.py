@@ -190,7 +190,7 @@ def _app_call(node: ast.expr) -> bool:
     return False
 
 
-def _single_call(code: str) -> ast.Call | None:
+def _single_call(code: str, methods: tuple[str, ...] = ("press_key",)) -> ast.Call | None:
     try:
         body = ast.parse(code).body
     except (SyntaxError, ValueError):
@@ -203,7 +203,7 @@ def _single_call(code: str) -> ast.Call | None:
         case _:
             return None
     match call:
-        case ast.Call(func=ast.Attribute(attr="press_key", value=receiver)) if _shortcut_receiver(receiver, bound):
+        case ast.Call(func=ast.Attribute(attr=method, value=receiver)) if method in methods and _shortcut_receiver(receiver, bound):
             return call
     return None
 
@@ -299,3 +299,30 @@ def _texts(value: ast.expr | None, names: dict[str, list[ast.expr]]) -> set[str]
 def shown_chord(name: str, platform: str) -> str:
     names = {"super": {"darwin": "Cmd", "win32": "Win"}.get(platform, "Super"), "return": "Enter", "escape": "Esc"}
     return "+".join(names.get(part, part.capitalize()) for part in name.split("+"))
+
+
+def windows_input(code: str, progress: dict) -> tuple[str, str, str] | None:
+    """Only attribute an error to one isolated app input. A read may quote arbitrary receipt text."""
+    call = _single_call(code, ("press_key", "type_text"))
+    if call is None or any(isinstance(node, ast.Call) and not _app_call(node) for node in ast.walk(call) if node is not call):
+        return None
+    intent = "key" if call.func.attr == "press_key" else "insert"
+    receipts = progress.get("receipts") or []
+    failure = progress.get("failure") or {}
+    dispatch = "unknown"
+    if progress.get("completion") == "finished":
+        if not receipts and failure.get("effect") == "none" and not failure.get("receipt"):
+            dispatch = "refused"
+        elif len(receipts) == 1 and receipts[0].get("intent") == intent:
+            status = receipts[0].get("status")
+            if status in ("verified", "dispatched"):
+                dispatch = status
+    if dispatch == "verified":
+        return intent, dispatch, ""
+    if dispatch == "refused":
+        advice = ("Respect any denial. If allowed, look for the equivalent menu command or button." if intent == "key" else
+                  "Check that the document is editable and the caret is in the body.")
+    else:
+        check = "the command took effect" if intent == "key" else "the requested text appeared at the caret"
+        advice = f"Read the window to verify that {check} before continuing. Do not repeat blindly."
+    return intent, dispatch, f"Windows {intent} dispatch: {dispatch}. {advice} If blocked, report the incomplete step."

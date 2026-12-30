@@ -195,8 +195,9 @@ def only_actions(change: str) -> bool:
 _WRITE_CHECKS = (
     (r"写入|插入|追加|输入|录入|添加|填入|\b(?:write|insert|append|type|enter|add)\b",
      r"write|written|insert(?:ed)?|append(?:ed)?|typed?|enter(?:ed)?|add(?:ed)?",
-     r"write|insertion|writing", r"wrote|written|inserted|appended|typed|entered|added"),
-    (r"保存|存储|\bsave\b", r"saved?", r"save|saving", r"saved"),
+     r"write|insertion|writing", r"wrote|written|inserted|appended|typed|entered|added",
+     r"(?:文字|文本|内容)(?:没有|未)出现在(?:文档|正文|段落)(?:中|里)"),
+    (r"保存|存储|\bsave\b", r"saved?", r"save|saving", r"saved", r"保存快捷键(?:也)?(?:未能|无法)执行(?=[。.!！]?$)"),
 )
 
 
@@ -205,12 +206,12 @@ def reported_write_failure(request: str, summary: str) -> bool:
     if not summary or re.match(r"只读|查看|解释|explain\b", request.strip(), re.I):
         return False
     report = re.sub(r'“[^”\n]*”|"[^"\n]*"', "", summary)
-    for verb, english, noun, success in _WRITE_CHECKS:
+    for verb, english, noun, success, missing in _WRITE_CHECKS:
         if not re.search(verb, request, re.I) or re.search(rf"{_NEGATIVE}(?:{verb})", request, re.I):
             continue
         failed = (rf"(?:未能?|没有|无法|不能|没能)(?:成功)?(?:{verb})(?!的)|(?:{verb})(?:失败|未成功)"
                   rf"|\b(?:not|couldn['’]t|didn['’]t|unable to|failed to) (?:successfully )?(?:{english})\b"
-                  rf"|\b(?:{noun}) failed\b")
+                  rf"|\b(?:{noun}) failed\b|{missing}")
         recovered = (rf"(?:重试后?|再试后?|重新)[，, ]*(?:已成功|成功|已)(?:{verb})"
                      rf"|\b(?:after retrying|on retry),? (?:I |it was )?(?:successfully (?:{success})|(?:{success}) successfully)\b")
         unresolved = False

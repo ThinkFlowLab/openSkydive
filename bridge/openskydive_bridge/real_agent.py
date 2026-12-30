@@ -15,6 +15,7 @@ from typing import Any, Awaitable, Callable, Mapping, NamedTuple
 
 from . import app_switch, code_loop, point_labels
 from .agent_port import Authorize, OnEvent
+from .chords import windows_input
 from .code_check import KNOWN, check
 from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
 from .app_bindings import Aim, Bindings, resolve
@@ -901,6 +902,17 @@ class RealAgent:
                 outcome.data["content"] += where + await self._read_again(code, UNREAD_READ)
             if not plan_step and isinstance(code, str):
                 self._note_refused_shortcut(code, outcome)
+                if sys.platform == "win32" and not _FOR_THE_BRIDGE.get():
+                    data = getattr(outcome, "data", None)
+                    progress = data.get("execution_progress") if isinstance(data, dict) else None
+                    if isinstance(progress, dict) and (receipt := windows_input(code, progress)):
+                        intent, dispatch, advice = receipt
+                        self._mark("windows_input", intent=intent, dispatch=dispatch)
+                        if advice:
+                            _with_note(outcome, advice, after=True)
+                        if dispatch == "refused" and outcome.success:
+                            outcome.success = False
+                            outcome.error = advice
             not_in_front = getattr(self._authorize, "not_in_front", None)
             if not_in_front is not None and not plan_step and not _FOR_THE_BRIDGE.get() and (behind := not_in_front(code)):
                 _with_note(outcome, behind_note(behind, _content(outcome)), after=True)
