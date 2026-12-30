@@ -1123,7 +1123,7 @@ class Session:
             log.warning("The window in front was not read for an instant command: %s", type(error).__name__)
             return None
         if target is None:
-            log.warning("No window was in front for an instant command")
+            log.warning("No window was found for an instant command")
         return target
 
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:

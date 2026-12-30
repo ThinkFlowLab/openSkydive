@@ -1027,7 +1027,7 @@ async def test_esc_is_given_back_soon_when_the_window_is_named_late_before_a_key
     """While a key step runs, Esc Esc cannot stop the task."""
     events, given = [], []
     desktop, planner = FakeDesktop(), FailIfCalledPlanner()
-    session = _session_with_slow_read(2, SLOWEST_READ_SEEN_S, planner, desktop, events)
+    session = _session_with_slow_read(2, 1.5, planner, desktop, events)
     heard = session._emit
 
     def on_event(event: Event) -> None:
@@ -1039,7 +1039,7 @@ async def test_esc_is_given_back_soon_when_the_window_is_named_late_before_a_key
     await session.handle(Command("start", {"task": "t-esc", "text": "zoom in", "mode": "act"}))
     done = await _wait_for(events, "done")
     assert [active for active, _ in given] == [True, False]
-    assert given[1][1] - given[0][1] < SLOWEST_READ_SEEN_S - 0.1
+    assert given[1][1] - given[0][1] < 1.0
     assert desktop.calls == []
     assert "timed out" in done.fields["summary"]
     await session.close()
@@ -1087,7 +1087,7 @@ async def test_no_window_in_front_is_said_in_the_log(caplog):
     with caplog.at_level("WARNING", logger=session_mod.__name__):
         await session.handle(Command("start", {"task": "t-none", "text": "zoom in", "mode": "act"}))
         await _wait_for(events, "done")
-    assert "No window was in front for an instant command" in caplog.text
+    assert "No window was found for an instant command" in caplog.text
     await session.close()
 
 
