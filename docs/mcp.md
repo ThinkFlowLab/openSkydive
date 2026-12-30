@@ -111,8 +111,24 @@ The agent can use openSkydive in two ways:
 
 `set_mode` sets the mode of the tasks you start yourself next. An agent can change it to Dry run or Guide. It cannot
 change Dry run or Guide to Act: only you can, and the agent's call fails with the reason. In Background, `act` leaves
-Background on. While a task runs, `set_mode` is refused. The mode an agent names in `run_task` or `begin` is for that
-task alone, and these limits do not apply to it.
+Background on. An agent cannot set Background for your tasks. While a task runs, `set_mode` is refused. The mode an agent
+names in `run_task` or `begin` is for that task alone, and these limits do not apply to it. Without one the task runs in
+Act, whatever mode your panel is in.
+
+With `mode: "background"`, `run_task` and `begin` work as [Background](using.md#modes) in the panel does: the app is left
+where it is, and you go on using the computer. These still need you, or your mouse and keyboard:
+
+- A step that uses the real mouse or keyboard, such as a click at a point on the screen, brings its app forward. In Safe
+  mode it asks first. On Linux any input to an app counts as such a step. Your mouse and keyboard pause the task only while
+  such a step runs; Esc Esc stops it at any time.
+- On Windows a `run_task` that is an [instant command](using.md#instant-commands-no-model-call), such as "next tab", uses the
+  real keyboard on the window in front, without that question.
+- A question waits in the overlay for your Allow or Skip, and `task_status` says `waiting_for_user`. The agent cannot
+  answer it.
+
+`wait: false` is a separate choice: it returns the task's id at once, and the task still runs in Act unless `mode` says
+otherwise. `task_status` and the result of `run_task` name the `mode` that openSkydive started the task in. It is left out
+for a task that you started, or continued after its end.
 
 On Windows, an Act task with the default agent returns `outcome: "failed"` and `blocked: "session-locked"`
 when Windows reports a locked session, or `blocked: "app-modal"` for a recognized Word recovery prompt or

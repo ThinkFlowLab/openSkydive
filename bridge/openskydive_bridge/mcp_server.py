@@ -31,7 +31,8 @@ INSTRUCTIONS = (
     "good, or paying when the request did not say plainly how much and to whom. In Safe mode it also asks before other "
     "steps that look risky. So a step may wait on the user. Spotting such steps is best effort; the user can make it ask "
     "before every step. "
-    "The user can stop any task with Esc Esc, and pauses it by using the mouse or keyboard."
+    "The user can stop any task with Esc Esc, and pauses it by using the mouse or keyboard "
+    "(in background mode only during a step that takes them over)."
 )
 
 SDK_FALLBACK = (
@@ -99,7 +100,10 @@ def _add_drive_tools(server: FastMCP, remote: RemoteControl) -> None:
         """Start a task in openSkydive that you carry out yourself, step by step, with act.
 
         goal is what the task is for, in plain words; the user sees it in openSkydive's overlay.
-        mode: "act" does the steps; "dry" shows each step as a plan and clicks nothing; "guide"
+        mode: "act" does the steps; "background" does them without bringing the app to the front, so
+        the user can go on working: use App and Element calls such as app.element(7).click(), because
+        input through computer itself, such as computer.click, takes over the user's mouse and
+        keyboard and brings the app forward; "dry" shows each step as a plan and clicks nothing; "guide"
         shows the user where to click so they do it themselves. Refused while another task runs,
         whoever started it. End with finish. The task is ended when you disconnect,
         and 30 seconds after you cancel a call unless you make another; then call begin again.
@@ -137,9 +141,12 @@ def _add_handoff_tools(server: FastMCP, remote: RemoteControl) -> None:
         done in plain words, as you would to a person, e.g. "Export the open report
         as a PDF to the Desktop".
 
-        mode: "act" does the task; "dry" plans it without clicking or typing and
-        returns the steps it would take; "guide" shows the user each step to do
-        themselves.
+        mode: "act" does the task; "background" does it too, but leaves the app where it is,
+        so the user can go on working. A step that needs the real mouse or keyboard still
+        brings its app forward, and questions still wait for the user in the overlay. wait
+        does not choose it: that only says whether this call waits. "dry" plans the task
+        without clicking or typing and returns the steps it would take; "guide" shows the
+        user each step to do themselves.
 
         When it asks before a step is up to the user's Normal or Safe mode. Its
         questions are answered by the user in the overlay, not by you, so a run
@@ -177,7 +184,7 @@ def build_server(remote: RemoteControl, tool_set: frozenset[str]) -> FastMCP:
     async def task_status() -> dict[str, Any]:
         """Report the task openSkydive is running, or the last one it ran.
 
-        Gives the task id, its phase (working, waiting_for_user, paused, done,
+        Gives the task id, the mode it runs in, its phase (working, waiting_for_user, paused, done,
         failed, stopped, lost, or idle when nothing has run), the titles of the
         steps so far, and the summary or failure. "waiting_for_user" means the user
         has a question to answer in the overlay; "waiting_for" says which. Of a task

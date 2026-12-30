@@ -15,6 +15,12 @@ describe("routeRemote", () => {
     ]);
   });
 
+  it.each([["run_task", "submit"], ["drive", "drive"]] as const)("starts a %s in Background when asked to", (type, starts) => {
+    expect(routeRemote({ type, text: "Export it", mode: "background" }, initialState(), false).at(-1)).toEqual({
+      type: starts, text: "Export it", mode: "background",
+    });
+  });
+
   it("starts fresh even when a finished task is still on screen", () => {
     expect(routeRemote({ type: "run_task", text: "x", mode: "act" }, done, false)[0]).toEqual({ type: "dismiss" });
   });

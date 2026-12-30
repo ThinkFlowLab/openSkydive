@@ -23,6 +23,22 @@ def test_thinking_for_a_new_task_starts_it():
     assert state.busy
 
 
+def test_an_accepted_task_says_its_mode_until_it_ends_and_to_the_end():
+    state = after(event("thinking"))
+    state.accepted("t1", "background")
+    assert state.current.as_dict() == {"task": "t1", "mode": "background", "phase": "working", "steps": []}
+    state.apply(event("done", summary="Saved", steps=0))
+    assert state.current.as_dict()["mode"] == "background"
+
+
+def test_a_task_that_goes_on_after_its_end_no_longer_says_the_mode_it_was_accepted_in():
+    state = RemoteState()
+    state.accepted("t1", "background")
+    for item in (event("thinking"), event("done", summary="Saved", steps=0), event("thinking")):
+        state.apply(item)
+    assert state.current.as_dict() == {"task": "t1", "phase": "working", "steps": []}
+
+
 def test_steps_are_collected_by_title_in_order():
     state = after(event("thinking"), event("step", n=1, title="Reading the window", dry=False),
                   event("thinking"), event("step", n=2, title="Clicking Export", dry=False))
@@ -102,19 +118,19 @@ def test_a_task_first_seen_part_way_is_followed():
 
 def test_an_accepted_task_is_known_before_its_first_event():
     state = RemoteState()
-    view = state.accepted("t1")
+    view = state.accepted("t1", "act")
     assert view is state.task("t1") is state.current
-    assert view.as_dict() == {"task": "t1", "phase": "working", "steps": []} and state.busy
+    assert view.as_dict() == {"task": "t1", "mode": "act", "phase": "working", "steps": []} and state.busy
 
 
 def test_accepting_a_task_already_under_way_keeps_what_is_known_of_it():
     state = after(event("thinking"), event("step", n=1, title="Reading the window", dry=False))
-    assert state.accepted("t1").steps == ["Reading the window"]
+    assert state.accepted("t1", "act").steps == ["Reading the window"]
 
 
 def test_the_first_events_of_an_accepted_task_carry_on_from_it():
     state = RemoteState()
-    view = state.accepted("t1")
+    view = state.accepted("t1", "act")
     state.apply(event("thinking"))
     state.apply(event("step", n=1, title="Reading the window", dry=False))
     assert view.steps == ["Reading the window"] and state.task("t1") is view

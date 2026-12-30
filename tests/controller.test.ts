@@ -293,7 +293,7 @@ describe("Controller", () => {
     });
 
     /** The person keeps `mine`; another agent asks for a task in `theirs`, which this runs. */
-    const agentRuns = (mine: OverlayMode, theirs: Mode, type: "run_task" | "drive" = "run_task"): string => {
+    const agentRuns = (mine: OverlayMode, theirs: OverlayMode, type: "run_task" | "drive" = "run_task"): string => {
       remote.handle({ type: "setMode", mode: mine });
       for (const intent of routeRemote({ type, text: "Export the ledger", mode: theirs, request: "q1" }, remote.current, false)) remote.handle(intent);
       return last().task as string;
@@ -316,6 +316,20 @@ describe("Controller", () => {
         expect(transport.sent.at(-1)).toMatchObject({ type: "start", ...own });
       },
     );
+
+    it.each(["run_task", "drive"] as const)("in Act mode of the person runs a %s in Background when the agent asks for it", (type) => {
+      const task = agentRuns("act", "background", type);
+      expect(transport.sent.at(-1)).toMatchObject({ task, mode: "act", background: true });
+      transport.deliver({ type: "done", task, summary: "ok", steps: 0 });
+      expect(last().mode).toBe("act");
+    });
+
+    it.each<OverlayMode>(["act", "background", "dry", "guide"])("retried after it failed in Background runs in the person's %s mode", (mine) => {
+      transport.deliver({ type: "failed", task: agentRuns(mine, "background"), reason: "No Export button", detail: "" });
+      remote.handle({ type: "retry" });
+      expect(transport.sent.at(-1)).toMatchObject({ type: "start", text: "Export the ledger", ...agentMode(mine) });
+      expect("background" in transport.sent.at(-1)!).toBe(mine === "background");
+    });
 
     it.each<[OverlayMode, Mode, Mode]>([["dry", "act", "dry"], ["act", "dry", "dry"], ["act", "guide", "guide"], ["act", "act", "act"], ["guide", "act", "guide"]])(
       "retried in %s mode of the person after it failed in %s, runs in %s",

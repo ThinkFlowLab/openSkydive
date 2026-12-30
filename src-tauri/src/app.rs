@@ -372,9 +372,10 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
         || bar_focused(&app),
         crate::focus::linux::transfer,
     );
+    let accepted = command.remote.as_ref().map(|(task, _)| remote::accepted(task, &line));
     let _ = core.commands.lock().unwrap().send(line);
-    if let Some((task, (reply, stays))) = command.remote {
-        reply.send(&serde_json::json!({ "type": "accepted", "task": task }).to_string());
+    if let (Some((task, (reply, stays))), Some(accepted)) = (command.remote, accepted) {
+        reply.send(&accepted);
         core.callers.lock().unwrap().began(&task, reply.caller, stays, Instant::now());
         end_left_task(&core); // the agent may be gone by now
     }

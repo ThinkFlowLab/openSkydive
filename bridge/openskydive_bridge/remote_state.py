@@ -30,6 +30,7 @@ class TaskView:
     failure: str | None = None
     waiting_for: str | None = None
     blocked: str | None = None
+    mode: str | None = None  # as the app started it; None for a task the person started or continued
 
     @property
     def finished(self) -> bool:
@@ -39,6 +40,7 @@ class TaskView:
         optional = {"summary": self.summary, "failure": self.failure, "waiting_for": self.waiting_for, "blocked": self.blocked}
         return {
             "task": self.id,
+            **({"mode": self.mode} if self.mode is not None else {}),
             "phase": self.phase,
             "steps": list(self.steps),
             **{name: value for name, value in optional.items() if value is not None},
@@ -82,9 +84,11 @@ class RemoteState:
             return
         handler(self._view(task_id), event)
 
-    def accepted(self, task_id: str) -> TaskView:
-        """The app took a task up under this id; its events may not have begun yet."""
-        return self._view(task_id)
+    def accepted(self, task_id: str, mode: str | None) -> TaskView:
+        """The app took a task up under this id, in this mode; its events may not have begun yet."""
+        view = self._view(task_id)
+        view.mode = mode
+        return view
 
     def lost(self) -> None:
         """The app went away: whatever was running can no longer be followed."""
@@ -107,7 +111,7 @@ class RemoteState:
 
     def _thinking(self, view: TaskView, event: Mapping[str, Any]) -> None:
         if view.finished:
-            view.steps, view.summary, view.failure, view.blocked = [], None, None, None
+            view.steps, view.summary, view.failure, view.blocked, view.mode = [], None, None, None, None
         if view.phase != PAUSED:
             view._move(WORKING)
 

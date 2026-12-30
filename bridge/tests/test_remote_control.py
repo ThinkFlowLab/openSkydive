@@ -25,10 +25,35 @@ async def test_a_task_that_is_not_waited_for_returns_its_id_at_once():
     async with FakeApp() as app:
         remote = control(app)
         assert await remote.run_task("Export this report", mode="dry", wait=False) == {
-            "task": "app-1", "phase": "working", "steps": [],
+            "task": "app-1", "mode": "dry", "phase": "working", "steps": [],
         }
         assert app.received == [{"type": "run_task", "text": "Export this report", "mode": "dry"}]
         await remote.close()
+
+
+async def test_a_background_task_is_asked_for_and_reported_as_one():
+    async with FakeApp() as app:
+        remote = control(app)
+        await remote.run_task("Export this report", mode="background", wait=False)
+        assert app.received == [{"type": "run_task", "text": "Export this report", "mode": "background"}]
+        assert (await remote.task_status())["mode"] == "background"
+        await remote.close()
+
+
+async def test_a_task_driven_in_background_is_asked_for_and_reported_as_one():
+    async with FakeApp() as app:
+        remote, started = await begun(app, mode="background")
+        assert started == {"task": "app-1", "mode": "background", "phase": "working"}
+        assert app.received == [{"type": "begin", "text": "Mail the report to Dana", "mode": "background"}]
+        assert (await remote.task_status())["mode"] == "background"
+        await remote.close()
+
+
+async def test_background_cannot_be_set_for_the_persons_own_tasks():
+    remote = RemoteControl(absent)
+    with pytest.raises(BadRequest) as error:
+        await remote.set_mode("background")
+    assert str(error.value) == "Unknown mode 'background'. Use act, dry or guide."
 
 
 async def test_a_waited_task_returns_its_outcome_summary_and_steps():
@@ -41,7 +66,7 @@ async def test_a_waited_task_returns_its_outcome_summary_and_steps():
         assert not running.done()
         await app.done("Saved Q3-revenue.pdf to Desktop", steps=2)
         assert await asyncio.wait_for(running, 2) == {
-            "task": "app-1",
+            "task": "app-1", "mode": "act",
             "outcome": "done",
             "steps": ["Reading the window", "Clicking Export"],
             "summary": "Saved Q3-revenue.pdf to Desktop",
@@ -56,7 +81,7 @@ async def test_a_waited_task_that_fails_returns_what_went_wrong():
         await until(lambda: app.busy)
         await app.emit("failed", reason="Couldn't find Export in Ledger", detail="nothing changed")
         assert await asyncio.wait_for(running, 2) == {
-            "task": "app-1", "outcome": "failed", "steps": [],
+            "task": "app-1", "mode": "act", "outcome": "failed", "steps": [],
             "failure": "Couldn't find Export in Ledger (nothing changed)",
         }
         await remote.close()
@@ -159,7 +184,7 @@ async def test_it_does_not_matter_whether_the_answer_or_the_first_event_comes_fi
         await app.step(1, "Clicking Export")
         await app.done("Saved", steps=1)
         assert await asyncio.wait_for(running, 2) == {
-            "task": "app-1", "outcome": "done", "steps": ["Clicking Export"], "summary": "Saved",
+            "task": "app-1", "mode": "act", "outcome": "done", "steps": ["Clicking Export"], "summary": "Saved",
         }
         await remote.close()
 
@@ -194,7 +219,7 @@ async def test_waiting_gives_up_after_the_time_limit_with_the_status_so_far():
         await app.step(1, "Reading the window")
         await app.emit("confirm", id="c1", question="Send this reply to Mara?", allow="Send")
         assert await asyncio.wait_for(running, 2) == {
-            "task": "app-1",
+            "task": "app-1", "mode": "act",
             "outcome": "still_running",
             "phase": "waiting_for_user",
             "steps": ["Reading the window"],
@@ -212,7 +237,7 @@ async def test_the_app_going_away_ends_the_wait_with_the_task_lost():
         await app.step(1, "Reading the window")
         await app.drop_clients()
         assert await asyncio.wait_for(running, 2) == {
-            "task": "app-1", "outcome": "lost", "steps": ["Reading the window"],
+            "task": "app-1", "mode": "act", "outcome": "lost", "steps": ["Reading the window"],
             "failure": "The connection to openSkydive was lost",
         }
         await remote.close()
@@ -233,7 +258,7 @@ async def test_status_shows_a_running_task_and_what_it_waits_for():
         await app.emit("confirm", id="c1", question="Send this reply to Mara?", allow="Send")
         await until(lambda: remote.state.current.phase == "waiting_for_user")
         assert await remote.task_status() == {
-            "task": "app-1", "phase": "waiting_for_user", "steps": ["Reading the window"],
+            "task": "app-1", "mode": "act", "phase": "waiting_for_user", "steps": ["Reading the window"],
             "waiting_for": "Send this reply to Mara?",
         }
         await remote.close()
@@ -246,7 +271,7 @@ async def test_status_keeps_the_last_task_after_it_finished():
         await until(lambda: app.busy)
         await app.done("Saved", steps=0)
         await running
-        assert await remote.task_status() == {"task": "app-1", "phase": "done", "steps": [], "summary": "Saved"}
+        assert await remote.task_status() == {"task": "app-1", "mode": "act", "phase": "done", "steps": [], "summary": "Saved"}
         await remote.close()
 
 
@@ -271,7 +296,7 @@ async def test_stop_asks_the_app_and_reports_the_task_stopped():
     async with FakeApp() as app:
         remote = control(app)
         await remote.run_task("Export this report", wait=False)
-        assert await remote.stop() == {"task": "app-1", "phase": "stopped", "steps": []}
+        assert await remote.stop() == {"task": "app-1", "mode": "act", "phase": "stopped", "steps": []}
         assert app.received[-1] == {"type": "stop"}
         await remote.close()
 
@@ -332,9 +357,10 @@ async def test_an_unknown_mode_is_refused_before_anything_is_sent():
         remote = control(app)
         with pytest.raises(BadRequest) as error:
             await remote.set_mode("fly")
-        with pytest.raises(BadRequest):
-            await remote.run_task("Export this report", mode="fly")
         assert str(error.value) == "Unknown mode 'fly'. Use act, dry or guide."
+        with pytest.raises(BadRequest) as error:
+            await remote.run_task("Export this report", mode="fly")
+        assert str(error.value) == "Unknown mode 'fly'. Use act, background, dry or guide."
         assert app.first_lines == []
 
 
@@ -580,7 +606,7 @@ async def test_a_task_reaches_the_caller_with_no_key_and_no_users_folder_in_its_
         await app.emit("failed", reason="Couldn't upload", detail=f"C:\\Users\\Mara Lee\\key.txt held {KEY_SHAPED}")
         result = await asyncio.wait_for(running, 2)
         assert result == {
-            "task": "app-1", "outcome": "failed", "steps": ["Opening ~/Documents/Q3 report.pdf"],
+            "task": "app-1", "mode": "act", "outcome": "failed", "steps": ["Opening ~/Documents/Q3 report.pdf"],
             "failure": "Couldn't upload (~\\key.txt held [redacted])",
         }
         text = str(result) + str(status)

@@ -1,14 +1,14 @@
 import type { Intent } from "./intent";
 import { isRunning, takesRequest, type OverlayState } from "./overlayState";
-import type { Mode } from "./protocol";
+import type { Mode, OverlayMode } from "./protocol";
 
 /**
  * A request from another agent, passed on by the core. `request` names one that waits for the overlay: its start
  * brings the id back, or the overlay says it could not take it up.
  */
 export type RemoteRequest =
-  | { type: "run_task"; text: string; mode: Mode; request?: string }
-  | { type: "drive"; text: string; mode: Mode; request?: string }
+  | { type: "run_task"; text: string; mode: OverlayMode; request?: string }
+  | { type: "drive"; text: string; mode: OverlayMode; request?: string }
   | { type: "stop" }
   | { type: "set_mode"; mode: Mode; request?: string };
 
