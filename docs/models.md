@@ -120,6 +120,8 @@ ollama pull qwen3.5:9b
 
 Then pick **Ollama** in **Settings → Models** and choose **Save**; `qwen3.5:9b` is filled in.
 
+[MiniCPM-o 5.5](minicpm.md) is an experimental local model that also hears you. It is not in Settings and does not work well yet.
+
 Limits of local models:
 
 - **Keep tasks short.** In the form task, one run left the form unfinished and another kept clicking after the
