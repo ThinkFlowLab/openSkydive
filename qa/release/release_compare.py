@@ -3,7 +3,7 @@
     python qa/release/release_compare.py --last COMMIT PYTHON --new COMMIT PYTHON --out DIR --summary FILE
 
 PYTHON is the bridge environment of that version, with its own driver. The model key comes from OPENROUTER_API_KEY.
-It takes the desktop and calls a paid model. A run that the provider or the desktop spoiled is repeated once.
+It takes the desktop and calls a paid model. A run that the provider or the setup spoiled is repeated once.
 Exit code: 0 not worse, 1 worse or no result.
 """
 
@@ -32,6 +32,9 @@ Verdict = Literal["fine", "worse", "no result"]
 # Counted runs in each start of run_demo.py. The new version is in the middle: a machine that gets slower slows both.
 PASSES: tuple[tuple[Side, int], ...] = (("last", 3), ("new", WARM), ("last", 2))
 NAMES: dict[Side, str] = {"last": "last release", "new": "new version"}
+NOT_READY, NOT_ANSWERED = "the app was not ready before the task", "a model call was not answered in full"
+PAUSED, OUT_OF_TIME = "the task was paused", "the time ran out during a model call"
+REPEATED = frozenset({NOT_READY, NOT_ANSWERED})  # the version itself can cause the other two
 HEADLINES: dict[Verdict, str] = {"fine": "not worse", "worse": "WORSE", "no result": "NO RESULT"}
 WORDS: dict[Reason, str] = {"right": "fewer right runs", "time": "slower", "calls": "more model calls"}
 
@@ -124,8 +127,10 @@ def read_pass(version: Version, out: Path, exit_code: int) -> Pass:
 def _spoiled_by(run: dict, calls: Sequence[dict]) -> str:
     """Why this run says nothing about the version; empty when it counts."""
     if not run["valid"]:
-        return "the task was paused" if run.get("paused") else "the app was not ready before the task"
-    return "" if _answered(calls, bool(run["ok"])) else "the model's provider did not answer"
+        return PAUSED if run.get("paused") else NOT_READY
+    if _answered(calls, bool(run["ok"])):
+        return ""
+    return OUT_OF_TIME if run.get("ending") == "timeout" else NOT_ANSWERED
 
 
 def _answered(calls: Sequence[dict], ok: bool) -> bool:
@@ -155,7 +160,7 @@ def compare(last: Version, new: Version, items: Sequence[str], run: Runner, out:
 
 def started(version: Version, items: Sequence[str], warm: int, run: Runner, folder: Path) -> Pass:
     one = read_pass(version, folder, run(version, items, warm, folder))
-    if one.spoiled and _finished(one, items, warm):
+    if one.spoiled and all(why in REPEATED for _, why in one.spoiled) and _finished(one, items, warm):
         return _repeated(one, version, run, folder.with_name(f"{folder.name}-again"))
     return one
 
@@ -206,10 +211,11 @@ def summary(report: Report) -> str:
     passes = [one for _, one in report.passes]
     answered = sum((one.hosts for one in passes), Counter[str]())
     hosts = ", ".join(f"{host} {calls}" for host, calls in answered.most_common())
+    repeats = "".join(f"{line}\n\n" for line in _spoiled_runs(report))
     head = (f"## Release check on {sys.platform}: {HEADLINES[report.verdict]}\n\n"
             f"Last release `{report.last.commit[:8]}`, new version `{report.new.commit[:8]}`, model `{report.new.model}`. "
             f"Model time {sum(one.model_s for one in passes):.0f} s, cost ${sum(one.usd for one in passes):.3f}. "
-            f"Answered by: {hosts or 'nobody'}.\n\n{_spoiled_runs(report)}"
+            f"Answered by: {hosts or 'nobody'}.\n\n{repeats}"
             "| Task | Version | Right | Seconds, each run | Median s | Model calls | Result |\n"
             "|---|---|---|---|---|---|---|\n")
     return head + "".join(f"| {task.name} | last | {_numbers(task.old)} | |\n"
@@ -217,21 +223,25 @@ def summary(report: Report) -> str:
                           for task in report.tasks)
 
 
-def _spoiled_runs(report: Report) -> str:
-    said = [f"{when}: {name}, {NAMES[side]}: {reason}.\n\n" for side, one in report.passes
-            for when, found in (("Repeated once", one.repeated), ("Spoiled again" if one.repeated else "Spoiled", one.spoiled))
-            for name, reason in found]
-    return "".join(said)
+def _spoiled_runs(report: Report) -> list[str]:
+    said: list[str] = []
+    for side, one in report.passes:
+        for when, found in (("Repeated once", one.repeated), ("Spoiled again" if one.repeated else "Spoiled", one.spoiled)):
+            said += [f"{when}: {name}, {NAMES[side]}: {reason}{f' ({runs} runs)' if runs > 1 else ''}."
+                     for (name, reason), runs in Counter(found).items()]
+    return said
 
 
 def _result(task: Task) -> str:
     return f"{task.verdict}: {task.why}" if task.why else task.verdict
 
 
-def _annotation(report: Report) -> str:
-    """The line that GitHub shows at the top of the run's page."""
-    tasks = "; ".join(f"{task.name} ({task.why})" for task in report.tasks if task.verdict == report.verdict)
-    return f"::error title=Release check on {sys.platform}::{HEADLINES[report.verdict]}: {tasks}"
+def annotations(report: Report) -> list[str]:
+    """The lines that GitHub shows at the top of the run's page: what makes the job red, and what was repeated."""
+    title = f"title=Release check on {sys.platform}"
+    tasks = "; ".join(f"{task.name} ({_result(task)})" for task in report.tasks if task.verdict != "fine")
+    red = [f"::error {title}::{HEADLINES[report.verdict]}: {tasks}"] if tasks else []
+    return red + [f"::warning {title}::{line}" for line in _spoiled_runs(report)]
 
 
 def _numbers(runs: Sequence[Run]) -> str:
@@ -262,10 +272,9 @@ def main() -> int:
     print(text)
     with args.summary.open("a", encoding="utf-8") as file:
         file.write(text)
-    if report.ok:
-        return 0
-    print(_annotation(report))
-    return 1
+    for line in annotations(report):
+        print(line)
+    return 0 if report.ok else 1
 
 
 if __name__ == "__main__":

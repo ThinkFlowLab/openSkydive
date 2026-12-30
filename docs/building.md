@@ -122,9 +122,10 @@ with scripted steps of the selected commit. A failure stops that job before the 
 `-f system=windows` for Windows or `-f system=all` for all three systems. The default is Linux.
 The last release and the selected commit run on the same machine in turn: the release, the commit, the release. Each task
 gets five counted runs per version, and an uncounted cold run at each of the three starts. A full run is 78 attempts per
-system, 234 across all three. A run says nothing about a version when the model's provider did not answer, the task was
-paused or the app was not ready. The job repeats such a run once, for either version, and the summary names it. It never repeats
-a run because its answer was wrong or slow. The job ends after the first start in which a run is missing or spoiled twice.
+system, 234 across all three. The job repeats a run once, for either version, when a model call was not answered in full or
+the app was not ready before the task. The summary and the top of the run's page name each repeat. It never repeats a run
+that was wrong, slow, out of time or paused, because the version itself can cause that. The job ends after the first start in
+which a run is missing, paused, cut off by the time limit during a model call, or spoiled twice.
 
 A task is worse when one of these is true and chance does not explain it:
 
@@ -141,8 +142,9 @@ the times in the summary too.
 A red job says at the top of the run's page which of two things it found:
 
 - WORSE: a task is worse, as above
-- NO RESULT: a version did not finish its runs, a run was spoiled twice, the two versions use different models, or neither
-  version got a task right. This says nothing about the new version, and the job needs another run
+- NO RESULT: a version did not finish its runs, a run was paused, cut off or spoiled twice, the two versions use different
+  models, or neither version got a task right. Check first whether the new version crashed or paused itself. If not, run the
+  job again
 
 The artifact `release-check-<system>` has `speed-profile.html`: where each version's seconds went, how long each kind of
 action took, and every step of each run. The folder `background` has the files of the Background mode check.

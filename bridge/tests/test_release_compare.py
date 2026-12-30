@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +19,7 @@ from release_compare import ITEMS, PASSES, WARM, Version, command, compare, defa
 
 LAST = Version(commit="aaa", python=Path("/last/python"), model="m")
 NEW = Version(commit="bbb", python=Path("/new/python"), model="m")
+CUT = {"status": None, "failed": "IncompleteRead"}
 NEVER: Mapping[int, Sequence[str]] = {}
 TURNS = [("aaa", 3), ("bbb", 5), ("aaa", 2)]
 
@@ -115,7 +117,7 @@ def test_a_version_that_does_not_start_ends_the_check(tmp_path: Path, broken: st
     assert desktop.passes == TURNS[:passes]
 
 
-PROVIDER = "the model's provider did not answer"
+PROVIDER = "a model call was not answered in full"
 
 
 @pytest.mark.parametrize(("turn", "commit", "side"), [(0, "aaa", "last release"), (1, "bbb", "new version")])
@@ -124,6 +126,7 @@ def test_a_spoiled_run_is_repeated_once_and_the_check_goes_on(tmp_path: Path, tu
     report = compare(LAST, NEW, ["calc", "form"], desktop, tmp_path)
     assert desktop.passes == [*TURNS[:turn + 1], (commit, 1), *TURNS[turn + 1:]]
     assert desktop.items[turn + 1] == ("form",)
+    assert (tmp_path / f"{turn + 1}-{'last' if turn == 0 else 'new'}-again" / "runs.jsonl").is_file()
     assert report.ok and all(len(task.old) == len(task.new) == WARM for task in report.tasks)
     assert f"Repeated once: form, {side}: {PROVIDER}." in summary(report)
 
@@ -171,16 +174,45 @@ def test_a_start_that_failed_is_not_repeated(tmp_path: Path) -> None:
     assert f"Spoiled: calc, last release: {PROVIDER}." in summary(report) and "Repeated" not in summary(report)
 
 
-@pytest.mark.parametrize(("record", "why"), [
-    ({"valid": False, "paused": "you moved the mouse"}, "the task was paused"),
-    ({"valid": False, "paused": None}, "the app was not ready before the task"),
-])
-def test_a_run_spoiled_by_the_setup_says_so(tmp_path, record, why):
-    run = {"item": "calc", "cold": False, "ok": False, "wall_s": 9.0, "start": 1.0, "end": 10.0, **record}
-    (tmp_path / "runs.jsonl").write_text(json.dumps(run))
-    (tmp_path / "proxy.jsonl").write_text(json.dumps({"start": 2.0, "status": 200}))
-    one = read_pass(NEW, tmp_path, 0)
-    assert one.spoiled == [("calc", why)] and not one.runs["calc"][0].valid
+@pytest.mark.parametrize(("record", "why", "starts"), [
+    ({"valid": False, "paused": None, "ending": "done"}, "the app was not ready before the task", 2),
+    ({"valid": True, "paused": None, "ending": "failed"}, PROVIDER, 2),
+    ({"valid": False, "paused": "you moved the mouse", "ending": "stopped"}, "the task was paused", 1),
+    ({"valid": True, "paused": None, "ending": "timeout"}, "the time ran out during a model call", 1),
+], ids=["not ready", "not answered", "paused", "timeout"])
+def test_only_what_the_version_cannot_cause_is_repeated(tmp_path, record, why, starts):
+    """A version that pauses itself or is too slow must not get a second chance."""
+    folders: list[Path] = []
+
+    def desktop(version: Version, items: Sequence[str], warm: int, out: Path) -> int:
+        folders.append(out)
+        out.mkdir()
+        run = {"item": "calc", "cold": False, "ok": False, "wall_s": 9.0, "start": 1.0, "end": 10.0, **record}
+        (out / "runs.jsonl").write_text(json.dumps(run))
+        (out / "proxy.jsonl").write_text(json.dumps({"start": 2.0, "status": 200}) + "\n" + json.dumps({"start": 3.0, **CUT}))
+        return 0
+
+    one = release_compare.started(NEW, ["calc"], 1, desktop, tmp_path / "2-new")
+    assert len(folders) == starts and one.spoiled == [("calc", why)] and not one.runs["calc"][0].valid
+
+
+def test_a_repeat_that_fails_gives_no_result(tmp_path: Path) -> None:
+    desktop = Desktop({}, "", {0: ["calc"]})
+    report = compare(LAST, NEW, ["calc"], lambda *given: desktop(*given) + (len(desktop.passes) == 2), tmp_path)
+    assert desktop.passes == [("aaa", 3), ("aaa", 1)]
+    assert report.verdict == "no result" and "exit code 1" in report.tasks[0].why
+
+
+def test_the_run_page_names_every_task_that_is_not_fine_and_every_repeat() -> None:
+    right, wrong = Run(ok=True, valid=True, wall_s=9, calls=4, model="m"), Run(ok=False, valid=True, wall_s=9, calls=4, model="m")
+    tasks = [release_compare.judged(name, old, new) for name, old, new in (
+        ("calc", [right] * 5, [right] * 5), ("form", [right] * 5, [wrong] * 5), ("inbox", [wrong] * 5, [wrong] * 5))]
+    one = release_compare.Pass({}, 0, 0, Counter(), 0, {}, [("form", PROVIDER), ("form", PROVIDER)])
+    lines = release_compare.annotations(release_compare.Report(LAST, NEW, tasks, [("new", one)]))
+    title = f"title=Release check on {sys.platform}"
+    assert lines == [f"::error {title}::WORSE: form (worse: fewer right runs); inbox (no result: neither version got it right)",
+                     f"::warning {title}::Repeated once: form, new version: {PROVIDER} (2 runs)."]
+    assert release_compare.annotations(release_compare.Report(LAST, NEW, tasks[:1], [])) == []
 
 
 def test_a_worse_task_is_named_although_another_has_no_result() -> None:
@@ -196,7 +228,6 @@ def test_a_start_without_runs_ends_the_check_although_it_reports_success(tmp_pat
     assert not report.ok and "last release: 0 of 5 valid runs;" in report.tasks[0].why and desktop.passes == TURNS[:1]
 
 
-CUT = {"status": None, "failed": "IncompleteRead"}
 
 
 @pytest.mark.parametrize(("calls", "ok", "valid"), [
@@ -263,7 +294,7 @@ def test_the_command_ends_with_the_verdict_and_adds_it_to_the_summary_file(tmp_p
     assert desktop.passes == TURNS and set(desktop.items) == {("calc",)}
     text, _, annotation = capsys.readouterr().out.partition("::error ")
     assert summary_file.read_text(encoding="utf-8") == "before\n" + text.removesuffix("\n")
-    assert annotation == ("" if code == 0 else f"title=Release check on {sys.platform}::WORSE: calc (slower)\n")
+    assert annotation == ("" if code == 0 else f"title=Release check on {sys.platform}::WORSE: calc (worse: slower)\n")
 
 
 @pytest.mark.parametrize("missing", ["--last", "--new", "--out", "--summary"])
