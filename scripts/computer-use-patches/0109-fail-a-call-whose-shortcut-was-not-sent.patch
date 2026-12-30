@@ -12,9 +12,13 @@ What: a shortcut that never reached a window could look like a success, in two w
      ended the code, or another refusal, gets the same lists. An app is named by its name, at most 40 characters of it, or
      as the code called it while the driver has not found it yet. A window that is not a number, a window title and a
      shortcut that cannot be read are not repeated in the lists. Each list has at most 8 entries and then a count.
-     Not covered: a plain key, such as an Escape that the code can do without; a shortcut written without a plus; a key for
-     an element that was found by its visible text only, which takes none; a caught error that leaves open whether the
-     shortcut was sent, when no other was refused; a cancelled call, whose answer the host writes.
+     openSkydive's own quick shortcuts on macOS and Linux catch a refusal and press once more in the same call (_retry_press
+     in the bridge's instant.py). Such a call is an error here too. Their script prints how it ended, and the bridge goes by
+     that line and not by this error (_came_to_its_end in instant_agent.py), so a tab that did open is told as opened.
+     Not covered: a plain key, such as an Escape that the code can do without; a shortcut written without a plus; a shortcut
+     given as a list or as bytes, or under a wrong name (keys="ctrl+s"); a key for an element that was found by its visible
+     text only, which takes none; a caught error that leaves open whether the shortcut was sent, when no other was refused;
+     a cancelled call, whose answer the host writes.
 Default behaviour changed: yes, as above. No key is sent that was not sent before.
 Systems: 1 on Windows, 2 on all three.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
@@ -98,7 +102,7 @@ index 72badc4..62728d2 100644
  
 diff --git a/computer_use_engine/session/unsent_keys.py b/computer_use_engine/session/unsent_keys.py
 new file mode 100644
-index 0000000..5ddcfbd
+index 0000000..f688cef
 --- /dev/null
 +++ b/computer_use_engine/session/unsent_keys.py
 @@ -0,0 +1,95 @@
@@ -146,14 +150,14 @@ index 0000000..5ddcfbd
 +    """Around a ``press_key(self, key)``. A plain key is left out: code often tries one, such as Escape, that it can do without."""
 +
 +    @wraps(press)
-+    async def pressed(self: Any, key: object, **options: object) -> Any:  # any handle, and what its method returns
++    async def pressed(self: Any, key: object, *more: object, **options: object) -> Any:  # any handle, and what its method returns
 +        if _presses is None or not isinstance(key, str) or "+" not in key[:-1]:
-+            return await press(self, key, **options)
++            return await press(self, key, *more, **options)
 +        noting = _Pressed(key, self, _window(options.get("window")))
 +        _presses.append(noting)
 +        started = False
 +        try:
-+            pressing = press(self, key, **options)
++            pressing = press(self, key, *more, **options)
 +            started = True  # what it raises before this is about its arguments
 +            result = await pressing
 +        except Exception as error:
@@ -327,10 +331,10 @@ index ffab5bc..3a459bf 100644
              SecretTextTaken();
 diff --git a/tests/unit_tests/test_unsent_keys.py b/tests/unit_tests/test_unsent_keys.py
 new file mode 100644
-index 0000000..b661e99
+index 0000000..eefe87b
 --- /dev/null
 +++ b/tests/unit_tests/test_unsent_keys.py
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,398 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""A refused shortcut makes its call fail, whatever the call's code does after it, and the answer names what was sent."""
@@ -660,8 +664,10 @@ index 0000000..b661e99
 +    assert listed(result, NOT_SENT) == "ctrl+s to Editor, window 99." + WENT_ON
 +
 +
-+def test_a_press_with_a_wrong_argument_was_not_sent():
-+    _, [result] = runs(caught('computer.app("Mail").press_key("ctrl+s", windw=3)'), refusals={})
++@pytest.mark.parametrize("arguments", ("windw=3", "3", "3, observe='none'", "3, 4"))
++def test_a_press_with_a_wrong_argument_was_not_sent(arguments):
++    pressed, [result] = runs(caught(f'computer.app("Mail").press_key("ctrl+s", {arguments})'), refusals={})
++    assert pressed == [] and result.get("isError") is True
 +    assert "TypeError: " in said(result) and listed(result, NOT_SENT) == "ctrl+s to Mail." + WENT_ON
 +    _, [result] = runs(caught('computer.app("Mail").press_key("ctrl+s", windw=3)') + CAUGHT, refusals={"ctrl+End": 1})
 +    assert listed(result, MAY) is None and listed(result, SENT) is None
