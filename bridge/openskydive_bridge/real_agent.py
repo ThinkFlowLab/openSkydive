@@ -50,6 +50,7 @@ from .restart import Refresher, with_apps
 from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
 from .screen_text import recognizer
 from .screenshot_budget import ScreenshotBudget
+from .task_outcome import app_step
 from .undo_log import typed_fields
 from . import undo_recording
 from .undo_recording import Recording
@@ -907,6 +908,8 @@ class RealAgent:
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._pictures.given(code, names_before, outcome, session)
                 self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
+                if getattr(outcome, "success", False) and (request := getattr(self._authorize, "app_request", "")):
+                    _with_note(outcome, app_step(request, _content(outcome))[1], after=True)
             if told:
                 note = RENUMBERED_SAID if note is None else f"{note} {RENUMBERED_SAID}"
             if (not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get()

@@ -19,6 +19,11 @@ def use_proxy(monkeypatch, port: int, socks: str = "http") -> None:
     for name in ("http_proxy", "https_proxy", "all_proxy", "ws_proxy", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
         monkeypatch.delenv(name.upper(), raising=False)
+    if socks == "all":
+        monkeypatch.delenv("socks_proxy", raising=False)
+        monkeypatch.delenv("SOCKS_PROXY", raising=False)
+        monkeypatch.setenv("ALL_PROXY", f"socks5h://127.0.0.1:{port}")
+        return
     monkeypatch.setenv("socks_proxy", f"{socks}://127.0.0.1:{port}")  # "http" is macOS' form, "socks" Windows'
     monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{port}")  # proxy tools set both; SOCKS is the one taken
 
@@ -31,7 +36,7 @@ def reach(monkeypatch, port: int) -> None:
         live_openai_realtime.OpenAIRealtime(env, url) if provider == "openai" else build(env, provider=provider)))
 
 
-@pytest.mark.parametrize("socks", ["http", "socks"])
+@pytest.mark.parametrize("socks", ["http", "socks", "all"])
 @pytest.mark.parametrize("provider", ["qwen", "openai", "qwen-omni"])
 async def test_a_voice_session_opens_through_a_socks_proxy(monkeypatch, provider, socks):
     async def accept(socket) -> None:
@@ -77,3 +82,20 @@ async def test_a_timeout_behind_a_proxy_names_the_proxy_too(monkeypatch):
         monkeypatch.setattr(voice_check, "LIMIT_S", 0.2)
         assert await voice_check.problem("qwen", ENV) == (
             "DashScope did not answer in time. Check the proxy this computer uses and the network, and try again.")
+
+
+@pytest.mark.parametrize("specific", ["wss", "https", "socks"])
+def test_all_proxy_does_not_override_a_voice_proxy(monkeypatch, specific):
+    monkeypatch.setattr("openskydive_bridge.voice_proxy.getproxies",
+                        lambda: {"all": "http://unused:1", specific: "http://specific:2"})
+    assert proxy_for("wss://voice.invalid") is True
+
+
+def test_all_proxy_honors_exceptions_and_never_takes_local_voice(monkeypatch):
+    proxy = "socks5h://proxy.invalid:1080"
+    monkeypatch.setattr("openskydive_bridge.voice_proxy.getproxies", lambda: {"all": proxy})
+    monkeypatch.setattr("openskydive_bridge.voice_proxy.proxy_bypass", lambda host: host in ("skip.invalid", "port.invalid:443"))
+    assert proxy_for("wss://voice.invalid") == proxy
+    assert proxy_for("wss://skip.invalid:9000") is None
+    assert proxy_for("wss://port.invalid") is True
+    assert proxy_for("ws://localhost:9000") is None
