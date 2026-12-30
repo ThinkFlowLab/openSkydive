@@ -94,7 +94,8 @@ OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/bridge_task.py --
 ```
 
 It runs twice, because the first run is a warm-up. `/tmp/minicpm/runs.jsonl` has one line for each run, and a second test in the same
-folder adds to it. `"ok": true` means that Calculator showed 84. On our Mac, with the Python of the installed app, the warm-up pressed wrong buttons until its three minutes were over. The second run was right after 90 s.
+folder adds to it. `"ok": true` means that Calculator showed 84. On our Mac, with the Python of the installed app, the warm-up pressed
+wrong buttons until its three minutes were over. The second run was right after 90 s.
 
 ### 4. Talk to it
 
@@ -114,7 +115,7 @@ OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/spoken.py --ear a
 
 `--tasks` takes the other sentences of [`spoken_tasks.py`](../qa/live/spoken_tasks.py) too. The script waits 100 s for a task, which is too
 short for this model's sums, and it cannot answer when a number is read back. The folder in `--out` must not exist yet. Our run of
-the command above was right, also with the Python of the installed app.
+the command above was right. It used the Python of the installed app too.
 
 ### If it does not work
 
