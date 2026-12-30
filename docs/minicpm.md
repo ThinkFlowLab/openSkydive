@@ -34,7 +34,7 @@ a [checkout](../CONTRIBUTING.md#set-up-a-checkout) and a bridge that a test scri
    [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop/blob/main/docs/local-o55.md) at `ws://127.0.0.1:8066/v1/realtime`.
    The model file has 21 GB. We ran CPM-o Desktop's engine and gateway from a script, and did not try its app. The server takes
    one session at a time.
-2. Run a test task. It opens Calculator and uses the mouse, so keep your hands off:
+2. Run a test task. Keep your hands off meanwhile: it opens Calculator and uses the mouse.
 
    ```bash
    OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/bridge_task.py --task calc --agent jiuwen --runs 1 --out /tmp/minicpm

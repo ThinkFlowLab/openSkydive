@@ -13,8 +13,6 @@ import ipaddress
 import json
 import logging
 import re
-import struct
-import zlib
 from array import array
 from collections.abc import Mapping
 from contextlib import suppress
@@ -37,7 +35,7 @@ URL_VARIABLE = "OPENSKYDIVE_MINICPM_URL"
 DEFAULT_URL = "ws://127.0.0.1:8066/v1/realtime"  # where CPM-o Desktop starts its local model
 OPEN_S = 120.0  # reading long instructions takes over 30 s on a Mac (CPM-o Desktop's guide)
 CLOSE_S = 2.0
-RELEASE_S = 10.0  # the server ends a session in about a second and turns the next one away until then
+RELEASE_LOOKS = 34  # the server ends a session in about a second and turns the next one away until then
 RELEASE_LOOK_S = 0.3
 RATE = 16000
 UNIT_BYTES = RATE * 2  # one second of 16-bit sound
@@ -57,20 +55,9 @@ _UNSURE = re.compile(r"\bNot run\b|Error\b|\bfailed\b|\brefused\b|^[~+]\s*(?:Reg
 _HARMLESS = frozenset({"look", "wait"})  # they change nothing, and show what is there when they run
 
 
-def _blank_picture() -> str:
-    """A grey PNG: the server wants a picture with every unit, also before the brain has given one."""
-    side = 64
-    rows = (b"\0" + b"\x80" * side) * side
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    head = struct.pack(">IIBBBBB", side, side, 8, 0, 0, 0, 0)
-    return base64.b64encode(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows))
-                            + chunk(b"IEND", b"")).decode()
-
-
-BLANK = _blank_picture()
+# A grey PNG, 64 by 64: the server wants a picture with every unit, also before the brain has given one.
+BLANK = ("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAAAAACPAi4CAAAAKUlEQVR4nO3MQREAAAwCIKMb3RD77SAA6VEEAoFAIBAIBAKBQCAQfA8G320AeUC9"
+         "G5AAAAAASUVORK5CYII=")
 
 
 @dataclass
@@ -117,7 +104,7 @@ class MiniCpmSession:
         self._shown: dict[int, str] = {}  # the controls of the window that was looked at last
         self._app: object = None  # the app of the latest action
         self._same: set[int] = set()  # those that the results since the last question left as they were
-        self._compared_at = -1  # the unit before which ``_same`` was made
+        self._compared_at: int | None = None  # the unit before which ``_same`` was made
         self._failure: Exception | None = None
 
     # --- the brain's side ---
@@ -147,8 +134,7 @@ class MiniCpmSession:
         """Starts the session, once the server has let go of the one before."""
         import websockets  # the live extra has it
 
-        until = asyncio.get_running_loop().time() + RELEASE_S
-        while True:
+        for left in reversed(range(RELEASE_LOOKS)):
             ws = self._ws = await websockets.connect(f"{self._url}?mode=omni", proxy=None, max_size=16 << 20)
             try:
                 await self._until("session.queue_done")
@@ -156,7 +142,7 @@ class MiniCpmSession:
                 return await self._until("session.created")
             except (ConnectionClosedByModel, ModelRefused):
                 await ws.close()
-                if asyncio.get_running_loop().time() >= until:
+                if not left:
                     raise
             await asyncio.sleep(RELEASE_LOOK_S)
 
@@ -225,10 +211,9 @@ class MiniCpmSession:
         if not self._listening:
             return
         self._sound += pcm16_16k
-        extra = len(self._sound) - BACKLOG_S * UNIT_BYTES
-        if extra > 0:
-            del self._sound[:extra]
-            self._dropped += extra
+        heard = len(self._sound)
+        del self._sound[:-BACKLOG_S * UNIT_BYTES]
+        self._dropped += heard - len(self._sound)
         self._moved.set()
 
     # --- the clock ---
@@ -241,8 +226,9 @@ class MiniCpmSession:
                 await self._settle(await self._unit())
         except Exception as error:  # noqa: BLE001 - the brain is told at its next question
             self._failure = error
-            if self._asked is not None and not self._asked.answer.done():
-                self._asked.answer.set_exception(error)
+            for asked in filter(None, (self._asked,)):
+                if not asked.answer.done():
+                    asked.answer.set_exception(error)
 
     def _due(self) -> bool:
         if self._listening:
@@ -326,7 +312,7 @@ class MiniCpmSession:
         if self._ws is None:
             raise ConnectionClosedByModel(BROKE_OFF)
         try:
-            await self._ws.send(json.dumps({"type": kind, **fields}, ensure_ascii=False))
+            await self._ws.send(json.dumps({"type": kind, **fields}))
         except ConnectionClosed:
             raise ConnectionClosedByModel(BROKE_OFF) from None
 
@@ -367,7 +353,7 @@ def _as_floats(pcm16: bytes) -> str:
 def _after(shown: dict[int, str], text: str) -> dict[int, str]:
     """The window's controls once ``text`` is known: a whole list takes the place of the last one, a list of changes adds to it."""
     kind = _TREE.search(text)
-    if kind is None or kind[1] == "unchanged":
+    if kind is None:
         return shown
     listed = {int(number): words.strip() for number, words in _CONTROL.findall(text)}
     if kind[1] == "full":

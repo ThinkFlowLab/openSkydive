@@ -284,14 +284,15 @@ async def test_it_waits_while_the_model_lets_go_of_the_session_before(refusal):
 
 
 async def test_a_model_that_never_lets_go_is_not_called_absent(monkeypatch):
-    monkeypatch.setattr(minicpm_session, "RELEASE_S", 0.1)
+    monkeypatch.setattr(minicpm_session, "RELEASE_LOOKS", 2)
     async with minicpm(still_held=99) as server:
         with pytest.raises(ConnectionClosedByModel):
             await opened(server)
+    assert server.connections == 2
 
 
 async def test_a_busy_model_is_refused_when_it_opens(monkeypatch):
-    monkeypatch.setattr(minicpm_session, "RELEASE_S", 0.1)
+    monkeypatch.setattr(minicpm_session, "RELEASE_LOOKS", 2)
     async with minicpm(refuses={"type": "session.closed", "reason": "local_model_busy"}) as server:
         with pytest.raises(ModelRefused, match="local_model_busy"):
             await opened(server)
@@ -350,14 +351,67 @@ async def test_before_the_brain_has_a_picture_the_server_gets_a_readable_blank_o
     assert blank.size == (64, 64) and blank.getcolors() == [(64 * 64, 128)]
 
 
-async def test_chinese_counts_a_token_for_each_character():
+async def test_the_context_is_counted_from_the_first_word():
+    """A Chinese character is about a token, and four other characters are one."""
     async with minicpm(Second(calls=[("t1", "click", {})]), Second(calls=[("t2", "click", {})])) as server:
-        session = await opened(server)
-        before = (await session.reply(3)).input_tokens
-        await session.output("t1", "归档" * 500)
-        after = (await session.reply(3)).input_tokens
+        session = MiniCpmSession({URL_VARIABLE: server.url})
+        await session.open("归档" * 300, (CLICK,))
+        first = (await session.reply(3)).input_tokens
+        await session.output("t1", "归档" * 500 + "abcd" * 100)
+        second = (await session.reply(3)).input_tokens
         await session.close()
-    assert after - before == 1000 + minicpm_session.UNIT_TOKENS
+    plain = len(json.dumps(server.setup, ensure_ascii=False)) - 600
+    assert (first, second - first) == (plain // 4 + 600 + minicpm_session.UNIT_TOKENS, 1100 + minicpm_session.UNIT_TOKENS)
+    assert [u["input_id"] for u in server.units] == ["u0", "u1"]
+
+
+async def test_a_look_begun_before_the_last_question_is_refused():
+    """It was asked for two results ago."""
+    script = (Second(calls=[("t1", "click", {"app": 1, "element": 9})], begins="t2"), Second(calls=[("t3", "look", {})]),
+              Second(calls=[("t2", "look", {"part": "归档"})]), Second(calls=[("t4", "look", {})]))
+    async with minicpm(*script) as server:
+        session = await opened(server)
+        await session.reply(3)
+        await session.output("t1", BEFORE)
+        await session.reply(3)
+        await session.output("t3", BEFORE)
+        reply = await session.reply(3)
+        await session.close()
+    assert [c["id"] for c in reply.calls] == ["t4"]
+    told = [m["content"] for _, m in server.told if m.get("tool_call_id") == "t2"]
+    assert len(told) == 1 and '"归档"' in told[0]
+
+
+async def test_the_app_of_the_last_action_is_the_one_a_click_may_go_on_in():
+    first = [("t0", "click", {"app": 2, "element": 5}), ("t1", "click", {"app": 1, "element": 9})]
+    async with minicpm(Second(calls=first, begins="t2"), Second(calls=[("t2", *ONE)])) as server:
+        session = await opened(server)
+        await session.text(BEFORE)
+        await session.reply(3)
+        await session.output("t1", CHANGED)
+        reply = await session.reply(3)
+        await session.close()
+    assert [c["id"] for c in reply.calls] == ["t2"]
+
+
+async def test_quiet_counts_from_the_end_of_a_call_that_came_to_nothing():
+    async with minicpm(Second(begins="t1"), Second(broken="t1")) as server:
+        session = await opened(server)
+        reply = await session.reply(3)
+        await session.close()
+    assert reply.calls == [] and len(server.units) == 1 + minicpm_session.QUIET_UNITS
+
+
+async def test_a_connection_that_ends_while_nobody_asks_is_told_at_the_next_question(caplog):
+    async with minicpm(Second(hangs_up=True)) as server:
+        session = await opened(server)
+        session.listen(True)
+        session.hear(LOUD)
+        await asyncio.wait({session._running}, timeout=3)
+        with pytest.raises(ConnectionClosedByModel):
+            await session.reply(3)
+        assert session._running.exception() is None
+        await session.close()
 
 
 async def test_it_opens_again_from_nothing():
