@@ -54,3 +54,33 @@ async def test_completion_checks_only_evidence_for_the_requested_app(request_tex
             assert end.fields["reason"].code == reason
     finally:
         await app.session.close()
+
+
+@pytest.mark.parametrize("words,summary,expected", [
+    ("在 Word 文末追加备注并保存", "备注文字未成功写入，文末目前只有一个新建的空段落。", "failed"),
+    ("Append a note to report.docx and save", "The text was not written to the file.", "failed"),
+    ("Write a note", "I couldn't insert the text.", "failed"),
+    ("保存文档", "文件保存失败。", "failed"),
+    ("Append a note and save", "Text was not inserted. File saved successfully.", "failed"),
+    ("保存文档", "第一次保存失败，重试后已成功保存。", "done"),
+    ("Write a note", "The note was saved.", "done"),
+    ("Close without saving, do not save", "I did not save the file.", "done"),
+    ("只读查看保存失败的原因", "文件保存失败。", "done"),
+    ("Explain the error", "The text was not written.", "done"),
+    ("写入“保存失败”", "已写入“保存失败”。", "done"),
+])
+async def test_reported_write_failure_cannot_finish_as_done(words, summary, expected):
+    async def script(emit, authorize):
+        return summary
+
+    app = Overlay(Scripted(script))
+    try:
+        await app.send("start", task="t", text=words, mode="act")
+        await asyncio.wait_for(app.session._worker, 2)
+        end = app.events[-1]
+        assert end.type == expected
+        if expected == "failed":
+            assert summary in end.fields["reason"]
+            assert not app.of("done")
+    finally:
+        await app.session.close()

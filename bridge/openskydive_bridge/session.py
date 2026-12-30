@@ -64,7 +64,7 @@ from .undo_log import KEEP_S, UndoLog
 from .undo_words import asks_undo
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
-from .task_outcome import TaskOutcome
+from .task_outcome import TaskOutcome, reported_write_failure
 from .textedit_save import TextEditSave
 from .pointer import Box
 from .run import CALL_ENDED, NOTHING_CHANGED, Run
@@ -2280,6 +2280,9 @@ class Session:
                 return
             if not run.ended and self._mode == "act" and (reason := authorize.not_done()):
                 run.incomplete(reason)
+                return
+            if not run.ended and self._mode == "act" and reported_write_failure(authorize.app_request, summary):
+                run.incomplete(Message("done.and", summary=Message("failed.agentFailed"), note=summary))
                 return
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
