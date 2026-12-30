@@ -330,7 +330,9 @@ wordings. Each item makes its own files, and a check reads the result from the d
 | `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it, in the report's words | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
 | `move-files-model` | the same | the same, with "named" and "from the Desktop" added | the same | not in the report |
 
-The numbers in the last column are the reporter's, with another model and other files. This test has not been run with a model yet.
+The numbers in the last column are the reporter's, with another model and other files. One run of each file item on 2026-12-30 (Windows 11,
+`db29fdba`, `qwen/qwen4-35b-a3b`) was right: `move-files` in 0.04 s with no model call, `move-files-model` in 68 s. `word` and `excel-filter` have no
+result yet with their window in front.
 
 **Why two items move files.** Since [#1121](https://github.com/ThinkFlowLab/openSkydive/pull/1121) openSkydive on Windows recognizes the
 report's words, asks once, and moves the files itself. `move-files` shows what that person gets: a version before #1121 does it
@@ -346,7 +348,7 @@ while the filter menu is open.
 **What it needs.** `word` and `excel-filter` need Microsoft Word and Excel on Windows. Without them the item is skipped and the report
 says why. `DEMO_OFFICE=<path of soffice>` runs both in LibreOffice instead; each run records the app under `oracle`. Do not
 compare those runs with Word's and Excel's: a stand-in cannot show a fault of theirs. An item is also skipped while its Office app is
-open or has a recovered file waiting, and when a file of the `move-files` items is already on the Desktop.
+open or has a recovered file waiting, when nobody clicks its window (below), and when a file of the `move-files` items is already on the Desktop.
 
 **It works beside your own files.** These items run only when `--items` names them; the default list and the presets leave them out.
 Every question is answered Allow unless you give `--confirm skip`, so nothing stops an agent that takes a wrong file. Do not use
@@ -356,6 +358,10 @@ Every question is answered Allow unless you give `--confirm skip`, so nothing st
   the folder of the task when the run made it and it is empty. It looks on the Desktop and one folder down. Everything else stays.
   It then compares names and prints and records as `oracle.left`: names that are new on the Desktop or gone from it, and the task's own
   files that it did not find or that were changed. It does not see a change inside your own files, or inside your folders.
+- `word` and `excel-filter` need one click from you before each run. Windows opens Word and Excel behind the terminal, where shortcuts are
+  refused and Excel's filter menu hangs. In use, your document is in front. The runner beeps and asks you to click the window; let go of
+  the mouse then. Without the click in 60 s it closes the app and skips the run, with no model call.
+- An app that the agent opens itself, such as Notepad, stays open.
 - It also closes every Explorer window that was opened during the run, yours too.
 - `word` and `excel-filter` close the task's file without saving and quit the app. The app stays open while any other file is open in it,
   and the run says so. An Excel with only your saved personal macro workbook (`PERSONAL.XLSB`) is quit.

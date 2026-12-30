@@ -717,6 +717,49 @@ def test_an_office_app_is_closed_when_the_wait_for_it_is_cut_short(tmp_path: Pat
     assert closed == [tmp_path / "a.docx"]
 
 
+@pytest.fixture
+def opening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """An office app that has its file open on Windows; returns the files that it was asked to close."""
+    closed: list[Path] = []
+    (tmp_path / "~$lock.docx").touch()
+    wait = time.sleep
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(file_tasks.time, "sleep", lambda seconds: wait(min(seconds, 0.02)))
+    monkeypatch.setattr(file_tasks, "CLICK_S", 0.5)
+    monkeypatch.setattr(file_tasks, "close_file", lambda app, path, process: closed.append(path) or True)
+    return closed
+
+
+def _open(tmp_path: Path) -> bool:
+    return file_tasks.open_file(file_tasks.App("Microsoft Word", Path(sys.executable), "WINWORD.EXE"), tmp_path / file_tasks.DOCUMENT)[1]
+
+
+def test_an_office_run_starts_when_the_person_has_clicked_its_window_and_let_go(
+        opening: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    titles, idle = iter(["Orca", "Orca", "演示_总结.docx - Word", "演示_总结.docx - Word"]), iter([0.1, 5.0])
+    monkeypatch.setattr(file_tasks, "front_title", lambda: next(titles))
+    monkeypatch.setattr(file_tasks, "idle_s", lambda: next(idle))
+    assert _open(tmp_path) and opening == []
+    asked = capsys.readouterr().out
+    assert asked.count(f"Click the window of {file_tasks.DOCUMENT}") == 1 and "Microsoft Word" in asked and next(titles, None) is None
+
+
+def test_an_office_window_that_is_in_front_already_needs_no_click(
+        opening: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(file_tasks, "front_title", lambda: "演示_总结  -  Compatibility Mode - Word")  # with file name endings hidden
+    monkeypatch.setattr(file_tasks, "idle_s", lambda: 60.0)
+    assert _open(tmp_path) and opening == [] and capsys.readouterr().out == ""
+
+
+def test_an_office_window_that_stays_behind_skips_the_run_and_closes_the_app(
+        opening: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(file_tasks, "front_title", lambda: "Orca")
+    monkeypatch.setattr(file_tasks, "idle_s", lambda: 60.0)
+    with pytest.raises(file_tasks.CannotStart, match="not in front"):
+        _open(tmp_path)
+    assert opening == [tmp_path / file_tasks.DOCUMENT]
+
+
 def test_at_the_time_limit_the_desktop_is_put_back_after_the_agent_has_stopped(
         desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     class Slow(_AGENT):

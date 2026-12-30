@@ -55,6 +55,7 @@ TASKS = {
 }
 _ON_THE_DESKTOP = ("move-files", "move-files-model")
 OPENING_S = 60.0
+CLICK_S, HANDS_OFF_S = 60.0, 3.0
 _SHELL_FILES = {"desktop.ini", ".DS_Store"}  # a file manager writes these into a folder it shows
 
 
@@ -200,7 +201,10 @@ def open_file(app: App, path: Path) -> tuple[subprocess.Popen[bytes], bool]:
     own = [] if app.image else ["--norestore", "--nologo", "--nofirststartwizard", f"-env:UserInstallation={(path.parent / 'profile').as_uri()}"]
     process = subprocess.Popen([str(app.program), *own, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
-        return process, _opened(path)
+        opened = _opened(path)
+        if opened and sys.platform == "win32" and not _in_front(app, path):
+            raise CannotStart(f"the window of {app.name} was not in front after {CLICK_S:.0f} s: click it when the runner asks")
+        return process, opened
     except BaseException:
         with without_ctrl_c():
             close_file(app, path, process)
@@ -214,6 +218,40 @@ def _opened(path: Path) -> bool:
             time.sleep(3.0)  # the window is drawn after the file is locked
             return True
         time.sleep(0.5)
+    return False
+
+
+def front_title() -> str:
+    """The title of the window in front on Windows."""
+    title = ctypes.create_unicode_buffer(300)
+    ctypes.windll.user32.GetWindowTextW(ctypes.c_void_p(ctypes.windll.user32.GetForegroundWindow()), title, len(title))
+    return title.value
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint), ("tick", ctypes.c_uint)]
+
+
+def idle_s() -> float:
+    """Seconds since the last mouse or keyboard input on Windows."""
+    last = _LastInput(size=ctypes.sizeof(_LastInput))
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        raise OSError("Windows does not say when the last input was")
+    return ((ctypes.windll.kernel32.GetTickCount() - last.tick) & 0xFFFFFFFF) / 1000
+
+
+def _in_front(app: App, path: Path) -> bool:
+    """Whether the file's window is in front, as when a person asks about it. Windows keeps a program that this runner starts behind the
+    terminal and lets only the person bring it forward. A mouse that still moves would pause the agent."""
+    end, asked = time.monotonic() + CLICK_S, False
+    while time.monotonic() < end:
+        if path.stem in front_title():
+            if idle_s() >= HANDS_OFF_S:
+                return True
+        elif not asked:
+            asked = True
+            print(f"\a>>> Click the window of {path.name} ({app.name}) in the next {CLICK_S:.0f} s, then let go of the mouse.", flush=True)
+        time.sleep(0.2)
     return False
 
 
