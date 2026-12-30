@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import concurrent.futures
+import functools
 import logging
 import os
 import re
@@ -39,7 +40,7 @@ from .gate import (
     used_global_input,
 )
 from .closed_last import ClosedLast
-from .code_apps import App, Reading
+from .code_apps import App, CodeApps, Reading
 from .element_labels import ElementLabels, apps_read, did_nothing, result_text
 from .element_numbers import Numbers, element_numbers
 from .first_look import running_apps
@@ -54,7 +55,19 @@ from .ask_first import AskFirst, Step, described
 from .plan_steps import WINDOW_GONE, app_handle, read_code
 from .read_ahead import ahead
 from .undo_log import UndoLog
-from .window_close import NO_CLOSE, Close, WindowClose, close_target, requested_close
+from .window_close import (
+    NO_CLOSE,
+    WINDOWS_CHANGED,
+    ClosedWindows,
+    Named,
+    WindowClose,
+    closes_by_key,
+    list_windows,
+    named_windows,
+    same_windows,
+    window_close,
+    windows_in,
+)
 from .quoted_text import unquoted
 from .redact import Redactor
 from .restart import LIST_NAMES
@@ -135,6 +148,12 @@ _LISTED = re.compile(
     rf"\bapp=(\d+) ({_QUOTED})(?: \(running\))?(?: · (\d+) windows?((?: (?:{_QUOTED}))(?:, (?:{_QUOTED}))*)?)?"
 )
 _TITLE = re.compile(_QUOTED)
+
+
+def _shortcut_window(chord: str) -> tuple[str, str] | None:
+    """The window in front, for a shortcut. One that closes a window needs an app's: on the desktop or the taskbar it
+    would offer to shut the computer down."""
+    return foreground.shortcut_window(True) if closes_by_key(chord) else foreground.shortcut_window()
 
 
 _FINDER = frozenset({"finder", "访达", "com.apple.finder"})
@@ -682,7 +701,10 @@ class Authorizer:
         self._menu_in: set = set()
         self._menu_before: set | None = None
         self._menu_closing = ""
-        self._close_used = False
+        self._closed = ClosedWindows()  # by the user's latest request
+        self._closing, self._closing_named = NO_CLOSE, None  # what the last step closes (``close_told``)
+        self._after_close: dict[str, str] = {}  # what the model is told with that step's result
+        self._own_apps = CodeApps()  # reads a step's code where no app is looked up
         self._closed_last = ClosedLast()
         self._labels = ElementLabels()  # what the trees this run read show on each element
         # The names earlier steps left that may send input: the driver's worker's own, once the agent gives it.
@@ -776,6 +798,7 @@ class Authorizer:
         ``names``: what earlier calls of this driver session left in names (app_bindings), to find the element numbers
         that this call does not write itself.
         """
+        self._closing, self._closing_named = NO_CLOSE, None
         shown = None
         if preview is not None or screen_text is not None or target is not None:
             if not sendable(preview, screen_text, target, self.scrub):
@@ -834,8 +857,8 @@ class Authorizer:
         looked_at = self.holds
         self._renewed()
         pressed = await self._pressed(code)
-        close = await self._window_close(code)
-        named = any((always_ask, close.risky))
+        close = self._closing = await self._window_close(code)
+        named = always_ask
         reading, command = await self._runs_command(code, named) if repeat is None or begins else (None, None)
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
@@ -845,9 +868,9 @@ class Authorizer:
         apps = self._apps_of(code, names)
         asks_about = command is not None and not (harmless and _all_told(command, reading))
         not_read = self._labels.not_read(code, numbers.possible, numbers.known)
-        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, pressed.known, pressed.unread)),
+        decision = self._gate.check(title, code, taking_over, risky=any((risky, not_read, pressed.known, pressed.unread, close is not NO_CLOSE)),
                                     label=self._labels.to_ask_about(code, numbers.possible, apps),
-                                    always_ask=any((always_ask, asks_about, close.risky)), kept=self._kept.used_by(code))
+                                    always_ask=any((always_ask, asks_about)), kept=self._kept.used_by(code))
         match decision:
             case OutOfScope(note=note):
                 return note
@@ -859,22 +882,32 @@ class Authorizer:
         shortcut = await self._foreground_shortcut(code, bridge_owned)
         if isinstance(shortcut, str):
             return shortcut
-        if shortcut and command is None and untold is None and not named:
+        # A shortcut that closes a window is a close like any other: Normal mode does not ask about it.
+        asks_keys = shortcut is not None and (close is NO_CLOSE or self._gate.safe_mode)
+        if asks_keys and command is None and untold is None and not named:
             named = True  # asked about in both modes: the question says what the key would run, too
             reading, command = await self._runs_command(code, named)
             if isinstance(command, str):
                 untold, command = command, None
-        if asks_about or shortcut:
+        if asks_about or asks_keys:
             decision = Decision.CONFIRM
         if untold is not None:
             return self._not_run(title, reading, untold)
         try:
             if reading is not None and (app := await self._not_readable(reading, apps, numbers)) is not None:
                 return NOT_SEEN.format(app=app)
+            # A said command goes at once. What only may close a window matters to a question alone (below).
+            windows = await self._windows(NO_CLOSE if as_said and not self._gate.safe_mode else close, self._gate.safe_mode)
         except TimeoutError:  # paused or stopped meanwhile
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        closing = named_windows(close, windows, shortcut is not None)
+        self._closing_named = closing if all(target.app in windows for target in close.targets) else None
+        if not (as_said or self._gate.safe_mode):
+            for target in close.targets:
+                if (note := self._closed.not_now(self.app_request, target, windows.get(target.app))) is not None:
+                    return note
         secret = self._secrets.typed(reading, apps, numbers) if reading is not None else None
         kept = self._kept_by(code)
         private = secret is not None or not self._secret_codes.isdisjoint(kept)
@@ -928,7 +961,7 @@ class Authorizer:
                 return self._not_run(title, reading, command)
             if asks:
                 decision = Decision.CONFIRM
-        if agreed and decision is Decision.CONFIRM:
+        if agreed and decision is Decision.CONFIRM and (close is NO_CLOSE or not self._gate.safe_mode):
             decision = Decision.ALLOW  # asked when the repeated clicking began
         if field is not None:
             decision = Decision.CONFIRM
@@ -945,12 +978,20 @@ class Authorizer:
             return MENU_MAY_CLOSE
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
+        if asked and not as_said and any(target.app not in windows for target in close.targets):
+            try:  # the question names each window that the step may close
+                windows = await self._windows(close, known=windows)
+            except TimeoutError:  # paused or stopped meanwhile
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+            if self.holds != looked_at:
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+            closing = self._closing_named = named_windows(close, windows, shortcut is not None)
         # A pause while the question is open invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
         # Where the password goes, not the model's title for it: this one call is all that the step does.
         about = title if field is None else Message("ask.typesPassword", field=field.name, app=field.app)
-        if asked and not await self._ask(about, command, close, shown, taking_over, keys and not aimed_here, pressed, shortcut):
+        if asked and not await self._ask(about, command, close, closing, shown, taking_over, keys and not aimed_here, pressed, shortcut):
             return NOT_RUN[self._gate.mode]
         if field is not None and asked_at == self.holds:
             try:
@@ -960,6 +1001,13 @@ class Authorizer:
             if there != field:  # the window changed while the question was open
                 self._typed_secrets.went(True)
                 return THEIRS_UNLESS_ASKED
+        if asked and asked_at == self.holds and any(each.titles and not each.fixed for each in closing):
+            try:  # the code does not say the number: the windows it was asked about must still be the ones it may close
+                there = named_windows(close, await self._windows(close), shortcut is not None)
+            except TimeoutError:  # paused or stopped meanwhile
+                there = closing
+            if not same_windows(closing, there):
+                return WINDOWS_CHANGED
         await self._arbiter.admit()
         if asked and asked_at != self.holds:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
@@ -1020,8 +1068,9 @@ class Authorizer:
             self._menu_before = set() if asked else self._menu_in
             self._menu_in = apps_of(code) if opens else self._menu_before
             self._menu_closing = _closes_the_menu(code) if self._menu_in & apps_of(code) else ""
-        if close is not NO_CLOSE:
-            self._close_used = True
+        for target in () if as_said else close.targets:  # what follows is told to a model
+            if (note := self._closed.goes(target, windows.get(target.app), titled=self._may_list())) is not None:
+                self._after_close = {code: "\n".join(filter(None, (self._after_close.get(code), self.scrub(note))))}
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         sends = self.counts_as_input(code)
@@ -1093,7 +1142,7 @@ class Authorizer:
         if not chord or not self._gate.allows_foreground_shortcut:
             return None
         moment = self._moment
-        if not await self._bar_let_go() or not (window := foreground.shortcut_window()):
+        if not await self._bar_let_go() or not (window := _shortcut_window(chord)):
             return SHORTCUT_REFUSED
         withheld = await self._withheld(window[0])
         if self._moment != moment:
@@ -1121,7 +1170,7 @@ class Authorizer:
         released = await self._bar_let_go()
         if shortcut is None:
             return True
-        return released and foreground.shortcut_window() == shortcut.window and not await self._withheld(shortcut.window[0])
+        return released and _shortcut_window(shortcut.chord) == shortcut.window and not await self._withheld(shortcut.window[0])
 
     def _permission(self, code: str, shortcut: _Shortcut | None) -> tuple[str, tuple[int, int], dict[str, str]] | None:
         if shortcut is None:
@@ -1157,20 +1206,48 @@ class Authorizer:
 
     def new_app_request(self, words: str) -> None:
         self.app_request, self.app_blocker = words, ""
-        self._close_used = False
+        self._closed = ClosedWindows()
         self.app_question.heard(words)
 
     async def _window_close(self, code: str) -> WindowClose:
         if self._gate.mode != "act":
             return NO_CLOSE
-        target = close_target(code, self._kept)
-        if target is Close.ABSENT:
-            return NO_CLOSE
-        if isinstance(target, int):
-            target = await self._close_app(target)
-        if not isinstance(target, str) or not target.isprintable():
-            return WindowClose("", True)
-        return WindowClose(target, self._close_used or not requested_close(self.app_request, target))
+        code = self._labels.as_listed(code)  # a click at a button's own place is a click on the button
+        pressed = read_keys(code)
+        names: dict[int, str] = {}
+        front = functools.cache(lambda: self._name(self._front()) or "")  # on macOS each read starts programs
+
+        def read(name_of: Callable[[int], str | None]) -> WindowClose:
+            reads = self._own_apps.read if self._commands is None else self._commands.reading
+            return window_close(reads(code, name_of), pressed, self._kept, front,
+                                self._labels.closed_by, every=self._gate.safe_mode, refuses=bool(self._driver_blocks))
+
+        close = read(lambda number: names.setdefault(number, ""))
+        if close is NO_CLOSE or not names:
+            return close
+        for number in names:
+            names[number] = await self._close_app(number)
+        return read(names.get)
+
+    def close_told(self) -> dict[str, str] | None:
+        """How the last step wrote the close of a window, and why the question had not one title: for the run log, without
+        any title, name or code. None where it closes none."""
+        if self._closing is NO_CLOSE:
+            return None
+        why = "not_looked" if self._closing_named is None else ",".join(sorted({n.why for n in self._closing_named if n.why}))
+        return {"ways": self._closing.ways, "unnamed": why}
+
+    async def _windows(self, close: WindowClose, unsure: bool = True,
+                       known: dict[str, list[tuple[int, str]] | None] | None = None) -> dict[str, list[tuple[int, str]] | None]:
+        """The open windows of each app that this step closes one of; None for one that cannot be read. ``unsure``: also of
+        each that it only may close one of. ``known``: those that were read already."""
+        found = dict(known or {})
+        for target in close.targets:
+            if target.app in found or not (unsure or target.sure):
+                continue
+            text = await self._looked(list_windows(target.app)) if target.app else None
+            found[target.app] = None if text is None else windows_in(text, newest_last=sys.platform.startswith("linux"))
+        return found
 
     async def _close_app(self, number: int) -> str:
         # A model step can print a second app list beside the driver's output.
@@ -1484,8 +1561,8 @@ class Authorizer:
         unsure = bool(self._gate.safe_mode and self.outcome and self.outcome.asking)
         close = await self._window_close(code)
         pressed = await self._pressed(code)
-        if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), pressed.known, pressed.unread)),
-                            label=self._labels.to_ask_about(code), always_ask=any((unsure, close.risky)), kept=self._kept.used_by(code)) is Decision.CONFIRM:
+        if self._gate.check(title, code, taking_over, risky=any((self._labels.not_read(code), pressed.known, pressed.unread, close is not NO_CLOSE)),
+                            label=self._labels.to_ask_about(code), always_ask=unsure, kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return True
         reading, command = await self._runs_command(code)
         if command is not None or _for_good(pressed, reading):
@@ -1791,7 +1868,9 @@ class Authorizer:
         it should be; None when it is, or is not open yet. ``code``: the step the result is of, as a step that never ran
         left its words behind; None for a whole plan."""
         behind, self._not_in_front = self._not_in_front, {}
-        return "\n".join(not_in_front_note(bound) for bound, step in behind.items() if code in (None, step)) or None
+        closed, self._after_close = self._after_close, {}
+        return "\n".join([*(not_in_front_note(bound) for bound, step in behind.items() if code in (None, step)),
+                          *(note for step, note in closed.items() if code in (None, step))]) or None
 
     def _take_back(self, left: int | None) -> None:
         app = self._user_app
@@ -2120,12 +2199,12 @@ class Authorizer:
             question, allow = question_for(title), allow_for(title, pressed)
         return naming_keys(question, pressed), allow
 
-    async def _ask(self, title: str, command: Found | None, close: WindowClose, shown: dict | None,
+    async def _ask(self, title: str, command: Found | None, close: WindowClose, closing: tuple[Named, ...], shown: dict | None,
                             taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None) -> bool:
         if command is not None:
             title = self._command_question(title, command, shown)
             shown = {**(shown or {}), "whole": True}
-        title = close.question(title)
+        title = close.question(title, closing, self.scrub)
         request_id, answer = self._confirmations.open()
         outcome, withdrawn = self.outcome, self._confirmations.withdrawals
         question, allow = self._key_question(title, taking_over, keys, pressed, shortcut)

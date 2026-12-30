@@ -13,6 +13,7 @@ from openskydive_bridge.fake_agent import DemoDesktop
 from openskydive_bridge.messages import Message
 from openskydive_bridge.real_agent import Call
 from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.window_close import CLOSE_CHORDS
 
 from .driven_tasks import DrivenTasks
 from .test_driving import Driven, READ
@@ -20,6 +21,8 @@ from .test_always_ask import authorizer_for
 from .test_terminal_input_asks import Steps
 
 TITLE = "Go on with the note"
+CLOSES = f"{TITLE} (this step may close a window in Notes; its title could not be read)?"
+CLOSES_SOME = f"{TITLE} (this step may close a window in Notes)?"  # where it may be more than one
 BOUND = 'app = computer.app("Notes")\n'
 
 
@@ -44,7 +47,8 @@ async def asked(*steps: str, title: str = TITLE, read_apps: bool = True, element
 @pytest.mark.parametrize("chord", RISKY_CHORDS)
 async def test_each_shortcut_of_the_table_asks_once_and_says_what_it_does(chord, read_apps):
     [question] = await asked(f'computer.app("Notes").press_key("{chord}")', read_apps=read_apps)
-    assert question.startswith(f"{TITLE}? ") and str(RISKY_CHORDS[chord]) in question
+    asked_first = f"{CLOSES_SOME} " if chord == "super+alt+w" else f"{CLOSES} " if chord in CLOSE_CHORDS else f"{TITLE}? "
+    assert question.startswith(asked_first) and str(RISKY_CHORDS[chord]) in question
 
 
 @pytest.mark.parametrize("chord", (
@@ -272,7 +276,8 @@ async def test_the_driver_is_told_only_while_questions_are_asked(confirm, confir
     'app.press_key("ctrl+w")\napp.press_key("ctrl+w")', 'def close():\n    app.press_key("ctrl+w")\nclose()\nclose()'))
 async def test_a_shortcut_that_may_be_pressed_again_is_said_to_be_so(code, holds_back):
     [question] = await asked(BOUND + code)
-    assert question.startswith(f"{TITLE}? Ctrl+W closes the window or tab. It may be pressed more than once.")
+    assert question.startswith(tuple(
+        f"{closes} Ctrl+W closes the window or tab. It may be pressed more than once." for closes in (CLOSES, CLOSES_SOME)))
 
 
 @pytest.mark.parametrize("title, code, begins", (
@@ -303,13 +308,14 @@ async def test_keys_that_cannot_be_read_are_said_to_be_so():
 async def test_the_question_has_its_code_for_the_page():
     [question] = await asked('computer.app("Notes").press_key("ctrl+w")')
     assert question.say == {"code": "ask.presses", "values": {
-        "question": f"{TITLE}?", "keys": "Ctrl+W", "does": {"code": "shortcut.closes", "values": {}}}}
+        "question": {"code": "ask.question", "values": {"step": {"code": "ask.closesUnreadWindow", "values": {"step": TITLE, "app": "Notes"}}}},
+        "keys": "Ctrl+W", "does": {"code": "shortcut.closes", "values": {}}}}
 
 
 async def test_a_plans_step_that_is_marked_risky_asks_once_and_names_the_shortcut():
     authorize, _, questions = authorizer_for(confirm=True)
     assert await authorize(TITLE, 'computer.app("Notes").press_key("ctrl+w")', risky=True) is None
-    assert questions == [f"{TITLE}? Ctrl+W closes the window or tab."]
+    assert questions == [f"{CLOSES} Ctrl+W closes the window or tab."]
 
 
 @pytest.mark.parametrize("title, keys, word", (

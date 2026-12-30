@@ -662,8 +662,9 @@ def bar_in_front_reader(own_pid: Callable[[], int | None], platform: str | None 
     return None if front is None else lambda: front() == own
 
 
-def shortcut_window() -> tuple[str, str] | None:
-    """The executable name for the question and the process and window for the driver."""
+def shortcut_window(apps_only: bool = False) -> tuple[str, str] | None:
+    """The executable name for the question and the process and window for the driver. ``apps_only``: None for the
+    desktop and the taskbar."""
     user32, kernel32 = _user32(), _kernel32()
     if user32 is None or kernel32 is None:
         return None
@@ -674,8 +675,11 @@ def shortcut_window() -> tuple[str, str] | None:
         return None
     pid, window = active
     try:
-        program = WindowsShow(user32, kernel32, lambda: [])._program(window)
-    except OSError:
+        show = WindowsShow(user32, kernel32, lambda: [])
+        program = show._program(window)
+        if apps_only and not show._shows_an_app(window, program):
+            return None
+    except (OSError, ValueError):
         return None
     if not program or program.casefold() == OWN_PROGRAM or front.identity() != active:
         return None

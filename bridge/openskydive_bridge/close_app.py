@@ -2,8 +2,9 @@
 
 "把计算器关掉" is an order for a window, not for the task. It is carried out here only when all three agree: the ear says
 that closing an app is all of the sentence (``only_close``), the whole sentence is such an order (``asked``), and this
-computer shows exactly one window of that name (``find_code``): the only window of one app, or of a folder. With any of
-them missing nothing is closed here, and the sentence goes the way it always went.
+computer shows what has that name (``find_code``): one app, whose window used last is closed and the others stay, or
+exactly one window of a folder. With any of them missing nothing is closed here, and the sentence goes the way it always
+went.
 
 The name is the user's own word. Only when no app here has it, the ear's translation of it counts ("the calculator" where
 the app is called 计算器): see ``translated``.
@@ -92,11 +93,16 @@ def plain(name: object) -> str:
 _EXPLORER = frozenset(map(plain, (*WINDOWS_EXPLORER, "资源管理器")))
 
 
+def one_line(text: str) -> str:
+    """The user's words as they are read: the ear's come in pieces ("计算 器")."""
+    said = " ".join(unicodedata.normalize("NFKC", text).split())
+    return re.sub(r"(?<=[\u3000-\u9fff]) (?=[\u3000-\u9fff])", "", said)
+
+
 def asked(text: str) -> tuple[str, ...]:
     """What the sentence, whole, orders closed: the names it can be read as naming, none when it is no such order.
     Whether one of them is an app is told by the apps of this computer alone."""
-    said = " ".join(unicodedata.normalize("NFKC", text).split())
-    said = re.sub(r"(?<=[\u3000-\u9fff]) (?=[\u3000-\u9fff])", "", said)  # the ear's words come in pieces
+    said = one_line(text)
     if polite := _POLITE_ZH.fullmatch(said):
         said = polite["order"]
     if said.endswith("?"):
@@ -135,6 +141,11 @@ def quits(text: str) -> bool:
     return _QUITS.search(text) is not None
 
 
+def every(text: str) -> bool:
+    """Whether the order is for all windows of the app: "把记事本都关了"."""
+    return re.search(r"都\s*" + _CLOSE_ZH, text) is not None
+
+
 @dataclass(frozen=True)
 class Found:
     """What this computer runs by that name. ``MEANT``: by a name that only the ear gave and that is
@@ -146,6 +157,7 @@ class Found:
     app_id: int = 0
     window: int = 0
     folder: str = ""  # for a window of File Explorer: the folder it shows, or File Explorer's own name when that was said
+    left: int = 0  # how many other windows the app has
 
     @property
     def name(self) -> str:
@@ -192,12 +204,13 @@ def folder_names(title, app):
         if ask(title, 0, ctypes.byref(info), ctypes.sizeof(info), 0x200):
             names.insert(0, info.name)
     return names
-def only_window(app):
+def latest_window(app):
     rows, whole = windows_of(app)
-    if len(rows) != 1 or not whole:
+    if not rows or not whole:
         return ('several', app, 0, 0)
     # File Explorer never runs without the desktop: whether that one window is gone is what counts, as for a folder.
-    return ('one', app, rows[0].app_id, rows[0].window_ref, app if app in explorer else '')
+    # The driver lists the window used last first.
+    return ('one', app, rows[0].app_id, rows[0].window_ref, app if app in explorer else '', len(rows) - 1)
 def folder():
     # A folder's window is File Explorer's. Other apps' titles are not looked at: a web page chooses its own.
     exact, near, unsure = [], False, False
@@ -215,12 +228,12 @@ def folder():
 def find():
     said = shown(names)
     if said:
-        return only_window(said[0]) if len(said) == 1 else ('several', '', 0, 0)
+        return latest_window(said[0]) if len(said) == 1 else ('several', '', 0, 0)
     also = [a for a in shown(ear) if a not in explorer]
     if also and not any(re.search('文件夹|folder', n) for n in names):  # "微信窗口" is WeChat's, not that of a folder 微信
         if len(also) == 1 and also != shown([other] if other else []):
             return ('meant', also[0], 0, 0)
-        return ('several', '', 0, 0) if len(also) > 1 or folder() else only_window(also[0])
+        return ('several', '', 0, 0) if len(also) > 1 or folder() else latest_window(also[0])
     if at := folder():
         return at
     also = shown(ear)
@@ -229,7 +242,7 @@ def find():
 
 
 def find_code(names: tuple[str, ...], meant: str = "") -> str:
-    """Which one window these words name: an app's only window or, when no app has the name, a folder's.
+    """Which one window these words name: an app's window used last or, when no app has the name, a folder's.
     ``meant``: what the ear gave as ``close_app``, "Calculator / 计算器". Reads names and
     titles, prints no title but the folder's own, and does nothing to any window."""
     folders = tuple(dict.fromkeys(m[1] for n in names if (m := _FOLDER.fullmatch(n))))
@@ -242,10 +255,12 @@ def find_code(names: tuple[str, ...], meant: str = "") -> str:
 
 
 def close_code(found: Found) -> str:
-    """Asks that window to close, once, and looks whether it is gone: for an app, whether it shows any window (one that
-    asks whether to save is new); File Explorer may well show other folders."""
-    left = f"[w for w in cat.windows if w.window_ref == {int(found.window)}]" if found.folder else "cat.windows"
+    """Asks that window to close, once, and looks whether it is gone, and whether the app shows a new one: it may ask
+    whether to save. File Explorer may well show other folders."""
+    new = "" if found.folder else " or w.window_ref not in before"
+    left = f"[w for w in cat.windows if w.window_ref == {int(found.window)}{new}]"
     return f"""import time
+before = [w.window_ref for w in computer.list_windows(app_name={found.app!r}).windows]
 computer.app({int(found.app_id)}).close_window({int(found.window)})
 for look in range(8):
     cat = computer.list_windows(app_name={found.app!r})
@@ -254,6 +269,13 @@ for look in range(8):
         break
     time.sleep(0.15)
 print({MARK!r}, repr('closed' if not left and not cat.stop_reasons else 'still_open' if left else 'unsure'))"""
+
+
+def closed_message(found: Found, paused: bool = False) -> Message:
+    """What the user is told once it is closed: which window, and how many the app still has."""
+    if found.left and not found.folder:
+        return Message("voiceSaid.latestWindowClosed" + ("Paused" if paused else ""), name=found.name, count=found.left)
+    return Message("voiceSaid.windowClosed" + ("Paused" if paused else ""), name=found.name)
 
 
 def _printed(result: Mapping) -> str:
@@ -268,8 +290,9 @@ def _printed(result: Mapping) -> str:
 def found_in(result: Mapping) -> Found:
     """``UNKNOWN`` for anything that does not say so."""
     try:
-        what, app, app_id, window, *folder = ast.literal_eval(_printed(result))
-        found = Found(str(what), str(app), int(app_id), int(window), *map(str, folder))
+        what, app, app_id, window, *more = ast.literal_eval(_printed(result))
+        folder, left = (*more, "", 0)[:2] if len(more) != 1 else (*more, 0)
+        found = Found(str(what), str(app), int(app_id), int(window), str(folder), int(left))
     except (ValueError, SyntaxError, TypeError):
         return Found(UNKNOWN)
     return found if found.what in (ONE, SEVERAL, MEANT, NONE) else Found(UNKNOWN)

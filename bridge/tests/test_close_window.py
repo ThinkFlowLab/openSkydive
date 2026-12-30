@@ -11,6 +11,7 @@ import pytest
 
 from openskydive_bridge import close_app, session as session_module
 from openskydive_bridge.driver import Driving
+from openskydive_bridge.plan_runner import Reply
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import OneApp
 
@@ -75,20 +76,21 @@ def ran(code, computer):
 
 
 @pytest.mark.parametrize("windows, meant, what", [
-    ({"计算器": [3], "记事本": [4]}, "", "one"), ({"计算器": [3, 5]}, "", "several"), ({"计算器": []}, "", "several"),
+    ({"计算器": [3], "记事本": [4]}, "", "one"), ({"计算器": [3, 5]}, "", "one"), ({"计算器": []}, "", "several"),
     ({"记事本": [4]}, "", "none"), ({"计算器助手": [4]}, "", "none"), ({"Calculator": [3]}, "Calculator", "meant")])
-def test_only_the_one_window_of_the_app_named_is_found(windows, meant, what):
+def test_the_window_used_last_of_the_app_named_is_found(windows, meant, what):
     computer = Computer(windows)
     found = close_app.found_in(ran(close_app.find_code(close_app.asked(SAID), meant), computer))
     assert found.what == what and not computer.closed
     if what == "one":
-        assert (found.app, found.app_id, found.window) == ("计算器", 7, 3)
+        assert (found.app, found.app_id, found.window) == ("计算器", 7, 3)  # the driver lists the one used last first
+        assert found.left == len(windows["计算器"]) - 1
 
 
 @pytest.mark.parametrize("said, windows, meant, what", [
     ("Close the calculator", {"计算器": [3], "Excel": [4]}, "calculator / 计算器", "one"),
     ("关闭记事本", {"Notepad": [3]}, "记事本 / Notepad", "one"), ("关闭微信窗口", {"WeChat": [3]}, "微信/WeChat", "one"),
-    ("Close the calculator", {"计算器": [3, 5]}, "Calculator / 计算器", "several"),  # two windows
+    ("Close the calculator", {"计算器": [3, 5]}, "Calculator / 计算器", "one"),  # the one used last
     ("Close the calculator", {"计算器": [3], "Calculator": [4]}, "Calculator / 计算器", "one_of_that_name"),
     ("Close the calculator", {"计算器": [3]}, "计算器", "meant"),  # not the user's own word beside it
     ("关闭淘宝", {"Chrome": [3]}, "Chrome / 谷歌浏览器", "meant"), ("关闭预算窗口", {"Excel": [3]}, "Excel", "meant"),
@@ -114,6 +116,37 @@ def test_the_window_is_asked_to_close_once(stays, came, monkeypatch):
     computer = Computer({"计算器": [3]}, stays)
     assert close_app.came_of(ran(close_app.close_code(close_app.Found("one", "计算器", 7, 3)), computer)) == came
     assert computer.closed == [(7, 3)]
+
+
+@pytest.mark.parametrize("stays, came", [(False, "closed"), (True, "still_open")])
+def test_only_the_one_used_last_of_several_is_closed(stays, came, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    computer = Computer({"计算器": [3, 5]}, stays)
+    found = close_app.found_in(ran(close_app.find_code(close_app.asked(SAID)), computer))
+    assert close_app.came_of(ran(close_app.close_code(found), computer)) == came
+    assert computer.closed == [(7, 3)]
+
+
+@pytest.mark.parametrize("windows", [[3], [3, 5]])
+def test_a_window_that_asks_whether_to_save_is_left_to_the_user(windows, monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    computer = Computer({"计算器": windows})
+    find = close_app.find_code(close_app.asked(SAID))
+    code = close_app.close_code(close_app.found_in(ran(find, computer)))
+    app = computer.app
+
+    def asks_to_save(app_id):
+        def close_window(ref):
+            app(app_id).close_window(ref)
+            computer.windows["计算器"].append(9)
+        return Row(close_window=close_window)
+    computer.app = asks_to_save
+    assert close_app.came_of(ran(code, computer)) == "still_open" and computer.closed == [(7, 3)]
+
+
+@pytest.mark.parametrize("said, all_of_them", [("把计算器都关了", True), ("把计算器关掉", False), ("关闭计算器", False)])
+def test_all_windows_is_another_order_than_one(said, all_of_them):
+    assert close_app.every(said) is all_of_them
 
 
 # --- a folder, by the title of its File Explorer window ----------------------------------------------------------------
@@ -260,6 +293,7 @@ async def app_with(desk, state="running", **start):
     agent = Steerable([("Reading", "app.read()")] * 200, step_delay=start.pop("step_delay", SLOW))
     app = App(agent, driving=Driving(desk, lambda _: None))
     app.agent = agent
+    app.session._confirm = False  # Normal mode
     await app.voice_on()
     if state != "idle":
         await app.send("start", **{"task": "t1", "text": "Export this report", "mode": "act", **start})
@@ -596,7 +630,7 @@ async def test_a_window_not_looked_for_is_for_the_tasks_model_and_never_said_to_
 
 @pytest.mark.parametrize("safe", [False, True], ids=["normal", "safe"])
 @pytest.mark.parametrize("state", ["running", "paused", "idle"])
-async def test_neither_mode_asks_about_the_window_you_order_closed(safe, state):
+async def test_only_safe_mode_leaves_the_window_you_order_closed_to_the_task_that_asks(safe, state):
     app = await app_with(desk := Desk(), "idle")
     app.session._confirm = safe
     if state != "idle":
@@ -607,8 +641,8 @@ async def test_neither_mode_asks_about_the_window_you_order_closed(safe, state):
         assert step._gate.safe_mode == safe
         words = list(step.ask_first._said)
     await says(app)
-    assert desk.closes == 1 and not app.of("confirm") and app.session._open_question() is None
-    if step:  # what the task's model is told of it is not the user's own word for any step
+    assert desk.closes == int(not safe) and not app.of("confirm") and app.session._open_question() is None
+    if step and not safe:  # what the task's model is told of it is not the user's own word for any step
         assert step.ask_first._said == words and not step.given
     await app.session.close()
 
@@ -739,30 +773,32 @@ async def test_file_explorer_is_told_by_its_name_and_not_its_program_s(said, tol
     await app.session.close()
 
 
-@pytest.mark.parametrize("safe", [False, True])
-async def test_an_independent_voice_close_does_not_renew_a_task_close(safe: bool) -> None:
+async def test_an_independent_voice_close_does_not_renew_a_task_close() -> None:
+    """The task was asked to close one window: one closed by voice beside it gives it no second one."""
     app = await app_with(desk := Desk(), "idle")
-    app.session._confirm = safe
-    code = 'computer.app("Notes").close_window(0)'
+    left = [3, 4, 5]
+
+    async def lists(_: str) -> Reply:
+        return Reply(True, "\n".join(f"app=1 window={number} '{number}'" for number in left))
+
+    async def closes(number: int) -> str | None:
+        if (note := await step("Close Notes", f'computer.app("Notes").close_window({number})')) is None:
+            step.step_ended("tool_result", {"result": ""})
+            left.remove(number)
+        return note
+
     try:
         await app.send("start", task="t1", text="Close Notes", mode="act")
         step = app.session._authorize
-        assert await step("Close Notes", code) is None
-        step.step_ended("tool_result", {"result": ""})
-        assert await step.asks("Close Notes", code)
+        step.reads_with(lists)
+        assert await closes(left[0]) is None
+        assert "asked to close one" in await closes(left[0])
         await says(app)
         assert desk.closes == 1
-        assert await step.asks("Close Notes", code)
-        blocked = asyncio.create_task(step("Close Notes", code))
-        await until(lambda: app.of("confirm") or blocked.done())
-        assert not blocked.done()
-        question = app.of("confirm")[-1]
-        await app.send("answer", task="t1", id=question.fields["id"], allow=False)
-        assert await blocked is not None
+        assert "asked to close one" in await closes(left[0])
         await app.send("follow_up", task="t1", text="Close Notes")
         assert app.of("steer")[-1].fields["state"] == "taken"
-        assert await asyncio.wait_for(step("Close Notes", code), 1) is None
-        step.step_ended("tool_result", {"result": ""})
-        assert await step.asks("Close Notes", code)
+        assert await asyncio.wait_for(closes(left[0]), 1) is None
+        assert not app.of("confirm")
     finally:
         await app.session.close()

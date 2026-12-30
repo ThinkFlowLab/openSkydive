@@ -1,4 +1,5 @@
-"""Close a single named window after the user confirms its current identity."""
+"""Close the window of the app that the user names, the one used last when it has several. Normal mode does not ask; where the
+gate would ask, as in Safe mode, the request goes to the task's model and its step is asked about as ever."""
 
 import re
 from collections.abc import Awaitable, Callable
@@ -10,7 +11,6 @@ from .messages import Message
 from .openjiuwen_shapes import AgentFailed
 
 DriverCall = Callable[[str, str, float, Callable[[], bool]], Awaitable[dict | None]]
-Confirm = Callable[[Message], Awaitable[bool]]
 
 
 def requested(words: str) -> str | None:
@@ -25,10 +25,10 @@ def requested(words: str) -> str | None:
 
 class TypedClose(PermissionAgent):
     def __init__(self, name: str, chinese: bool, access: LocalAccess, preview: CommandPreview, call: DriverCall,
-                 gate: Callable[[close_app.Found], bool], confirm: Confirm) -> None:
+                 gate: Callable[[close_app.Found], bool]) -> None:
         super().__init__(access, preview)
         self._name, self._chinese = name, chinese
-        self._call, self._gate, self._confirm = call, gate, confirm
+        self._call, self._gate = call, gate
 
     def _active(self) -> bool:
         return self._initial is not None and self._epoch() == self._initial
@@ -63,7 +63,7 @@ class TypedClose(PermissionAgent):
             return await self._hand_over(conversation_id, on_event, authorize)
         if (note := await authorize(str(title), "")) is not None:
             return note
-        if not self._active() or not await self._confirm(title):
+        if not self._active():
             return Message("done.skipped", title=title)
         if not self._active() or await self._target() != target:
             return Message("done.interrupted")
@@ -79,5 +79,8 @@ class TypedClose(PermissionAgent):
         result = await self._call(close_app.CLOSE_TITLE, close_app.close_code(target), close_app.CLOSE_TIMEOUT_S, allowed)
         if result is None or close_app.came_of(result) != close_app.CLOSED:
             raise AgentFailed(Message("voiceSaid.windowStillOpen", name=target.app))
-        message = Message("voiceSaid.windowClosed", name=target.app)
-        return message.worded(f"已关闭{target.app}") if self._chinese else message
+        message = close_app.closed_message(target)
+        if not self._chinese:
+            return message
+        return message.worded(f"已关闭最近用的{target.name}窗口，还剩 {target.left} 个窗口" if target.left and not target.folder
+                              else f"已关闭{target.app}")

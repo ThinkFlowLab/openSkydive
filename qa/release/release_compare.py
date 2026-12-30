@@ -1,4 +1,10 @@
-"""Compare one candidate pass with saved warm results for the last release."""
+"""Runs the demo tasks with the last release and a new version in turn on this desktop, and says whether the new one is worse.
+
+    python qa/release/release_compare.py --last COMMIT PYTHON --new COMMIT PYTHON --out DIR --summary FILE
+
+PYTHON is the bridge environment of that version, with its own driver. The model key comes from OPENROUTER_API_KEY.
+It takes the desktop and calls a paid model. Exit code: 0 not worse, 1 worse or not comparable.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +17,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-
-from pydantic import BaseModel, ConfigDict, ValidationError
+from typing import Literal
 
 QA = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(QA / "live"))
@@ -20,7 +25,11 @@ sys.path.insert(0, str(QA / "live"))
 from release_verdict import NotComparable, Reason, Run, flags  # noqa: E402
 
 ITEMS = ("calc", "calc-long", "form", "export", "whiteboard", "inbox")
-WARM = 2  # counted runs of a task in one pass
+WARM = 5  # counted runs of a task for each version
+Side = Literal["last", "new"]
+# Counted runs in each start of run_demo.py. The new version is in the middle: a machine that gets slower slows both.
+PASSES: tuple[tuple[Side, int], ...] = (("last", 3), ("new", WARM), ("last", 2))
+NAMES: dict[Side, str] = {"last": "last release", "new": "new version"}
 WORDS: dict[Reason, str] = {"right": "fewer right runs", "time": "slower", "calls": "more model calls"}
 
 
@@ -42,14 +51,6 @@ class Pass:
     exit_code: int
 
 
-class Baseline(BaseModel):
-    model_config = ConfigDict(strict=True, allow_inf_nan=False)
-    commit: str
-    platform: str
-    model: str
-    runs: dict[str, list[Run]]
-
-
 @dataclass(frozen=True)
 class Task:
     name: str
@@ -60,10 +61,10 @@ class Task:
 
 @dataclass(frozen=True)
 class Report:
-    last: str
+    last: Version
     new: Version
     tasks: list[Task]
-    measured: Pass
+    passes: list[Pass]
 
     @property
     def ok(self) -> bool:
@@ -74,17 +75,17 @@ def _words(worse: frozenset[Reason]) -> str:
     return ", ".join(WORDS[reason] for reason in WORDS if reason in worse)
 
 
-Runner = Callable[[Version, Sequence[str], Path], int]
+Runner = Callable[[Version, Sequence[str], int, Path], int]
 
 
-def command(version: Version, items: Sequence[str], out: Path) -> list[str]:
+def command(version: Version, items: Sequence[str], warm: int, out: Path) -> list[str]:
     return [str(version.python), str(QA / "demo" / "run_demo.py"), "--agents", "jiuwen", "--items", ",".join(items),
-            "--runs", str(WARM), "--seeds", "12", "--src", f"jiuwen={version.commit}", "--bridge-python", str(version.python),
+            "--runs", str(warm), "--seeds", "12", "--src", f"jiuwen={version.commit}", "--bridge-python", str(version.python),
             "--model", version.model, "--pin", "", "--out", str(out), "--no-desk-checks"]
 
 
-def on_this_desktop(version: Version, items: Sequence[str], out: Path) -> int:
-    return subprocess.run(command(version, items, out), cwd=QA.parent).returncode
+def on_this_desktop(version: Version, items: Sequence[str], warm: int, out: Path) -> int:
+    return subprocess.run(command(version, items, warm, out), cwd=QA.parent).returncode
 
 
 def read_pass(version: Version, out: Path, exit_code: int) -> Pass:
@@ -111,62 +112,55 @@ def _lines(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
 
 
-def saved_runs(path: Path, commit: str, model: str) -> dict[str, list[Run]]:
-    if not path.is_file():
-        return {}
-    try:
-        saved = Baseline.model_validate_json(path.read_bytes())
-    except ValidationError:
-        print("::warning::Cannot read the release baseline format", file=sys.stderr)
-        return {}
-    if not complete(saved.runs):
-        print("::warning::Incomplete release baseline", file=sys.stderr)
-        return {}
-    if (saved.commit, saved.platform, saved.model) != (commit, sys.platform, model):
-        return {}
-    return saved.runs
-
-
-def complete(runs: dict[str, list[Run]]) -> bool:
-    return (runs.keys() == set(ITEMS)
-            and all(len(rows) == WARM and all(row.valid for row in rows) for rows in runs.values()))
-
-
-def compare(last: str, baseline: Path, new: Version, items: Sequence[str], run: Runner, out: Path) -> Report:
+def compare(last: Version, new: Version, items: Sequence[str], run: Runner, out: Path) -> Report:
     if not items or len(set(items)) != len(items) or not set(items).issubset(ITEMS):
         raise ValueError("Select each release task at most once")
-    old = saved_runs(baseline, last, new.model)
-    measured = read_pass(new, out, run(new, items, out))
-    if measured.exit_code == 0 and complete(measured.runs):
-        saved = Baseline(commit=new.commit, platform=sys.platform, model=new.model, runs=measured.runs)
-        (out / "warm.json").write_text(saved.model_dump_json(), encoding="utf-8")
-    tasks = [_judged(name, old.get(name, []), measured) for name in items]
-    return Report(last, new, tasks, measured)
+    if last.model != new.model:  # known before the first paid call
+        unlike = f"not comparable: two models, {last.model} and {new.model}"
+        return Report(last, new, [Task(name, [], [], unlike) for name in items], [])
+    passes: list[tuple[Side, Pass]] = []
+    for turn, (side, warm) in enumerate(PASSES, 1):
+        version, folder = last if side == "last" else new, out / f"{turn}-{side}"
+        passes.append((side, read_pass(version, folder, run(version, items, warm, folder))))
+        if not _complete(passes[-1][1], items, warm):  # the check cannot pass any more, so it pays for no further start
+            break
+    return Report(last, new, [_judged(name, passes) for name in items], [one for _, one in passes])
 
 
-def _judged(name: str, old: list[Run], measured: Pass) -> Task:
-    new = measured.runs.get(name, [])
-    if measured.exit_code:
-        return Task(name, old, new, f"candidate exit code {measured.exit_code}")
-    if len(old) != WARM or len(new) != WARM:
-        return Task(name, old, new, f"not comparable: saved {len(old)} of {WARM}, candidate {len(new)} of {WARM}")
+def _complete(one: Pass, items: Sequence[str], warm: int) -> bool:
+    return not one.exit_code and all(_valid(one.runs.get(name, [])) == warm for name in items)
+
+
+def _valid(runs: Sequence[Run]) -> int:
+    return sum(run.valid for run in runs)
+
+
+def _judged(name: str, passes: Sequence[tuple[Side, Pass]]) -> Task:
+    runs: dict[Side, list[Run]] = {side: [run for who, one in passes if who == side for run in one.runs.get(name, [])] for side in NAMES}
+    old, new = runs["last"], runs["new"]
+    codes: dict[Side, int] = {side: one.exit_code for side, one in passes if one.exit_code}
+    missing = [f"{NAMES[side]}: {_valid(runs[side])} of {WARM} valid runs{f', exit code {codes[side]}' if side in codes else ''}"
+               for side in NAMES if _valid(runs[side]) != WARM or side in codes]
+    if missing:
+        return Task(name, old, new, f"not comparable: {'; '.join(missing)}")
     try:
         worse = flags(old, new)
     except NotComparable as why:
         return Task(name, old, new, f"not comparable: {why}")
-    return Task(name, old, new, f"inconclusive: {_words(worse)}" if worse else "")
+    return Task(name, old, new, f"worse: {_words(worse)}" if worse else "")
 
 
 def summary(report: Report) -> str:
-    measured = report.measured
-    hosts = ", ".join(f"{host} {calls}" for host, calls in measured.hosts.most_common())
-    head = (f"## Release check on {sys.platform}: {'not worse' if report.ok else 'INCONCLUSIVE'}\n\n"
-            f"Last release `{report.last[:8]}`, candidate `{report.new.commit[:8]}`, model `{report.new.model}`. "
-            f"Model time {measured.model_s:.0f} s, cost ${measured.usd:.3f}. Answered by: {hosts or 'nobody'}.\n\n"
-            "| Task | Version | Right | Warm seconds | Median s | Model calls | Result |\n"
+    answered = sum((one.hosts for one in report.passes), Counter[str]())
+    hosts = ", ".join(f"{host} {calls}" for host, calls in answered.most_common())
+    head = (f"## Release check on {sys.platform}: {'not worse' if report.ok else 'WORSE OR NOT COMPARABLE'}\n\n"
+            f"Last release `{report.last.commit[:8]}`, new version `{report.new.commit[:8]}`, model `{report.new.model}`. "
+            f"Model time {sum(one.model_s for one in report.passes):.0f} s, cost ${sum(one.usd for one in report.passes):.3f}. "
+            f"Answered by: {hosts or 'nobody'}.\n\n"
+            "| Task | Version | Right | Seconds, each run | Median s | Model calls | Result |\n"
             "|---|---|---|---|---|---|---|\n")
-    return head + "".join(f"| {task.name} | saved | {_numbers(task.old)} | |\n"
-                          f"| {task.name} | candidate | {_numbers(task.new)} | {task.problem or 'fine'} |\n"
+    return head + "".join(f"| {task.name} | last | {_numbers(task.old)} | |\n"
+                          f"| {task.name} | new | {_numbers(task.new)} | {task.problem or 'fine'} |\n"
                           for task in report.tasks)
 
 
@@ -185,16 +179,15 @@ def default_model(python: Path) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--last", nargs=2, metavar=("COMMIT", "BASELINE"), required=True)
-    parser.add_argument("--new", nargs=2, metavar=("COMMIT", "PYTHON"), required=True)
+    for side in NAMES:
+        parser.add_argument(f"--{side}", nargs=2, metavar=("COMMIT", "PYTHON"), required=True)
     parser.add_argument("--items", default=",".join(ITEMS))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--summary", type=Path, required=True)
     args = parser.parse_args()
     # absolute(), not resolve(): an environment's python is a link, and its target is not the environment.
-    python = Path(args.new[1]).absolute()
-    new = Version(args.new[0], python, default_model(python))
-    report = compare(args.last[0], Path(args.last[1]), new, args.items.split(","), on_this_desktop, args.out.resolve())
+    last, new = (Version(commit, Path(python).absolute(), default_model(Path(python).absolute())) for commit, python in (args.last, args.new))
+    report = compare(last, new, args.items.split(","), on_this_desktop, args.out.resolve())
     text = summary(report)
     print(text)
     with args.summary.open("a", encoding="utf-8") as file:

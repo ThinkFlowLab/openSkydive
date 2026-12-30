@@ -104,6 +104,7 @@ async def test_keys_that_delete_for_good_are_asked_about_whoever_wrote_the_step(
     assert len(run.questions) == 1
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_the_step_of_a_model_is_judged_as_before():
     run = judged(Judge(DELETES))
     assert await ran(run, "Go on", 'computer.app("Explorer").press_key("ctrl+tab")')

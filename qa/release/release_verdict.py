@@ -5,11 +5,17 @@ from __future__ import annotations
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import combinations
+from math import comb
 from typing import Literal
 
 from verdict import MORE_CALLS, SLOWER_PCT
 
 Reason = Literal["right", "time", "calls"]
+# How often two equal versions may look this different. Six tasks with three numbers each are judged at once.
+CHANCE = 0.01
+CHANCE_FEW = 0.05  # with so few right runs that no result reaches CHANCE: all of the new version's are worse than all of the old
+CHANCE_RIGHT = 0.03  # five right runs, then one: chance does that in 2.4 %
 
 
 class NotComparable(Exception):
@@ -26,13 +32,32 @@ class Run:
 
 
 def flags(old: Sequence[Run], new: Sequence[Run]) -> frozenset[Reason]:
-    """What is worse in the new version. Times and calls are medians over right runs: a wrong run can end early."""
+    """What is worse in the new version, beyond chance. Times and calls are those of right runs: a wrong run can end early."""
     _check(old, new)
     before, after = [run for run in old if run.ok], [run for run in new if run.ok]
-    if not before:
-        raise NotComparable("the last release never got it right")
-    fewer: frozenset[Reason] = frozenset({"right"} if len(after) / len(new) < len(before) / len(old) else ())
-    return fewer | (_slower(before, after) if after else frozenset())
+    if not before and not after:
+        raise NotComparable("neither version got it right")
+    fewer: frozenset[Reason] = frozenset({"right"} if _fewer_right(old, new) else ())
+    return fewer | (_slower(before, after) if before and after else frozenset())
+
+
+def _fewer_right(old: Sequence[Run], new: Sequence[Run]) -> bool:
+    before, after = [not run.ok for run in old], [not run.ok for run in new]
+    lost = all(after) and sum(before) < len(before) / 2
+    return lost or chance(before, after) <= CHANCE_RIGHT
+
+
+def chance(old: Sequence[float], new: Sequence[float]) -> float:
+    """The share of all ways to deal these numbers to two versions in which the new one's rank as high or higher."""
+    both = [*old, *new]
+    ranks = [2 * sum(other < one for other in both) + both.count(one) for one in both]  # doubled, so that ties stay whole
+    dealt = [sum(hand) for hand in combinations(ranks, len(new))]
+    return sum(hand >= sum(ranks[len(old):]) for hand in dealt) / len(dealt)
+
+
+def _beyond_chance(old: Sequence[float], new: Sequence[float]) -> bool:
+    smallest = 1 / comb(len(old) + len(new), len(new))
+    return chance(old, new) <= max(CHANCE, min(smallest, CHANCE_FEW))
 
 
 def _check(old: Sequence[Run], new: Sequence[Run]) -> None:
@@ -46,16 +71,10 @@ def _check(old: Sequence[Run], new: Sequence[Run]) -> None:
 
 def _slower(before: Sequence[Run], after: Sequence[Run]) -> frozenset[Reason]:
     found: set[Reason] = set()
-    if _median_s(after) > _median_s(before) * (1 + SLOWER_PCT / 100):
+    old_s, new_s = [run.wall_s for run in before], [run.wall_s for run in after]
+    if statistics.median(new_s) > statistics.median(old_s) * (1 + SLOWER_PCT / 100) and _beyond_chance(old_s, new_s):
         found.add("time")
-    if _median_calls(after) > _median_calls(before) + MORE_CALLS:
+    old_calls, new_calls = [run.calls for run in before], [run.calls for run in after]
+    if statistics.median(new_calls) > statistics.median(old_calls) + MORE_CALLS and _beyond_chance(old_calls, new_calls):
         found.add("calls")
     return frozenset(found)
-
-
-def _median_s(runs: Sequence[Run]) -> float:
-    return statistics.median(run.wall_s for run in runs)
-
-
-def _median_calls(runs: Sequence[Run]) -> float:
-    return statistics.median(run.calls for run in runs)

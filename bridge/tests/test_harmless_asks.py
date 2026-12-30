@@ -196,6 +196,7 @@ def test_a_shortcut_that_sends_deletes_or_closes_is(chord):
     assert risky_chord(chord) is not None
 
 
+@pytest.mark.usefixtures("no_front_keys")
 async def test_an_everyday_shortcut_in_a_terminal_is_asked_about():
     assert await Run(confirm=True).asked('computer.app("Windows Terminal").press_key("ctrl+c")') == 1
 

@@ -69,7 +69,7 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
                     "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked",
-                    "not_in_front", "closed_last")
+                    "not_in_front", "closed_last", "close_told")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -445,6 +445,8 @@ class JiuwenAgent(RealAgent):
                      ("names", names))
                     if value is not None}
         note = await self._authorize(title, code, **options)
+        if note is not None and (told := self._part("close_told", lambda: None)()):
+            self._mark("close_not_run", outcome="declined" if _no_or_none(note) else "sent_back", **told)
         return self._superseded(note)
 
     def _superseded(self, note: str | None) -> str | None:

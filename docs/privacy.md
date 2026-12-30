@@ -348,7 +348,7 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   that only the movement of the mouse is left out of the pause. It cannot learn here which key it was. It keeps none of the
   answers, and logs and sends none. The same setting turns it off.
 - **Run logs** of the agent stay on your computer: one JSONL file per task, kept 7 days (at most 2000), in the `runs` folder of
-  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the kind of a failed step's error (one of a few fixed words, not its text), the model's id, token counts, generation ids and how many installed apps were found, but not the names of those apps, your task, window titles, trees or code; typed
+  openSkydive's application data (`~/Library/Application Support/dev.thinkflowlab.openskydive/runs` on macOS). They hold timings, step kinds, what paused or resumed the task (your mouse or keyboard, a button, your voice), the kind of a failed step's error (one of a few fixed words, not its text), how a step that would close a window and was not run is written and why its question could not name the one window (fixed words, no title and no app), the model's id, token counts, generation ids and how many installed apps were found, but not the names of those apps, your task, window titles, trees or code; typed
   text only by its length. `OPENSKYDIVE_RUN_LOGS=off` turns them off, and a folder name there moves them.
 - **The driver's own log** is a second log, kept apart from the run logs, and it also stays on your computer. The
   computer-use driver writes one JSONL file per session to `.computer-use/logs` in your user folder
@@ -359,7 +359,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   chose Private mode or paused by then. A task given in that time gets one too.
   On Windows it gets the same entry when you open the bar and no task runs, with voice on or off; that one also holds that list of the running apps, without window titles. Text
   the agent types is part of that code and is kept in plain text, a password or a private message included. It
-  also holds the titles and text the agent read from your windows, the names and window titles of other apps that newly showed a window on Windows, and the names of the apps it listed (on macOS and
+  also holds the titles and text the agent read from your windows, up to two window titles of each running app when Cloud voice calls an order for an app or a window vague
+  (they are compared with your words on your computer, and this look sends them nowhere; not in Private mode, and not on Linux), the names and window titles of other apps that newly showed a window on Windows, and the names of the apps it listed (on macOS and
   Linux the installed ones too; on Windows, of the installed ones, those found when it looked up an app that a spoken request names). It holds no pictures. Private mode does not
   turn it off, and openSkydive has no setting for it. On macOS and Linux other users of the computer cannot read
   the files: the driver creates the folder with mode `0700` and each file with mode `0600`. On Windows they have
@@ -429,9 +430,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   from `brave-browser-apt-release.s3.brave.com`. The app never starts this test.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
-  GitHub Actions caches `.release-baseline/warm.json` with the commit, OS, model, task names, warm outcomes,
-  validity flags, elapsed seconds and model call counts, and each run's step titles, kinds of action and their times.
-  Anyone who can read the cache can read these. The downloadable `speed-profile.html` shows them for 14 days.
+  Its artifact has each run's task name, result, times, model call counts, step titles, kinds of action, questions, final
+  answer and what the demo page recorded. Anyone who can read the repository's Actions can download it for 14 days.
 - `release-installed` installs the tagged build on GitHub runners. It sends Calculator and a local test form to
   OpenRouter through the installed app. It uses a temporary settings folder with the microphone and task history off.
   The Mac runner grants the installed helper Accessibility and Screen Recording for the test. The app log and local

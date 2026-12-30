@@ -1,4 +1,4 @@
-"""The speed profile page: benchmark runs of one or more versions, from results folders or the release check's saved file."""
+"""The speed profile page: benchmark runs of one or more versions, from results folders."""
 
 import json
 import re
@@ -9,9 +9,8 @@ import pytest
 
 from tests import release_path  # noqa: F401 - makes qa/release importable
 
-import release_compare
 import speed_profile
-from speed_profile import page, read, recorded, save
+from speed_profile import page, read, recorded
 
 CALLS = [
     {"start_s": 0.1, "s": 0.2, "error": False, "does": ["read"], "actions": [{"kind": "accessibility read", "start_s": 0.1, "s": 0.2, "error": False}]},
@@ -129,62 +128,6 @@ def test_text_of_a_run_cannot_end_the_pages_data(tmp_path):
     assert _shown(text)[0]["runs"][0]["timings"]["turns"][1]["title"] == "</script><script>alert(1)</script> <!--"
 
 
-def test_a_saved_file_is_read_like_a_folder_and_one_from_before_has_no_runs(tmp_path):
-    runs = recorded(_folder(tmp_path / "a", _run()))
-    saved = tmp_path / "warm.json"
-    saved.write_text(json.dumps({"commit": "aaa", "profile": [run.model_dump() for run in runs]}), encoding="utf-8")
-    assert read([("last", saved)])["last"] == runs
-    saved.write_text(json.dumps({"commit": "aaa"}), encoding="utf-8")
-    assert read([("last", saved)]) == {"last": []}
-
-
-def test_timings_saved_with_the_release_checks_results_leave_those_readable(tmp_path):
-    warm = tmp_path / "warm.json"
-    run = release_compare.Run(ok=True, valid=True, wall_s=12.0, calls=3, model="m")
-    results = {item: [run, run] for item in release_compare.ITEMS}
-    warm.write_text(release_compare.Baseline(commit="aaa", platform=sys.platform, model="m", runs=results).model_dump_json(), encoding="utf-8")
-    runs = recorded(_folder(tmp_path / "a", _run()))
-    save(runs, warm)
-    assert read([("last", warm)])["last"] == runs
-    assert release_compare.saved_runs(warm, "aaa", "m") == results
-    warm.write_text(json.dumps({**json.loads(warm.read_text(encoding="utf-8")), "profile": [{"item": 1}]}), encoding="utf-8")
-    assert release_compare.saved_runs(warm, "aaa", "m") == results
-
-
-def test_a_write_that_stops_half_way_leaves_the_saved_results_whole(tmp_path, monkeypatch):
-    warm = tmp_path / "warm.json"
-    warm.write_text('{"commit": "aaa"}', encoding="utf-8")
-    whole = Path.write_text
-
-    def full_disk(path: Path, text: str, encoding: str) -> int:
-        whole(path, text[:9], encoding=encoding)
-        raise OSError("no space left")
-
-    runs = recorded(_folder(tmp_path / "a", _run()))
-    monkeypatch.setattr(Path, "write_text", full_disk)
-    with pytest.raises(OSError):
-        save(runs, warm)
-    assert json.loads(warm.read_text(encoding="utf-8")) == {"commit": "aaa"}
-
-
-def test_saved_timings_of_another_shape_are_told_and_left_out(tmp_path, capsys):
-    warm = tmp_path / "warm.json"
-    warm.write_text('{"profile": [{"item": "SECRET"}]}', encoding="utf-8")
-    assert read([("last", warm), ("new", _folder(tmp_path / "a", _run()))])["last"] == []
-    told = capsys.readouterr().err
-    assert "last: the timings saved at" in told and "SECRET" not in told
-
-
-def test_the_command_saves_the_last_versions_timings_where_results_were_saved(tmp_path, monkeypatch, capsys):
-    old, new, warm = _folder(tmp_path / "a", _run(1)), _folder(tmp_path / "b", _run(2)), tmp_path / "warm.json"
-    monkeypatch.setattr(sys, "argv", ["speed_profile.py", "--out", str(tmp_path / "p.html"), "--save-in", str(warm), f"old={old}", f"other={old}", f"new={new}"])
-    speed_profile.main()
-    assert not warm.exists() and "no complete results" in capsys.readouterr().err
-    warm.write_text("{}", encoding="utf-8")
-    speed_profile.main()
-    assert [run.run for run in read([("saved", warm)])["saved"]] == [2]
-
-
 def test_a_line_separator_in_a_title_does_not_end_the_line(tmp_path):
     folder = _folder(tmp_path / "a", _run())
     line = {"t": 100.0, "ev": {"type": "step", "title": "Read\u2028the\u0085page"}}
@@ -199,7 +142,7 @@ def test_a_folder_of_two_agents_is_refused(tmp_path):
 
 
 def test_a_missing_place_is_told_and_shown_as_a_version_without_runs(tmp_path, capsys):
-    assert read([("last", tmp_path / "warm.json")]) == {"last": []}
+    assert read([("last", tmp_path / "missing")]) == {"last": []}
     assert "last: nothing recorded at" in capsys.readouterr().err
 
 

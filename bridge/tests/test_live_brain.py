@@ -2599,6 +2599,18 @@ def test_the_model_is_told_of_the_other_window_and_stays_in_the_one_it_chooses()
     assert 'app.read(view="both", window=0, full=True)' in ask(b, history).calls[0]["args"]["code"]
 
 
+@pytest.mark.parametrize("others", [('Window 1: "苹果.txt"', ), ('Window 1: "苹果.txt"', 'Window 3: "苹果.txt"'), ('Window 1: "香蕉.txt"',)])
+def test_the_model_sees_the_names_of_all_the_windows_when_the_user_names_one(others):
+    """One, two or none of that name: the model is given them all at its first look, so it can take the one or ask."""
+    b = gemini([[act(1, "look", app=1)], [act(2, "look", app=1, window=1)]])
+    history = [SYSTEM, {"role": "user", "content": "把记事本里叫苹果的那个窗口关掉"}]
+    ask(b, history)
+    shown = "\n".join(f"{line} (not expanded); window={line[7]}" for line in others)
+    ask(b, history + result("c1", FRONT.replace('Window 1: "Mock Travel" (not expanded); window=1', shown), png(1000, 1000)))
+    told = next(s[-1] for s in sent() if "Its other windows: " in s[-1])
+    assert all(line[7:].replace(": ", " ") in told for line in others)
+
+
 def test_a_chosen_window_that_is_gone_is_chosen_no_more():
     b, history = two_windows([act(2, "look", app=1, window=1)], [act(3, "look", app=1)])
     ask(b, history)
