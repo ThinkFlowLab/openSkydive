@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 
 from .brain_port import Reply
+from .live_port import INTENT
 from .chat_wire import BROKE_OFF, ConnectionClosedByModel, ModelNotRunning, ModelRefused
 from .messages import Message
 from .model_config import ConfigError
@@ -37,6 +38,7 @@ OPEN_S = 120.0  # reading long instructions takes over 30 s on a Mac (CPM-o Desk
 CLOSE_S = 2.0
 RELEASE_LOOKS = 34  # the server ends a session in about a second and turns the next one away until then
 RELEASE_LOOK_S = 0.3
+DRAIN_LOOK_S = 0.02
 RATE = 16000
 UNIT_BYTES = RATE * 2  # one second of 16-bit sound
 BACKLOG_S = 5  # sound kept for a model that is slower than the person; older sound is dropped
@@ -45,6 +47,8 @@ QUIET_UNITS = 6  # units with no call begun after which the brain is given the w
 UNIT_TOKENS = 100
 OUTDATED = ("Not run, so it has not happened: {call}. It was decided before the latest result. If it is still the right next step, "
             "make this same call again before any other.")
+STILL_SPEAKING = "Not run: the person is still speaking. Wait until you are given their words."
+NOBODY_SPOKE = "Refused: this tool is only for what the person says aloud, and nobody spoke."
 UNREADABLE = "Your last tool call could not be read and was not run. Make it again."
 _CODE = re.compile(r"[\w.-]{1,60}")
 # What a look shows of a window (the driver's text). A control keeps its number for as long as it exists.
@@ -74,7 +78,7 @@ class _Asked:
 
     since: int
     before: int  # ``since`` of the question before
-    answer: asyncio.Future[Reply]
+    answer: asyncio.Future[Reply | None]  # None: the person spoke again, for a sentence only
     quiet: int = 0
     said: str = ""
 
@@ -92,14 +96,17 @@ class MiniCpmSession:
         self._sound = bytearray()
         self._dropped = 0
         self._listening = False
+        self._speaking = False  # from the person's first word until all of the sentence's sound has gone out
         self._start_anew()
 
     def _start_anew(self) -> None:
         self._picture = BLANK
         self._units = 0
+        self._in_unit = False
         self._tokens = 0
         self._began: dict[str, int] = {}  # a call under way -> the unit it began in
         self._asked: _Asked | None = None
+        self._judged: _Asked | None = None  # the question what the person's last sentence was
         self._last_asked = 0
         self._shown: dict[int, str] = {}  # the controls of the window that was looked at last
         self._app: object = None  # the app of the latest action
@@ -191,6 +198,7 @@ class MiniCpmSession:
         if running is not None:
             running.cancel()
             await asyncio.wait({running})
+        self._fail(ConnectionClosedByModel(BROKE_OFF))
         ws, self._ws = self._ws, None
         if ws is not None:
             with suppress(Exception):  # it may have ended already
@@ -216,6 +224,56 @@ class MiniCpmSession:
         self._dropped += heard - len(self._sound)
         self._moved.set()
 
+    def speech_start(self) -> None:
+        """The person speaks: what the model decided until now is out of date, and nothing it calls counts until they end."""
+        self._speaking = True
+        if self._judged is not None and not self._judged.answer.done():
+            self._judged.answer.set_result(None)
+        self.listen(True)
+
+    def speech_end(self) -> None:
+        self._sound += bytes(-len(self._sound) % UNIT_BYTES)  # the last second goes out whole
+        self.listen(False)
+
+    def hush(self) -> None:
+        """The microphone is gone, perhaps in the middle of a sentence: a task goes on without the rest."""
+        self._sound.clear()
+        self._speaking = False
+        self.listen(False)
+
+    async def judge(self, told: str, timeout: float) -> Reply | None:
+        """What the model calls once it has all of the sentence and ``told``; None when the person speaks again before that.
+        With nothing to tell, it only waits for the end of the sound."""
+        async with asyncio.timeout(timeout):
+            while self._sound or self._in_unit:
+                if self._failure is not None:
+                    raise self._failure
+                await asyncio.sleep(DRAIN_LOOK_S)
+            if self._listening:
+                return None
+            self._speaking, self._same = False, set()
+            if self._asked is not None:  # the task's model decides again, knowing what was said
+                self._asked.since = self._asked.before = self._units
+                self._asked.quiet = 0
+            if not told:
+                self._moved.set()
+                return Reply()
+            await self._say(told)
+            asked = self._judged = _Asked(self._units, self._units, asyncio.get_running_loop().create_future())
+            self._moved.set()
+            try:
+                return await asked.answer
+            finally:
+                self._judged = None
+
+    @property
+    def speaking(self) -> bool:
+        return self._speaking
+
+    @property
+    def alive(self) -> bool:
+        return self._running is not None and self._failure is None
+
     # --- the clock ---
     async def _run(self) -> None:
         try:
@@ -226,14 +284,22 @@ class MiniCpmSession:
                 await self._settle(await self._unit())
         except Exception as error:  # noqa: BLE001 - the brain is told at its next question
             self._failure = error
-            for asked in filter(None, (self._asked,)):
-                if not asked.answer.done():
-                    asked.answer.set_exception(error)
+            self._fail(error)
+
+    def _fail(self, error: Exception) -> None:
+        """Whoever waits for an answer hears it now."""
+        for asked in filter(None, (self._asked, self._judged)):
+            if not asked.answer.done():
+                asked.answer.set_exception(error)
 
     def _due(self) -> bool:
-        if self._listening:
+        if self._listening or self._speaking:
             return len(self._sound) >= UNIT_BYTES
-        return self._asked is not None and not self._asked.answer.done()
+        return self._open_question() is not None
+
+    def _open_question(self) -> _Asked | None:
+        """The person's sentence comes before the task."""
+        return next((asked for asked in filter(None, (self._judged, self._asked)) if not asked.answer.done()), None)
 
     async def _unit(self) -> _Unit:
         """Sends one second and reads what the model does in it."""
@@ -241,6 +307,7 @@ class MiniCpmSession:
         del self._sound[:UNIT_BYTES]
         number = self._units
         self._units += 1
+        self._in_unit = True
         self._tokens += UNIT_TOKENS
         await self._send("input.append", input={"input_id": f"u{number}", "audio_base64": _as_floats(sound), "sample_rate": RATE,
                                                 "video_frames": [self._picture]})
@@ -249,6 +316,7 @@ class MiniCpmSession:
             await self._take(message, unit, number)
         reported = (message.get("context_usage") or {}).get("llm_position")
         self._tokens = reported if isinstance(reported, int) else self._tokens
+        self._in_unit = False
         return unit
 
     async def _take(self, message: dict, unit: _Unit, number: int) -> None:
@@ -269,7 +337,11 @@ class MiniCpmSession:
             await self._say(UNREADABLE)
             return
         named = {"id": call_id, "name": str(call.get("name") or ""), "args": _arguments(call.get("arguments"))}
-        if self._holds(named, began):
+        if self._speaking:
+            await self._answer(call_id, STILL_SPEAKING)
+        elif self._judged is None and named["name"] == INTENT:
+            await self._answer(call_id, NOBODY_SPOKE)
+        elif self._holds(named, began):
             unit.calls.append(named)
         else:
             await self._refuse(named)
@@ -279,6 +351,8 @@ class MiniCpmSession:
 
     def _holds(self, call: dict, began: int) -> bool:
         """Whether a call may run: it knows the latest results, or it clicks a control that they left as it was."""
+        if self._judged is not None:
+            return began >= self._judged.since
         asked = self._asked
         if asked is None or began < asked.before:
             return False
@@ -289,8 +363,8 @@ class MiniCpmSession:
 
     async def _settle(self, unit: _Unit) -> None:
         """Answers the brain once the model has called something, or has been quiet for long enough."""
-        asked = self._asked
-        if asked is None or asked.answer.done():
+        asked = self._open_question()
+        if self._speaking or asked is None:
             for call in unit.calls:
                 await self._refuse(call)
             return

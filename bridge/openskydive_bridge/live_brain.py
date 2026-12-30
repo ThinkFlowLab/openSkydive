@@ -3520,6 +3520,8 @@ def _local_wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
 
 
 def _minicpm_wires(env: Mapping[str, str], shared: MakeWire | None) -> MakeWire:
+    if shared is not None:
+        return shared
     from .minicpm_session import MiniCpmSession  # with chat_wire's httpx, as above
 
     session = MiniCpmSession(env)  # made now: an address that is not this computer's is refused before the model is asked

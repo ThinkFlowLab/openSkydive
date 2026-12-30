@@ -807,6 +807,8 @@ def _desktop(tools: tuple[dict, ...]) -> list[dict]:
 class OneSession:
     """The connection the two sides share: the first to open connects it, the last to leave closes it."""
 
+    voice_provider = "gemini"
+
     def __init__(self, env: Mapping[str, str], url: str | None = None):
         self.env, self._url = env, url
         self.model = live_gemini.model_of(env)

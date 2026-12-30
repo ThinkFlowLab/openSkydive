@@ -138,8 +138,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
 - **MiniCPM-o 5.5 on this computer** (experimental) is off by default, and there is no switch for it in the app: a bridge
   is started with `OPENSKYDIVE_BRAIN=minicpm-live`. It sends the request, window text and screenshots to the model server
   at `OPENSKYDIVE_MINICPM_URL` (`ws://127.0.0.1:8066/v1/realtime` when unset). Only an address on this computer is
-  accepted, no key is sent and no proxy is used. It does not take the microphone's sound yet. Cloud voice, when it is on,
-  still sends what you say to its provider.
+  accepted, no key is sent and no proxy is used. With this model, the bridge's local voice
+  (`voice_provider` `asr-chat`) sends what you say to the same server, sound and words, in place of the chat server.
+  Every other cloud voice, when it is on, still sends what you say to its provider.
 - **A long window with Streaming, the Qwen brain or local Qwen4**: an element list over 12,000 characters goes in parts.
   The model gets the first part, and any later part when it asks for it, each with a new screenshot of the window. So text
   far down a long window can reach the same provider too.
