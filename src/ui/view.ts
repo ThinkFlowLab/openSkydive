@@ -156,8 +156,6 @@ interface ButtonSpec {
   listens?: boolean;
   /** It takes a pointer's click however short it has been there (`Aim`). */
   atOnce?: true;
-  /** Words right before it: the key that does the same. */
-  beside?: string;
 }
 
 type ButtonName = keyof UiText["bar"]["buttons"];
@@ -178,13 +176,9 @@ const BUTTONS: Record<ButtonName, Omit<ButtonSpec, "label" | "tooltip">> = {
 
 const barText = ({ uiLocale }: OverlayState): UiText["bar"] => textIn(uiLocale).bar;
 const tooltipOf = (state: OverlayState, name: string, help: string): string => fill(barText(state).tooltip, { name, help });
-/** Stop has its key beside it, unless another app has that key. */
-const keyBeside = (state: OverlayState, name: ButtonName): Pick<ButtonSpec, "beside"> =>
-  name === "stop" && !state.keyTrouble.stop ? { beside: barText(state).line.stopKey } : {};
-
 function own(state: OverlayState, name: ButtonName): ButtonSpec {
   const { label, help } = barText(state).buttons[name];
-  return { label, tooltip: tooltipOf(state, label, help), ...BUTTONS[name], ...keyBeside(state, name) };
+  return { label, tooltip: tooltipOf(state, label, help), ...BUTTONS[name] };
 }
 
 interface FailureRecovery {
@@ -283,7 +277,6 @@ function markButton(button: HTMLButtonElement, spec: ButtonSpec): void {
   setAttr(button, "data-at-once", spec.atOnce === true ? "true" : null);
   button.dataset["intent"] = type;
   setAttr(button, "data-pauses", type === "pause" && !button.disabled ? "true" : null);
-  setAttr(button, "data-aside", spec.listens !== undefined || type === "stop" || type === "dismiss" || spec.icon === "expand" ? "true" : null);
   button.classList.toggle("fold", spec.icon === "expand");
 }
 
@@ -337,8 +330,6 @@ class FixedButton {
 interface PlacedButton {
   key: string;
   node: HTMLButtonElement;
-  /** The button, after the words beside it if it has any. */
-  parts: HTMLElement[];
   spot: string;
   since: number;
   waits: boolean;
@@ -410,18 +401,16 @@ class ButtonRow {
       if (this.aim.meantFor(button.since, button.waits)) this.emit(intent);
       else this.aim.missed(button.node);
     };
-    const node = buttonFor(spec, send, hint);
-    const parts = spec.beside === undefined ? [node] : [el("span", { class: "keys", "aria-hidden": "true" }, [spec.beside]), node];
-    const button: PlacedButton = { key, node, parts, waits: letsAgentAct(spec.intent), ...now };
+    const button: PlacedButton = { key, node: buttonFor(spec, send, hint), waits: letsAgentAct(spec.intent), ...now };
     return button;
   }
 
   /** Puts new buttons around those that stay, which never leave the page: a browser drops the press on one that does. */
   private place(before: PlacedButton[]): void {
-    for (const button of before) if (!this.placed.includes(button)) for (const part of button.parts) part.remove();
-    this.placed.flatMap(({ parts }) => parts).forEach((part, i) => {
+    for (const button of before) if (!this.placed.includes(button)) button.node.remove();
+    this.placed.forEach(({ node }, i) => {
       const at = this.node.children.item(i);
-      if (at !== part) this.node.insertBefore(part, at);
+      if (at !== node) this.node.insertBefore(node, at);
     });
   }
 }
@@ -934,7 +923,8 @@ const saysNotListening = (state: OverlayState): boolean =>
   (state.phase === "thinking" || state.phase === "working") && state.hands === null && state.handsNotice === "" && !voiceActive(state);
 
 /** Pause has a button on Linux only, where a Wayland desktop does not tell of your mouse; elsewhere its key and voice pause. */
-const pauseWith = (pause: ButtonSpec): ButtonSpec[] => (document.documentElement.dataset["platform"] === "linux" ? [pause] : []);
+const onLinux = (): boolean => document.documentElement.dataset["platform"] === "linux";
+const pauseWith = (pause: ButtonSpec): ButtonSpec[] => (onLinux() ? [pause] : []);
 
 // ---- the pill ---------------------------------------------------------------------------------
 
@@ -1068,15 +1058,14 @@ function phaseLine(state: OverlayState): PillLine {
     case "done":
       return { title: firstLine(messageWords(state)), meta: "", tag: "", buttons: [...(canRunForReal(state) ? [own(state, "runForReal")] : []), own(state, "dismiss"), own(state, "expand")] };
     case "failed":
-      return { title: firstLine(messageWords(state)), meta: saidWords(state, "detail"), tag: "", buttons: failedButtons(state) };
+      return { title: firstLine(messageWords(state)), meta: detailWords(state), tag: "", buttons: failedButtons(state) };
     case "stopped":
       return { title: messageWords(state), meta: "", tag: "", buttons: stoppedButtons(state) };
   }
 }
 
 /**
- * The pauses that the person made just now, by hand or aloud. The pill keeps its size for these: the hand that made one
- * may be on its way to Stop.
+ * The pauses that the person made just now, by hand or aloud. They warn of nothing, so the pill stays one line.
  */
 const PLAIN_PAUSES: readonly string[] = [
   "paused.byButton", "paused.byHands", "paused.byHandsDuringVoice", "paused.whileYouWork", "paused.byVoice", "paused.speaking",
@@ -1186,10 +1175,28 @@ const dictated = (state: OverlayState): string =>
 function shownLine(state: OverlayState, size: PillSize): PillLine {
   if (size === "chip") return foldedLine(state);
   const line = withEscLost(withSharing(pillLine(state), state), state);
-  // Its room is the running task's, so that Stop stays where it is.
+  // The person knows why. The whole of it is on hover.
   if (size === "short" && state.phase === "paused" && pauseCode(state) === "paused.byHands") return { ...line, title: barText(state).line.paused, hover: line.title };
   const words = dictated(state);
   return words === "" ? line : { ...line, title: quoted(words) };
+}
+
+/** The key that does what Stop does, unless another app has it. While clicks go through the bar it says so itself. */
+const stopKey = (state: OverlayState): string =>
+  isRunning(state.phase) && state.hands === null && !state.keyTrouble.stop ? barText(state).line.stopKey : "";
+
+/** Whether the pill has nothing to say but a step, which may be cut: what tells the person to do something may not. */
+const saysOnlyStep = (state: OverlayState, line: PillLine): boolean =>
+  (state.phase === "thinking" || state.phase === "working") && line.meta === "" && state.voiceAlert === "" && state.handsNotice === "" && !showsInFull(state);
+
+/** The same on the pill. The voice's badge leaves room for it only beside a step, and with Pause on Linux not even there. */
+const pillStopKey = (state: OverlayState, line: PillLine): string =>
+  voiceActive(state) && (onLinux() || !saysOnlyStep(state, line)) ? "" : stopKey(state);
+
+/** Why a task failed, below what failed: such as "nothing changed", which is a sentence of its own there. */
+function detailWords(state: OverlayState): string {
+  const words = saidWords(state, "detail");
+  return sayOf(state, "detail")?.code.startsWith("after.") ? words.charAt(0).toUpperCase() + words.slice(1) : words;
 }
 
 /** What the person asked for, under a question about it. */
@@ -1207,6 +1214,7 @@ class Pill {
   private readonly tag: Optional;
   private readonly meta: Optional;
   private readonly asked: Optional;
+  private readonly keys: Optional;
   private readonly buttons: ButtonRow;
   private readonly cloud: HTMLElement;
   private readonly deaf = el("span", { class: "deaf", "data-part": "not-listening", role: "img" }, [icon("micOff")]);
@@ -1226,6 +1234,7 @@ class Pill {
     this.row = el("div", { class: "pill-row" }, [grip, this.cloud, this.dot, this.title, this.deaf, this.buttons.node]);
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.deaf);
+    this.keys = new Optional(this.row, el("span", { class: "keys", "aria-hidden": "true" }), () => this.deaf);
     this.asked = new Optional(this.row, el("span", { class: "asked", "data-part": "asked" }), () => this.deaf);
     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
     this.node.addEventListener("mouseleave", () => this.redraw());
@@ -1260,6 +1269,8 @@ class Pill {
     setText(this.title, line.title);
     setAttr(this.title, "title", line.hover || line.title);
     this.tag.update(line.tag);
+    setAttr(this.tag.node, "title", line.tag || null);
+    this.keys.update(pillStopKey(state, line));
     this.meta.update(line.meta);
     setAttr(this.meta.node, "title", line.meta || null);
     const asked = askedLine(state);
@@ -1518,6 +1529,7 @@ class Panel {
   private readonly model: HTMLElement;
   private readonly sharing: HTMLElement;
   private readonly nowButtons: ButtonRow;
+  private readonly keys = el("span", { class: "keys", "aria-hidden": "true" });
   private readonly steps: HTMLOListElement;
   private readonly ask: HTMLElement;
   private readonly question: HTMLElement;
@@ -1702,7 +1714,7 @@ class Panel {
     this.detail = el("p", { class: "detail", "data-part": "detail" });
     this.recoveryHint = el("p", { class: "recovery-hint", "data-part": "recovery-hint" });
     this.result = el("div", { class: "result" }, [this.answer, this.detail, this.recoveryHint]);
-    this.nowHead = el("div", { class: "now-head", "data-part": "now-head" }, [this.request, this.sharing, this.model, this.elapsed, this.nowButtons.node]);
+    this.nowHead = el("div", { class: "now-head", "data-part": "now-head" }, [this.request, this.sharing, this.model, this.elapsed, el("span", { class: "controls" }, [this.keys, this.nowButtons.node])]);
     this.now = el("section", { class: "now", "data-part": "now" }, [
       this.nowHead,
       this.steps,
@@ -2086,9 +2098,9 @@ class Panel {
     this.nameMic(state, on !== null, labels);
   }
 
-  /** Not over the end of a sentence begun before: that waits in the box. */
+  /** Not where the words wait in the box: the end of a sentence begun before, and those the line below tells of. */
   private updateRunsNote(state: OverlayState): void {
-    const runs = this.dictates(state) && !state.midSentence ? barText(state).mic.runs : "";
+    const runs = this.dictates(state) && !state.midSentence && !this.voice.held ? barText(state).mic.runs : "";
     setText(this.runsNote, runs);
     setAttr(this.runsNote, "title", runs);
   }
@@ -2211,6 +2223,7 @@ class Panel {
     setText(this.elapsed, state.request === "" ? "" : elapsed(state.elapsedMs));
     const sharing = sharingLabel(state);
     setText(this.sharing, sharing);
+    setAttr(this.sharing, "title", sharing || null);
     setShown(this.sharing, sharing !== "");
     const model = taskModelLabel(state);
     setText(this.model, model.text);
@@ -2219,6 +2232,7 @@ class Panel {
     setShown(this.model, model.text !== "");
     const controls = running ? [...(state.phase === "paused" || guideFinished(state) ? [] : pauseWith(own(state, "pause"))), own(state, "stop")] : [];
     this.nowButtons.update(controls, labels);
+    setText(this.keys, stopKey(state));
     this.updateSteps(state);
     this.updateAsk(state, labels);
     this.updateResult(state, labels);
@@ -2396,7 +2410,7 @@ class Panel {
     setShown(this.result, finished);
     markOutcome(this.result, state);
     setText(this.answer, finished ? messageWords(state) : "");
-    setText(this.detail, state.phase === "failed" ? saidWords(state, "detail") : "");
+    setText(this.detail, state.phase === "failed" ? detailWords(state) : "");
     setShown(this.detail, state.phase === "failed" && state.detail !== "");
     const recovery = recoveryForFailure(state, textIn(state.uiLocale).onboarding);
     const hint = recovery === null ? "" : recovery.hint;

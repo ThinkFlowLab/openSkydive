@@ -53,6 +53,8 @@ function refusalAt(field: HTMLInputElement, locale: UiLocale) {
   const text = textIn(locale);
   const words = el("span", { class: "key-error", role: "alert" });
   return {
+    /** Whether a new key can be pasted there: a server of the person's own may have no field, and a key from the environment wins over one. */
+    takesKey: (): boolean => field.closest("[hidden]") === null && !field.disabled,
     show(provider: ProviderInfo): void {
       setText(words, fill(text.onboarding.keyRefusedBy, { provider: providerName(provider, text) }));
       field.after(words);
@@ -105,9 +107,9 @@ function resultBox({ copy, locale }: ConnectOptions) {
   };
 }
 
-/** At the key's field if only the key is wrong, or else in the box. */
+/** At the key's field if only the key is wrong and another can be pasted, or else in the box. */
 function showAnswer(box: ReturnType<typeof resultBox>, refusal: ReturnType<typeof refusalAt>, asked: TaskChoice, verdict: ModelConnectionState, found: LocalModelStatus[]): void {
-  if (!onlyKeyRefused(found)) return box.answered(asked, verdict, found);
+  if (!onlyKeyRefused(found) || !refusal.takesKey()) return box.answered(asked, verdict, found);
   setShown(box.node, false);
   refusal.show(PROVIDER_LIST.find(({ id }) => id === asked.model.provider) as ProviderInfo);
 }

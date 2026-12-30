@@ -44,6 +44,11 @@ export function watchStop(bar: Element): (drawn: HTMLElement[]) => boolean {
   };
 }
 
+/** The rows with a button that waits until it can be aimed at (`ButtonRow.look`) but no box, so that a move of theirs goes unseen. */
+export const unseenRows = (drawn: HTMLElement[]): HTMLElement[] =>
+  [...new Set(drawn.filter((node) => node.matches(".btn.primary")).map((node) => node.closest<HTMLElement>(".actions")))]
+    .filter((row): row is HTMLElement => row !== null && row.getClientRects().length === 0);
+
 /** Where each word of the node is, for a page with a layout: without the space a line that wraps may end in, which hangs over the edge. */
 export const wordBoxes = (node: Element): DOMRect[] =>
   [...node.childNodes].filter((child) => child instanceof Text).flatMap((text) =>
@@ -288,6 +293,9 @@ const BAR: [string, Screen][] = [
   ...pillAndPanel("dry run", { inputs: [open, { type: "ui/setMode", mode: "dry" }, ...sent.slice(1), step(1, true)] }),
   ...pillAndPanel("plan done", { inputs: [open, { type: "ui/setMode", mode: "dry" }, ...sent.slice(1), step(1, true), done] }),
   ...pillAndPanel("sharing one app", { start: { sharing: { kind: "app", app: "A1" } }, inputs: working }),
+  ...pillAndPanel("sharing an app with a long name", { start: { sharing: { kind: "app", app: "Microsoft PowerPoint" } }, inputs: working }),
+  ...pillAndPanel("question while sharing an app with a long name", { start: { sharing: { kind: "app", app: "Microsoft PowerPoint" } }, inputs: [...working, ask()] }),
+  ...pillAndPanel("question while sharing, with cloud voice", { start: { sharing: { kind: "app", app: "Microsoft PowerPoint" } }, inputs: [...working, ...cloud, ask()] }),
   ...pillAndPanel("configured model", { inputs: [...working, { type: "task_model", task: "t1", model: "maker/m1", brain: false }] }),
   ...pillAndPanel("realtime model", { inputs: [...working, { type: "task_model", task: "t1", model: "gemini-live-1", brain: true }] }),
   ...pillAndPanel("Qwen model", { inputs: [...working, { type: "task_model", task: "t1", model: "qwen3.8-omni-1", brain: true }] }),

@@ -636,7 +636,7 @@ describe("an answer button whose label is a whole sentence", () => {
     handle(...working, { ...question, allow: label } as OverlayInput);
     const allow = part("[data-part=pill] .btn.primary");
     expect([allow.textContent, allow.title]).toEqual([label, label]);
-    expect([...part("[data-part=pill] .actions").children].slice(1).map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Skip", "Esc Esc to stop", "Stop", "Expand"]);
+    expect([...part("[data-part=pill] .actions").children].slice(1).map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Skip", "Stop", "Expand"]);
   });
 });
 

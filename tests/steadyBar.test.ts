@@ -13,8 +13,8 @@ beforeEach(() => {
   bar = new WholeBar();
 });
 const text = (selector: string): string | null => bar.part(selector)?.textContent ?? null;
-/** What stands right before Stop. */
-const besideStop = (): string | null | undefined => bar.part("[data-intent=stop]")?.previousElementSibling?.textContent;
+/** The key that stands beside Stop; null without either. */
+const besideStop = (): string | null => (bar.part("[data-intent=stop]") === null ? null : text(".keys"));
 const ask = (): void => bar.says({ type: "confirm", task: bar.state.task, id: "c1", question: "Send this reply?", allow: "Send" });
 const steps = (): (string | undefined)[] => [...bar.root.querySelectorAll<HTMLElement>(".steps li")].map((each) => each.dataset["state"]);
 
@@ -43,6 +43,43 @@ it("keeps Stop and its key in the page while other buttons come and go", () => {
   expect([bar.part("[data-intent=stop]") === stop, bar.root.querySelectorAll(".keys").length, besideStop()]).toEqual([true, 1, "Esc Esc to stop"]);
   bar.done();
   expect(bar.root.querySelectorAll(".pill .keys").length).toBe(0);
+});
+
+it("gives the room beside the voice's badge to what tells the person to do something", () => {
+  bar.run();
+  bar.cloudVoice();
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.pause();
+  expect(besideStop()).toBeNull();
+  bar.do({ type: "open" });
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.do({ type: "resume" }, { type: "close" });
+  bar.says({ type: "resumed", task: bar.state.task });
+  expect(besideStop()).toBe("Esc Esc to stop");
+  bar.says({ type: "voice_alert", text: "Say it again" });
+  expect(besideStop()).toBeNull();
+});
+
+it("has room for Pause but not for the key as well beside the voice's badge on Linux", () => {
+  document.documentElement.dataset["platform"] = "linux";
+  try {
+    bar.run();
+    expect(besideStop()).toBe("Esc Esc to stop");
+    bar.cloudVoice();
+    expect(besideStop()).toBeNull();
+  } finally {
+    delete document.documentElement.dataset["platform"];
+  }
+});
+
+it("begins what became of the app as a sentence, and leaves other details as they are", () => {
+  const detail = (say: object): string | null => {
+    bar = new WholeBar();
+    bar.run();
+    bar.says({ type: "failed", task: bar.state.task, reason: "no", detail: "openSkydive went on", ...say });
+    return text("[data-part=meta]");
+  };
+  expect([detail({ say: { detail: { code: "after.nothingChanged", values: {} } } }), detail({})]).toEqual(["Nothing changed", "openSkydive went on"]);
 });
 
 it("shows under a question what the person asked for, and only there", () => {
@@ -84,6 +121,8 @@ it("says while dictation listens that the words run by themselves, and not where
   expect(note()).toBe("");
   const show = createView(bar.root, () => {}, () => NO_KEY_LABELS, true, async () => []);
   show({ ...listening, midSentence: true }); // these words wait in the box
+  expect(note()).toBe("");
+  createView(bar.root, () => {}, () => NO_KEY_LABELS, { available: true, held: "Press Run to run it" }, async () => [])(listening);
   expect(note()).toBe("");
 });
 

@@ -1171,6 +1171,24 @@ describe("a key that the provider refused", () => {
     expect([said(), box().hidden]).toEqual([[], false]);
   });
 
+  it("is said in the box where there is no field for a key", async () => {
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")] });
+    await start();
+    await connectTo("lmstudio");
+    modelRow().querySelector("input")!.value = "m1";
+    await click("Connect");
+    expect([said(), box().hidden]).toEqual([[], false]);
+  });
+
+  it("is said in the box where the key is from the environment, which wins over a pasted one", async () => {
+    Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")] });
+    api.inEnvironment.add("ANTHROPIC_API_KEY");
+    await start();
+    await connectTo("anthropic");
+    await click("Connect");
+    expect([key().disabled, said(), box().hidden]).toEqual([true, [], false]);
+  });
+
   it("goes once the model answers", async () => {
     await connect(answer("failed.keyRefused"));
     rows = [{ name: "model_reply", status: "ok", text: "fine", fix: null, tested: true }];

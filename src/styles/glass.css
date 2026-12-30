@@ -76,36 +76,35 @@ body {
   padding: 0 58px 0 12px;
 }
 
-/* The buttons are items of the row itself, so that each has its place in it: Stop, or the cross after a task, is always last. */
-.pill .actions { display: contents; }
+/* Stop, or the cross after a task, is beside the row and not in it: nothing that the row says can move it. */
+.pill .btn.icon:is([data-intent="stop"], [data-intent="dismiss"]) { position: absolute; top: 7px; right: 58px; }
+.pill:has(.btn:is([data-intent="stop"], [data-intent="dismiss"])) .pill-row { padding-right: 98px; }
+.pill .actions:not(:has(> .btn:not([data-intent="stop"], [data-intent="dismiss"], .fold))) { margin: 0 0 0 -8px; } /* no gap for a row without another button */
 .pill-row > .meta { order: 1; margin-right: 0; }
 .pill-row > .deaf { order: 2; }
-.pill .btn { order: 3; }
+.pill .actions { order: 3; }
 .pill .keys { order: 4; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pill .btn:is([data-intent="stop"], [data-intent="dismiss"]) { order: 5; }
 
-/* A question, a warning or a failure shows in full: its title takes the lines it needs beside the key and Stop. What
-   belongs to it stands under it, and then its buttons, all on the title's left edge. */
+/* A question, a warning or a failure shows in full: its title takes the lines it needs beside the key. What belongs to it
+   stands under it, and then its buttons, all on the title's left edge. */
 .pill[data-full] .pill-row { flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; height: auto; min-height: 46px; padding-block: 7px 10px; }
-.pill[data-full] .pill-row::after { content: ""; order: 7; flex: 0 0 100%; margin-top: -4px; } /* the buttons begin a line */
-.pill[data-full] .btn:not([data-intent="stop"], [data-intent="dismiss"], .fold) { order: 8; }
-.pill[data-full] .actions > .btn:not([data-intent="stop"], [data-intent="dismiss"], .fold):first-of-type { margin-left: 31px; }
-.pill[data-full] .keys { flex: none; align-self: flex-start; line-height: 32px; }
+.pill[data-full] .keys { order: 1; flex: none; align-self: flex-start; line-height: 32px; }
+/* A line of its own, however short it is. */
+.pill[data-full] .tag { order: 5; margin-left: 31px; }
+.pill[data-full] .pill-row:has(.tag)::before { content: ""; order: 4; flex: 0 0 100%; margin-top: -4px; }
+.pill[data-full] :is(.asked, .meta) { order: 6; flex: 1 1 100%; box-sizing: border-box; margin: -3px 0 2px; padding-left: 31px; font-size: 13px; line-height: 19px; }
+.pill[data-full] .actions { order: 7; flex: 1 1 100%; box-sizing: border-box; padding-left: 31px; }
 /* A question longer than this is read in the panel. */
 .pill[data-full] .title { flex: 1 1 0; min-width: 120px; max-height: 300px; padding-block: 6px; line-height: 20px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill[data-full] .grip { margin-top: 9px; }
 .pill[data-full] .dot { margin-top: 11.5px; }
-.pill[data-full] :is(.cloud-badge, .tag) { margin-top: 6px; }
-.pill[data-full] .deaf { margin-top: 9px; }
-.pill[data-full] :is(.asked, .meta) { order: 6; flex: 1 1 100%; box-sizing: border-box; margin: -3px 0 2px; padding-left: 31px; font-size: 13px; line-height: 19px; }
+.pill[data-full] .cloud-badge { margin-top: 6px; }
 /* Beside a long note the title keeps room for a word such as "Paused", and the buttons stay whole. The note is whole on hover. */
 .pill:not([data-size="chip"], [data-full]) .title { min-width: 4em; }
 .pill .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pill[data-full] .meta { max-height: 9em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* One line, up to under the arrow. */
-.pill[data-full] .asked { margin-right: -42px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The voice's badge with a note, or with Pause on Linux, leaves no room for the key. Pointing at Stop still tells it. */
-.pill:has(.cloud-badge:not([hidden])):is([data-full], :has(.pill-row > .meta), [data-platform="linux"] *) .keys { display: none; }
+.pill[data-full] .asked { margin-right: -82px; color: var(--meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Six dots that say the bar can be dragged; any empty part of it drags too. */
 .grip, .panel[data-running] > .panel-head::before {
@@ -191,7 +190,10 @@ body {
   border-radius: 999px;
   border: 1px dashed var(--blue);
   color: var(--blue);
+  white-space: nowrap;
 }
+/* An app's name can be long: it is cut before the key is, and whole on hover. */
+:is(.pill, .now-head) .tag { flex: 0 99 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .btn {
   font: inherit;
@@ -213,11 +215,12 @@ body {
   outline-offset: 2px;
 }
 /* What an icon takes a click on is 40 px, larger than it looks. */
-:is(.pill, .now-head) .btn.icon:not(.fold), .tools > .btn, .segment { position: relative; }
+:where(.pill, .now-head) .btn.icon:not(.fold), .tools > .btn, .segment { position: relative; }
 :is(.pill, .now-head) .btn.icon:not(.fold)::after, .tools > .btn::after, .segment::after { content: ""; position: absolute; inset: -4px; }
 .tools > .btn::after, .segment::after { inset: -6px -1px; }
 /* The key that does the same, against its button. */
 .keys { flex: none; align-self: center; margin: 0 -2px 0 8px; font-size: 12px; line-height: 16px; color: var(--meta); white-space: nowrap; }
+.keys:empty { display: none; }
 /* The light windows need a darker ring than the bar. */
 :is([data-view="settings"], [data-view="welcome"]) :is(button, input, select, summary):focus-visible, .provider-chip:has(:focus-visible) { outline: 2px solid #1a5fd0; outline-offset: 2px; }
 /* A label too long for its button is cut; the question beside it keeps its room and Skip its place. */
@@ -271,7 +274,10 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .panel[data-running] > .panel-head .status { font-size: 15px; font-weight: 500; }
 .panel[data-running] > .now-head { min-height: 0; padding: 9px 10px 4px 35px; border-top: 1px solid rgba(255, 255, 255, 0.1); align-items: flex-start; }
 .panel[data-running] > .now-head .elapsed { line-height: 22px; }
-.panel[data-running] > .now-head > .actions { position: absolute; top: 7px; right: 58px; align-items: center; }
+.controls, .controls > .actions { display: contents; }
+.panel[data-running] > .now-head > .controls { display: flex; align-items: center; gap: 8px; position: absolute; top: 7px; right: 58px; height: 32px; }
+.controls .keys { order: 1; }
+.controls .btn[data-intent="stop"] { order: 2; }
 .panel[data-running] > .now-head .btn[data-intent="stop"]:not(:hover, :active) { background: rgba(255, 255, 255, 0.13); }
 .panel[data-running] > .now-head .btn[data-intent="stop"] { border-color: transparent; }
 .panel[data-running] > .panel-body { margin-top: 0; border-top: 0; }
@@ -290,7 +296,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .panel[data-running] .field { font-size: 15px; }
 .panel[data-running] .ask-foot { margin-bottom: 0; padding: 8px 0 4px 43px; }
 /* The first row stays as the bar opens, and what is under it fades in. */
-[data-swapped] > .panel[data-running] > :is(.panel-body, .ask-foot, .ask-row, .cloud-status, .cloud-next, .number), [data-swapped] > .panel[data-running] > .now-head > :not(.actions) { animation: appear 140ms ease; }
+[data-swapped] > .panel[data-running] > :is(.panel-body, .ask-foot, .ask-row, .cloud-status, .cloud-next, .number), [data-swapped] > .panel[data-running] > .now-head > :not(.controls) { animation: appear 140ms ease; }
 .panel > * { flex: none; }
 .gap { flex: 1; }
 [hidden] { display: none !important; }
@@ -436,8 +442,6 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 .scroll-hint .show-rest { flex: none; margin-left: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .scroll-hint .show-rest:disabled { opacity: 0.45; cursor: default; }
 .detail { font-size: 13px; color: var(--meta); }
-/* A detail such as "nothing changed" is a sentence of its own here. */
-.pill .meta::first-letter, .detail::first-letter { text-transform: uppercase; }
 .recovery-hint { flex: 1 1 100%; margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--amber); }
 .panel-head .dot[data-tone="green"], .panel-head .dot[data-tone="red"] { animation: none; }
 

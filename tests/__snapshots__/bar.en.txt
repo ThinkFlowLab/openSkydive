@@ -330,6 +330,7 @@ data-chip: Collapse · K1
 + K8 does not open the bar. Another app may be using it.
 
 ## Esc lost, pill
+title: Esc Esc is off
 Esc Esc is off
 title: step 2
 step 2
@@ -542,10 +543,10 @@ data-chip: Collapse · K1
 ## paused where the mouse pauses nothing
 title: Paused
 Paused
+Esc Esc to stop
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -586,10 +587,10 @@ data-chip: Expand · K1
 ## paused over a click nobody was asked about
 title: Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
 Paused: a step may have clicked 'E1' (text on the screen), which you were not asked about. Look at the app, then resume or stop.
+Esc Esc to stop
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1102,7 +1103,6 @@ Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1335,10 +1335,10 @@ data-chip: Collapse · K1
 ## thinking, pill
 title: Thinking: export the report
 Thinking: export the report
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1366,10 +1366,10 @@ data-chip: Collapse · K1
 ## working, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1399,10 +1399,10 @@ data-chip: Collapse · K1
 ## working without a step, pill
 title: Working
 Working
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1428,13 +1428,14 @@ aria-label: Collapse
 data-chip: Collapse · K1
 
 ## dry run, pill
+title: Dry run
 Dry run
 title: step 1
 step 1
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1517,13 +1518,14 @@ aria-label: Collapse
 data-chip: Collapse · K1
 
 ## sharing one app, pill
+title: Sharing: A1
 Sharing: A1
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1539,6 +1541,7 @@ aria-label: What to do
 Not listening while the task runs.
 title: export the report
 export the report
+title: Sharing: A1
 Sharing: A1
 0:00
 Esc Esc to stop
@@ -1551,13 +1554,142 @@ title: Collapse: Puts the bar away. A task that runs stays on screen as the smal
 aria-label: Collapse
 data-chip: Collapse · K1
 
-## configured model, pill
+## sharing an app with a long name, pill
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## sharing an app with a long name, panel
+Working
+Act
+placeholder: Change course: type and press Enter
+aria-label: What to do
+Not listening while the task runs.
+title: export the report
+export the report
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+0:00
 Esc Esc to stop
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+step 1
+step 2
+title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
+aria-label: Collapse
+data-chip: Collapse · K1
+
+## question while sharing an app with a long name, pill
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+title: send it?
+send it?
+Esc Esc to stop
+title: You asked: export the report
+You asked: export the report
+title: send
+send
+title: Skip
+Skip
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## question while sharing an app with a long name, panel
+(as before, but)
+- title: send it?
+- title: You asked: export the report
+- You asked: export the report
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Waiting for you
++ Act
++ placeholder: Change course: type and press Enter
++ aria-label: What to do
++ Not listening while the task runs.
++ title: export the report
++ export the report
++ 0:00
++ step 2
++ Show all 2 steps
++ openSkydive
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
+## question while sharing, with cloud voice, pill
+title: Cloud voice on
+Starting voice…
+title: Sharing: Microsoft PowerPoint
+Sharing: Microsoft PowerPoint
+title: send it?
+send it?
+title: You asked: export the report
+You asked: export the report
+title: send
+send
+title: Skip
+Skip
+title: Stop: Ends the task at once. Its key works in any app.
+aria-label: Stop
+data-chip: Stop
+title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+aria-label: Expand
+data-chip: Expand · K1
+
+## question while sharing, with cloud voice, panel
+(as before, but)
+- title: send it?
+- title: You asked: export the report
+- You asked: export the report
+- title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
+- aria-label: Expand
+- data-chip: Expand · K1
++ Waiting for you
++ Act
++ placeholder: Wait for the microphone or type
++ aria-label: What to do
++ title: Stop listening
++ aria-label: Microphone
++ data-chip: Stop listening · K2
++ Please wait for microphone access. Allow it in System Settings if prompted. Speech goes to Qwen.
++ title: Mute spoken replies
++ aria-label: Mute spoken replies
++ data-chip: Mute spoken replies
++ title: export the report
++ export the report
++ 0:00
++ Esc Esc to stop
++ step 2
++ Show all 2 steps
++ openSkydive
++ title: Collapse: Puts the bar away. A task that runs stays on screen as the small bar.
++ aria-label: Collapse
++ data-chip: Collapse · K1
+
+## configured model, pill
+title: step 2
+step 2
+Esc Esc to stop
+title: Not listening while this task runs. Show the steps to type a change.
+aria-label: Not listening
+data-chip: Not listening
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1589,10 +1721,10 @@ data-chip: Collapse · K1
 ## realtime model, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1624,10 +1756,10 @@ data-chip: Collapse · K1
 ## Qwen model, pill
 title: step 2
 step 2
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1659,11 +1791,11 @@ data-chip: Collapse · K1
 ## guiding, pill
 title: mark 1
 mark 1
+Esc Esc to stop
 title: Guide · 1 of 2
 Guide · 1 of 2
 title: Next: You did this one: go on.
 Next
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1693,11 +1825,11 @@ data-chip: Collapse · K1
 ## last guide, pill
 title: mark 1
 mark 1
+Esc Esc to stop
 title: Guide · Step 1
 Guide · Step 1
 title: Done: You did this one: go on.
 Done
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1731,7 +1863,6 @@ title: Request waits for Done
 Request waits for Done
 title: Done: You did this one: go on.
 Done
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1781,10 +1912,10 @@ data-chip: Collapse · K1
 ## paused, pill
 title: Paused
 Paused
+Esc Esc to stop
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1815,13 +1946,13 @@ data-chip: Expand · K1
 ## question, pill
 title: send it?
 send it?
+Esc Esc to stop
 title: You asked: export the report
 You asked: export the report
 title: send
 send
 title: Skip
 Skip
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1855,13 +1986,13 @@ data-chip: Expand · K1
 ## question collapsed
 title: Needs your OK
 Needs your OK
+Esc Esc to stop
 title: You asked: export the report
 You asked: export the report
 title: Review: Shows the whole question. You can allow it there.
 Review
 title: Skip
 Skip
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1919,7 +2050,6 @@ title: Review: Shows the whole question. You can allow it there.
 Review
 title: Skip
 Skip
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -1957,7 +2087,6 @@ Not allowed yet: the task is paused. Say “continue”, then answer the questio
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2908,7 +3037,6 @@ Request queued. Open the panel for options.
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2942,6 +3070,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused
@@ -2958,7 +3087,6 @@ title: Yes, that is right
 Yes, that is right
 title: No, that is wrong
 No, that is wrong
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -2986,6 +3114,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused by voice
@@ -3007,7 +3136,6 @@ title: Yes, that is right
 Yes, that is right
 title: No, that is wrong
 No, that is wrong
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -3036,6 +3164,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused by voice
@@ -3112,7 +3241,6 @@ data-chip: Expand · K1
 - data-chip: Stop listening
 + title: I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
 + I heard “حوّل ألفًا وخمسمئة إلى آنا”. Is that right?
-+ Esc Esc to stop
 + title: Stop: Ends the task at once. Its key works in any app.
 + aria-label: Stop
 + data-chip: Stop
@@ -3137,6 +3265,7 @@ data-chip: Expand · K1
 + title: export the report
 + export the report
 + 0:00
++ Esc Esc to stop
 + step 1
 + step 2
 + Paused by voice
@@ -3174,7 +3303,6 @@ Paused. Repeat your change, or Resume
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -3208,8 +3336,6 @@ Dry run
 title: It points at where to click, and you do the clicking.
 data-chip: Guide
 Guide
-title: Runs when you stop talking
-Runs when you stop talking
 title: History: Your finished tasks. Open one to see it or run it again.
 aria-label: History
 data-chip: History
@@ -3792,8 +3918,8 @@ data-chip: Collapse · K1
 ## failed.agentStopped, pill
 title: The agent stopped unexpectedly
 The agent stopped unexpectedly
-title: something may have changed; check the app
-something may have changed; check the app
+title: Something may have changed; check the app
+Something may have changed; check the app
 title: Retry: Runs the same request again.
 aria-label: Retry
 data-chip: Retry
@@ -4392,7 +4518,7 @@ title: export the report
 export the report
 0:00
 E1
-nothing changed
+Nothing changed
 title: Retry: Runs the same request again.
 aria-label: Retry
 data-chip: Retry
@@ -4415,7 +4541,7 @@ data-chip: Collapse · K1
 - export the report
 - 0:00
 - E1
-- nothing changed
+- Nothing changed
 - title: Retry: Runs the same request again.
 - aria-label: Retry
 - data-chip: Retry
@@ -4668,7 +4794,6 @@ title: Cloud voice on
 Cloud voice on
 title: allowed
 allowed
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -5698,13 +5823,13 @@ data-chip: Collapse · K1
 ## ask.question, pill
 title: E1?
 E1?
+Esc Esc to stop
 title: You asked: export the report
 You asked: export the report
 title: send
 send
 title: Skip
 Skip
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop
@@ -6419,10 +6544,10 @@ data-chip: Expand · K1
 ## step.working
 title: Working
 Working
+Esc Esc to stop
 title: Not listening while this task runs. Show the steps to type a change.
 aria-label: Not listening
 data-chip: Not listening
-Esc Esc to stop
 title: Stop: Ends the task at once. Its key works in any app.
 aria-label: Stop
 data-chip: Stop

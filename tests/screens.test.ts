@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOCALES } from "../src/i18n";
-import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick, watchStop } from "./screens";
+import { farthest, NOW, overruns, SCREENS, visible, type Screen, type Tag, stopGone, tooThick, unseenRows, watchStop } from "./screens";
 
 const OTHERS = LOCALES.map(([tag]) => tag).filter((tag) => tag !== "en");
 
@@ -128,4 +128,16 @@ it("tells of a Stop that is elsewhere on the bar than before, and of nothing els
   expect(moved([other])).toBe(false);
   expect([drawnAt(at(10, 5), at(110, 13)), drawnAt(at(40, 25), at(140.3, 33)), moved([other])]).toEqual([false, false, false]); // with the whole bar
   expect([drawnAt(at(10, 5), at(111, 13)), drawnAt(at(10, 5), at(110, 14)), drawnAt(at(10, 5), at(110, 13))]).toEqual([true, true, false]);
+});
+
+it("tells of a row whose move cannot be seen, only where a button in it waits to be aimed at", () => {
+  const row = (kind: string, boxes: number): HTMLElement => {
+    const node = document.createElement("span");
+    node.className = "actions";
+    node.innerHTML = `<button class="btn ${kind}"></button><button class="btn"></button>`;
+    node.getClientRects = () => ({ length: boxes }) as DOMRectList;
+    return node;
+  };
+  const [seen, unseen, waitsForNothing] = [row("primary", 1), row("primary", 0), row("", 0)];
+  expect(unseenRows([seen!, unseen!, waitsForNothing!].flatMap((each) => [...each.querySelectorAll("button")]))).toEqual([unseen]);
 });
