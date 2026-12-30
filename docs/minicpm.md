@@ -67,7 +67,7 @@ You need an Apple Silicon Mac with 32 GB of memory or more, 50 GB of free disk s
 
 1. Install [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) and open it.
 2. In **Settings → Models and endpoints → Local MiniCPM-o 5.5 · Q4_K_M**, select **Deploy and use**. The first time, it downloads about
-   23 GB and builds its engine. Later starts take seconds to a few minutes.
+   23 GB and builds its engine. Later starts are much shorter.
 3. Wait for **Ready**. Leave the app open, and start no conversation in it: the model takes one session at a time.
 
 This prints an answer once the model listens:
@@ -81,7 +81,8 @@ curl --noproxy '*' http://127.0.0.1:8066/v1/info
 ### 2. Set up openSkydive
 
 1. [Set up a checkout](../CONTRIBUTING.md#set-up-a-checkout). `scripts/start.sh --demo` installs the bridge into `bridge/.venv`.
-2. Give the agent's helper Accessibility and Screen Recording in macOS. [Check your setup](setup-check.md) names what is missing.
+2. Give the agent's helper Accessibility and Screen Recording in macOS. [Check your setup](setup-check.md) shows both. This
+   model does not use what that page says of a model and a key.
    The helper of an installed app has its own permissions. They do not count for a checkout.
 
 ### 3. Give it a task
@@ -92,12 +93,19 @@ Close Calculator, and keep your hands off the mouse and the keyboard while the t
 OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/bridge_task.py --task calc --agent jiuwen --runs 1 --out /tmp/minicpm
 ```
 
-It runs twice, because the first run is a warm-up. `/tmp/minicpm/runs.jsonl` has one line for each run. `"ok": true` means that Calculator
-showed 84. On our Mac the warm-up pressed wrong buttons until its three minutes were over. The second run was right after 90 s.
+It runs twice, because the first run is a warm-up. `/tmp/minicpm/runs.jsonl` has one line for each run, and a second test in the same
+folder adds to it. `"ok": true` means that Calculator showed 84. On our Mac, with the Python of the installed app, the warm-up pressed wrong buttons until its three minutes were over. The second run was right after 90 s.
 
 ### 4. Talk to it
 
-This needs the two local speech models too: [how to get them](live-voice.md). Close Calculator and Dictionary first. The test speaks the
+This also needs the speech recognizer and [its two local models](live-voice.md#cloud-voice-the-two-local-speech-models). Install the
+recognizer into the checkout:
+
+```bash
+uv pip install --python bridge/.venv/bin/python -e "bridge[live,local-words]"
+```
+
+Close Calculator and Dictionary first. The test speaks the
 sentence "Open Calculator." into the bridge, not into the room.
 
 ```bash
@@ -106,7 +114,7 @@ OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/spoken.py --ear a
 
 `--tasks` takes the other sentences of [`spoken_tasks.py`](../qa/live/spoken_tasks.py) too. The script waits 100 s for a task, which is too
 short for this model's sums, and it cannot answer when a number is read back. The folder in `--out` must not exist yet. Our run of
-the command above was right.
+the command above was right, also with the Python of the installed app.
 
 ### If it does not work
 
