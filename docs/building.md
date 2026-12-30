@@ -141,7 +141,7 @@ The job also fails when a version did not finish its runs, the model's provider 
 models, or neither version got a task right.
 
 The artifact `release-check-<system>` has `speed-profile.html`: where each version's seconds went, how long each kind of
-action took, and every step of each run.
+action took, and every step of each run. The folder `background` has the files of the Background mode check.
 
 Every release comparison also runs Instant commands in Chrome on Windows and macOS at the selected commit.
 These jobs use a stand-in model and save the instant-windows and instant-macos artifacts even on test failure.

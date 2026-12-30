@@ -432,7 +432,9 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the
   demo pages' made-up contents to OpenRouter with the maintainers' key. The app never starts it.
   Its artifact has each run's task name, result, times, model call counts, step titles, kinds of action, questions, final
-  answer and what the demo page recorded. Anyone who can read the repository's Actions can download it for 14 days.
+  answer and what the demo page recorded. It also has the files of the scripted Background mode check: the bridge's log
+  and events, the driver's answers to each step, and the names of the running apps on GitHub's machine. Anyone who can
+  read the repository's Actions can download it for 14 days.
 - `release-installed` installs the tagged build on GitHub runners. It sends Calculator and a local test form to
   OpenRouter through the installed app. It uses a temporary settings folder with the microphone and task history off.
   The Mac runner grants the installed helper Accessibility and Screen Recording for the test. The app log and local
