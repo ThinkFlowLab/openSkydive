@@ -263,6 +263,7 @@ class Session:
         task_model: tuple[str, bool] | None = None,
         bar: bool = False,
         instant: bool = False,
+        verify_saved_text: bool = False,
         instant_target: TargetReader | None = None,
         instant_focus: PageFocus | None = None,
         run_log_folder: Path | None = None,
@@ -270,6 +271,7 @@ class Session:
         plan_access: PlanAccess | None = None,
     ):
         self._agent = agent
+        self._verify_saved_text = verify_saved_text
         # What is done as a command is read, whatever is still at work: a model call waits for its token.
         self._as_read = {} if plan_access is None else {"model_access": plan_access.given}
         if plan_access is not None:
@@ -2282,7 +2284,7 @@ class Session:
         try:
             await self._admit_start(authorize, paused)
             check = None
-            if PLATFORM == "win32" and agent is self._agent and self._mode == "act" and self._every_app_shown():
+            if self._verify_saved_text and agent is self._agent and self._mode == "act" and self._every_app_shown():
                 check = saved_text.requested(authorize.app_request)
             if check:
                 privacy = self._privacy_changes

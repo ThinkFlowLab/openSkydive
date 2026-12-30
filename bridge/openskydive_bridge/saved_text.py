@@ -75,10 +75,12 @@ class Check:
             return _UNVERIFIED
         desktop = windows_folders.known_folder(_DESKTOP, 0, "Desktop")
         # Do not follow redirected Desktops, junctions, aliases or a changed parent.
-        if desktop != Path.home() / "Desktop" or not selected_zip._inside_home(desktop):
+        if desktop != Path.home() / "Desktop":
             return _UNVERIFIED
         info = desktop.lstat()
         if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return _UNVERIFIED
+        if not selected_zip._inside_home(desktop):
             return _UNVERIFIED
         if before:
             self.parent = info
@@ -115,7 +117,7 @@ class Check:
                 return _UNVERIFIED
             try:
                 result = await asyncio.to_thread(self._observe, before, allowed)
-            except (OSError, UnicodeError):
+            except (OSError, UnicodeError, RuntimeError):  # Path.resolve can raise on a link loop
                 result = _UNVERIFIED
             if not allowed():
                 return _UNVERIFIED

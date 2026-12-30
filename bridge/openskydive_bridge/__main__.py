@@ -292,6 +292,7 @@ async def _run(args, redactor: Redactor) -> None:
         task_model=_task_model(args, _agent_env(args)),
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
+        verify_saved_text=sys.platform == "win32" and not args.fake and not isinstance(agent, Refused),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
         instant_focus=desktop_focus(),
         run_log_folder=None if args.fake else _run_log_folder(),

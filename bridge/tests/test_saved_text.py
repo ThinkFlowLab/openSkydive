@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from openskydive_bridge import session, windows_folders
+from openskydive_bridge import windows_folders
 from .test_instant import _wait_for
 from .test_session import Overlay, Scripted
 
@@ -17,7 +17,6 @@ CHINESE = '用记事本在桌面新建 demo.txt，写入“hello world”并保�
 def target(monkeypatch, tmp_path):
     desktop = tmp_path / "Desktop"
     desktop.mkdir()
-    monkeypatch.setattr(session, "PLATFORM", "win32")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(windows_folders, "known_folder", lambda *args: desktop)
     return desktop / "demo.txt"
@@ -25,6 +24,7 @@ def target(monkeypatch, tmp_path):
 
 async def perform(script, words=REQUEST, *, allow=True, mode="act", private=False):
     app = Overlay(Scripted(script))
+    app.session._verify_saved_text = True
     try:
         await app.send("start", task="t1", text=words, mode=mode)
         first = await _wait_for(app.events, "confirm", "done", "failed")
@@ -193,4 +193,41 @@ async def test_access_lost_after_save_is_not_success(target, monkeypatch):
         return "Saved."
 
     end = await perform(save)
+    assert end.fields["reason"].code == "failed.unverifiedFile"
+
+
+def test_demo_never_asks_to_check_a_real_file(tmp_path):
+    import subprocess
+    import sys
+    from .test_end_to_end import READS_WITHIN, _command, _lines_until
+
+    log = tmp_path / "demo.log"
+    with log.open("wb") as stderr, subprocess.Popen(
+        [sys.executable, "-m", "openskydive_bridge", "--fake", "--step-delay", "0"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+    ) as bridge:
+        try:
+            bridge.stdin.write(_command("start", text=REQUEST, mode="act").encode())
+            bridge.stdin.flush()
+            events = _lines_until(bridge, "done", READS_WITHIN, log)
+            assert not any(event["type"] == "confirm" for event in events)
+        finally:
+            bridge.kill()
+
+
+async def test_unresolvable_parent_after_save_finishes_as_unverified(target, monkeypatch):
+    async def save(*args):
+        target.write_bytes(b"hello world")
+        resolve = Path.resolve
+
+        def loop(path, *args, **kwargs):
+            if path == target.parent:
+                raise RuntimeError("Symlink loop")
+            return resolve(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "resolve", loop)
+        return "Saved."
+
+    end = await perform(save)
+    assert end.type == "failed"
     assert end.fields["reason"].code == "failed.unverifiedFile"
