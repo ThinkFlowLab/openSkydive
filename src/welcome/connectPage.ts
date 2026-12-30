@@ -42,9 +42,11 @@ const isUnknownModel = ({ name, text }: LocalModelStatus): boolean =>
   name === "model_reply" && (codesOf(text).some((code) => NO_SUCH_MODEL.includes(code)) || /\b404\b|not found/i.test(englishOf(text)));
 
 const KEY_REFUSED: readonly string[] = ["failed.keyRefused", "failed.keyRefusedMac"];
-/** Whether the key is all that is wrong: its own field can say that. */
+/** The rows about this computer (`desktop_lines` in src-tauri/src/doctor.rs), which no key changes. */
+const ABOUT_COMPUTER: readonly string[] = ["accessibility_permission", "screen_recording_permission", "permissions", "desktop_session"];
+/** Whether the key is all that is wrong with the model: its own field can say that. */
 function onlyKeyRefused(found: LocalModelStatus[]): boolean {
-  const wrong = found.filter((line) => line.status !== "ok");
+  const wrong = found.filter(({ name = "", status }) => status !== "ok" && !ABOUT_COMPUTER.includes(name));
   return wrong.length > 0 && wrong.every(({ text }) => codesOf(text).some((code) => KEY_REFUSED.includes(code)));
 }
 

@@ -1171,6 +1171,29 @@ describe("a key that the provider refused", () => {
     expect([said(), box().hidden]).toEqual([[], false]);
   });
 
+  const computer = (name: string, status: LocalModelStatus["status"]): LocalModelStatus => ({ name, status, text: name, fix: null, tested: true });
+  it.each([
+    ["a Mac that has given no permission yet", [computer("accessibility_permission", "missing"), computer("screen_recording_permission", "missing")]],
+    ["a Mac whose permissions cannot be read", [computer("permissions", "warn")]],
+    ["a Linux session that the agent cannot use", [computer("desktop_session", "missing")]],
+  ])("is said at its field on %s", async (_, about) => {
+    await connect(...about, answer("failed.keyRefused"));
+    expect([said(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
+  });
+
+  it.each([
+    ["alone", []],
+    ["beside another failure of the model", [answer("failed.noCredits")]],
+  ])("leaves the box to a computer that is not ready where no key was refused: %s", async (_, about) => {
+    await connect(computer("desktop_session", "missing"), ...about);
+    expect([said(), box().hidden, box().textContent?.includes("desktop_session")]).toEqual([[], false, true]);
+  });
+
+  it("leaves the box to an agent that does not start, also beside a refused key", async () => {
+    await connect(computer("agent_runtime", "missing"), answer("failed.keyRefused"));
+    expect([said(), box().hidden]).toEqual([[], false]);
+  });
+
   it("is said in the box where there is no field for a key", async () => {
     Object.assign(api, { granted: { ...ALL }, checkSetup: async () => [answer("failed.keyRefused")] });
     await start();
