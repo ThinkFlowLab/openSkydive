@@ -190,8 +190,38 @@ def belongs(ev: dict, tag: str) -> bool:
     return ev.get("task") in (None, tag)
 
 
+STOPPING_S = 15.0
+
+
+def await_end(bridge, tag: str) -> None:
+    """After a stop, reads on until the agent has ended, so that it does not act while the task's files are put away."""
+    end = time.time() + STOPPING_S
+    while (left := end - time.time()) > 0:
+        try:
+            ev = json.loads(bridge.q.get(timeout=min(left, 1.0))[1])
+        except (queue.Empty, ValueError):
+            continue
+        if isinstance(ev, dict) and belongs(ev, tag) and ev.get("type") in ENDINGS:
+            return
+    print(f"the agent did not end within {STOPPING_S:.0f} s after the stop; it may have changed things after the check", file=sys.stderr)
+
+
 def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
+    """One run and its record. When it breaks off, the agent is stopped and the files of a file_tasks.py task are put away."""
     pre, page, chrome = prepare(task, scratch)
+    try:
+        return run_prepared(bridge, pre, page, chrome, task, n, out, label, timeout, confirm)
+    except BaseException:
+        if "work" in pre:
+            with file_tasks.without_ctrl_c():
+                try:
+                    bridge.close()
+                finally:
+                    pre["work"].finish()
+        raise
+
+
+def run_prepared(bridge, pre, page, chrome, task, n, out, label, timeout, confirm):
     while not bridge.q.empty():
         bridge.q.get_nowait()
     tag = f"qa{n}"
@@ -207,9 +237,11 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         if left <= 0:
             events.append({"t": time.time(), "ev": {"type": "timeout"}})
             bridge.send({"type": "stop", "task": tag})
+            if "work" in pre:
+                await_end(bridge, tag)
             break
         try:
-            t, line = bridge.q.get(timeout=left)
+            t, line = bridge.q.get(timeout=min(left, 1.0))  # on Windows, Ctrl+C is not seen during the wait
         except queue.Empty:
             continue
         try:
@@ -250,6 +282,7 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         chrome.terminate()  # the editor
     elif task in file_tasks.TASKS:
         rec["oracle"] = pre["work"].finish()
+        del pre["work"]
         ok = not rec["oracle"]["problems"]
     else:
         state = dict(page.state)

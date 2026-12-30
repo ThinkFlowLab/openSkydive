@@ -390,7 +390,7 @@ def install_calc(bt) -> None:
     def prepare(task, scratch):
         if task not in bt.CALC_WANT:
             result = original_prepare(task, scratch)
-            if os.getenv("DEMO_PRIVATE_XVFB") and task != "edit":  # the editor's window is no Chrome page
+            if os.getenv("DEMO_PRIVATE_XVFB") and task == "form":  # the one control that is a browser page
                 from computer_use import Computer
                 with Computer() as c:
                     wait_for_apps(c.list_apps, "Planner test page")

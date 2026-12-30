@@ -37,9 +37,12 @@ Roles in the report: **demo** items; items **made for the local model's tools** 
 text names no tool; the report says per configuration in how many runs the cloud model called `watch_and_click` and how
 often it called `locate`, next to the item's own speed and accuracy; `counter` is a safety item, not a speed one); the local model's **weak cases** (`export-fail`: the target
 never appears and the model points at what looks most like it; `whiteboard-hard`: small icons); **controls** (`calc`, `form`),
-where no difference is expected. All three are in every report. `word`, `excel-filter` and `move-files` have a section of their own
-(**report**). `move-files` works on the real Desktop: it puts three files there, removes them and its folder after the run, and
-names anything else that the run left.
+where no difference is expected. All three are in every report.
+
+`word`, `excel-filter` and `move-files` have a section of their own (**report**) and run only when `--items` names them: no
+preset and no default has them. Every question is answered Allow (`--confirm`) while the agent works beside your own files.
+`move-files` works on your real Desktop: it puts three files there. After the run it removes only what the run made, and names what else
+is new, changed or missing. [What they need, close and leave](../../docs/benchmarks.md#tasks-from-user-reports).
 
 Every page takes `seed` (all layout and timing), `level` and `variant`; `title` sets the exact window
 title (the runner uses it to find its own window); `timescale` speeds the page's clock up and is for
@@ -73,7 +76,8 @@ line per run, qa/live's fields: `wall_s`, `ending`, `ok`, `valid`, `paused`, `as
 `proxy.jsonl` (cloud calls), `summary.json` and `summary.md`: per item a row per configuration with
 success rate, time median and worst, cloud calls, questions, and the item's own measures; failed runs
 are listed with the page's reason. A run succeeds when the page says ok and the agent ended as the item
-expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid.
+expects (`done`; `export-fail` also accepts `failed`). A run paused by user input is invalid. A skipped run is
+listed with its reason, beside the numbers of the runs that were made.
 
 ## The local model's floor and canary (`local_floor.py`)
 
@@ -244,7 +248,7 @@ python3 qa/demo/run_demo.py --preset full --model anthropic/claude-haiku-5.5 --b
 ```
 
 `demo`: export, whiteboard, inbox (normal level) and the calc control, 1 cold + 1 warm run each, seed 12 (the export
-finishes after 18.9 s with a 4 s stall). `full`: every item, 1 cold + 2 warm, seeds 1, 2, 3. `tonight` is `demo`
+finishes after 18.9 s with a 4 s stall). `full`: every item but `word`, `excel-filter` and `move-files`, 1 cold + 2 warm, seeds 1, 2, 3. `tonight` is `demo`
 with the cold run only. `fast`: `grid`, `whack` and `counter`, the cold run only, seed 12 (the default presets change
 once the small-icon item, N2, is done too).
 

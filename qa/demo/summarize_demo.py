@@ -201,7 +201,8 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
                                if any(r.get("tokens_cached") is not None for r in valid) else None),
              "void": [r.get("void") for r in rs if r.get("void")],
              "role": rs[0].get("role"), "planned": len(rs), "valid": len(valid),
-             "skipped": skipped[0]["skipped"] if skipped else None,
+             "skipped": skipped[0]["skipped"] if len(skipped) == len(rs) else None,
+             "skips": [{"run": r["run"], "reason": r["skipped"]} for r in skipped],
              "ok": sum(1 for r in valid if r.get("ok")),
              "success_rate": round(sum(1 for r in valid if r.get("ok")) / len(valid), 2) if valid else None,
              "wall_s_median": med([r.get("wall_s") for r in warm]), "wall_s_worst": worst([r.get("wall_s") for r in warm]),
@@ -407,6 +408,9 @@ def markdown(s, items) -> str:
                        fmt(c["wall_s_median"], " s"), fmt(c["wall_s_worst"], " s"), fmt(c["calls_median"]),
                        fmt(c["asked_total"])] + [fmt(c.get(k), u and " " + u) for k, _, u in cols]
                 lines.append("| " + " | ".join(row) + " |")
+            skips = [(c["agent"], one) for c in by_item[item] if not c["skipped"] for one in c["skips"]]
+            if skips:
+                lines += ["", "跳过的轮：" + "；".join(f"{a} 第 {one['run']} 轮：{one['reason']}" for a, one in skips)]
             fails = [(c["agent"], f) for c in by_item[item] for f in c["failures"]]
             if fails:
                 lines += ["", "失败的轮：" + "；".join(f"{a} 第 {f['run']} 轮（种子 {f['seed']}，结束 {f['ending']}）：{f['reason']}"

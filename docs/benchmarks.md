@@ -325,16 +325,37 @@ own files, and a check reads the result from the disk. What the agent says does 
 
 | Item | Report | The agent is asked to | Right when | In the report |
 |---|---|---|---|---|
-| `word` | [#1086](https://github.com/ThinkFlowLab/openSkydive/issues/1086) | give the first of four paragraphs the Title style and center it, add a Chinese sentence as the last paragraph, save | the saved .docx has that style, that alignment and that sentence, and the other paragraphs as they were | sentence missing, about 208 s, 19 steps |
-| `excel-filter` | [#1089](https://github.com/ThinkFlowLab/openSkydive/issues/1089) | filter 40 rows by a region with the filter menu, copy the rows to a second sheet, save with the filter on | the saved .xlsx shows only that region's rows in the first sheet and holds its seven rows, and no other, in the second | nothing filtered or copied |
+| `word` | [#1086](https://github.com/ThinkFlowLab/openSkydive/issues/1086) | give the first of four paragraphs the Title style and center it, add a Chinese sentence as the last paragraph, save | the saved .docx has that style, that alignment and that sentence, and the other three paragraphs have their text, style, alignment, font size, color and emphasis as before | sentence missing, about 208 s, 19 steps |
+| `excel-filter` | [#1089](https://github.com/ThinkFlowLab/openSkydive/issues/1089) | filter 40 rows by a region with the filter menu, copy the rows to a second sheet, save with the filter on | in the saved .xlsx a filter on that column alone shows that region's rows, and the second sheet holds its seven rows and no other | nothing filtered or copied |
 | `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
 
 The numbers in the last column are the reporter's, with another model and other files. This test has not been run with a model yet.
+
+**What `excel-filter` cannot show.** In #1089 openSkydive's own question took the focus, and that closed the filter menu. This runner
+starts only the bridge. No question window opens, and Allow is sent as a message. So the item measures whether the agent can
+use the filter menu, copy the rows and save. A version with the fault of #1089 can pass it, and a fix of the question window does not
+change its result. That fault needs the app itself: open a workbook with a filter, give openSkydive the same task, and click Allow
+while the filter menu is open.
 
 **What it needs.** `word` and `excel-filter` need Microsoft Word and Excel on Windows. Without them the item is skipped and the report
 says why. `DEMO_OFFICE=<path of soffice>` runs both in LibreOffice instead; each run records the app under `oracle`. Do not
 compare those runs with Word's and Excel's: a stand-in cannot show a fault of theirs. An item is also skipped while its Office app is
 open or has a recovered file waiting, and when a file of `move-files` is already on the Desktop.
+
+**It works beside your own files.** These items run only when `--items` names them; the default list and the presets leave them out.
+Every question is answered Allow unless you give `--confirm skip`, so nothing stops an agent that takes a wrong file.
+
+- `move-files` puts three files on your real Desktop. After the run it removes those files, copies of them made during the run, and
+  the folder of the task when the run made it and it is empty. It looks on the Desktop and one folder down. Everything else stays.
+  What is new, changed, missing or not found is printed and recorded as `oracle.left`.
+- It also closes every Explorer window that was opened during the run, yours too.
+- `word` and `excel-filter` close the task's file without saving and quit the app. The app stays open while any other file is open in it,
+  and the run says so. An Excel with only your saved personal macro workbook (`PERSONAL.XLSB`) is quit.
+
+**When a run is cut short.** Ctrl+C, an error and the time limit stop the agent and put things back in the same way. Wait for it: it can
+take about three minutes. If the runner itself is killed, or its terminal window is closed, this stays: the three files, and
+perhaps the folder `演示归档_20261229`, on the Desktop; Word or Excel with the task's file; a folder `qa-demo-…` in the temporary folder.
+Quit Word or Excel without saving, look into the folder, and delete these. The next run is skipped until then and names what is in the way.
 
 **How to run it.** It takes the mouse and calls a cloud model through OpenRouter. In PowerShell, in a signed-in Windows session with
 the browsers closed and `OPENROUTER_API_KEY` set (`$python` is the full path of the bridge's `python.exe`):
