@@ -104,10 +104,10 @@ _Span = tuple[tuple[int, int], tuple[int, int]]
 ClosedBy = Callable[[Aim, frozenset[str]], tuple[frozenset[int | None], bool]]
 
 
-def window_close(reading: Reading, pressed: Pressed, kept: KeptNames, front: str,
+def window_close(reading: Reading, pressed: Pressed, kept: KeptNames, front: Callable[[], str],
                  closed_by: ClosedBy = lambda aim, apps: (frozenset(), False),
                  every: bool = True, refuses: bool = False) -> WindowClose:
-    """``front``: the app that has the keyboard. ``every``: with each way in which the step may close a window, for a question
+    """``front``: gives the app that has the keyboard, called only for a close that goes there. ``every``: with each way in which the step may close a window, for a question
     that names them all; not needed where nothing is asked. ``refuses``: the driver presses no shortcut that was not asked
     about, so that a key that is not shown closes nothing unless the question has a shortcut that does."""
     closes = [close for close in reading.closes if close.called and close.sure]
@@ -171,7 +171,7 @@ def _texts(code: str) -> list[str]:
         return []
 
 
-def _targets(found: list[_Found], front: str, again: list[_Span], sure: bool) -> tuple[Target, ...]:
+def _targets(found: list[_Found], front: Callable[[], str], again: list[_Span], sure: bool) -> tuple[Target, ...]:
     apps: dict[str, list[_Found]] = {}
     for each in found:
         number = each.window if type(each.window) is int or each.window is None else UNKNOWN
@@ -213,8 +213,8 @@ def closes_by_key(text: str | None) -> bool:
     return text is not None and what_it_does(text) is not None and normalize_chord(text) in CLOSE_CHORDS
 
 
-def _name(value: object, front: str) -> str:
-    name = value.selector if isinstance(value, App) else front if value == FRONT else ""
+def _name(value: object, front: Callable[[], str]) -> str:
+    name = value.selector if isinstance(value, App) else front() if value == FRONT else ""
     return name if name.isprintable() else ""
 
 

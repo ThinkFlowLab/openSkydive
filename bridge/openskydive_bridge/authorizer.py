@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import concurrent.futures
+import functools
 import logging
 import os
 import re
@@ -895,15 +896,17 @@ class Authorizer:
         try:
             if reading is not None and (app := await self._not_readable(reading, apps, numbers)) is not None:
                 return NOT_SEEN.format(app=app)
-            windows = await self._windows(NO_CLOSE if as_said and not self._gate.safe_mode else close)  # a said command goes at once
+            # A said command goes at once. What only may close a window matters to a question alone (below).
+            windows = await self._windows(NO_CLOSE if as_said and not self._gate.safe_mode else close, self._gate.safe_mode)
         except TimeoutError:  # paused or stopped meanwhile
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
-        closing = self._closing_named = named_windows(close, windows, shortcut is not None)
+        closing = named_windows(close, windows, shortcut is not None)
+        self._closing_named = closing if all(target.app in windows for target in close.targets) else None
         if not (as_said or self._gate.safe_mode):
             for target in close.targets:
-                if (note := self._closed.not_now(self.app_request, target, windows[target.app])) is not None:
+                if (note := self._closed.not_now(self.app_request, target, windows.get(target.app))) is not None:
                     return note
         secret = self._secrets.typed(reading, apps, numbers) if reading is not None else None
         kept = self._kept_by(code)
@@ -975,6 +978,14 @@ class Authorizer:
             return MENU_MAY_CLOSE
         if asked and self._labels.in_menu(code, numbers.exact):
             return MENU_CLOSES  # answering the card closes the menu: the item would be pressed on a menu gone
+        if asked and not as_said and any(target.app not in windows for target in close.targets):
+            try:  # the question names each window that the step may close
+                windows = await self._windows(close, known=windows)
+            except TimeoutError:  # paused or stopped meanwhile
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+            if self.holds != looked_at:
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+            closing = self._closing_named = named_windows(close, windows, shortcut is not None)
         # A pause while the question is open invalidates the action, even if a
         # yes and a quick resume both arrive before the waiting task wakes.
         asked_at = self.holds
@@ -1058,7 +1069,7 @@ class Authorizer:
             self._menu_in = apps_of(code) if opens else self._menu_before
             self._menu_closing = _closes_the_menu(code) if self._menu_in & apps_of(code) else ""
         for target in () if as_said else close.targets:  # what follows is told to a model
-            if (note := self._closed.goes(target, windows[target.app], titled=self._may_list())) is not None:
+            if (note := self._closed.goes(target, windows.get(target.app), titled=self._may_list())) is not None:
                 self._after_close = {code: "\n".join(filter(None, (self._after_close.get(code), self.scrub(note))))}
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
@@ -1204,10 +1215,11 @@ class Authorizer:
         code = self._labels.as_listed(code)  # a click at a button's own place is a click on the button
         pressed = read_keys(code)
         names: dict[int, str] = {}
+        front = functools.cache(lambda: self._name(self._front()) or "")  # on macOS each read starts programs
 
         def read(name_of: Callable[[int], str | None]) -> WindowClose:
             reads = self._own_apps.read if self._commands is None else self._commands.reading
-            return window_close(reads(code, name_of), pressed, self._kept, self._name(self._front()) or "",
+            return window_close(reads(code, name_of), pressed, self._kept, front,
                                 self._labels.closed_by, every=self._gate.safe_mode, refuses=bool(self._driver_blocks))
 
         close = read(lambda number: names.setdefault(number, ""))
@@ -1225,11 +1237,13 @@ class Authorizer:
         why = "not_looked" if self._closing_named is None else ",".join(sorted({n.why for n in self._closing_named if n.why}))
         return {"ways": self._closing.ways, "unnamed": why}
 
-    async def _windows(self, close: WindowClose) -> dict[str, list[tuple[int, str]] | None]:
-        """The open windows of each app that this step closes one of; None for one that cannot be read."""
-        found: dict[str, list[tuple[int, str]] | None] = {}
+    async def _windows(self, close: WindowClose, unsure: bool = True,
+                       known: dict[str, list[tuple[int, str]] | None] | None = None) -> dict[str, list[tuple[int, str]] | None]:
+        """The open windows of each app that this step closes one of; None for one that cannot be read. ``unsure``: also of
+        each that it only may close one of. ``known``: those that were read already."""
+        found = dict(known or {})
         for target in close.targets:
-            if target.app in found:
+            if target.app in found or not (unsure or target.sure):
                 continue
             text = await self._looked(list_windows(target.app)) if target.app else None
             found[target.app] = None if text is None else windows_in(text, newest_last=sys.platform.startswith("linux"))
