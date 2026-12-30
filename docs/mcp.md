@@ -115,9 +115,10 @@ Background on. While a task runs, `set_mode` is refused. The mode an agent names
 task alone, and these limits do not apply to it.
 
 On Windows, an Act task with the default agent returns `outcome: "failed"` and `blocked: "session-locked"`
-when Windows reports a locked session, or `blocked: "app-modal"` for a recognized Word recovery prompt or
+when Windows reports a locked session, or `blocked: "app-modal"` for a recognized Word recovery dialog or
 Notepad missing-file dialog. Unlock the session or review the dialog and check the last step before retrying.
-The agent does not choose which recovered files to keep.
+The agent does not choose which recovered files to keep. Word's Document Recovery pane alone does
+not stop a task: the document beside it can still be edited.
 
 A `run_task` that only says to open one app ("open Calculator") opens it without a model call, in Act mode and with
 openSkydive's default agent, when exactly one installed app has that name. On Windows the same goes for your own folders

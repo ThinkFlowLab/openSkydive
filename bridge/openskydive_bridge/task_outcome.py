@@ -11,12 +11,13 @@ from collections.abc import Iterator
 from functools import cached_property, reduce
 from typing import NamedTuple
 
-from .element_labels import MAX_TEXT, result_text, without_element_reads
-from .gate import input_taken, is_input
+from .element_labels import MAX_TEXT, identity, result_text, without_element_reads
+from .gate import _role_and_name, input_taken, is_input
 from .messages import Message
 from .plan_steps import caption_fields, ungrouped
 from .quoted_text import closed_quotes
 from .read_ahead import LONG, ahead
+from .tree_lines import words_on
 from .voice_numbers import han_digits, joined_signs
 
 _BOX = re.compile(r'\b(\d{1,8}) \[([ xX✓])\] checkbox ([^,|\n]{1,100})')
@@ -224,8 +225,13 @@ def reported_write_failure(request: str, summary: str) -> bool:
     return False
 
 
+_KEEPS_RECOVERED = re.compile(r"keep (?:the )?recovered files|view these files later|保留恢复的文件|稍后查看这些文件", re.I)
+_FILE_NOT_FOUND = re.compile(r"path does not exist|cannot find the (?:file|path)|路径不存在|找不到指定的(?:文件|路径)", re.I)
+_DIALOG, _BUTTON_ROLES, _TEXT_ROLES = ("dialog", "对话框"), ("button", "按钮"), ("text", "static text", "文本", "静态文本")
+
+
 def recovery_dialog(result) -> bool:
-    """Match Windows recovery controls in one app tree, never text typed into the editor."""
+    """Whether one app's tree shows a Windows recovery dialog that waits for the person's choice."""
     text = result_text(result)
     if len(text) > MAX_TEXT or "Tree: full" not in text:
         return False
@@ -233,19 +239,22 @@ def recovery_dialog(result) -> bool:
     apps = re.findall(r'(?m)^(?:Window(?: \d+)?[:,] (?:".*?", )?)?App: "([^"\n]+)"', tree)
     if len(apps) != 1 or tree.count("Tree:") != 1:
         return False
-    app = apps[0].casefold().removesuffix(".exe")
-
-    def control(role: str, label: str) -> bool:
-        return re.search(rf"(?im)^[ \t]*\d+ (?:{role}) (?:\([^\n)]*\) )?(?:{label})", tree) is not None
-
-    if app in ("word", "microsoft word", "winword"):
-        return (control("pane|窗格|dialog|对话框", r"(?:Document Recovery|文档恢复)(?:$|[,，])")
-                or (control("dialog|对话框", ".*") and control("text|文本|静态文本",
-                    r"[^\n]*(?:keep (?:the )?recovered files|view these files later|保留恢复的文件|稍后查看这些文件)")))
-    if app in ("notepad", "记事本", "microsoft.windowsnotepad"):
-        return (control("button|按钮", r"(?:OK|确定)(?:$|[,，])") and control("text|文本|静态文本",
-                r"[^\n]*(?:path does not exist|cannot find the (?:file|path)|路径不存在|找不到指定的(?:文件|路径))"))
+    match apps[0].casefold().removesuffix(".exe"):
+        case "word" | "microsoft word" | "winword":
+            # Word's recovery pane does not count: the document beside it can still be edited.
+            dialogs = _names(tree, _DIALOG)
+            return any(name.casefold() in ("document recovery", "文档恢复") for name in dialogs) or bool(
+                dialogs and any(map(_KEEPS_RECOVERED.search, _names(tree, _TEXT_ROLES))))
+        case "notepad" | "记事本" | "microsoft.windowsnotepad":
+            return any(name.casefold() in ("ok", "确定") for name in _names(tree, _BUTTON_ROLES)) and any(
+                map(_FILE_NOT_FOUND.search, _names(tree, _TEXT_ROLES)))
     return False
+
+
+def _names(tree: str, roles: tuple[str, ...]) -> list[str]:
+    """The names of the tree's elements that have one of these roles."""
+    elements = (_role_and_name(identity(words)) for line in tree.splitlines() for words in words_on(line))
+    return [name for role, name in elements if role in roles]
 
 
 def app_blocker(request: str, result) -> str:

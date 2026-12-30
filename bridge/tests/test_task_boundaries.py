@@ -104,17 +104,31 @@ async def test_reported_write_failure_cannot_finish_as_done(words, summary, expe
 
 
 @pytest.mark.parametrize("tree,blocked", [
-    ('Window: "File", App: "WINWORD".\nTree: full\n1 pane Document Recovery', "app-modal"),
+    ('Window: "File", App: "WINWORD".\nTree: full\n1 dialog Document Recovery', "app-modal"),
     ('Window: "File", App: "Notepad".\nTree: full\n1 text Cannot find the file.\n2 button OK', "app-modal"),
-    ('Window: "Word", App: "Browser".\nTree: full\n1 pane Document Recovery', None),
-    ('Window 0: "File", App: "WINWORD"; window=0\nTree: full\n1 pane Document Recovery', "app-modal"),
-    ('Window 0, App: "Microsoft Word".\nTree: full\n1 窗格 文档恢复', "app-modal"),
+    ('Window: "Word", App: "Browser".\nTree: full\n1 dialog Document Recovery', None),
+    ('Window 0: "File", App: "WINWORD"; window=0\nTree: full\n1 dialog Word\n2 text View these files later | 3 button OK', "app-modal"),
+    ('Window 0, App: "Microsoft Word".\nTree: full\n1 对话框 Word\n2 文本 是否保留恢复的文件？ | 3 按钮 确定', "app-modal"),
+    # the recovery pane stands beside the document, which can still be edited
+    ('Window 0: "File", App: "WINWORD"; window=0\nTree: full\n1 pane Document Recovery\n2 button Close', None),
+    ('Window 0, App: "Microsoft Word".\nTree: full\n1 窗格 文档恢复', None),
+    ('Window 0, App: "Word".\nTree: full\n1 pane Document Recovery | 2 dialog Word\n3 text Keep recovered files?', "app-modal"),
     ('Window 1, App: "Word".\nTree: full\n1 dialog Microsoft Word\n2 text Keep recovered files?', "app-modal"),
     ('Window 0, App: "Notepad".\nTree: full\n1 text File path does not exist.\n2 button OK', "app-modal"),
     ('Window 0, App: "记事本".\nTree: full\n1 文本 系统找不到指定的路径。\n2 按钮 确定', "app-modal"),
+    # the driver writes several elements on one line, and marks a line that changed
+    ('Window 0, App: "Notepad".\nTree: full\n1 text File path does not exist. | 2 button OK', "app-modal"),
+    ('Window 0, App: "Notepad".\nTree: full\n1 text "C:\\a, b.txt: cannot find the file"\n2 button Cancel | 3 button OK, Click: deferred', "app-modal"),
+    ('Window 0, App: "Notepad".\nTree: full\n~\t1 text (read-only) File path does not exist.\n+\t2 button OK', "app-modal"),
+    ('Window 0, App: "记事本".\nTree: full\n1 静态文本 路径不存在 | 2 按钮 确定', "app-modal"),
+    ('Window 0, App: "Notepad".\nTree: full\n1 text File path does not exist. | 2 button Cancel', None),
+    ('Window 0, App: "Notepad".\nTree: full\n1 text Ready | 2 button OK', None),
+    ('Window 0, App: "Notepad".\nTree: full\n1 text area Value: File path does not exist.\n2 button OK', None),
     ('Window 0, App: "Notepad".\nTree: full\n1 edit Value: File path does not exist.\n2 button OK', None),
     ('Window 0, App: "Word".\nTree: full\n1 document Document Recovery', None),
-    ('Window 0, App: "Browser".\nTree: full\n1 pane Document Recovery', None),
+    ('Window 0, App: "Word".\nTree: full\n1 dialog Save As\n2 text File name | 3 button OK', None),
+    ('Window 0, App: "Word".\nTree: full\n1 pane Help\n2 text View these files later', None),
+    ('Window 0, App: "Browser".\nTree: full\n1 dialog Document Recovery', None),
     (None, "session-locked"),
 ])
 async def test_windows_blocker_stops_input_and_reaches_the_caller(monkeypatch, tree, blocked):
@@ -148,6 +162,30 @@ async def test_windows_blocker_stops_input_and_reaches_the_caller(monkeypatch, t
         state = RemoteState()
         state.apply(dict(type=end.type, **end.fields))
         assert state.task("t").as_dict().get("blocked") == blocked
+    finally:
+        await app.session.close()
+
+
+async def test_word_s_recovery_pane_can_be_closed_but_the_choice_of_files_is_the_person_s(monkeypatch):
+    from openskydive_bridge import computer_lock, session
+
+    monkeypatch.setattr(session, "PLATFORM", "win32")
+    monkeypatch.setattr(computer_lock, "_windows_locked", lambda: False)
+    answers = []
+
+    async def script(emit, authorize):
+        for shown in ("1 pane Document Recovery\n2 button Close", "1 dialog Word\n2 text Keep recovered files? | 3 button OK"):
+            tree = f'Window 0, App: "Word".\nTree: full\n{shown}'
+            emit("tool_result", {"name": "computer_use", "result": {"content": [{"type": "text", "text": tree}]}})
+            answers.append(await authorize("Press the button", 'computer.app("Word").element(2).click()'))
+        return "Done"
+
+    app = Overlay(Scripted(script), confirm=False)
+    try:
+        await app.send("start", task="t", text="Close the Document Recovery pane in Word", mode="act")
+        await asyncio.wait_for(asyncio.gather(app.session._worker, return_exceptions=True), 3)
+        assert answers[0] is None and answers[1].code == "failed.appModal"
+        assert app.events[-1].fields["reason"].code == "failed.appModal"
     finally:
         await app.session.close()
 
