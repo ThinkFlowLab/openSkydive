@@ -25,6 +25,18 @@ pub fn show(win: &Window) -> tauri::Result<()> {
     }
 }
 
+/// Changing WS_EX_NOACTIVATE through tao also shows the visible window again. Guard both transitions.
+#[cfg(windows)]
+pub fn focusable(win: &Window, on: bool) -> tauri::Result<()> {
+    let bar = win.clone();
+    win.run_on_main_thread(move || {
+        let _held = NoActivation::hold();
+        if let Err(error) = bar.set_focusable(on) {
+            eprintln!("openSkydive: could not change bar focusability: {error}");
+        }
+    })
+}
+
 /// Shows `win` and gives it the keyboard.
 pub fn show_with_keyboard(win: &Window) -> tauri::Result<()> {
     win.show()?;
@@ -311,6 +323,23 @@ mod tests {
                 assert!(on_screen(&win), "{label}");
                 pass_clicks(&win, true).unwrap();
                 assert!(on_screen(&win) && has_keyboard(&typed_in), "{label}");
+            }
+        });
+    }
+
+    #[test]
+    fn approval_takes_clicks_without_activation_and_releases_the_style() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::WS_EX_NOACTIVATE;
+        unseen("approval", |app| {
+            let excel = typed_in(app);
+            let bar = window(app, "bar", true);
+            show(&bar).unwrap();
+            for on in [false, true] {
+                focusable(&bar, on).unwrap();
+                assert!(on_screen(&bar) && has_keyboard(&excel) && !passes_clicks(&bar));
+                // SAFETY: a live window of this thread.
+                let style = unsafe { GetWindowLongPtrW(handle(&bar), GWL_EXSTYLE) } as u32;
+                assert_eq!(style & WS_EX_NOACTIVATE == 0, on);
             }
         });
     }

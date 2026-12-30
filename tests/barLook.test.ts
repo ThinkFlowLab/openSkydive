@@ -39,7 +39,7 @@ it("offers Change to a task that runs once there is something to change", () => 
   expect([shown(".mic", ".run"), bar.part(".run")?.dataset["chip"]]).toEqual([[".run"], "Change · Enter"]);
 });
 
-it("names every icon and mode with its key, and prints no key on the bar", () => {
+it("names every icon and mode with its key, which only Stop has printed beside it", () => {
   bar.do({ type: "open" }, { type: "typed", text: "a" });
   expect(chips()).toEqual(["Run · Enter", "Act · ⌘1", "Background · ⌘2", "Dry run · ⌘3", "Guide · ⌘4", "History · ⌘Y", "Settings · ⌘,", "Collapse · ⌥Space"]);
   bar.do({ type: "typed", text: "" });
@@ -163,4 +163,52 @@ it("marks Retry in any language, for its circle on the small bar", () => {
   bar.run();
   bar.fail();
   expect([...bar.root.querySelectorAll('[data-intent="retry"]')].map((each) => each.getAttribute("aria-label"))).toEqual(["重试"]);
+});
+
+it("keeps an unsubmitted transcript for review without sending or replacing typed words", () => {
+  bar.do({ type: "open" });
+  bar.cloudVoice();
+  const missed = { type: "voice_intent", intent: "start_task", text: "", heard: "打开备忘录", done: false, note: "Not sent", say: { note: { code: "voiceSaid.notSubmitted", values: {} } } };
+  bar.says(missed);
+  expect(bar.box.value).toBe(missed.heard);
+  bar.do({ type: "typed", text: "other words" });
+  bar.says(missed);
+  expect(bar.box.value).toBe("other words");
+  expect(bar.sent.some(({ type }) => type === "start")).toBe(false);
+});
+
+it.each([true, false])("can restart Qwen from the finished pill with Keep listening %s", (keepListening) => {
+  bar = new WholeBar({ keepListening });
+  bar.controller.setTalk({ source: "qwen", ready: true, startsWithBar: false });
+  bar.run();
+  bar.cloudVoice();
+  bar.done();
+  bar.says({ type: "live_voice", voice_provider: "qwen", on: false, connected: false, spent_usd: 0, reason: "Disconnected" });
+  const mic = bar.root.querySelector<HTMLButtonElement>(".pill .mic");
+  expect(mic?.getAttribute("aria-pressed")).toBe("false");
+  mic!.click();
+  expect(bar.state.view).toBe("pill");
+  expect(bar.sent.at(-1)).toMatchObject({ type: "set_live_voice", voice_provider: "qwen", on: true });
+});
+
+it("releases a stopped dictation session before retrying from the pill", () => {
+  bar = new WholeBar({ keepListening: true }, {}, { available: true, stopped: "Interrupted" });
+  bar.run();
+  bar.done();
+  const mic = bar.root.querySelector<HTMLButtonElement>(".pill .mic");
+  expect(mic?.getAttribute("aria-pressed")).toBe("false");
+  mic!.click();
+  expect([bar.state.view, takesDictation(bar.state)]).toEqual(["pill", true]);
+});
+
+it("takes the next command on the finished pill without reconnecting a live ear", () => {
+  bar = new WholeBar({ keepListening: true });
+  bar.controller.setTalk({ source: "qwen", ready: true, startsWithBar: false });
+  bar.run();
+  bar.cloudVoice();
+  bar.done();
+  expect(bar.state.view).toBe("pill");
+  bar.says({ type: "voice_request", text: "Open Notes", heard: "Open Notes", submit: true });
+  expect(bar.sent.at(-1)).toMatchObject({ type: "follow_up", text: "Open Notes" });
+  expect(bar.sent.some(({ type }) => type === "set_live_voice")).toBe(false);
 });

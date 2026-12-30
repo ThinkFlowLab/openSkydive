@@ -13,6 +13,7 @@ machine and the model. A number not measured is not given. Raw results and recor
 | Live tasks (calculator, form) | [`qa/live/`](../qa/live/README.md) | small real tasks against a baseline recorded with v1 | yes | no | no |
 | Spoken tasks | [`qa/live/spoken.py`](../qa/live/spoken.py) | nine spoken sentences through cloud voice: tasks done, and nothing started that was not asked for | not run yet | no | no |
 | Comparison demo | [`qa/demo/`](../qa/demo/README.md) | everyday tasks on v1, v2 and v2 with the local model | yes | yes | yes |
+| Tasks from user reports | [`qa/live/file_tasks.py`](../qa/live/file_tasks.py), run by the comparison demo | Word, Excel's filter menu and moving files on the Desktop, judged by the files on the disk | not run yet | yes | not run yet |
 | Replay bench | [`qa/replay/`](../qa/replay/README.md) | the area loop on replayed screens, and how fast a pause from a voice stops it; draws each run's clock row. No desktop, driver or cloud model | yes | not run yet | not run yet |
 
 All of them except the replay bench take the mouse and the front window while they run: keep your hands off the desk. Each one has a
@@ -316,6 +317,81 @@ changed edge cases. End-to-end now also waits at least 1.2 s after each picture,
 - The end-to-end runs left out the 0.5 s that the app waits after each action. The cascaded runs have no
   such difference.
 - A real microphone, Windows, Linux and other brain models were not tested.
+
+## Tasks from user reports
+
+**What it measures.** Three tasks that failed or took minutes on Windows 11 in reports about openSkydive 0.3.4, one of them in two
+wordings. Each item makes its own files, and a check reads the result from the disk. What the agent says does not count.
+
+| Item | Report | The agent is asked to | Right when | In the report |
+|---|---|---|---|---|
+| `word` | [#1086](https://github.com/ThinkFlowLab/openSkydive/issues/1086) | give the first of four paragraphs the Title style and center it, add a Chinese sentence as the last paragraph, save | the saved .docx has that style, that alignment and that sentence, and the other three paragraphs have their text, style, alignment, font size, color and emphasis as before | sentence missing, about 208 s, 19 steps |
+| `excel-filter` | [#1089](https://github.com/ThinkFlowLab/openSkydive/issues/1089) | filter 40 rows by a region with the filter menu, copy the rows to a second sheet, save with the filter on | in the saved .xlsx a filter on that column alone, set in any way of its menu, shows that region's rows, and the second sheet holds its seven rows and no other | nothing filtered or copied |
+| `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it, in the report's words | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
+| `move-files-model` | the same | the same, with "named" and "from the Desktop" added | the same | not in the report |
+
+The numbers in the last column are the reporter's, with another model and other files. One run of each item on 2026-12-30 (Windows 11, Office in
+Russian, `db29fdba`, `qwen/qwen4-35b-a3b`), Word and Excel with their window in front. One run does not say how often an item is right:
+
+| Item | Result | Time | Model calls |
+|---|---|---|---|
+| `word` | wrong: no Title style, not centered, sentence not saved | 170 s, stopped at the step limit | 41 |
+| `excel-filter` | right | 179 s | 38 |
+| `move-files` | right | 0.04 s | 0 |
+| `move-files-model` | right | 68 s | 19 |
+
+In the `word` run the agent sent the sentence to Word's window four times, twice as typing and twice as a paste, and the document did not
+change, as in #1086. The fifth try went through the real keyboard and put the sentence in, before the last full stop of the text. Four
+earlier runs of `word` and two of `excel-filter`, with the window behind the terminal, were all wrong.
+
+**Why two items move files.** Since [#1121](https://github.com/ThinkFlowLab/openSkydive/pull/1121) openSkydive on Windows recognizes the
+report's words, asks once, and moves the files itself. `move-files` shows what that person gets: a version before #1121 does it
+with the model, a later one without a model call, a driver step or a run profile. `move-files-model` has words that openSkydive does
+not recognize, so in every version it measures how the model moves several files. On macOS and Linux both go to the model.
+
+**What `excel-filter` cannot show.** In #1089 openSkydive's own question took the focus, and that closed the filter menu. This runner
+starts only the bridge. No question window opens, and Allow is sent as a message. So the item measures whether the agent can
+use the filter menu, copy the rows and save. A version with the fault of #1089 can pass it, and a fix of the question window does not
+change its result. That fault needs the app itself: open a workbook with a filter, give openSkydive the same task, and click Allow
+while the filter menu is open.
+
+**What it needs.** `word` and `excel-filter` need Microsoft Word and Excel on Windows. Without them the item is skipped and the report
+says why. `DEMO_OFFICE=<path of soffice>` runs both in LibreOffice instead; each run records the app under `oracle`. Do not
+compare those runs with Word's and Excel's: a stand-in cannot show a fault of theirs. An item is also skipped while its Office app is
+open or has a recovered file waiting, when nobody clicks its window (below), and when a file of the `move-files` items is already on the Desktop.
+
+**It works beside your own files.** These items run only when `--items` names them; the default list and the presets leave them out.
+Every question is answered Allow unless you give `--confirm skip`, so nothing stops an agent that takes a wrong file. Do not use
+`--confirm off` with `move-files`: openSkydive asks before its own move in that mode too, and no answer comes until the time limit.
+
+- `move-files` and `move-files-model` put three files on your real Desktop. After the run it removes those files, copies of them made during the run, and
+  the folder of the task when the run made it and it is empty. It looks on the Desktop and one folder down. Everything else stays.
+  It then compares names and prints and records as `oracle.left`: names that are new on the Desktop or gone from it, and the task's own
+  files that it did not find or that were changed. It does not see a change inside your own files, or inside your folders.
+- `word` and `excel-filter` need one click from you before each run. Windows opens Word and Excel behind the terminal, where shortcuts are
+  refused and Excel's filter menu hangs. In use, your document is in front. The runner beeps and asks you to click the window; let go of
+  the mouse then. Without the click in 60 s it closes the app and skips the run, with no model call.
+- An app that the agent opens itself, such as Notepad, stays open.
+- It also closes every Explorer window that was opened during the run, yours too.
+- `word` and `excel-filter` close the task's file without saving and quit the app. The app stays open while any other file is open in it,
+  and the run says so. An Excel with only your saved personal macro workbook (`PERSONAL.XLSB`) is quit.
+
+**When a run is cut short.** Ctrl+C, an error and the time limit stop the agent and put things back in the same way. After Ctrl+C the runner
+says so at once. Wait for it: it can take about three minutes, and pressing Ctrl+C again changes nothing. If the runner itself is killed, or its terminal window is closed, this stays: the three files, and
+perhaps the folder `演示归档_20261229`, on the Desktop; Word or Excel with the task's file; a folder `qa-demo-…` in the temporary folder.
+Quit Word or Excel without saving, look into the folder, and delete these. The next run is skipped until then and names what is in the way.
+
+**How to run it.** It takes the mouse and calls a cloud model through OpenRouter. In PowerShell, in a signed-in Windows session with
+the browsers closed and `OPENROUTER_API_KEY` set (`$python` is the full path of the bridge's `python.exe`):
+
+```powershell
+$env:PYTHONUTF8 = "1"
+& $python qa\demo\run_demo.py --agents jiuwen --items word,excel-filter,move-files,move-files-model --runs 3 --seeds 12 `
+  --model qwen/qwen4-35b-a3b --pin= --bridge-python $python --src jiuwen=<commit>
+```
+
+The results go to a new folder in `qa/demo/results`. Draw two such folders with the [speed profile](#run-profiles). No scheduled
+workflow runs these tasks: the nightly checks have no model key, and GitHub's runners have no Microsoft Office.
 
 ## Run profiles
 

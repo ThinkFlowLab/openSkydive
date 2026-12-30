@@ -258,6 +258,28 @@ async def test_a_step_on_an_app_whose_number_is_not_known_says_its_window_stayed
     await driven.session.close()
 
 
+@pytest.mark.parametrize("background", [False, True])
+async def test_a_driven_step_brings_its_app_forward_only_outside_background(background):
+    driven, shown = Driven(confirm=False), []
+    driven.session = Session(NoModel(), driven.events.append, scope=EveryApp(), confirm=False, keys_timeout=1.0,
+                             show=lambda name, *_: shown.append(name) or True,
+                             driving=Driving(driven.desk, driven.answers.append))
+    await driven.send("drive", task="t1", text="Export the report", mode="act", background=background)
+    await driven.step(CLICK)
+    assert (await driven.answered(1)).outcome == "ran"
+    assert shown == ([] if background else ["Numbers"])
+    await driven.session.close()
+
+
+async def test_a_driven_background_step_that_takes_the_real_mouse_asks_first():
+    driven = Driven()
+    await driven.send("drive", task="t1", text="Export the report", mode="act", background=True)
+    await driven.step(("Click the chart", "computer.click(120, 40)"))
+    await driven.until(lambda: driven.of("confirm"))
+    assert driven.answer(1) is None and driven.desk.calls == []
+    await driven.session.close()
+
+
 async def test_a_desktop_that_breaks_fails_the_task_and_the_step():
     driven = Driven(Desk(fail_with=RuntimeError("helper crashed")))
     await driven.begin()

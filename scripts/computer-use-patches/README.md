@@ -250,8 +250,6 @@ Each patch's note says what it does in full. In short:
 - `0098-read-a-window-in-one-visit-on-windows.patch`: on Windows, reading a window asks its application once for all of its
   elements. An application that does not answer so in 800 ms, or in half of the time the read has, is read as before. A
   click or a key still asks the application again before it is sent.
-- `0099-use-mimalloc-in-the-read-engine-on-windows.patch`: on Windows the read engine uses the mimalloc allocator. A whole
-  read took 13 to 22 % less time in three programs. It adds the mimalloc crate to the driver's build.
 - `0100-start-the-picture-helper-ahead-on-windows.patch`: on Windows the helper that takes pictures starts with the driver.
   It captures nothing until it is asked.
 - `0101-keep-the-driver-at-full-speed-on-windows.patch`: on Windows 11 the driver asks Windows not to slow it down. After
@@ -272,13 +270,31 @@ Each patch's note says what it does in full. In short:
   `0104-refuse-keys-that-an-open-menu-would-take.patch`.
 - `0107-type-into-the-fields-of-gecko.patch`: on Linux text for a field of Firefox or Thunderbird before version 161 is
   typed with the keyboard, because these versions accept a direct edit and drop it.
-- `0108-type-into-a-word-document-through-its-queue-on-windows.patch`: on Windows text typed into a Word document goes
+- `0108-paste-without-a-clipboard-manager-and-keep-what-was-copied-on-linux.patch`: on Linux without a clipboard manager,
+  such as Ubuntu with GNOME, a paste is no longer refused when something was copied; a small process keeps it.
+- `0109-wait-for-the-window-of-a-started-program.patch`: on Linux the first read of a started program waits for its
+  window, not its start-up picture.
+- `0110-wait-for-the-window-of-another-process.patch`: the same for LibreOffice and Terminal, whose window belongs to
+  another process.
+- `0111-give-a-new-program-longer-for-its-first-answer.patch`: on Linux a program that answers slowly while it starts
+  no longer blocks the others.
+- `0112-open-every-installed-application.patch`: on Linux programs that start through D-Bus (Files, Text Editor) open,
+  and started programs begin in the home folder.
+- `0113-keep-the-name-of-a-program-that-hangs.patch`: on Linux other programs open by name while one that answered
+  earlier hangs.
+- `0114-refuse-a-closed-program-by-its-number-too.patch`: on Linux the number of a closed program is refused, like its
+  name, until the programs are listed again.
+- `0115-read-the-window-of-the-program-that-was-named.patch`: on Linux Writer and Calc each read their own window by
+  name, and typing by a name is refused while the other was read last.
+- `0116-keep-a-page-of-the-wheel-within-the-window-on-linux.patch`: on Linux a page of scrolling fits into
+  the window, so that fewer lines are passed over unseen.
+- `0117-type-into-a-word-document-through-its-queue-on-windows.patch`: on Windows text typed into a Word document goes
   through the window's message queue, the only way Word takes it. The driver compares the text before the caret, and an action
   whose text did not show fails and says what to do. A line break is the Enter key, also in a list. A paste into the document
   is refused and names type_text. Needs 0033, 0091, 0092 and 0102.
-- `0109-fail-a-call-whose-shortcut-was-not-sent.patch`: a call with a shortcut that was not sent fails, also when its code
+- `0118-fail-a-call-whose-shortcut-was-not-sent.patch`: a call with a shortcut that was not sent fails, also when its code
   caught the error and whatever it did afterwards. The error names what was sent and what was not. On Windows a shortcut that
-  Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0108.
+  Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
 
 ## Adding a patch
 

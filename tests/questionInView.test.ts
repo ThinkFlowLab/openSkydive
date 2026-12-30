@@ -654,9 +654,9 @@ describe("the pill", () => {
 
   it.each([["Your chat server gave no usable answer (HTTP 500)", "asr-chat"], ["Cloud voice could not take My language: it guesses your language until you turn it on again", "gemini"]] as const)("gives the notice “%s” lines of its own, under a question", (notice, voice_provider) => {
     expect(wrapsTitle(question, { type: "live_voice", voice_provider, on: true, connected: true, spent_usd: 0, reason: "" }, { type: "voice_alert", text: notice })).toBe(true);
-    const { order, flexBasis, whiteSpace } = getComputedStyle(part("[data-part=pill] [data-part=meta]"));
+    const { flexBasis, whiteSpace } = getComputedStyle(part("[data-part=pill] [data-part=meta]"));
     expect(part("[data-part=pill] [data-part=meta]").textContent).toBe(notice);
-    expect([order, flexBasis, whiteSpace]).toEqual(["1", "100%", "pre-wrap"]);
+    expect([flexBasis, whiteSpace]).toEqual(["100%", "pre-wrap"]);
   });
 
   it("keeps a step on one line", () => {

@@ -24,7 +24,7 @@ def give_to(urls: ProxyChoice) -> None:
     in_environment = urls.get_proxy_url
 
     def choose(address: str) -> str | None:
-        proxy = _for_httpx(in_environment(address)) or proxy_of(address)
+        proxy = proxy_url(in_environment(address)) or proxy_of(address)
         # A client cannot be made with a SOCKS4 proxy, also where it is not to be used.
         return TAKEN_OUT if proxy and proxy.startswith("socks4") and direct(address) else proxy
 
@@ -40,23 +40,31 @@ def direct(address: str) -> bool:
 
 def proxy_of(address: str) -> str | None:
     """The proxy set for such an address. Where one takes HTTPS too, that is used before SOCKS."""
-    proxies = getproxies()
+    return _proxy(address, getproxies())
+
+
+def _proxy(address: str, proxies: dict[str, str]) -> str | None:
     found = proxies.get(urlsplit(address).scheme) or proxies.get("all")
     socks = proxies.get("socks")
     # Python gives Windows' SOCKS setting as socks4:// for each scheme too.
     if socks and (found is None or found.startswith("socks4://")):
         found = "socks5h://" + socks.rpartition("://")[2]
-    return _for_httpx(found)
+    return proxy_url(found)
 
 
-def _for_httpx(proxy: str | None) -> str | None:
-    """The address in a form httpx takes: with a scheme, and socks:// (GNOME's form) as SOCKS5."""
+def proxy_url(proxy: str | None) -> str | None:
+    """The address with a scheme both clients accept, treating socks:// (GNOME's form) as SOCKS5."""
     if not proxy or "://" in proxy:
         return re.sub(r"^socks://", "socks5h://", proxy) if proxy else None
     return "http://" + proxy
 
 
-def socks_of(address: str) -> str | None:
-    """``proxy_of``, where it is a SOCKS one that is to be used."""
-    found = None if direct(address) else proxy_of(address)
-    return found if found and found.startswith("socks") else None
+def check_proxy(address: str) -> str | None:
+    """The model check needs httpx for SOCKS and ALL_PROXY, neither handled by urllib."""
+    if direct(address):
+        return None
+    proxies = getproxies()
+    found = _proxy(address, proxies)
+    if found and (found.startswith("socks") or not proxies.get(urlsplit(address).scheme)):
+        return found
+    return None

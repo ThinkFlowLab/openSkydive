@@ -85,16 +85,20 @@ class Refused:
 
 
 def _one_session(args):
-    """The Gemini Live session the voice and the brain share, with OPENSKYDIVE_BRAIN=gemini-live and a key; else None."""
+    """The session the voice and the brain share: MiniCPM's on this computer, or Gemini Live's with a key; else None."""
     from . import live_brain, live_gemini
     from .agent_choice import chosen
 
     env = _agent_env(args)
     try:
-        shared = not args.fake and chosen(env) and live_brain.chosen(env) == live_brain.GEMINI_LIVE
-    except ValueError:  # a misspelt choice: each task says so
+        brain = live_brain.chosen(env) if not args.fake and chosen(env) else None
+        if brain == live_brain.MINICPM_LIVE:
+            from .minicpm_voice import SharedMiniCpm
+
+            return SharedMiniCpm(env)
+    except ValueError:  # a misspelt choice or a refused address: each task says so
         return None
-    if not shared or not live_gemini.available(env):
+    if brain != live_brain.GEMINI_LIVE or not live_gemini.available(env):
         return None
     from .one_session import OneSession
 
@@ -159,7 +163,7 @@ def _voices(session):
 
     providers = {}
     if live_gemini.available(os.environ):
-        providers["gemini"] = session.voice if session else lambda: live_gemini.GeminiLive(os.environ)
+        providers["gemini"] = lambda: live_gemini.GeminiLive(os.environ)
     if os.environ.get("DASHSCOPE_API_KEY"):
         try:
             live_qwen.endpoint(os.environ)
@@ -176,6 +180,8 @@ def _voices(session):
 
         if live_asr_chat.available(os.environ):
             providers["asr-chat"] = lambda: realtime_backend.create_backend(os.environ, provider="asr-chat")
+    if session is not None:
+        providers[session.voice_provider] = session.voice
     return providers
 
 
@@ -210,7 +216,8 @@ def _live_voice(args, session):
                          spotter=default_spotter, detector_factory=lambda: speech_detect.default_detector(),
                          require_local=True)
         live.providers = providers.copy()
-        live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"})  # while voice is on, the connection stays open, idle or not
+        shared = {session.voice_provider} if session is not None else set()
+        live.keep_open = frozenset({"qwen", "gemini", "openai", "openrouter"} | shared)  # while voice is on, the connection stays open, idle or not
         if openai:
             # Negotiate a video track only if at least one picture permission was granted for this session.
             live.providers["gpt-live"] = lambda: realtime_backend.create_backend(
@@ -292,6 +299,7 @@ async def _run(args, redactor: Redactor) -> None:
         task_model=_task_model(args, _agent_env(args)),
         bar=os.environ.get(BAR_VARIABLE) == "1",
         instant=not args.fake and not isinstance(agent, Refused) and instant.enabled(os.environ),
+        verify_saved_text=sys.platform == "win32" and not args.fake and not isinstance(agent, Refused),
         instant_target=None if args.fake else instant.desktop_target_reader(foreground=foreground),
         instant_focus=desktop_focus(),
         run_log_folder=None if args.fake else _run_log_folder(),

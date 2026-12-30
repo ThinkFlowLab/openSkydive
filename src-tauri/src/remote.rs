@@ -231,7 +231,10 @@ pub fn steered(line: &str) -> Option<String> {
     taken.then(|| value.get("task")?.as_str().map(str::to_string)).flatten()
 }
 
-const MODES: [&str; 3] = ["act", "dry", "guide"];
+/// The modes an agent may set for the person's next tasks. Background is not one: their mouse would pause those less often.
+const NEXT_MODES: &[&str] = &["act", "dry", "guide"];
+/// The modes an agent may name for a task of its own.
+const TASK_MODES: &[&str] = &["act", "background", "dry", "guide"];
 
 pub fn parse_action(line: &str) -> Option<RemoteAction> {
     let value: Value = serde_json::from_str(line).ok()?;
@@ -242,15 +245,15 @@ pub fn parse_action(line: &str) -> Option<RemoteAction> {
         "finish" => finish(&value),
         "stop" => Some(RemoteAction::Stop),
         "leave" => Some(RemoteAction::Leave),
-        "set_mode" => Some(RemoteAction::SetMode(mode_of(&value, None)?)),
+        "set_mode" => Some(RemoteAction::SetMode(mode_of(&value, NEXT_MODES, None)?)),
         _ => None,
     }
 }
 
-/// A known mode under "mode", or the default when there is none.
-fn mode_of(value: &Value, default: Option<&str>) -> Option<String> {
+/// One of the known modes under "mode", or the default when there is none.
+fn mode_of(value: &Value, known: &[&str], default: Option<&str>) -> Option<String> {
     let mode = value.get("mode").and_then(Value::as_str).or(default)?;
-    MODES.contains(&mode).then(|| mode.to_string())
+    known.contains(&mode).then(|| mode.to_string())
 }
 
 /// A string under this key with something in it besides spaces.
@@ -261,7 +264,7 @@ fn filled(value: &Value, key: &str) -> Option<String> {
 
 /// The text and mode of a task to start; the mode is act unless named.
 fn task_request(value: &Value) -> Option<(String, String)> {
-    Some((filled(value, "text")?, mode_of(value, Some("act"))?))
+    Some((filled(value, "text")?, mode_of(value, TASK_MODES, Some("act"))?))
 }
 
 fn run_task(value: &Value) -> Option<RemoteAction> {
@@ -291,6 +294,14 @@ const NO_SHARED_APP: &str = "Private mode is on and no app is picked. Pick one i
 /// What a remote client hears when the overlay did not take its task up (it was still showing another one).
 pub const NOT_TAKEN: &str = "The overlay could not start it now. Check the app, then try again.";
 
+
+/// The reply to an agent whose task the overlay started with this command line: its id, and the mode it runs in.
+pub fn accepted(task: &str, line: &str) -> String {
+    let command: Value = serde_json::from_str(line).unwrap_or_default();
+    let background = command.get("background").and_then(Value::as_bool) == Some(true);
+    let mode = if background { Some("background") } else { command.get("mode").and_then(Value::as_str) };
+    serde_json::json!({ "type": "accepted", "task": task, "mode": mode }).to_string()
+}
 
 /// A reply that turns a task from another agent down for this reason.
 pub fn rejected(reason: &str) -> String {
@@ -1218,6 +1229,36 @@ mod tests {
         );
         assert_eq!(parse_action(r#"{"type":"begin","text":" "}"#), None);
         assert_eq!(parse_action(r#"{"type":"begin","text":"x","mode":"fly"}"#), None);
+    }
+
+    #[test]
+    fn a_task_may_ask_for_background_and_the_overlay_hears_it() {
+        for (kind, asked) in [("run_task", "run_task"), ("begin", "drive")] {
+            let line = format!(r#"{{"type":"{kind}","text":"Export it","mode":"background"}}"#);
+            let request = parse_action(&line).unwrap().overlay_request().unwrap();
+            assert_eq!(request, serde_json::json!({"type": asked, "text": "Export it", "mode": "background"}));
+        }
+    }
+
+    #[test]
+    fn background_is_refused_for_the_persons_own_next_tasks() {
+        assert_eq!(parse_action(r#"{"type":"set_mode","mode":"background"}"#), None);
+    }
+
+    #[test]
+    fn an_accepted_task_names_the_mode_it_was_started_in() {
+        for (fields, mode) in [
+            (r#""mode":"act""#, "act"),
+            (r#""mode":"act","background":true"#, "background"),
+            (r#""mode":"act","background":false"#, "act"),
+            (r#""mode":"dry""#, "dry"),
+        ] {
+            for kind in ["start", "drive"] {
+                let line = format!(r#"{{"dir":"command","type":"{kind}","task":"t1","text":"x",{fields}}}"#);
+                let answer: Value = serde_json::from_str(&accepted("t1", &line)).unwrap();
+                assert_eq!(answer, serde_json::json!({"type": "accepted", "task": "t1", "mode": mode}));
+            }
+        }
     }
 
     #[test]

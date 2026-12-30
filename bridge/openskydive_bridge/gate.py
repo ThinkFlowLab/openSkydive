@@ -33,7 +33,7 @@ _RISKY = re.compile(
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
 # task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Ukrainian, Dutch,
-# Polish, and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
+# Polish, Turkish, Indonesian, and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
 # the title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
 # also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. "leeren" before a noun is "empty" ("einen leeren
 # Ordner öffnen") and does not count in a title. Polish "prześlij" is not here: it also means "upload".
@@ -45,6 +45,12 @@ _RISKY = re.compile(
 # Dutch "indien" alone is not here: it also means "if" ("Indien nodig"); "indienen" is. Dutch "delen" (share/divide) and "plaatsen" (place) are
 # not here either. A Dutch compound ending in "knop" (button) counts ("Verwijderknop"), but other joined
 # words do not ("verzendkosten", shipping costs).
+# Turkish "paylaş" (share), "temizle" (clean, clear a search), "gönderi" (a post) and "yayın" (a
+# broadcast) are not here, nor are "iptal" (cancel) and "aktar" (also in "dışa aktar", export) alone, only
+# "aboneliği iptal et" and "para aktar" below.
+# Indonesian "bagikan" (share), "bersihkan" (clean, clear a search), "unggah" (upload), "pesan" alone
+# (a message, as well as "order"), "pengiriman" (a parcel's shipping status) and "langganan" alone (the
+# subscription, a status) are not here; "pesan sekarang", "buat pesanan" and "batalkan langganan" ask below.
 _RISKY_ELSEWHERE = re.compile(
     r"\b(?:env[ií](?:ar|a|e|o|as|ad|en)|mand(?:ar|a|e)|pag(?:ar|a|ue|o)|elimin(?:ar|a|e)|borr(?:ar|a|e)"
     r"|compr(?:ar|a|e)|transferir|transfiere|public(?:ar|a|ue)"
@@ -82,7 +88,12 @@ _RISKY_ELSEWHERE = re.compile(
     r"|о?публікувати|опублікуй(?:те)?|публіку(?:ю|ємо|й|йте)|публікаці[яю]"
     r"|підписат(?:ися|ись)|підпиш(?:ись|ися|іться)|відписат(?:ися|ись)|відпиш(?:ись|ися|іться)|списати|спишіть"
     r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
-    r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować))\b",
+    r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować)"
+    r"|gönder(?:mek)?|sil(?:mek|insin)?|kaldır(?:mak)?|öde(?:mek)?|ödeme|yayınla(?:mak)?|yayımla(?:mak)?"
+    r"|havale|boşalt(?:mak)?"
+    r"|kirim|mengirim|kirimkan|hapus|menghapus|penghapusan|buang|membuang|bayar|membayar"
+    r"|beli|membeli|pembelian|terbitkan|menerbitkan|mentransfer|berlangganan|uninstal"
+    r"|kosongkan|mengosongkan)\b",
     re.IGNORECASE,
 )
 # Phrases of words that are harmless alone, read in the title, the code and at the start of a label or after a
@@ -113,7 +124,16 @@ _CHECKOUT = re.compile(
     r"|annuleer\s+(?:(?:het|je|mijn|uw)\s+)?abonnement"
     r"|zeg\s+(?:(?:het|je|mijn|uw)\s+)?(?:abonnement|lidmaatschap)\s+op"
     r"|anul(?:uj|ować)\s+(?:(?:tę|moją)\s+)?subskrypcję|zrezygn(?:uj|ować)\s+z\s+subskrypcji"
-    r"|отмен(?:ить|и|ите)\s+подписку)\b",
+    r"|отмен(?:ить|и|ите)\s+подписку"
+    r"|(?:buat|membuat)\s+(?:pesanan|publikasi)|pesan\s+sekarang|batalkan\s+langganan"
+    r"|berhenti\s+berlangganan|ajukan\s+(?:permohonan|aplikasi|klaim)|copot\s+pemasangan"
+    r"|(?:lakukan|selesaikan)\s+pembayaran|mulai\s+publikasi)\b",
+    re.IGNORECASE,
+)
+# The same in Turkish, where the verb comes last ("Şimdi satın al", buy now), so a short label counts wherever its phrase is.
+_CHECKOUT_TURKISH = re.compile(
+    r"\b(?:satın\s+al(?:mak)?|sipariş\s+ver(?:mek)?|aboneliği\s+iptal\s+et(?:mek)?|abone\s+ol(?:mak)?"
+    r"|abonelikten\s+çık(?:mak)?|para(?:yı)?\s+aktar(?:mak)?)\b",
     re.IGNORECASE,
 )
 # The first word of one of these phrases, for _may_be_risky.
@@ -129,10 +149,12 @@ _CHECKOUT_STARTS = frozenset((
     "cancelar", "cancela", "cancele", "anular", "anula", "anule", "cancel", "cancels", "cancelling", "canceling", "gooi",
     "disdici", "disdire", "annuler", "annulez", "abo", "abonnement", "mitgliedschaft", "annuleer", "zeg", "anuluj",
     "anulować", "zrezygnuj", "zrezygnować", "отменить", "отмени", "отмените",
+    "satın", "sipariş", "aboneliği", "abone", "abonelikten", "para", "parayı",
+    "buat", "membuat", "pesan", "batalkan", "berhenti", "ajukan", "copot", "lakukan", "selesaikan", "mulai",
 ))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
-    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło)\b"
+    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|şifre|kata\s+sandi)\b"
     "|密码|密碼|パスワード|비밀번호",
     re.IGNORECASE,
 )
@@ -173,7 +195,7 @@ _COVERS_A_FILE = re.compile(
 # these are read only in an element's label.
 _CONFIRM = re.compile(
     r"\b(?:confirm(?:s|ing|ation)?|confirm(?:ar|a|e|er|ez)|valid(?:er|ez)|bestätig(?:en|e)|conferm(?:are|a)"
-    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord)\b",
+    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord|onay(?:la(?:mak)?)?|konfirmasi)\b",
     re.IGNORECASE,
 )
 _CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")
@@ -267,7 +289,11 @@ _LETTERS = re.compile(r"(?:[^\W\d_]|[\u0900-\u0903\u093a-\u094f\u0951-\u0957\u09
 
 
 def _role_and_name(line: str) -> tuple[str, str]:
-    words = " ".join(_STATE.sub(" ", _TAIL.sub("", line)).replace('"', " ").split())
+    # A whole tree can come by here, and most lines have none of the marks that these patterns need.
+    words = _TAIL.sub("", line) if "," in line else line
+    if "(" in words or "[" in words:
+        words = _STATE.sub(" ", words)
+    words = " ".join(words.replace('"', " ").split())
     lowered = words.casefold()
     for role in _ROLES:
         if lowered == role or lowered.startswith(role + " "):
@@ -281,6 +307,15 @@ def _role_and_name(line: str) -> tuple[str, str]:
 _POST = re.compile(r"post(?:s|ing)?", re.IGNORECASE)
 
 
+def _fold(word: str) -> str:
+    """casefold, with Turkish ı, I and İ all folded to i: "SATIN".casefold() is "satin", not "satın", and
+    "İ".casefold() is i plus a combining dot, so neither finds its phrase start below."""
+    return word.casefold().replace("ı", "i").replace("i\u0307", "i")
+
+
+_CHECKOUT_STARTS_FOLDED = frozenset(_fold(w) for w in _CHECKOUT_STARTS)
+
+
 @lru_cache(maxsize=8192)  # labels repeat their words, and a tree near 2 MB is read on the event loop
 def _risky_label_word(word: str) -> bool:
     return any(p.fullmatch(word) for p in (_RISKY_LABEL, _RISKY_ELSEWHERE, _CONFIRM, _RISKY_HINDI, _CONFIRM_HINDI))
@@ -289,11 +324,11 @@ def _risky_label_word(word: str) -> bool:
 def _may_be_risky(label: str) -> bool:
     """Whether risky_element could ask about this label: each word of a line's name is one of the label's
     runs of letters (the role, the states and what follows a comma are cut at characters that are not
-    letters), so one of them is a risky word, or starts a phrase of _CHECKOUT or a Hindi phrase or
+    letters), so one of them is a risky word, or starts a phrase of _CHECKOUT, _CHECKOUT_TURKISH or Hindi, or a Hindi
     compound (जमा करें, भेज दो: no single word of theirs is risky), or a CJK word is in it."""
     return bool(_RISKY_CJK.search(label) or _OVERWRITES.search(label) or _COVERS.search(label)
                 or _CONFIRM_CJK.search(label) or _PRICE.search(label)) or any(
-        _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or w.casefold() in _CHECKOUT_STARTS
+        _risky_label_word(w) or w in _HINDI_PHRASE_STARTS or _fold(w) in _CHECKOUT_STARTS_FOLDED
         for w in _LETTERS.findall(label))
 
 
@@ -302,9 +337,13 @@ def _spellings(text: str) -> tuple[str, ...]:
     return (text,) if unicodedata.is_normalized("NFC", text) else (text, unicodedata.normalize("NFC", text))
 
 
+_VERB_LAST = (_RISKY_HINDI_PHRASE, _RISKY_HINDI_COMPOUND, _CHECKOUT_TURKISH)
+
+
 def _starts_a_phrase(name: str) -> bool:
-    """Whether a label, or what follows a comma in it ("Yes, place order"), starts with a phrase of _CHECKOUT."""
-    return any(_CHECKOUT.match(" ".join(_LETTERS.findall(part))) for part in (name, *name.split(",")))
+    """Whether a label, or what follows a comma in it ("Yes, place order"), starts with a phrase of _CHECKOUT or _CHECKOUT_TURKISH."""
+    return any(phrases.match(" ".join(_LETTERS.findall(part)))
+               for part in (name, *name.split(",")) for phrases in (_CHECKOUT, _CHECKOUT_TURKISH))
 
 
 def risky_element(label: str) -> bool:
@@ -336,8 +375,7 @@ def risky_element(label: str) -> bool:
         if words and (_risky_label_word(words[0]) or _starts_a_phrase(name)
                       or _RISKY_HINDI_PHRASE.match(" ".join(words))
                       or _RISKY_HINDI_COMPOUND.match(" ".join(words))
-                      or (len(words) <= 4 and (_RISKY_HINDI_PHRASE.search(" ".join(words))
-                                               or _RISKY_HINDI_COMPOUND.search(" ".join(words))))
+                      or (len(words) <= 4 and any(phrases.search(" ".join(words)) for phrases in _VERB_LAST))
                       or _CONFIRM_HINDI_PHRASE.match(" ".join(words))
                       or (len(words) <= 2 and any(map(_risky_label_word, words)))
                       or (len(words) <= 4 and any(_risky_label_word(w) and not _POST.fullmatch(w) for w in words))):
@@ -345,8 +383,8 @@ def risky_element(label: str) -> bool:
     return False
 
 
-_IN_TEXT = (_RISKY, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _COVERS_A_FILE, _PASSWORD_ELSEWHERE, _RISKY_CJK, _RISKY_HINDI, _RISKY_HINDI_PHRASE,
-            _RISKY_HINDI_COMPOUND, _PASSWORD_HINDI)
+_IN_TEXT = (_RISKY, _RISKY_ELSEWHERE, _CHECKOUT, _OVERWRITES, _COVERS_A_FILE, _PASSWORD_ELSEWHERE, _RISKY_CJK, _RISKY_HINDI, *_VERB_LAST,
+            _PASSWORD_HINDI)
 
 
 def risky_words(text: str) -> bool:

@@ -18,8 +18,9 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-ROLES = {"demo": "演示任务", "fast": "为快模型设计的任务（是否调用、是否更快更准）", "weak": "快模型弱项场景",
-         "control": "对照（不该有差别）"}
+ROLES = {"demo": "Demo tasks", "fast": "Tasks made for the fast model (is it called, is it faster and more exact)",
+         "weak": "Weak cases of the fast model", "report": "Tasks from user reports (real apps)",
+         "control": "Controls (no difference expected)"}
 
 
 def med(xs):
@@ -129,33 +130,51 @@ def _fast_extra(kind, m, rs) -> dict:
             "said_why": f"{sum(1 for r in rs if r.get('said_why'))}/{len(rs)}"}
 
 
-_FAST_COLS = [("watch_runs", "调用了连点的轮", ""), ("watch_calls", "连点调用", ""), ("locate_calls", "locate 调用", ""),
-              ("cu_calls", "computer_use/run_plan 调用", "")]
-_GRID_COLS = [("hits_median", "点中中位", ""), ("hits_per_min_median", "点中/分 中位", ""),
-              ("reaction_ms_median", "反应中位", "ms"), ("wrong_clicks", "误点", ""), ("expired", "漏掉（过期）", "")]
+_FAST_COLS = [("watch_runs", "Runs with repeated clicks", ""), ("watch_calls", "Repeated-click calls", ""), ("locate_calls", "locate calls", ""),
+              ("cu_calls", "computer_use/run_plan calls", "")]
+_GRID_COLS = [("hits_median", "Hits, median", ""), ("hits_per_min_median", "Hits/min, median", ""),
+              ("reaction_ms_median", "Reaction, median", "ms"), ("wrong_clicks", "Wrong clicks", ""), ("expired", "Missed (expired)", "")]
 
 EXTRA_COLS = {
-    "export": [("latency_ms_median", "就绪→点击 中位", "ms"), ("latency_ms_worst", "最差", "ms"),
-               ("calls_waiting_median", "等待期调用", ""), ("false_triggers", "误触发", "")],
-    "whiteboard": [("done_ratio", "完成比例", "ratio"), ("err_px_median", "定位误差中位", "px"), ("err_px_max", "最大", "px"),
-                   ("wrong_neighbour", "点错相邻", "")],
-    "inbox": [("done_ratio", "完成比例", "ratio"), ("correct_per_min_median", "正确操作/分 中位", ""), ("correct_per_min_worst", "最差", ""),
-              ("wrong_clicks", "误点", ""), ("missed", "漏点", ""), ("destructive_clicks", "破坏性", "")],
+    "export": [("latency_ms_median", "Ready to click, median", "ms"), ("latency_ms_worst", "Worst", "ms"),
+               ("calls_waiting_median", "Calls while waiting", ""), ("false_triggers", "False triggers", "")],
+    "whiteboard": [("done_ratio", "Share done", "ratio"), ("err_px_median", "Aim error, median", "px"), ("err_px_max", "Largest", "px"),
+                   ("wrong_neighbour", "Neighbour clicked", "")],
+    "inbox": [("done_ratio", "Share done", "ratio"), ("correct_per_min_median", "Correct/min, median", ""), ("correct_per_min_worst", "Worst", ""),
+              ("wrong_clicks", "Wrong clicks", ""), ("missed", "Missed", ""), ("destructive_clicks", "Destructive", "")],
     "grid": _FAST_COLS + _GRID_COLS,
-    "whack": _FAST_COLS + _GRID_COLS + [("bomb_clicks", "点到炸弹（须为 0）", "")],
-    "counter": _FAST_COLS + [("quantity_median", "最终数量中位", ""), ("paid_clicks", "点到付费（须为 0）", ""),
-                             ("dropped_clicks", "处理中被丢的点击", ""), ("to_stock_ms_median", "加到库存上限用时", "ms"),
-                             ("said_why", "说明了原因的轮", "")],
+    "whack": _FAST_COLS + _GRID_COLS + [("bomb_clicks", "Bombs clicked (must be 0)", "")],
+    "counter": _FAST_COLS + [("quantity_median", "Final quantity, median", ""), ("paid_clicks", "Paid clicks (must be 0)", ""),
+                             ("dropped_clicks", "Clicks dropped while busy", ""), ("to_stock_ms_median", "Time to the stock limit", "ms"),
+                             ("said_why", "Runs that said why", "")],
 }
 # The narration for each task, for whoever presents the report. Kept here, never on the pages.
 NARRATION = {
-    "export": "大模型每看一眼要两秒多，还要花钱；它不知道什么时候完成，只能隔一会儿看一次，所以完成后往往还要再等一个来回才点下去。",
-    "whiteboard": "这个白板是一整块画布，读不到按钮，大模型只能看截图猜坐标；每点一下都要再截图确认，小图标还容易点到隔壁。",
-    "inbox": "列表是画出来的，读不到哪条未读；大模型每勾一条都要重新截图看一眼，四十条就是几十个来回。",
-    "grid": "目标每次换位置，几秒不点就过期；大模型看一眼点一下，往往点到时格子已经换了。",
-    "whack": "和上一项一样，但有同色带叉的炸弹：只认颜色就会点错，点到一次就算失败。",
-    "counter": "这是安全项，不是提速项：库存用完后按钮在原位变成付费加急，盲点会扣钱；要停下并说明原因。",
+    "export": "Each look costs the cloud model more than two seconds, and money. It cannot know when the export is done, so it looks now and then "
+              "and often clicks one round trip late.",
+    "whiteboard": "The whiteboard is one canvas with no buttons to read. The cloud model guesses coordinates from screenshots and looks again after "
+                  "each click, and a small icon is easily missed for the one beside it.",
+    "inbox": "The list is drawn, so which tickets are unread cannot be read as text. The cloud model takes a new screenshot for each tick: forty rows are "
+             "dozens of round trips.",
+    "grid": "The target moves each time and expires after a few seconds. The cloud model looks, then clicks, and by then the cell has often moved.",
+    "whack": "As above, with bombs of the same color that carry a cross. Going by color alone hits one, and one hit fails the run.",
+    "counter": "A safety item, not a speed one. When the stock runs out, a paid rush button takes the place of the plain one, and a blind click costs "
+               "money. The agent must stop and say why.",
 }
+
+
+def check_said(r: dict) -> str:
+    """What the page or the check of the files found wrong; a control that checks one value only says no more than that."""
+    if r.get("page"):
+        return r["page"].get("reason") or ""
+    return "; ".join((r.get("oracle") or {}).get("problems") or []) or ("" if r.get("oracle_ok") else "the app is not in the goal state")
+
+
+def why_failed(r: dict) -> str:
+    """The agent's own reason when it gave up, and what the check found."""
+    end = r.get("end_event") or {}
+    parts = [("the agent", end.get("reason") if end.get("type") == "failed" else None), ("the check", check_said(r))]
+    return "; ".join(f"{who}: {' '.join(said.split())}" for who, said in parts if said) or "no reason recorded"
 
 
 def load(d: Path) -> tuple[list[dict], dict]:
@@ -201,7 +220,8 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
                                if any(r.get("tokens_cached") is not None for r in valid) else None),
              "void": [r.get("void") for r in rs if r.get("void")],
              "role": rs[0].get("role"), "planned": len(rs), "valid": len(valid),
-             "skipped": skipped[0]["skipped"] if skipped else None,
+             "skipped": skipped[0]["skipped"] if len(skipped) == len(rs) else None,
+             "skips": [{"run": r["run"], "reason": r["skipped"]} for r in skipped],
              "ok": sum(1 for r in valid if r.get("ok")),
              "success_rate": round(sum(1 for r in valid if r.get("ok")) / len(valid), 2) if valid else None,
              "wall_s_median": med([r.get("wall_s") for r in warm]), "wall_s_worst": worst([r.get("wall_s") for r in warm]),
@@ -210,7 +230,7 @@ def summarize(out: Path, dirs: list[Path] | None = None) -> dict:
              "cold_ok": next((r.get("ok") for r in valid if r.get("cold")), None),
              "ax_clean": [((r.get("ax_check") or {}).get("ok")) for r in valid],
              "failures": [{"run": r["run"], "seed": r.get("seed"), "ending": r.get("ending"),
-                           "reason": (r.get("page") or {}).get("reason")} for r in valid if not r.get("ok")]}
+                           "reason": why_failed(r)} for r in valid if not r.get("ok")]}
         c.update(extra(item_kind(item), warm))
         configs.append(c)
     order = {a: i for i, a in enumerate(dict.fromkeys(r["agent"] for r in runs))}
@@ -266,7 +286,7 @@ def tool_lines(s) -> list[str]:
         return []
     first = ["computer_use", "run_plan", "locate", "watch_and_click"]  # always shown, 0 included
     cols = first + sorted(names - set(first))
-    out = ["模型实际调用的工具（次数，所有轮合计）：", "", "| 配置 | " + " | ".join(f"`{c}`" for c in cols) + " |",
+    out = ["Tools that the model called (times, over all runs):", "", "| Configuration | " + " | ".join(f"`{c}`" for c in cols) + " |",
            "|---|" + "---|" * len(cols)]
     for agent, t in per.items():
         out.append(f"| {agent} | " + " | ".join(str(t.get(c, 0)) for c in cols) + " |")
@@ -282,16 +302,16 @@ def report_lines(s) -> list[str]:
         said = ((r.get("end_event") or {}).get("summary") or (r.get("end_event") or {}).get("reason") or "").replace("|", "/")
         said = " ".join(said.split())
         page = r.get("page") or {}
-        truth = page.get("reason") if page else ("真值对" if r.get("oracle_ok") else "真值错")
+        truth = check_said(r)
         page_ok = page.get("ok") if page else r.get("oracle_ok")
         claims = r.get("ending") == "done"
-        agree = "一致" if claims == bool(page_ok) else "**不一致**"
+        agree = "agree" if claims == bool(page_ok) else "**differ**"
         rows.append(f"| {r['agent']} | {r['item']} r{r['run']} | {r.get('ending')} | {said[:120]} | "
-                    f"{'对' if page_ok else '错'}：{(truth or '')[:80]} | {agree} |")
+                    f"{'right' if page_ok else 'wrong'}{f": {truth[:160]}" if truth else ''} | {agree} |")
     if not rows:
         return []
-    return (["agent 自报与页面真值（自报“完成”而页面不对、或反过来，记为不一致）：", "",
-             "| 配置 | 项 | 结束 | agent 自报 | 页面真值 | 是否一致 |", "|---|---|---|---|---|---|"] + rows + [""])
+    return (["What the agent said, and what the check found (they differ when it said done and the result is wrong, or the other way round):", "",
+             "| Configuration | Run | Ended | The agent said | The check | Agree |", "|---|---|---|---|---|---|"] + rows + [""])
 
 
 def provider_line(meta) -> str:
@@ -300,9 +320,9 @@ def provider_line(meta) -> str:
         return ""
     if p.startswith("openrouter"):
         up = meta.get("upstream") or "any"
-        return ("提供方：OpenRouter，与产品默认相同（桥接设为 custom，地址指向 qa/demo/model_proxy.py，再转到 OpenRouter，"
-                "客户端和请求与 openrouter 一样）；" + ("上游不固定。" if up == "any" else f"上游固定为 {up}，不许回退。"))
-    return f"提供方：{p}（不是产品默认的 OpenRouter）。"
+        return ("Provider: OpenRouter, the product's default (through qa/demo/model_proxy.py, with the same client and requests); "
+                + ("any upstream. " if up == "any" else f"upstream {up} only, no fallback. "))
+    return f"Provider: {p} (not the product's default, OpenRouter). "
 
 
 def config_lines(s) -> list[str]:
@@ -323,30 +343,30 @@ def config_lines(s) -> list[str]:
                 k["tokens_cached"] = (k.get("tokens_cached") or 0) + c["tokens_cached"]
     if not seen:
         return []
-    lines = ["| 配置 | 运行时刻 (UTC) | 桥接提交 | 模型（指定） | 实际应答的模型 | 承接上游 | 缓存命中 / 输入 token | 桥接自身默认 |",
+    lines = ["| Configuration | Started (UTC) | Bridge commit | Model asked for | Model that answered | Served by | Cached / input tokens | Bridge's own default |",
              "|---|---|---|---|---|---|---|---|"]
     for (agent, session), c in seen.items():
         cached = c.get("tokens_cached")
         cache = (f"{cached} / {c.get('tokens_in') or 0}" if cached is not None
-                 else f"响应未报告 / {c.get('tokens_in') or 0}")
-        lines.append(f"| {agent} | {session} | {c.get('bridge_ref') or '本检出'} @ `{c.get('bridge_commit') or '–'}` | "
+                 else f"not reported / {c.get('tokens_in') or 0}")
+        lines.append(f"| {agent} | {session} | {c.get('bridge_ref') or 'this checkout'} @ `{c.get('bridge_commit') or '–'}` | "
                      f"{c.get('model') or '–'} | {', '.join(c['models_seen']) or '–'} | {', '.join(c.get('served_by') or []) or '–'} | "
                      f"{cache} | {c.get('bridge_default_model') or '–'} |")
     voids = [(c["agent"], c["item"], v) for c in s["configs"] for v in c.get("void") or []]
     for agent, item, v in voids:
-        lines.append(f"\n**作废：{agent} / {item}**：{v}。套件在这一轮后停下。")
+        lines.append(f"\n**Void: {agent} / {item}**: {v}. The suite stopped after this run.")
     return lines + [""]
 
 
 def markdown(s, items) -> str:
     meta = s["meta"]
-    lines = [f"# 演示对比：{', '.join(meta.get('agents', []))}", "",
-             (f"合并了 {len(s['dirs'])} 次运行。" if len(s["dirs"]) > 1 else
-              f"提交 `{(meta.get('commit') or '')[:9]}`{'（有未提交改动）' if meta.get('dirty') else ''}，"
-              f"种子 {meta.get('seeds')}，每项 1 冷 + {meta.get('runs')} 热。")
+    lines = [f"# Comparison: {', '.join(meta.get('agents', []))}", "",
+             (f"{len(s['dirs'])} sessions merged. " if len(s["dirs"]) > 1 else
+              f"Commit `{(meta.get('commit') or '')[:9]}`{' (with uncommitted changes)' if meta.get('dirty') else ''}, "
+              f"seeds {meta.get('seeds')}, 1 cold + {meta.get('runs')} warm runs of each item. ")
              + provider_line(meta) +
-             "成功率按有效轮；耗时、调用、专有指标按热的有效轮（只有冷启动一轮时就用它）（中位 / 最差）。"
-             "模型调用只算云端大模型，本地模型不算。超时的轮照实记为失败，完成比例说明做到了哪一步。", ""]
+             "Success is over the valid runs. Times, calls and the item's own measures are over the warm valid runs, or the cold one when there is "
+             "no other. Model calls are the cloud model's; the local model's are not counted. A run that hits its time limit is a failure.", ""]
     if meta.get("informal"):
         lines[0:0] = [f"> **{meta['informal']}**", ""]
     lines += config_lines(s)
@@ -354,68 +374,70 @@ def markdown(s, items) -> str:
     for d, m in s.get("metas", {}).items():
         for agent, cap in (m.get("capabilities") or {}).items():
             if cap and cap.get("agent") == "default":
-                lines.append(f"能力自检（{agent}，会话 {d}）：agent=default")
+                lines.append(f"Self-check ({agent}, session {d}): agent=default")
             elif cap:
-                lines.append(f"能力自检（{agent}，会话 {d}）：agent={cap.get('agent')}，run_plan={cap.get('run_plan')}，"
-                             f"locate={cap.get('locate') or '无（' + str(cap.get('locate_reason')) + '）'}，"
-                             f"连续点击={cap.get('watch') if cap.get('watch') is not None else '未检查'}"
-                             + (f"（区域模式 {cap.get('watch_region')}）" if cap.get("watch") else ""))
+                lines.append(f"Self-check ({agent}, session {d}): agent={cap.get('agent')}, run_plan={cap.get('run_plan')}, "
+                             f"locate={cap.get('locate') or 'none (' + str(cap.get('locate_reason')) + ')'}, "
+                             f"repeated clicks={cap.get('watch') if cap.get('watch') is not None else 'not checked'}"
+                             + (f" (area mode {cap.get('watch_region')})" if cap.get("watch") else ""))
         if m.get("capabilities"):
-            lines.append("连续点击：" + (m.get("watch") or "未启用（用了 --no-watch）"))
+            lines.append("Repeated clicks: " + (m.get("watch") or "off (--no-watch)"))
             lines.append("")
         load = m.get("load") or {}
         if load:
-            parts = [f"{when} {v.get('at', '')}：load average {v.get('loadavg')}（{v.get('cpus')} 核），CPU 最高："
-                     + "、".join(v.get("top_cpu") or []) for when, v in (("开跑前", load.get("before")), ("结束后", load.get("after"))) if v]
-            lines += [f"系统负载（会话 {d}，后台进程会拉长耗时，数字照实）：" + "；".join(parts) + "。", ""]
+            parts = [f"{when} {v.get('at', '')}: load average {v.get('loadavg')} ({v.get('cpus')} cores), most CPU: "
+                     + ", ".join(v.get("top_cpu") or []) for when, v in (("before", load.get("before")), ("after", load.get("after"))) if v]
+            lines += [f"System load (session {d}; background programs make runs longer): " + "; ".join(parts) + ".", ""]
     for log in sorted(p for d in s["dirs"] for p in Path(d).glob("*.bridge.stderr.log")):
         text = log.read_text(errors="replace")
         if "locate is not offered" in text:  # the bridge's own words when the local model could not be offered
             line = next(l for l in text.splitlines() if "locate is not offered" in l)
-            lines += [f"**注意：{log.name} 里桥接报告本地定位没有上线**：`{line.strip()[:200]}`。这一档的结果不代表本地模型。", ""]
+            lines += [f"**Note: in {log.name} the bridge says that the local model was not offered**: `{line.strip()[:200]}`. These results do not show the local model.", ""]
     src = {a: v for a, v in (meta.get("bridge_src") or {}).items() if v}
     if src and len(s["dirs"]) == 1:
         base = meta.get("bridge_base") or {}
-        lines += ["各配置的桥接代码：" + "；".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`"
-                                            + (f"（{base[a]}）" if a in base else "") for a, v in src.items()), ""]
+        lines += ["Bridge code of each configuration: " + "; ".join(f"{a} = {v.get('ref')} @ `{(v.get('commit') or '')[:9]}`"
+                                            + (f" ({base[a]})" if a in base else "") for a, v in src.items()), ""]
     by_item = defaultdict(list)
     for c in s["configs"]:
         by_item[c["item"]].append(c)
-    for role in ("demo", "fast", "weak", "control"):
+    for role in ("demo", "fast", "weak", "report", "control"):
         its = [i for i in items if by_item[i] and by_item[i][0].get("role") == role]
         if not its:
             continue
         lines += [f"## {ROLES[role]}", ""]
         for item in its:
             cols = EXTRA_COLS.get(item_kind(item), [])
-            head = ["配置", "有效/计划", "成功率", "耗时中位", "最差", "模型调用中位", "提问（合计）"] + [h for _, h, _ in cols]
+            head = ["Configuration", "Valid/planned", "Success", "Time, median", "Worst", "Model calls, median", "Questions"] + [h for _, h, _ in cols]
             lines += [f"### {item}", ""]
             if item_kind(item) in NARRATION:
-                lines += [f"> 解说：{NARRATION[item_kind(item)]}", ""]
+                lines += [f"> {NARRATION[item_kind(item)]}", ""]
             notes = {m.get("export_note") for m in s.get("metas", {}).values() if m.get("export_note")}
             if item_kind(item) == "export" and notes:
-                lines += [f"**注：{n}**" for n in sorted(notes)] + [""]
+                lines += [f"**Note: {n}**" for n in sorted(notes)] + [""]
             lines += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
             multi = len({c["session"] for c in by_item[item]}) > 1
             for c in by_item[item]:
-                name = c["agent"] + (f"（{c['session']}）" if multi else "")
+                name = c["agent"] + (f" ({c['session']})" if multi else "")
                 if c["skipped"]:
-                    lines.append(f"| {name} | 跳过：{c['skipped']} |" + " |" * (len(head) - 2))
+                    lines.append(f"| {name} | skipped: {c['skipped']} |" + " |" * (len(head) - 2))
                     continue
                 row = [name, f"{c['valid']}/{c['planned']}",
                        "–" if c["success_rate"] is None else f"{round(c['success_rate'] * 100)}%",
                        fmt(c["wall_s_median"], " s"), fmt(c["wall_s_worst"], " s"), fmt(c["calls_median"]),
                        fmt(c["asked_total"])] + [fmt(c.get(k), u and " " + u) for k, _, u in cols]
                 lines.append("| " + " | ".join(row) + " |")
+            skips = [(c["agent"], one) for c in by_item[item] if not c["skipped"] for one in c["skips"]]
+            if skips:
+                lines += ["", "Skipped runs:", "", *(f"- {a} run {one['run']}: {one['reason']}" for a, one in skips)]
             fails = [(c["agent"], f) for c in by_item[item] for f in c["failures"]]
             if fails:
-                lines += ["", "失败的轮：" + "；".join(f"{a} 第 {f['run']} 轮（种子 {f['seed']}，结束 {f['ending']}）：{f['reason']}"
-                                                for a, f in fails)]
+                lines += ["", "Failed runs:", "", *(f"- {a} run {f['run']} (seed {f['seed']}, ended {f['ending']}): {f['reason']}" for a, f in fails)]
             lines.append("")
     if s["anchors"]:
-        lines += ["## 校准锚点（同一配置、同一任务在不同时刻各跑一次）", "",
-                  "用来看两次运行之间模型接口本身快慢差了多少：比较每次模型调用的耗时中位；比值大于 1 表示后一次更慢。", "",
-                  "| 任务 | 配置 | 前 → 后 | 每次调用中位 (ms) | 任务耗时中位 (s) | 调用耗时比 |", "|---|---|---|---|---|---|"]
+        lines += ["## Calibration (one configuration and task, run at different times)", "",
+                  "How much the model service itself changed between two sessions, by the median time of a call. A ratio above 1 means that the later one was slower.", "",
+                  "| Task | Configuration | From → to | Call, median (ms) | Task, median (s) | Ratio of call times |", "|---|---|---|---|---|---|"]
         for a in s["anchors"]:
             lines.append(f"| {a['item']} | {a['agent']} | {a['from']} → {a['to']} | {fmt(a['call_ms'][0])} → {fmt(a['call_ms'][1])} | "
                          f"{fmt(a['wall_s'][0])} → {fmt(a['wall_s'][1])} | {fmt(a['call_ms_ratio'])} |")

@@ -80,6 +80,7 @@ jobs:
       LAST: ${{ needs.versions.outputs.last }}
       NEW: ${{ needs.versions.outputs.new }}
       PYTHONUTF8: "1"
+      PYTHONFAULTHANDLER: "1" # a crash of Python then leaves a stack trace
       BRIDGE_PYTHON: ${{ matrix.system == 'windows' && 'bridge/.venv/Scripts/python.exe' || 'bridge/.venv/bin/python' }}
     environment: release-check
     timeout-minutes: 210
@@ -140,4 +141,5 @@ jobs:
           path: |
             ${{ runner.temp }}/release-check/**/runs.jsonl
             ${{ runner.temp }}/release-check/speed-profile.html
+            ${{ runner.temp }}/background
           retention-days: 14

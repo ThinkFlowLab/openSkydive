@@ -18,6 +18,7 @@ from spoken_tasks import SENTENCES  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the benchmark is for macOS; its stand-ins are POSIX")
 
+CALCULATOR_PID = 2**31 - 1  # above any number a system gives out: the bridge started here can never have it
 # Speaks the bridge's protocol on stdin and stdout; the tenth frame is the last of a 0.1 s sentence.
 FAKE_BRIDGE = """
 import json, os, sys
@@ -83,10 +84,11 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "LEAD_S", 0.04)
     monkeypatch.setattr(speech, "TRAILING_S", 0.06)
     monkeypatch.setattr(spoken, "recording", lambda words, voice, folder: b"\1\0" * 1600)
-    monkeypatch.setattr(spoken, "pids", lambda app: {4242} if (tmp_path / app).exists() else set())
-    monkeypatch.setattr(spoken, "calc_tree", lambda: "1 text Description: result, Value: 130,543")
+    monkeypatch.setattr(spoken, "pids", lambda app: {CALCULATOR_PID} if (tmp_path / app).exists() else set())
+    # The last line is macOS's display and the first one Linux's: run_demo.py, imported by another test, makes spoken.py read Linux's.
+    monkeypatch.setattr(spoken, "calc_tree", lambda: '0 text field (editable) Value: "130,543"\n1 text Description: result, Value: 130,543')
     kill = os.kill
-    monkeypatch.setattr(os, "kill", lambda pid, sig: (tmp_path / "Calculator").unlink() if pid == 4242 else kill(pid, sig))
+    monkeypatch.setattr(os, "kill", lambda pid, sig: (tmp_path / "Calculator").unlink() if pid == CALCULATOR_PID else kill(pid, sig))
     monkeypatch.setenv("FAKE", str(tmp_path))
     monkeypatch.setenv("FAKE_HOW", "works")
     return tmp_path
@@ -209,7 +211,7 @@ def test_a_page_sentence_opens_its_page_in_the_test_browser_and_closes_both(tmp_
 
 
 def test_a_test_browser_that_is_already_open_is_left_alone(monkeypatch):
-    monkeypatch.setattr(spoken, "pids", lambda app: {4242})
+    monkeypatch.setattr(spoken, "pids", lambda app: {CALCULATOR_PID})
     with pytest.raises(SystemExit, match="Close Google Chrome for Testing first"):
         with spoken.test_page(SENTENCES["form"], Path(f"/Applications/{spoken.BROWSER}.app")):
             pass

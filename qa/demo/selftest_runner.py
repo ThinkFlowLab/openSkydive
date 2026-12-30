@@ -17,6 +17,7 @@ import base64
 import importlib.util
 import json
 import os
+import queue
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,9 @@ def unit():
     spec.loader.exec_module(own)
     check([own.calc_display(mac.format(value)) for value in ('"3,964"', "84", '""')] == ["3,964", "84", ""],
           "calculator on a Mac: the driver quotes a value with a comma")
+    tip = '31 text "Create a Math Note, open scientific calculator, or do quick unit conversions."\n'
+    shown = own.calc_display(tip + mac.format("\u200e0") + "\nPopup for window=0\n" + tip)
+    check(shown == "0", "calculator on a Mac: the tip of its tenth start is not the display", str(shown))
     if sys.platform == "darwin":
         check(bool(run_demo.control_skip(run_demo.ITEMS["edit"], bridge_task)),
               "control_skip: on macOS (no editor set) the default and full presets skip edit")
@@ -139,7 +143,7 @@ def unit():
         check(c["latency_ms_median"] == 3000 and c["latency_ms_worst"] == 4000, "summary: latency median and worst")
         check(c["false_triggers"] == 1 and c["asked_total"] == 3, "summary: false triggers and questions counted")
         md = (out / "summary.md").read_text()
-        check("| default | 3/3 | 67% |" in md and "失败的轮" in md, "summary.md: row and failures listed")
+        check("| default | 3/3 | 67% |" in md and "Failed runs" in md, "summary.md: row and failures listed")
 
 
 class BridgeStarted(Exception):
@@ -384,7 +388,7 @@ def merged():
         check(len(s["anchors"]) == 1 and s["anchors"][0]["call_ms_ratio"] == 1.5,
               "merge: the anchor compares the same configuration across sessions (3000/2000 ms)", str(s["anchors"]))
         md = (out / "summary.md").read_text()
-        check("校准锚点" in md and "2fcaf06 @ `abc`" in md and "claude-sonnet-5-5" in md and "openrouter" in md,
+        check("Calibration" in md and "2fcaf06 @ `abc`" in md and "claude-sonnet-5-5" in md and "openrouter" in md,
               "merge: the table names each configuration's session, commit, model and its bridge's own default")
 
 
@@ -639,6 +643,27 @@ def end_to_end():
         check(len(list((out / "pages").glob("*.json"))) == len(demo), "one page result file per run")
 
 
+def esc_is_answered() -> None:
+    import bridge_task
+
+    sent, events = [], queue.Queue()
+
+    def send(message):
+        sent.append(message["type"])
+        if message["type"] == "start":
+            for event in ({"type": "keys", "active": True}, {"type": "keys", "active": False},
+                          {"type": "confirm", "id": "c1", "question": "Submit?"}, {"type": "done"}):
+                events.put((0.0, json.dumps({"task": "qa0", **event})))
+
+    with tempfile.TemporaryDirectory() as d, \
+            mock.patch.object(bridge_task, "prepare", return_value=(dict(before_tree="", reset_ok=True), None, None)), \
+            mock.patch.object(bridge_task, "calc_tree", return_value=""), mock.patch.object(bridge_task.time, "sleep"):
+        bridge = types.SimpleNamespace(q=events, send=send, logs=Path(d))
+        record = bridge_task.run_once(bridge, "calc", 0, Path(d), "calc", d, 5)
+    check(sent == ["start", "keys_ready", "answer"], "a step that presses keys hears that Esc is free", str(sent))
+    check(record["questions"] == ["Submit?"], "only a question counts as asked", str(record["questions"]))
+
+
 def recording_as_a_microphone() -> None:
     """Half a second of quiet before a recording, or the bridge takes its start for missed, and a second after it."""
     sent: list[dict] = []
@@ -657,6 +682,7 @@ def recording_as_a_microphone() -> None:
 if __name__ == "__main__":
     unit()
     recording_as_a_microphone()
+    esc_is_answered()
     local_floor_checks()
     merged()
     switches()

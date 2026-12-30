@@ -115,7 +115,7 @@ def form_launch(bridge_task) -> dict:
     real_popen, real_sleep = bridge_task.subprocess.Popen, bridge_task.time.sleep
     bridge_task.subprocess.Popen, bridge_task.time.sleep = popen, lambda s: None
     try:
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory() as scratch, patch("screen_fit.usable_screen", return_value=None):
             _, page, _ = bridge_task.prepare("form", scratch)
             page.close()
     finally:

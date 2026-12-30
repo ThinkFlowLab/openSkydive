@@ -1,7 +1,7 @@
 import type { Intent } from "../core/intent";
 import type { OverlayState } from "../core/overlayState";
 import { routeKey } from "../core/shortcutRouter";
-import { ACTIONS, defaultBindings, forInputMethod, keyLabels, keysLabel, keysOf, NO_KEY_LABELS, NO_KEY_TROUBLE, sameKeys, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type KeyTrouble, type Platform } from "../core/shortcuts";
+import { ACTIONS, actionFor, defaultBindings, forInputMethod, keyLabels, keysLabel, keysOf, NO_KEY_LABELS, NO_KEY_TROUBLE, sameKeys, type Bindings, type ComposingKey, type KeyLabels, type KeyPress, type KeyTrouble, type Platform } from "../core/shortcuts";
 import type { Settings } from "../settings/api";
 import type { Invoker } from "./shellSync";
 
@@ -85,7 +85,7 @@ export class PanelKeys {
     if (stop) labels.stop = "";
     if (!at.inWindow) return { ...NO_KEY_LABELS, toggle: labels.toggle, stop: labels.stop };
     if (!(at.on instanceof HTMLTextAreaElement)) labels.run = "";
-    if (platform === "windows") for (const action of ACTIONS) if (boxKeeps(this.bindings[action], at.on)) labels[action] = "";
+    if (platform === "windows") for (const action of ACTIONS) if (action !== "pause" && boxKeeps(this.bindings[action], at.on)) labels[action] = "";
     return labels;
   }
 
@@ -94,10 +94,12 @@ export class PanelKeys {
     if (!event.repeat && !this.held.has(event.code) && MODIFIERS.some(([key]) => key === event.key)) {
       this.held.set(event.code, { key: event.key, pause: target.pausedUnasked });
     }
-    if (this.source.platform === "windows" && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
-        boxKeeps(event.code === "KeyY" ? "Ctrl+Y" : `Ctrl+${event.code}`, event.target ?? null)) return;
     const pressed = forInputMethod(event) ? null : keysOf(event);
-    const intent = pressed === null ? null : routeKey(pressed, this.bindings, this.source.platform, target.current);
+    if (pressed === null) return;
+    const { platform } = this.source;
+    // Pause holds the agent, so its key works in the box too.
+    if (platform === "windows" && actionFor(pressed, this.bindings, platform) !== "pause" && boxKeeps(pressed.letter, event.target ?? null)) return;
+    const intent = routeKey(pressed, this.bindings, platform, target.current);
     if (intent === null) return;
     event.preventDefault();
     target.handle(intent.type === "resume" && this.heldSinceBefore(target.pausedUnasked, event) ? { type: "pause" } : intent);

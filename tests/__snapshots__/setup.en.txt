@@ -88,7 +88,7 @@ Claude plan
 Not available yet
 Gemini plan
 Not available yet
-Claude and Gemini plans can't be used yet. Ideas and news:
+News on both plans:
 openSkydive on GitHub
 Keys in your environment variables are found too.
 Check again
@@ -315,14 +315,74 @@ Connect saves this and sends the model one short request. A provider may charge 
 + To download the model, run this where Ollama runs, then try again:
 + ollama pull m1
 
-## not tested
+## not connected, key refused
 (as before, but)
+- Connect your own model
+- Choose what serves it.
+- Ollama
+- LM Studio
+- Other server
+- Tasks and screen content go to the server at this address.
+- Address
+- placeholder: http://localhost:11434/v1
+- qwen3.5:9b
+- No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
 - Connection check failed for ollama/m1. Edit your fields above and try again.
 - 404 — Check the model ID, endpoint and model access.
 - To download the model, run this where Ollama runs, then try again:
 - ollama pull m1
-+ Connection not tested for ollama/m1. Fix any missing item below and try again.
-+ R1
++ Connect a cloud model
++ Choose a provider.
++ OpenRouter
++ Anthropic
++ OpenAI
++ Google
++ DeepSeek
++ Other provider
++ ChatGPT plan
++ Claude plan
++ Not available yet
++ Gemini plan
++ Not available yet
++ News on both plans:
++ openSkydive on GitHub
++ Keys in your environment variables are found too.
++ Check again
++ Tasks and screen content go to OpenRouter.
++ qwen/qwen4-35b-a3b
++ API key
++ placeholder: Paste your OpenRouter key
++ OpenRouter refused this key. Paste a new one.
++ Saved in the system keychain. To replace it, paste a new key.
+
+## not tested
+openSkydive
+aria-label: Step 2 of 3
+Step 2 of 3 · Connect
+Connect your own model
+Choose what serves it.
+aria-label: Provider
+Ollama
+LM Studio
+Other server
+Tasks and screen content go to the server at this address.
+Address
+placeholder: http://localhost:11434/v1
+aria-label: Model
+Model
+qwen3.5:9b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+No key needed. Start Ollama and load the model first. Use https:// for a server on another computer.
+Connection not tested for ollama/m1. Fix any missing item below and try again.
+R1
+Try again
+Not now
+Back
+Connect saves this and sends the model one short request. A provider may charge for it. No audio or screenshot is sent.
 
 ## the test failed
 (as before, but)

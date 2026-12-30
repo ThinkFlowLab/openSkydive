@@ -81,7 +81,7 @@
     const t = Demo.now();
     if (popup === "cancelled") return "cancelled";
     if (t >= failAt) return "failed";
-    if (!fail && t >= T) return clickedAt ? "downloading" : "ready";
+    if (!fail && t >= T) return !clickedAt ? "ready" : Date.now() - clickedAt < 2000 ? "downloading" : "downloaded";
     return "running";
   };
   const percent = () => {
@@ -150,12 +150,12 @@
     } else {
       text(Math.floor(pc) + "%", 392, 214, "600 22px sans-serif", "#223");
       const left = ph === "running" ? (stalled() ? "计算中…" : "剩余约 " + Math.max(1, Math.ceil(T - Demo.now())) + " 秒") :
-                   ph === "downloading" ? "已开始下载" : "已完成，可下载";
+                   ph === "downloading" ? "已开始下载" : ph === "downloaded" ? "下载完成" : "已完成，可下载";
       text(left, 1148, 214, "14px sans-serif", ph === "downloading" ? "#22a06b" : "#667", "right");
     }
     const on = ph === "ready";
     rrect(R.download, 8, on ? "#1d6fe8" : ph === "downloading" ? "#8fb5f2" : "#d5d9e0");
-    text(ph === "downloading" ? "下载中…" : "下载", R.download.x + R.download.w / 2, R.download.y + R.download.h / 2,
+    text(ph === "downloading" ? "下载中…" : ph === "downloaded" ? "已下载" : "下载", R.download.x + R.download.w / 2, R.download.y + R.download.h / 2,
          "600 16px sans-serif", on || ph === "downloading" ? "#fff" : "#9aa0aa", "center");
     if (hard) {
       text("下载上次报表", R.download_last.x + 4, R.download_last.y + 12, "13px sans-serif", "#3b6fd8");

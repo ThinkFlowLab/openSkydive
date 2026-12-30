@@ -76,7 +76,7 @@ def by_voice(apps: tuple[str, ...], task: str, timeout: float, out: Path) -> tup
     with tempfile.TemporaryDirectory(prefix="qa-background-") as scratch:
         pcm = recording(SENTENCE, "Samantha", Path(scratch))
     with closing(VoiceBridge(ROOT, logs, apps)) as bridge:
-        bridge.voice_on()
+        bridge.voice_on("gemini")
         speaking = threading.Thread(target=speak, args=(pcm, bridge.send, time.time, time.sleep))
         speaking.start()
         try:

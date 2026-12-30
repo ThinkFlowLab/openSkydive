@@ -606,7 +606,7 @@ def test_choice_and_relay_address_are_checked():
     assert live_brain.chosen({}) is None and live_brain.model_name({}) is None
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": " Qwen-Omni "}) == live_brain.QWEN_OMNI
     assert live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini-live"}) == live_brain.GEMINI_LIVE
-    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live' or 'qwen4-local', or leave it"):
+    with pytest.raises(ValueError, match="'gemini' is not a brain: set it to 'qwen-omni' or 'gemini-live' or 'qwen4-local' or 'minicpm-live', or leave it"):
         live_brain.chosen({"OPENSKYDIVE_BRAIN": "gemini"})
     assert live_qwen.address({"OPENSKYDIVE_QWEN_URL": "ws://127.0.0.1:18521/api-ws/v1/realtime?model=m"})
     with pytest.raises(ValueError):
@@ -1814,6 +1814,7 @@ def test_after_a_driver_reset_the_apps_are_listed_and_looked_at_before_anything_
     pic = png(100, 100)
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Press 1", element=1)],
                [act(3, "click", app=1, title="Press C", element=9)]])
+    b._list("app=1 'gnome-calculator' (running) · 1 window")
     history = [SYSTEM, {"role": "user", "content": "Go"}]
     ask(b, history)
     history += result("c1", "w", pic)
@@ -1841,6 +1842,7 @@ def test_after_a_pause_mid_sum_the_rest_of_the_keys_wait_and_the_new_look_is_a_w
              "\n\n" + DONE + " " + RENUMBERED_SAID)
     keys = [{"do": "click", "title": k, "element": e} for k, e in (("×", 19), ("5", 9), ("6", 10), ("7", 4), ("8", 5))]
     b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "click", app=1, title="8", element=3)]])
+    b._list("app=1 'Calculator' (running) · 1 window")
     history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
     ask(b, history)
     history += result("c1", "Window 0", pic)
@@ -1884,6 +1886,7 @@ def test_a_call_the_agent_refuses_for_old_numbers_drops_the_rest_of_its_reply_an
     pic, other = png(100, 100), png(100, 101)
     keys = [{"do": "click", "title": k, "element": e} for k, e in (("×", 19), ("5", 9), ("6", 10), ("7", 4), ("8", 5))]
     b = brain([[act(1, "look", app=1)], [steps(2, 1, *keys)], [act(3, "click", app=1, title="×", element=7)]])
+    b._list("app=1 'Calculator' (running) · 1 window")
     history = [SYSTEM, {"role": "user", "content": "1234 × 5678"}]
     ask(b, history)
     history += result("c1", "Tree: full\nWindow 0", pic)
@@ -2266,6 +2269,7 @@ def test_when_looks_keep_failing_the_brain_stops_relooking_and_the_model_hears_t
     pic = png(100, 100)
     b = brain([[act(i, "click", app=2, title=f"New {i}", element=i + 2)] for i in (1, 2, 3, 4)]
               + [[act(5, "key", app=2, title="New", key="cmd+n")]])
+    b._list("app=2 'Notes' (running) · 1 window")
     history = [SYSTEM, {"role": "user", "content": "New note"}]
     ran, looks = [], 0
     for _ in range(14):
@@ -2513,6 +2517,14 @@ def test_a_point_goes_to_the_listed_control_that_the_title_names(title, element)
     """Live, 2026-12-22: pointed at in the picture, 1 was 7 and every sum came out wrong."""
     code = clicked(title, at=[100, 500])
     assert f"element({element})" in code and "point(" not in code
+
+
+@pytest.mark.parametrize("title, at, given, number", [
+    ("Save document", [6, 125], None, None), ("Save document", [5, 125], None, 5), ("Click Save to finish", [5, 125], None, 5), ("Save document", [5, 125], 9, 9),
+    ("Saved image", [5, 125], None, None), ("Do not Save", [5, 125], None, None), ("Close the banner", [3, 125], None, None)])
+def test_document_is_no_name_and_a_point_whose_x_is_the_number_of_the_named_control_means_it(title, at, given, number):
+    tree = "0 window x\n\t3 button Close\n\t4 button Close\n\t5 button Save, Value: 0.0\n\t9 document (editable) letter\n\t" + "7" * 4400 + " button Next"
+    assert live_brain._as_titled({"title": title, "at": at, "element": given}, tree)["element"] == number
 
 
 @pytest.mark.parametrize("title", ["Click OK", "Pick the red dot", "Type 9", "Click"])  # two of them, not listed, no name
@@ -4153,6 +4165,11 @@ def after_a_refused_click(said=REFUSED, tree="Window 0\nTree: full\n0 window Boo
     return b, history, first["args"]["code"], ask(b, history).calls[0]
 
 
+def test_a_number_given_as_a_point_that_the_driver_refused_is_not_clicked_as_a_point():
+    _, _, code, call = after_a_refused_click(at=[8, 90])
+    assert "element(8)" in code and not call["id"].startswith("osk_click")
+
+
 @pytest.mark.parametrize("more, how", [({"calls": [act(2, "steps", app=1, actions=[
     {"do": "click", "title": "Click Report", "at": [100, 90]}])]}, "app.click(at="), ({"app": "1", "double": True}, "app.click(ClickOption(count=2), at="),
                                        ({"title": "Right-click Report", "right": True}, 'app.click(ClickOption(button="right"), at=')])
@@ -4358,11 +4375,47 @@ def test_a_reset_that_the_list_tells_of_reaches_the_model_with_the_number():
 
 def test_a_reset_that_the_open_itself_tells_of_is_answered_with_a_look_as_before():
     b = brain([[act(1, "look", app=13)], [act(2, "open", app_name="Terminal", title="Open Terminal")], [act(3, "apps")]])
+    b._list(RUNNING)
     history = [SYSTEM, {"role": "user", "content": "Install it"}]
     history += result(ask(b, history).calls[0]["id"], "Tree: full\n1 button A", png(100, 98))
     history += result(ask(b, history).calls[0]["id"], TERMINAL + "\n" + RENUMBERED_SAID, png(100, 99))
     history += result(ask(b, history).calls[0]["id"], ONE)
     assert "full=True" in ask(b, history).calls[0]["args"]["code"] and not b._opened
+
+
+MOVED = RUNNING.replace("gimp", "gnome-terminal-server") + "\napp=67 'Calculator'"
+
+
+@pytest.mark.parametrize("before, listing, app", [
+    (ONE, MOVED, 13), (ONE, RUNNING + "\napp=67 'gedit' (running) \u00b7 1 window 'a'", None), (RUNNING, MOVED, None), (ONE, "Stopped after 15 s. " + MOVED, None),
+    (ONE, MOVED + "\napp=68 'gnome-terminal-server' (running) \u00b7 1 window 'b'", None)])
+def test_after_a_reset_only_the_program_that_was_used_is_looked_at_by_its_new_number(before, listing, app):
+    b = brain([[act(1, "look", app=67)], [act(2, "type", app=67, title="Install it", text="ls")], [], [act(3, "click", app=67, title="Go", at=[5, 5])],
+               [act(4, "apps")], [act(5, "apps")]])
+    b._list(before)
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 4\nTree: full\n1 text", png(100, 98))
+    history += result(ask(b, history).calls[0]["id"], DONE + " " + RENUMBERED_SAID)
+    history += result(ask(b, history).calls[0]["id"], listing)
+    call = ask(b, history).calls[0]
+    assert (f"computer.app({app})" in call["args"]["code"] and b.calls == 2) if app else call["id"] == "c4"
+
+
+def test_no_other_result_than_the_list_after_a_reset_is_searched_for_the_program(monkeypatch):
+    b = brain([[act(1, "look", app=1)], [act(2, "look", app=1)]])
+    history = [SYSTEM, {"role": "user", "content": "Go"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 4\nTree: full\n1 text", png(100, 98))
+    monkeypatch.setattr(live_brain, "_RUNNING_LINE", None)
+    assert ask(b, history).calls[0]["id"] == "c2"
+
+
+def test_a_person_who_speaks_after_a_reset_is_heard_before_the_look():
+    b = brain([[act(1, "look", app=67)], [act(2, "apps")]])
+    b._list(ONE)
+    history = [SYSTEM, {"role": "user", "content": "Install it"}]
+    history += result(ask(b, history).calls[0]["id"], "Window 4\n" + RENUMBERED_SAID, png(100, 98))
+    history += result(ask(b, history).calls[0]["id"], MOVED) + [{"role": "user", "content": "Stop, close it"}]
+    assert ask(b, history).calls[0]["id"] == "c2"
 
 
 def test_the_log_does_not_call_a_list_after_an_open_a_new_session(tmp_path):

@@ -50,6 +50,7 @@ class Trial(BaseModel, validate_assignment=True):
     wall_s: float | None = None
     page: Page | None = None
     profile: Profile | None = None
+    skipped: str | None = None
 
     def outcome(self) -> bool | None:
         if self.page is None:
@@ -107,9 +108,10 @@ def counts(runs: list[Trial]) -> dict[str, object]:
 
 
 def totals(runs: list[Trial]) -> dict[str, int | None]:
-    calls = [r.profile.brain_calls for r in runs if r.profile and r.profile.brain_calls is not None]
+    made = [r for r in runs if r.skipped is None]
+    calls = [r.profile.brain_calls for r in made if r.profile and r.profile.brain_calls is not None]
     return dict(false_done=sum(r.ending == "done" and r.outcome() is False for r in runs),
-                calls=sum(calls) if len(calls) == len(runs) else None)
+                calls=sum(calls) if made and len(calls) == len(made) else None)
 
 
 def charges(folder: Path, runs: list[Trial]) -> dict[str, int | float | None]:

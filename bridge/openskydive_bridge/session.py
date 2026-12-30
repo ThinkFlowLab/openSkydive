@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, driver_patches, mac_player, named_here, open_first, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, desktop_move, driver_patches, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -36,7 +36,7 @@ from .page_focus import PageFocus
 from .preamble import private_preamble, with_preamble
 from .hands import READY_TIMEOUT as HANDS_TIMEOUT
 from .keys import READY_TIMEOUT
-from .openjiuwen_shapes import AgentFailed
+from .openjiuwen_shapes import AgentFailed, NothingSent
 from .plan_access import PlanAccess
 from .protocol import Command, Event, StepAnswer
 from . import commands, instant as instant_mod, live_openai, voice_screen, weather
@@ -64,7 +64,7 @@ from .undo_log import KEEP_S, UndoLog
 from .undo_words import asks_undo
 from .scope import OneApp, Scope
 from .hands_off import POINTER_EVERY, HandsOff
-from .task_outcome import TaskOutcome
+from .task_outcome import TaskOutcome, reported_write_failure
 from .textedit_save import TextEditSave
 from .pointer import Box
 from .run import CALL_ENDED, NOTHING_CHANGED, Run
@@ -73,7 +73,8 @@ from .runs_commands import Reader
 SOUND_READ_TIMEOUT_S = 2.0
 SETTING_READ_TIMEOUT_S = 5.0
 _Found = TypeVar("_Found")
-TARGET_READ_TIMEOUT_S = 0.3  # the most that an instant start waits for the active target window
+TARGET_READ_TIMEOUT_S = 2.0  # a busy Mac can take 0.6 s to name the window in front
+TARGET_READ_WITHOUT_ESC_S = 0.3  # the same wait while the app has let go of Esc, and Esc Esc cannot stop the task
 BRAIN_PRIVATE = Message("failed.privateMode")
 
 log = logging.getLogger(__name__)
@@ -263,6 +264,7 @@ class Session:
         task_model: tuple[str, bool] | None = None,
         bar: bool = False,
         instant: bool = False,
+        verify_saved_text: bool = False,
         instant_target: TargetReader | None = None,
         instant_focus: PageFocus | None = None,
         run_log_folder: Path | None = None,
@@ -270,6 +272,7 @@ class Session:
         plan_access: PlanAccess | None = None,
     ):
         self._agent = agent
+        self._verify_saved_text = verify_saved_text
         # What is done as a command is read, whatever is still at work: a model call waits for its token.
         self._as_read = {} if plan_access is None else {"model_access": plan_access.given}
         if plan_access is not None:
@@ -545,7 +548,7 @@ class Session:
             return True
         if self._brain_stopped or self._private or command.fields.get("early") is True:
             return False
-        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
+        for attempt in (self._answered, self._sound_changed, self._website, self._folder, self._new_folder, self._move_files, self._zip_selected, self._rename_selected, self._playback, self._theme, self._screenshot, self._lock_requested, self._setting, self._brightness, self._window_size, self._window_pair, self._switch_app, self._typed_close):
             if await attempt(command):
                 return True
         if not self._instant:
@@ -802,7 +805,7 @@ class Session:
     async def _may_show_a_video(self, command: Command) -> bool:
         """A browser's window is full screen too while its video is, and the video stays over the page when only the window leaves."""
         try:
-            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+            target = await self._read_window(command)
         except Exception:  # noqa: BLE001 - an unread window may be a browser
             return True
         return target is None or window_size.shows_web_pages(target.app, target.program)
@@ -913,6 +916,31 @@ class Session:
         if chinese:
             title, result = title.worded(f"在下载文件夹里新建“{name}”"), result.worded(f"已在下载文件夹里新建“{name}”。")
         return await self._send_destination(command, Page(name, title, result, chinese), self._create_folder)
+
+    async def _move_files(self, command: Command) -> bool:
+        if PLATFORM != "win32" or not self._answers or not self._remote_request_allowed(command):
+            return False
+        if not (batch := desktop_move.parse(command.text)):
+            return False
+        folder, names = batch
+        chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
+        title = Message("step.moveFiles", name=folder, files=", ".join(names))
+        result = Message("done.movedFiles", name=folder)
+        if chinese:
+            title = title.worded(f"在桌面新建文件夹“{folder}”并移入{'、'.join(names)}")
+            result = result.worded(f"文件已移入桌面文件夹“{folder}”。")
+        page = Page(folder, title, result, chinese)
+
+        async def confirm_move(question: Message) -> bool:
+            # Skipping this one step leaves the entire request undone, including for MCP callers.
+            if not await self._confirm_local(question):
+                raise NothingSent(Message("done.skipped", title=title))
+            if self._desktop_epoch() != self._desktop_start:
+                raise NothingSent(Message("done.interrupted"))
+            return True
+
+        make = partial(AskingAgent, title, confirm_move, page)
+        return await self._send_through(make, command, partial(desktop_move.move, names))
 
     async def _rename_selected(self, command: Command) -> bool:
         if self._rename is None or not self._remote_request_allowed(command):
@@ -1083,16 +1111,27 @@ class Session:
             return None
         return read.for_request(command.x11_target)
 
+    async def _read_window(self, command: Command) -> Target | None:
+        without_esc = self._run is not None and self._run.keys.held
+        limit = TARGET_READ_WITHOUT_ESC_S if without_esc else TARGET_READ_TIMEOUT_S
+        return await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), limit)
+
+    async def _window_to_start_in(self, command: Command) -> Target | None:
+        try:
+            target = await self._read_window(command)
+        except Exception as error:  # noqa: BLE001 - without a window the agent finds it
+            log.warning("The window in front was not read for an instant command: %s", type(error).__name__)
+            return None
+        if target is None:
+            log.warning("No window was found for an instant command")
+        return target
+
     async def _instant_step(self, command: Command) -> tuple[InstantStep, float, float] | None:
         """Match a finalized request and bind its concrete target window; None falls back to the planner."""
         if (intent := self._instant_intent(command)) is None:
             return None
         t_lookup = time.perf_counter()
-        try:
-            target = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
-        except (TimeoutError, Exception):
-            target = None
-        target = instant_mod.target_of(intent.command, target)
+        target = instant_mod.target_of(intent.command, await self._window_to_start_in(command))
         lookup_ms = (time.perf_counter() - t_lookup) * 1000.0
         t_build = time.perf_counter()
         cached_binding: tuple[int, int] | None = None
@@ -1203,7 +1242,7 @@ class Session:
             if self._instant_target is None:
                 return Message("done.windowUnread")
             try:
-                current = await asyncio.wait_for(asyncio.to_thread(self._requested_window, command), TARGET_READ_TIMEOUT_S)
+                current = await self._read_window(command)
             except TimeoutError:
                 return Message("done.lateCheck")
             except Exception:  # noqa: BLE001 - target lookup errors fail closed
@@ -1646,6 +1685,13 @@ class Session:
             except TimeoutError:
                 return False
 
+        def status_step() -> int | None:
+            # Local only. A step is announced before its action finishes.
+            if PLATFORM != "darwin" or not self._running():
+                return None
+            step = self._run.last_step
+            return step[0] if step else 0
+
         def progress() -> str:
             # Step titles are written from the screen: they go only with the task's picture switch (voice_screen).
             if not self._voice_screen or self.live.provider not in EARS:
@@ -1677,7 +1723,7 @@ class Session:
             names_here=self._names_here,
             screen_enabled=self._screen_enabled,
             picture=self._voice_picture,
-            progress=progress,
+            progress=progress, status_step=status_step,
             question=self._open_question,
             question_words=self._question_words,
             answer=answer,
@@ -2244,6 +2290,8 @@ class Session:
             run.heard(kind, data)
             if kind in CALL_ENDED:
                 authorize.step_ended(kind, data)
+                if not run.ended and (reason := authorize.desktop_blocker()):
+                    run.incomplete(reason)
             if was_live and run.ended:
                 worker.cancel()
 
@@ -2256,6 +2304,25 @@ class Session:
         result = ""  # of a task that ended by itself, for the voice to say
         try:
             await self._admit_start(authorize, paused)
+            authorize.guard_windows = PLATFORM == "win32" and self._mode == "act" and agent is self._agent
+            if reason := authorize.desktop_blocker():
+                raise NothingSent(reason)
+            check = None
+            if self._verify_saved_text and agent is self._agent and self._mode == "act" and self._every_app_shown():
+                check = saved_text.requested(authorize.app_request)
+            if check:
+                privacy = self._privacy_changes
+
+                def allowed() -> bool:
+                    return (self._run is run and not run.ended and not self._nobody_sees_it and self._arbiter.free
+                            and self._mode == "act" and self._every_app_shown() and self._privacy_changes == privacy
+                            and self._requests == [run.asked_for])
+
+                if not await self._confirm_local(check.question()):
+                    raise NothingSent(Message("failed.unverifiedFile"))
+                baseline = await check.observe(True, allowed)
+                if baseline != "absent":
+                    raise NothingSent(Message(baseline))
             summary = await agent.run(query, conversation_id, heard, authorize)
         except asyncio.CancelledError:
             stopped = True
@@ -2264,11 +2331,17 @@ class Session:
             log.error("Agent failed: %s", type(error).__name__)
             stopped = self._halted_early(run)
             if not stopped:
-                run.failed(error)
+                if authorize.blocked and not run.ended:
+                    run.incomplete(authorize.blocked)
+                else:
+                    run.failed(error)
         else:
             if stopped := self._halted_early(run):
                 return
             ended_before = run.ended  # a failure the mapper already reported (a tool error): no answer, not finished
+            if not run.ended and (reason := authorize.desktop_blocker()):
+                run.incomplete(reason)
+                return
             if not run.ended and self._mode == "act" and authorize.app_blocker:
                 run.incomplete(authorize.app_blocker)
                 return
@@ -2281,6 +2354,17 @@ class Session:
             if not run.ended and self._mode == "act" and (reason := authorize.not_done()):
                 run.incomplete(reason)
                 return
+            if not run.ended and self._mode == "act" and reported_write_failure(authorize.app_request, summary):
+                run.incomplete(Message("done.and", summary=Message("failed.agentFailed"), note=summary))
+                return
+            if check and not run.ended:
+                verdict = await check.observe(False, allowed)
+                if stopped := self._halted_early(run):
+                    return
+                if verdict.startswith("failed."):
+                    run.incomplete(Message(verdict))
+                    return
+                summary = Message(verdict)
             run.done(summary)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = run.asked_for  # ended by itself, with its answer

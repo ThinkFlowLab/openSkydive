@@ -46,13 +46,17 @@ export function createShellSync(shell: Invoker, platform?: string): (state: Over
   let previous: OverlayState | null = null;
   let marks: Marks | null = null;
   return (state) => {
-    void shell.invoke("forward_state", { state: forwardedState(state) });
+    // A click on an unfocused approval must not activate the bar over a transient Windows menu.
+    const passive = (s: OverlayState | null) => platform === "windows" && s?.phase === "confirm" && !s.focused;
+    const change = passive(previous) !== passive(state);
+    void shell.invoke("forward_state", { state: forwardedState(state), ...(change ? { focusable: !passive(state) } : {}) });
     const next = marksFor(state);
     // Only on a change: the shell then shows, hides or recolours native windows.
     if (!sameMarks(marks, next)) void shell.invoke("set_marks", { marks: next });
     marks = next;
     if (previous !== null) {
       for (const effect of windowEffects(previous, state)) {
+        if (effect.type === "returnFocus" && passive(previous)) continue;
         // Linux returns focus and binds the window in the same shell call.
         if (effect.type === "returnFocus" && platform === "linux" && submittedFromBar(previous, state)) continue;
         call(shell, effect);

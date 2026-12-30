@@ -1,0 +1,198 @@
+What: on Linux a page of scrolling was always eight turns of the wheel: 960 pixels in Chrome, 912 in Firefox. In most
+  windows that passed over lines that no picture had shown. A page is now at most as many turns as fit into the height
+  (sideways: the width) of the window under the pointer less 200 pixels, for browser bars and some overlap. Smaller
+  parts of a page that fit stay as they were. A turn counts as 60 pixels when the accessibility tree names a toolkit
+  other than Chromium and Gecko, else as 120.
+  Finding the window takes time, so the check for held keys is made again after it.
+Default behaviour changed: yes, on Linux: a page is shorter in windows below 1160 pixels, or 680 for the other toolkits.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0021, 0032, 0044 and 0086.
+Remove when: the pinned commit derives the turns of a page from the window.
+Test: tests/regression/test_linux_page_scroll.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index ea1b22e9..4583316e 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -502,6 +502,15 @@ class NativeAccessibility:
+                 gap(notes, "Native application top-levels unavailable: " + str(error))
+         return result
+ 
++    def wheel_turn(self, pid, ctx):
++        try:
++            self.begin(ctx)
++            ask = self.atspi.Accessible.get_process_id
++            names = {self._toolkit(app)[0] for app in self.applications() if self.call(ask, app) == pid}
++        except (Failure, self.glib.Error):
++            return 120
++        return 60 if names and names.isdisjoint((CHROMIUM, "Gecko")) else 120
++
+     def rect(self, obj):
+         if not self.call(self.atspi.Accessible.get_component_iface, obj):
+             return None
+diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
+index 39b2bf90..a8f1e6e4 100644
+--- a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
++++ b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
+@@ -19,6 +19,7 @@ class NativeBackend:
+         try:
+             self.desktop = connect_desktop(self.ax, self.registry.retire, allow_global_input=allow_global_input)
+             self.ax.desktop_windows = self.desktop.windows
++            self.desktop.ax = self.ax
+         except Exception:
+             self.ax.close()
+             raise
+diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
+index 93e3ccf6..5f309cbf 100644
+--- a/os_adapter/linux/src/computer_use_linux/system/x11.py
++++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
+@@ -11,7 +11,7 @@ import time
+ 
+ from computer_use_linux.contracts.input_authority import require_global_input
+ from computer_use_linux.contracts.protocol import Failure, finite, integer, now, require, token
+-from computer_use_linux.objects.registry import Window
++from computer_use_linux.objects.registry import Instance, Window
+ from computer_use_linux.system.x11_pointer import PointerCallbacks, PointerPlacementChanged
+ 
+ _RESOURCE_UNQUERIED = object()
+@@ -784,6 +784,13 @@ class X11:
+             count = max(1, round(pages * 8))
+         return dict(points=tuple(normalized), button=number, count=count, motion=motion)
+ 
++    def page_turns(self, point, direction, ctx):
++        window = next((item for item in self.windows(ctx) if self._hits(Instance(item), point)), None)
++        if window is None:
++            return 8
++        side = window.rect[3 if direction in ("up", "down") else 2]
++        return max(1, (side - 200) // self.ax.wheel_turn(window.pid, ctx))
++
+     def pointer_sequence(
+         self,
+         kind,
+@@ -823,6 +830,10 @@ class X11:
+         if callbacks.freeze_points is not None:
+             points = callbacks.freeze_points()
+             plan = self.pointer_preflight(kind, points, button, count, direction, pages)
++        if kind == "scroll":
++            most = round(max(1, pages) * self.page_turns(plan["points"][0], direction, ctx))
++            plan["count"] = min(plan["count"], most)
++            self.require_idle_input()
+         validate()
+         ctx.check()
+         number = plan["button"]
+diff --git a/tests/regression/background/test_linux_gtk4_windows.py b/tests/regression/background/test_linux_gtk4_windows.py
+index e18e8f49..0edc39b7 100644
+--- a/tests/regression/background/test_linux_gtk4_windows.py
++++ b/tests/regression/background/test_linux_gtk4_windows.py
+@@ -821,6 +821,7 @@ class Wiring(unittest.TestCase):
+         ):
+             backend = native_backend.NativeBackend(False, None)
+         self.assertIs(backend.ax.desktop_windows, desktop.windows)
++        self.assertIs(desktop.ax, backend.ax)
+ 
+     def test_x11_reads_the_shadow_that_gtk_declares(self):
+         from computer_use_linux.system.x11 import X11
+diff --git a/tests/regression/test_linux_capture_pointer_translation.py b/tests/regression/test_linux_capture_pointer_translation.py
+index 28fb6d4b..8669955f 100644
+--- a/tests/regression/test_linux_capture_pointer_translation.py
++++ b/tests/regression/test_linux_capture_pointer_translation.py
+@@ -116,6 +116,7 @@ def scene(native_modules):
+ 
+     desktop.require_idle_input, desktop.require_hit, desktop._event = idle, hit, event
+     desktop.activate, desktop.expose = activate, expose
++    desktop.page_turns = lambda *_: 8
+ 
+     def validate_scope(target, request):
+         request.check()
+diff --git a/tests/regression/test_linux_page_scroll.py b/tests/regression/test_linux_page_scroll.py
+new file mode 100644
+index 00000000..92635192
+--- /dev/null
++++ b/tests/regression/test_linux_page_scroll.py
+@@ -0,0 +1,84 @@
++# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++import sys
++import threading
++import time
++from pathlib import Path
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++
++@pytest.fixture(autouse=True)
++def linux_source():
++    with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] / "os_adapter/linux/src"), *sys.path]):
++        yield
++
++
++def events(size, *, turn=120, direction="down", pages=1, point=(300, 90)):
++    from computer_use_linux.contracts.protocol import Request
++    from computer_use_linux.objects.registry import Window
++    from computer_use_linux.system.x11 import X11
++
++    page = Window(1, "Page", "App", 7, (100, 80, *size))
++    overlay = Window(2, "Overlay", "Overlay", 8, (0, 0, 3000, 3000))
++    x, order = object.__new__(X11), []
++    x.allow_global_input = x.can_input = True
++    x.xlib = SimpleNamespace(MotionNotify=6, ButtonPress=4, ButtonRelease=5, KeyRelease=3)
++    x.keys, x.buttons = set(), set()
++    x.root = SimpleNamespace(get_geometry=lambda: SimpleNamespace(width=3000, height=3000))
++    x.windows, x.require_idle_input = lambda _ctx: order.append("look") or [page, overlay], lambda: order.append("idle")
++    x._hits = lambda instance, at: instance.window is page and at[0] >= 100
++    x.ax = SimpleNamespace(wheel_turn=lambda pid, _ctx: turn if pid == 7 else 1)
++    x._event = lambda kind, *_: order.append(kind)
++    ctx = Request(time.monotonic() + 10, threading.Event())
++    ctx.pause = lambda _seconds: None
++    x.pointer_sequence("scroll", (point,), ctx, direction=direction, pages=pages)
++    return order
++
++
++@pytest.mark.parametrize(
++    "size, options, expected",
++    [
++        ((1500, 700), {"direction": "up"}, 4),
++        ((1500, 700), {"pages": 0.25}, 2),
++        ((1500, 700), {"pages": 2}, 8),
++        ((700, 1500), {"direction": "right"}, 4),
++        ((1500, 300), {}, 1),
++        ((1500, 2000), {}, 8),
++        ((1500, 400), {"turn": 60}, 3),
++        ((1500, 700), {"point": (50, 90)}, 8),
++    ],
++)
++def test_a_page_of_the_wheel_ends_within_the_window(size, options, expected):
++    assert events(size, **options).count(4) == expected
++
++
++def test_held_keys_are_looked_for_again_after_the_window():
++    assert events((1500, 700))[:4] == ["idle", "look", "idle", 6]
++
++
++@pytest.mark.parametrize(
++    "toolkit, expected", [("Chromium", 120), ("Gecko", 120), ("gtk", 60), (None, 120), ("hung", 120), ("late", 120)]
++)
++def test_a_turn_is_long_unless_the_program_is_known_to_be_no_browser(toolkit, expected):
++    from computer_use_linux.contracts.protocol import Failure
++    from computer_use_linux.objects.native_accessibility import NativeAccessibility
++
++    errors = {"hung": RuntimeError(), "late": Failure("late", "deadline_exceeded")}
++
++    def applications():
++        assert ax.ctx is ctx
++        return ["other"] + ["page"] * (toolkit is not None)
++
++    def ask(app):
++        if toolkit in errors:
++            raise errors[toolkit]
++        return {"other": "gtk", "page": toolkit}[app], 0
++
++    ax, ctx = object.__new__(NativeAccessibility), SimpleNamespace(check=lambda: None)
++    ax.glib, ax.pump = SimpleNamespace(Error=RuntimeError), lambda: None
++    ax._state, ax._a = "ready", SimpleNamespace(Accessible=SimpleNamespace(get_process_id={"other": 8, "page": 7}.get))
++    ax.applications, ax._toolkit, ax.call = applications, ask, lambda function, app: function(app)
++    assert ax.wheel_turn(7, ctx) == expected

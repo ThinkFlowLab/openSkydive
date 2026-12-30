@@ -2324,15 +2324,13 @@ describe("how a task ended", () => {
     expect(text("[data-part=title]")).toBe("已停止");
   });
 
-  it("marks a Pause that works in any language, and sets Stop, the microphone and Dismiss apart from the answers", () => {
+  it("marks a Pause that works in any language", () => {
     const marked = (name: string): string[] => [...pill().querySelectorAll<HTMLElement>(`button[data-${name}]`)].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent ?? "");
     const working = { ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), mode: "dry", uiLocale: "zh-CN" } as const;
     show(working);
-    expect([marked("pauses"), marked("aside")]).toEqual([["暂停"], ["停止", "展开"]]);
+    expect(marked("pauses")).toEqual(["暂停"]);
     show(reduce(working, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })));
     expect(marked("pauses")).toEqual([]);
-    show(state([...started, { type: "failed", task: "t1", reason: "No", detail: "" }]));
-    expect(marked("aside")).toEqual(["Dismiss", "Expand"]);
   });
 
   it.each<[string, Partial<OverlayState>, string]>([
@@ -2341,7 +2339,7 @@ describe("how a task ended", () => {
     ["a notice about the bar", { handsNotice: "The bar cannot be clicked" }, "wide"],
     ["Private mode", { shared: "Mail" }, "wide"],
     ["Cloud voice", { liveVoice: { ...initialState().liveVoice, on: true } }, "wide"],
-  ])("has the width for %s", (_, more, size) => {
+  ])("tells a step alone from more than that for %s", (_, more, size) => {
     show({ ...state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]), ...more });
     expect(pill().dataset["size"]).toBe(size);
   });

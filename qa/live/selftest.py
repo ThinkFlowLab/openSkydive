@@ -232,7 +232,7 @@ checks["run: default goes OpenAI-compatible through the proxy; default:anthropic
 from bridge_task import answer_for  # noqa: E402
 
 CONFIRM_EV = {"dir": "event", "type": "confirm", "task": "qa1", "id": "c2", "question": "Submit the form?", "allow": "Submit"}
-checks["bridge_task: a question is answered Allow, Skip, or not at all (--confirm off), and nothing else is answered"] = (
+checks["bridge_task: a question is answered Allow, Skip, or not at all (--confirm off), and a step is not answered"] = (
     answer_for(CONFIRM_EV, "allow", "qa1") == {"type": "answer", "task": "qa1", "id": "c2", "allow": True}
     and answer_for(CONFIRM_EV, "skip", "qa1") == {"type": "answer", "task": "qa1", "id": "c2", "allow": False}
     and answer_for(CONFIRM_EV, "off", "qa1") is None

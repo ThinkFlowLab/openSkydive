@@ -34,6 +34,11 @@ import sys
 import time
 from pathlib import Path
 
+LIVE = str(Path(__file__).resolve().parents[1] / "live")
+if LIVE not in sys.path:
+    sys.path.insert(0, LIVE)
+from screen_fit import Area, window_flags  # noqa: E402
+
 WINDOWS = sys.platform == "win32"
 EDGE = [Path(os.environ.get(v, "")) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles")]
 
@@ -79,8 +84,8 @@ def make_open_chrome(m):
         shutil.rmtree(profile, ignore_errors=True)
         (profile / "Default").mkdir(parents=True)
         (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}), encoding="utf-8")
-        return subprocess.Popen([m.CHROME, f"--user-data-dir={profile}", f"--app={url}", "--window-position=80,40",
-                                 f"--window-size={m.WINDOW[0]},{m.WINDOW[1]}", "--no-first-run", "--no-default-browser-check",
+        return subprocess.Popen([m.CHROME, f"--user-data-dir={profile}", f"--app={url}",
+                                 *window_flags(Area(*m.WINDOW_AT, *m.WINDOW)), "--no-first-run", "--no-default-browser-check",
                                  "--disable-features=Translate,TranslateUI", f"--lang={browser_lang()}", *browser_flags()],
                                 env=browser_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), profile
     return open_chrome
@@ -211,7 +216,7 @@ def front_app() -> str | None:
 
 def give_back(front: str | None) -> None:
     """Records only: on these desktops the suite does not bring an app back in front."""
-    print(f"DESKTOP RETURNED (桌面已归还): the app in front before the suite was {front or 'unknown'}; not brought back "
+    print(f"DESKTOP RETURNED: the app in front before the suite was {front or 'unknown'}; not brought back "
           "on this platform", flush=True)
 
 
@@ -390,7 +395,7 @@ def install_calc(bt) -> None:
     def prepare(task, scratch):
         if task not in bt.CALC_WANT:
             result = original_prepare(task, scratch)
-            if os.getenv("DEMO_PRIVATE_XVFB") and task != "edit":  # the editor's window is no Chrome page
+            if os.getenv("DEMO_PRIVATE_XVFB") and task == "form":  # the one control that is a browser page
                 from computer_use import Computer
                 with Computer() as c:
                     wait_for_apps(c.list_apps, "Planner test page")

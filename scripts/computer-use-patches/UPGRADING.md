@@ -142,7 +142,6 @@ Issue: the upstream issue that reports the problem.
 | `0096-report-closed-apps-on-linux` | Linux | `test_linux_ended_apps.py` | Keep: develop reports closed apps on macOS only, and 0059 adds Windows | TODO |
 | `0097-open-and-read-menus-and-close-a-window-on-linux` | Linux; the menu read also on Windows | `test_linux_explicit_actions.py` | Keep: its tests fail without it | TODO |
 | `0098-read-a-window-in-one-visit-on-windows` | Windows | `TreeBudgetTests.cs` for its time limits; compare the text of reads by hand | Keep: develop asks each element for its children, parent and handle | TODO |
-| `0099-use-mimalloc-in-the-read-engine-on-windows` | Windows | `test_read_engine_notice.py` for its licences; measure a read by hand | Keep: develop uses the Windows heap | TODO |
 | `0100-start-the-picture-helper-ahead-on-windows` | Windows | `CaptureWorkerTests.cs` | Keep: develop starts the helper with the first picture | TODO |
 | `0101-keep-the-driver-at-full-speed-on-windows` | Windows | `FullSpeedTests.cs` | Keep: develop leaves the choice to Windows | TODO |
 | `0102-keep-the-line-breaks-of-typed-text-on-windows` | Windows | `WindowKeyboardTests.cs` (`RichEditorLineBreaks`) | Keep: develop sends a break to Notepad in a message that Notepad drops | TODO |
@@ -151,5 +150,14 @@ Issue: the upstream issue that reports the problem.
 | `0105-click-in-open-menus-and-lists-on-linux` | Linux | `test_linux_popup_windows.py` | Keep: its tests fail without it | TODO |
 | `0106-go-on-typing-in-the-editor-that-opens` | Linux | `test_linux_typing_opens_an_editor.py` | Keep: its tests fail without it | TODO |
 | `0107-type-into-the-fields-of-gecko` | Linux | `test_linux_text_for_gecko.py` | Keep: its tests fail without it | TODO |
-| `0108-type-into-a-word-document-through-its-queue-on-windows` | Windows | `WindowKeyboardTests.cs` (`TextInADocument`, `LinesInAList`, `OnlyALineBreak`, `PasteInADocument`); type into Word by hand | Keep: develop sends the text past Word's message loop | TODO |
-| `0109-fail-a-call-whose-shortcut-was-not-sent` | all; the refusal in Word on Windows | `test_unsent_keys.py`, `WindowKeyboardTests.cs` (`ShortcutsInADocument`) | Keep: its tests fail without it | TODO |
+| `0108-paste-without-a-clipboard-manager-and-keep-what-was-copied-on-linux` | Linux | `test_linux_keep_the_clipboard.py` | Keep: its tests need code that develop does not have | TODO |
+| `0109-wait-for-the-window-of-a-started-program` | all | `test_linux_program_start.py` | Keep: its tests fail without it | TODO |
+| `0110-wait-for-the-window-of-another-process` | Linux | `test_linux_window_of_another_process.py` | Keep: its tests fail without it | TODO |
+| `0111-give-a-new-program-longer-for-its-first-answer` | Linux | `test_linux_first_answer.py` | Keep: its tests fail without it | TODO |
+| `0112-open-every-installed-application` | Linux | `test_linux_open_bus_applications.py` | Keep: its tests fail without it | TODO |
+| `0113-keep-the-name-of-a-program-that-hangs` | Linux | `test_linux_hung_program.py` | Keep: its tests fail without it | TODO |
+| `0114-refuse-a-closed-program-by-its-number-too` | Linux | `test_linux_reopen_a_closed_program.py` | Keep: its tests fail without it | TODO |
+| `0115-read-the-window-of-the-program-that-was-named` | Linux | `test_linux_window_of_a_name.py` | Keep: its tests need code that develop does not have | TODO |
+| `0116-keep-a-page-of-the-wheel-within-the-window-on-linux` | Linux | `test_linux_page_scroll.py` | Keep: its tests fail without it | TODO |
+| `0117-type-into-a-word-document-through-its-queue-on-windows` | Windows | `WindowKeyboardTests.cs` (`TextInADocument`, `LinesInAList`, `OnlyALineBreak`, `PasteInADocument`); type into Word by hand | Keep: develop sends the text past Word's message loop | TODO |
+| `0118-fail-a-call-whose-shortcut-was-not-sent` | all; the refusal in Word on Windows | `test_unsent_keys.py`, `WindowKeyboardTests.cs` (`ShortcutsInADocument`) | Keep: its tests fail without it | TODO |

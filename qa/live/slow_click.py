@@ -202,8 +202,6 @@ def ending(bridge: Bridge, tag: str, log) -> str:
         log.write(json.dumps({key: value for key, value in event.items() if key != "preview"}) + "\n")
         if not belongs(event, tag):
             continue
-        if event["type"] == "keys" and event.get("active"):
-            bridge.send({"type": "keys_ready", "task": tag})
         if (answer := answer_for(event, "allow", tag)) is not None:
             bridge.send(answer)
         if event["type"] in (*ENDINGS, "paused"):

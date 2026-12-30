@@ -35,6 +35,10 @@ describe("the keys a button may name", () => {
     expect([labels.history, labels.rerun]).toEqual(["Ctrl+H", ""]);
   });
 
+  it.each(["Ctrl+Y", "Ctrl+Backspace"])("name Pause's %s in a box with words too, where it pauses", async (pause) => {
+    expect((await keysOn("windows", { pause, history: "", skip: "" })).labels(inBox("Export")).pause).toBe(pause);
+  });
+
   it.each(["mac", "linux"] as const)("are not cut on %s, where the panel takes them in a box too", async (platform) => {
     const labels = (await keysOn(platform)).labels(inBox("Export"));
     expect([labels.history, labels.skip].includes("")).toBe(false);

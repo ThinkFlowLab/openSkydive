@@ -6,6 +6,7 @@
 It opens real windows and sends real input: hands off the mouse and keyboard while it runs. See README.md.
 """
 import argparse
+import faulthandler
 import io
 import json
 import os
@@ -118,13 +119,15 @@ def browser_command(browser: str, profile: Path, url: str) -> list[str]:
             "--disable-features=Translate,TranslateUI", "--lang=en-US", *flags]
 
 
-def find_target(page: TargetPage) -> tuple[str, tuple[int, int]]:
+def find_target(page: TargetPage) -> tuple[str, tuple[int, int]] | None:
     """The driver's name of the page's app, and the star's place in its window's image."""
     with redirect_stdout(io.StringIO()), Computer() as computer:  # the driver prints what it reads
         def titled() -> list:
             return [app for app in computer.list_apps() if TITLE in app.window_titles]
         if not wait_for(titled, 15) or not wait_for(lambda: page.geometry, 5):
-            raise RuntimeError(f"the driver lists no app with a window titled {TITLE!r}, or the page did not load")
+            if page.geometry:
+                raise RuntimeError(f"the driver lists no app with a window titled {TITLE!r}")
+            return None
         [app] = titled()
         window = computer.app(app.id)
         window.read()  # window 0 is only known once the app was read
@@ -141,11 +144,20 @@ def desk(case: str, browser: str, front_app: Callable[[], int | None]) -> Iterat
     page = TargetPage().start()
     opened: list[subprocess.Popen] = []
     try:
-        target = subprocess.Popen(browser_command(browser, scratch, page.url), env=env,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        opened.append(target)
-        target_seen = wait_for(lambda: front_app() == target.pid, 60)  # a browser's first start on a machine is slow
-        app, star = find_target(page)
+        for attempt in "12":
+            page.geometry = {}
+            target = subprocess.Popen(browser_command(browser, scratch / attempt, page.url), env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            opened.append(target)
+            target_seen = wait_for(lambda: front_app() == target.pid, 60)  # a browser's first start on a machine is slow
+            if found := find_target(page):
+                break
+            print("::warning::The browser did not load the page", flush=True)
+            target.terminate()
+            target.wait(timeout=10)
+        else:
+            raise RuntimeError("the browser did not load the page twice")
+        app, star = found
         window = subprocess.Popen([sys.executable, str(HERE / "background_front.py"), FRONT_AT.get(case, FRONT_BESIDE)],
                                   stdout=subprocess.PIPE, text=True)
         opened.append(window)
@@ -371,6 +383,7 @@ def judged(case: str, args: argparse.Namespace, run: int) -> Verdict:
 
 
 def main() -> int:
+    faulthandler.enable()
     args = options()
     skipped = {**({} if sys.platform in ACT_SHOWS else {"act": "Act mode brings no app forward on this system"}),
                **({} if sys.platform in ALONE else {"driver": "the driver alone asks nobody before it takes the mouse here"})}

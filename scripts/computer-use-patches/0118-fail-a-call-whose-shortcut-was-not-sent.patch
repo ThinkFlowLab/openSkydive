@@ -1,6 +1,6 @@
 What: a shortcut that never reached a window could look like a success, in two ways.
   1. On Windows, Ctrl+End and other shortcuts with a navigation key are sent to a window behind another one while the
-     driver marks Ctrl as held. Word answers such a message and does nothing with it (see 0108), and the receipt said
+     driver marks Ctrl as held. Word answers such a message and does nothing with it (see 0117), and the receipt said
      that the key was dispatched. For Word they are now refused like Ctrl+S, with the reason and "The shortcut was not
      sent".
   2. On every system, code that caught the error of a shortcut that was not sent ended as a call that went well, with no
@@ -23,7 +23,7 @@ Default behaviour changed: yes, as above. No key is sent that was not sent befor
 Systems: 1 on Windows, 2 on all three.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
-Needs: 0009, 0071, 0088 and 0108.
+Needs: 0009, 0071, 0088 and 0117.
 Remove when: the pinned commit reports both itself.
 Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
 

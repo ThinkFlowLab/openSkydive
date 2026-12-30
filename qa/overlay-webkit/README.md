@@ -47,6 +47,9 @@ Step 10 draws each screen of the bar, Settings and setup at its window's width, 
   where its tooltip is exactly those words, as for a long answer;
 - when words or buttons lie on each other, or something covers the middle of a button;
 - when a button or words cannot be seen (hidden, almost transparent or without size), and when a task runs on the bar with no Stop on it;
+- when Stop is elsewhere on the bar than on the other screens of a running task;
+- when something stands between Stop and the words for its key;
+- when a row with a button that lets the agent act has no box: its half second does not start over when it moves then;
 - when a button or words leave the window. For the bar, that is the bar itself, on all four sides;
 - when a button breaks into two lines, when the hint in a box does not fit, and when a picture is missing;
 - when the page reports an error.

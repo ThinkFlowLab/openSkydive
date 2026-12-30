@@ -6,7 +6,7 @@ What: on Windows, reading a window asks its application once for all of its elem
   while its window has the same title. The time is given back, unless the host set the limit (0072). A read with less than
   400 ms does not make the request. An element that can hold others and came without any is asked for its first child as
   before.
-  Measured on one Windows 11 computer with patch 0099, one whole read, median of 12 before and 12 after, versions in turn:
+  Measured on one Windows 11 computer with mimalloc as the read engine's allocator, one whole read, median of 12 before and 12 after, versions in turn:
   Notepad with 40 tabs 1,490 and 1,256 ms, Calculator 660 and 590 ms, a Wikipedia article in Chrome 4,375 and 4,246 ms.
   The text of the reads was the same in every pair in which the read was complete. The limit of half of the time was
   added after these measurements; it changes nothing for a read that has all of its time.

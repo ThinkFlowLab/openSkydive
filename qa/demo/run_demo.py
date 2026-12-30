@@ -4,9 +4,10 @@
   python3 qa/demo/run_demo.py --agents fake,fake:sloppy                  # offline: scripted agents, headless Chrome
   python3 qa/demo/run_demo.py --agents default,jiuwen,jiuwen+local       # the real desktop (see README: ask first)
 
-Items (--items, default: all of ITEMS): a demo page with a level and variant, or a control from
-qa/live (calc, form). Every configuration runs every item with the same seeds: run 0 is cold,
-runs 1..N warm (--runs N), seed of run i = seeds[i % len(seeds)].
+Items (--items, default: all of ITEMS but the voice and report ones): a demo page with a level and variant, or a control from
+qa/live (calc, form; those of the role report are from user reports). Every configuration
+runs every item with the same seeds: run 0 is cold, runs 1..N warm (--runs N), seed of run i =
+seeds[i % len(seeds)].
 
 Agents:
   default        computer-use's own agent (OPENSKYDIVE_AGENT=classic since the jiuwen agent is the default)
@@ -42,12 +43,15 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(LIVE))
 
 import driver_actions  # noqa: E402
+import file_tasks  # noqa: E402
 import model_proxy  # noqa: E402
 import run_profile  # noqa: E402
+from screen_fit import Area, window_flags  # noqa: E402
 from server import DemoServer  # noqa: E402
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-WINDOW = (1280, 900)  # the page is laid out for 1280x860 of content
+WINDOW = (1280, 900)  # the page is laid out for 1280x860 of content; a smaller screen gets a smaller window
+WINDOW_AT = (80, 40)
 
 ITEMS = {
     # name: page, query, task text, timeout (s), how long to wait for the page to finish after the
@@ -105,6 +109,11 @@ ITEMS = {
     "form": dict(control="form", role="control", timeout=180),
     # A real text editor (gedit on Linux): change a line, add one, save; checked by the file's content.
     "edit": dict(control="edit", role="control", timeout=240),
+    # What failed or took minutes in reports from Windows (#1086, #1089, #1092), in the real apps: qa/live/file_tasks.py.
+    "word": dict(control="word", role="report", timeout=360),
+    "excel-filter": dict(control="excel-filter", role="report", timeout=360),
+    "move-files": dict(control="move-files", role="report", timeout=480),
+    "move-files-model": dict(control="move-files-model", role="report", timeout=480),
 }
 MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "grid.html": "grid",
           "counter.html": "counter"}
@@ -169,7 +178,7 @@ said = [l for l in lines if "watch_and_click" in l]
 }
 # The export (wait for the report, then click Download) needs "wait for a change, then click once", which no tool
 # does yet (watch_and_click repeats clicks; its area mode stops after 3 s without a target).
-EXPORT_NOTE = "等待后点一下的工具尚未实现，此项暂不体现快速路径的优势。"
+EXPORT_NOTE = "No tool yet waits for a change and then clicks once, so this item cannot show the gain of the fast path."
 
 
 def base_agent(agent: str) -> str:
@@ -321,8 +330,8 @@ def open_chrome(url: str, scratch: str, tag: str):
     shutil.rmtree(profile, ignore_errors=True)
     (profile / "Default").mkdir(parents=True)
     (profile / "Default" / "Preferences").write_text(json.dumps({"translate": {"enabled": False}}))
-    return subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={url}", "--window-position=80,40",
-                             f"--window-size={WINDOW[0]},{WINDOW[1]}", "--no-first-run", "--no-default-browser-check",
+    return subprocess.Popen([CHROME, f"--user-data-dir={profile}", f"--app={url}",
+                             *window_flags(Area(*WINDOW_AT, *WINDOW)), "--no-first-run", "--no-default-browser-check",
                              "--disable-features=Translate,TranslateUI", "--lang=zh-CN"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL), profile
 
@@ -330,9 +339,11 @@ def open_chrome(url: str, scratch: str, tag: str):
 def control_skip(spec: dict, bt) -> str | None:
     """Why a control cannot run on this platform, or None. The edit control needs the platform's text editor
     (bridge_task.EDITOR, set by demo_platform.py on Linux and Windows); macOS has none set, so the item is skipped
-    there rather than stopping the worker mid-run."""
+    there rather than stopping the worker mid-run. The tasks of file_tasks.py say themselves what they lack."""
     if spec.get("control") == "edit" and not getattr(bt, "EDITOR", None):
         return f"the edit control has no text editor set on this platform ({sys.platform})"
+    if spec.get("control") in file_tasks.TASKS:
+        return file_tasks.unavailable(spec["control"])
     return None
 
 
@@ -359,8 +370,11 @@ def run_real_worker(a) -> None:
                 if skip:
                     rec = {**base, "skipped": skip, "ok": None, "valid": False}
                 elif "control" in spec:
-                    rec = bt.run_once(bridge, spec["control"], n, out, f"{label}-{item}", scratch, spec["timeout"], a.confirm)
-                    rec.update(base)
+                    try:
+                        rec = bt.run_once(bridge, spec["control"], n, out, f"{label}-{item}", scratch, spec["timeout"], a.confirm)
+                        rec.update(base)
+                    except file_tasks.CannotStart as error:
+                        rec = {**base, "skipped": str(error), "ok": None, "valid": False}
                 else:
                     rec = {**base, **run_real_once(bt, bridge, server, item, n, seed, out, scratch, a.confirm)}
                     write_page(out, rec)
@@ -380,9 +394,10 @@ def run_real_worker(a) -> None:
                     sys.exit(CAPABILITY_INVALID)
                 time.sleep(2)
     finally:
-        bridge.close()
-        server.close()
-        shutil.rmtree(scratch, ignore_errors=True)
+        with file_tasks.without_ctrl_c():
+            bridge.close()
+            server.close()
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def tool_gone(stderr_log: Path, agent: str) -> str | None:
@@ -681,7 +696,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
             hands.append({"t": t, "agreement": ev.get("agreement")})
         reply = bt.answer_for(ev, confirm, tag)
         if reply is not None:
-            questions.append(ev.get("question"))
+            if ev["type"] == "confirm":
+                questions.append(ev.get("question"))
             bridge.send(reply)
         if ev.get("type") == "paused" and paused is None:
             paused = ev.get("reason")
@@ -1013,7 +1029,31 @@ def give_back(front: str | None) -> None:
     """After the last run: the app that was in front before the suite started is brought back in front."""
     if front:
         subprocess.run(["open", "-b", front], capture_output=True)
-    print(f"DESKTOP RETURNED (桌面已归还): front app {front or 'unknown'} brought back", flush=True)
+    print(f"DESKTOP RETURNED: front app {front or 'unknown'} brought back", flush=True)
+
+
+PUT_BACK_S = 200.0  # closing the Office app and the folder windows, each with its own limit in file_tasks.py
+
+
+def run_worker(cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
+    """The worker's exit code. Ctrl+C reaches the worker too, and it then has the time to put the desktop back."""
+    worker = subprocess.Popen(cmd, cwd=cwd, env=env)
+    try:
+        while True:
+            try:
+                return worker.wait(timeout=0.2)  # Windows shows Ctrl+C to Python only between two waits
+            except subprocess.TimeoutExpired:
+                continue
+    except KeyboardInterrupt:
+        with file_tasks.without_ctrl_c():
+            print(f"stopping; the worker closes what the run opened, for up to {PUT_BACK_S:.0f} s. Another Ctrl+C changes nothing",
+                  file=sys.stderr, flush=True)
+            try:
+                worker.wait(timeout=PUT_BACK_S)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                print("the worker did not end and was stopped: look for what the run left, as docs/benchmarks.md lists it", file=sys.stderr)
+        raise
 
 
 def run_real(a, agents, items, out: Path) -> int:
@@ -1053,9 +1093,9 @@ def run_real(a, agents, items, out: Path) -> int:
         for agent in agents:
             src = Path(a.src_checkouts[agent]["path"]) if agent in a.src_checkouts else None
             # cwd is the bridge's checkout: `python -m openskydive_bridge` imports from the working directory first
-            rc = subprocess.run([a.bridge_python, str(Path(__file__)), "--worker", "--agent", agent, "--items", ",".join(items),
-                                 "--runs", str(a.runs), "--seeds", a.seeds, "--confirm", a.confirm, "--out", str(out)],
-                                cwd=(src or REPO) / "bridge", env=agent_env(agent, a.model, port, src, not a.no_watch)).returncode
+            rc = run_worker([a.bridge_python, str(Path(__file__)), "--worker", "--agent", agent, "--items", ",".join(items),
+                             "--runs", str(a.runs), "--seeds", a.seeds, "--confirm", a.confirm, "--out", str(out)],
+                            (src or REPO) / "bridge", agent_env(agent, a.model, port, src, not a.no_watch))
             if rc == CAPABILITY_INVALID:
                 print(f"{agent}: the bridge said its tool was not offered after all; that run is void and the suite "
                       "stops here", file=sys.stderr)
@@ -1094,23 +1134,25 @@ PRESETS = {
     # One pass tonight: three tasks and the calculator control, each configuration once, normal level, seed 12
     # (the export finishes after 18.9 s with a 4 s stall: long enough to show the wait).
     "tonight": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=0, seeds="12",
-                    informal="单次、非正式数据"),
+                    informal="One run each, informal"),
     # The demo: the same items, 1 cold + 1 warm run each (about half an hour on the desk).
     "demo": dict(agents="default,jiuwen,jiuwen+local", items="export,whiteboard,inbox,calc", runs=1, seeds="12",
                  informal=""),
-    "full": dict(agents="default,jiuwen,jiuwen+local", items=",".join(ITEMS), runs=2, seeds="1,2,3", informal=""),
+    "full": dict(agents="default,jiuwen,jiuwen+local", items=",".join(k for k, v in ITEMS.items() if v["role"] != "report"), runs=2, seeds="1,2,3",
+                 informal=""),
     # The items made for the local model's tools (N0, N1a, N3), once each: does the cloud model call them, and do
     # they make the run faster or safer. The default preset changes when N2 is done too.
     "fast": dict(agents="default,jiuwen,jiuwen+local", items="grid,whack,counter", runs=0, seeds="12",
-                 informal="单次、非正式数据"),
+                 informal="One run each, informal"),
 }
-DEFAULTS = dict(agents="fake", items=",".join(k for k, v in ITEMS.items() if v["role"] != "voice"), runs=2, seeds="1,2,3", informal="")
+DEFAULTS = dict(agents="fake", items=",".join(k for k, v in ITEMS.items() if v["role"] not in ("voice", "report")), runs=2, seeds="1,2,3",
+                informal="")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--preset", choices=PRESETS, help="tonight: one informal pass; demo: the same, 1 cold + 1 warm; "
-                                                     "full: every item, 1 cold + 2 warm, 3 seeds; "
+                                                     "full: every item but the tasks from user reports, 1 cold + 2 warm, 3 seeds; "
                                                      "fast: grid, whack and counter once (the local model's items). "
                                                      "Flags given as well override it")
     ap.add_argument("--agents")

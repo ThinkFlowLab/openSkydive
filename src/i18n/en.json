@@ -85,6 +85,8 @@
     "planNotYet": "Not available yet",
     "planOptionNotYet": "{name} (not available yet)",
     "plansNotYet": "Claude and Gemini plans can't be used yet. Ideas and news: {link}",
+    "plansNews": "News on both plans: {link}",
+    "keyRefusedBy": "{provider} refused this key. Paste a new one.",
     "repository": "openSkydive on GitHub",
     "otherServer": "Other server",
     "keyFound": "Key found",
@@ -287,6 +289,7 @@
       "onNamed": "Stop listening ({name})",
       "start": "Start listening",
       "listens": "Listening",
+      "runs": "Runs when you stop talking",
       "talk": "Talk. {goes}"
     },
     "said": {
@@ -307,6 +310,8 @@
       "dryRun": "Dry run",
       "paused": "Paused",
       "sharing": "Sharing: {app}",
+      "stopKey": "Esc Esc to stop",
+      "asked": "You asked: {request}",
       "pausedMayGoOn": "Paused. Say “continue” or press Resume",
       "pausedByVoice": "Paused. Repeat your change, or Resume",
       "queued": "Request queued. Open the panel for options.",
@@ -766,6 +771,7 @@
       "connecting": "Connecting…",
       "connected": "Connected. The connection is closed again."
     },
+    "dictationTitle": "Dictation",
     "keepListening": {
       "label": "Keep listening",
       "help": "Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar."
