@@ -25,20 +25,53 @@ Gemini 4 Live did the same tasks through the same agent. The time is the middle 
 - **It may answer in Chinese** to an English request.
 - **A long task loses its details.** The model server remembers 16,384 tokens. Past 12,000 the agent starts again from a short record.
 
-## Try it
+## Run it (experimental, for developers)
 
-There is no switch for it in the app: Settings alone decides which model the app uses, and it does not offer this one. You need
-a [checkout](../CONTRIBUTING.md#set-up-a-checkout) and a bridge that a test script starts.
+The app has no switch for this model: Settings decides which model the app uses, and it does not offer this one. You start it from a
+checkout with a test script.
 
-1. Start a MiniCPM-o 5.5 server that speaks the realtime protocol of
-   [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop/blob/main/docs/local-o55.md) at `ws://127.0.0.1:8066/v1/realtime`.
-   The model file has 21 GB. We ran CPM-o Desktop's engine and gateway from a script, and did not try its app. The server takes
-   one session at a time.
-2. Run a test task. Keep your hands off meanwhile: it opens Calculator and uses the mouse.
+You need an Apple Silicon Mac with 32 GB of memory or more, 50 GB of free disk space, the Xcode Command Line Tools
+(`xcode-select --install`) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
-   ```bash
-   OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/bridge_task.py --task calc --agent jiuwen --runs 1 --out /tmp/minicpm
-   ```
+### 1. Start the model
 
-For another port, set `OPENSKYDIVE_MINICPM_URL`. Only an address on this computer is accepted. The agent asks before risky steps
-as with every other model, and Private mode does not use this one. What is sent, and where: [Privacy](privacy.md).
+1. Install [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) and open it.
+2. In **Settings → Models and endpoints → Local MiniCPM-o 5.5 · Q4_K_M**, select **Deploy and use**. The first time, it downloads about
+   23 GB and builds its engine. Later starts take seconds to a few minutes.
+3. Wait for **Ready**. Leave the app open, and start no conversation in it: the model takes one session at a time.
+
+This prints an answer once the model listens:
+
+```bash
+curl --noproxy '*' http://127.0.0.1:8066/v1/info
+```
+
+[OpenBMB's guide](https://github.com/OpenBMB/CPM-o-Desktop/blob/main/docs/local-o55.md) has the details, such as other download sites.
+
+### 2. Set up openSkydive
+
+1. [Set up a checkout](../CONTRIBUTING.md#set-up-a-checkout). `scripts/start.sh --demo` installs the bridge into `bridge/.venv`.
+2. Give the agent's helper Accessibility and Screen Recording in macOS. [Check your setup](setup-check.md) names what is missing.
+   The helper of an installed app has its own permissions. They do not count for a checkout.
+
+### 3. Give it a task
+
+Close Calculator, and keep your hands off the mouse and the keyboard while the test runs. It opens Calculator and works out 12 times 7.
+
+```bash
+OPENSKYDIVE_BRAIN=minicpm-live bridge/.venv/bin/python qa/live/bridge_task.py --task calc --agent jiuwen --runs 1 --out /tmp/minicpm
+```
+
+It runs twice, because the first run is a warm-up. `/tmp/minicpm/runs.jsonl` has one line for each run. `"ok": true` means that Calculator
+showed 84. On our Mac the warm-up pressed wrong buttons until its three minutes were over. The second run was right after 90 s.
+
+### If it does not work
+
+- **"No model server answers at 127.0.0.1:8066"**: the model is not ready. See step 1.
+- **"The local model server refused the request"**: another session is open. End the conversation in CPM-o Desktop.
+- **The model listens on another port**: set `OPENSKYDIVE_MINICPM_URL`, for example `ws://127.0.0.1:9000/v1/realtime`. Only an address on
+  this computer is accepted.
+
+The agent asks before risky steps as with every other model. Private mode does not use this one. What is sent, and where:
+[Privacy](privacy.md). When you are done, select **Stop** in CPM-o Desktop,
+which frees the model's memory.
