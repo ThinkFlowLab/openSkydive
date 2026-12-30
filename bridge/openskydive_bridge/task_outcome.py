@@ -191,28 +191,34 @@ def only_actions(change: str) -> bool:
     return all(not clause or _ACTION_ONLY.fullmatch(clause) for clause in _clauses(change))
 
 
-_WRITE = r"写入|保存|存储|插入|追加|输入|录入|添加|填入|\b(?:write|save|insert|append|type|enter|add)\b"
-_NOT_WRITTEN = re.compile(
-    rf"(?:未能?|没有|无法|不能|没能)(?:成功)?(?:{_WRITE})|(?:{_WRITE})(?:失败|未成功)"
-    r"|\b(?:not|couldn['’]t|didn['’]t|unable to|failed to) (?:successfully )?"
-    r"(?:write|written|saved?|insert(?:ed)?|append(?:ed)?|typed?|enter(?:ed)?)\b"
-    r"|\b(?:write|save|insertion|saving|writing) failed\b", re.I)
-_RECOVERED = re.compile(r"(?:重试|再试|重新).{0,24}(?:已成功|成功|已)(?:写入|保存|插入|追加|输入)"
-                        r"|\b(?:after retrying|on retry).{0,24}(?:successfully (?:saved|wrote|inserted|appended)|(?:saved|written) successfully)\b", re.I)
+# A successful save of an empty document cannot resolve a failed insertion (or vice versa).
+_WRITE_CHECKS = (
+    (r"写入|插入|追加|输入|录入|添加|填入|\b(?:write|insert|append|type|enter|add)\b",
+     r"write|written|insert(?:ed)?|append(?:ed)?|typed?|enter(?:ed)?|add(?:ed)?",
+     r"write|insertion|writing", r"wrote|written|inserted|appended|typed|entered|added"),
+    (r"保存|存储|\bsave\b", r"saved?", r"save|saving", r"saved"),
+)
 
 
 def reported_write_failure(request: str, summary: str) -> bool:
-    """A final answer can contradict success even when the driver accepted every key."""
-    if not summary or not re.search(_WRITE, request, re.I):
+    """Look for an explicit failure of a requested operation, ignoring quoted example text."""
+    if not summary or re.match(r"只读|查看|解释|explain\b", request.strip(), re.I):
         return False
-    if re.search(rf"{_NEGATIVE}(?:{_WRITE})|^(?:只读|查看|解释|explain\b)", request.strip(), re.I):
-        return False
-    # A quoted error can itself be what the person asked to type.
     report = re.sub(r'“[^”\n]*”|"[^"\n]*"', "", summary)
-    failure = None
-    for match in _NOT_WRITTEN.finditer(report):
-        failure = match
-    return failure is not None and not _RECOVERED.search(report, failure.end())
+    for verb, english, noun, success in _WRITE_CHECKS:
+        if not re.search(verb, request, re.I) or re.search(rf"{_NEGATIVE}(?:{verb})", request, re.I):
+            continue
+        failed = (rf"(?:未能?|没有|无法|不能|没能)(?:成功)?(?:{verb})(?!的)|(?:{verb})(?:失败|未成功)"
+                  rf"|\b(?:not|couldn['’]t|didn['’]t|unable to|failed to) (?:successfully )?(?:{english})\b"
+                  rf"|\b(?:{noun}) failed\b")
+        recovered = (rf"(?:重试后?|再试后?|重新)[，, ]*(?:已成功|成功|已)(?:{verb})"
+                     rf"|\b(?:after retrying|on retry),? (?:I |it was )?(?:successfully (?:{success})|(?:{success}) successfully)\b")
+        unresolved = False
+        for result in re.finditer(rf"(?P<failure>{failed})|{recovered}", report, re.I):
+            unresolved = result["failure"] is not None
+        if unresolved:
+            return True
+    return False
 
 
 def app_blocker(request: str, result) -> str:
