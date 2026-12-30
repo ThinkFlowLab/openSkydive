@@ -159,3 +159,4 @@ Issue: the upstream issue that reports the problem.
 | `0113-keep-the-name-of-a-program-that-hangs` | Linux | `test_linux_hung_program.py` | Keep: its tests fail without it | TODO |
 | `0114-refuse-a-closed-program-by-its-number-too` | Linux | `test_linux_reopen_a_closed_program.py` | Keep: its tests fail without it | TODO |
 | `0115-read-the-window-of-the-program-that-was-named` | Linux | `test_linux_window_of_a_name.py` | Keep: its tests need code that develop does not have | TODO |
+| `0116-keep-a-page-of-the-wheel-within-the-window-on-linux` | Linux | `test_linux_page_scroll.py` | Keep: its tests fail without it | TODO |

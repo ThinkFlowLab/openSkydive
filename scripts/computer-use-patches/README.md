@@ -288,6 +288,8 @@ Each patch's note says what it does in full. In short:
   name, until the programs are listed again.
 - `0115-read-the-window-of-the-program-that-was-named.patch`: on Linux Writer and Calc each read their own window by
   name, and typing by a name is refused while the other was read last.
+- `0116-keep-a-page-of-the-wheel-within-the-window-on-linux.patch`: on Linux a page of scrolling fits into
+  the window, so that fewer lines are passed over unseen.
 
 ## Adding a patch
 
