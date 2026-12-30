@@ -817,7 +817,10 @@ mod tests {
             assert_eq!(app.next(), first);
             std::fs::write(&app.file, json(edited)).unwrap();
             app.saves_a_mode();
-            assert_eq!(app.starts("t1")[0], then, "started with {started}");
+            app.agent.send(START);
+            // The bridge from before may still echo that Private mode changed.
+            let heard = std::iter::from_fn(|| Some(app.next())).find(|line| !line.contains(r#""type":"private_mode""#));
+            assert_eq!(heard.as_deref(), Some(then), "started with {started}");
         }
     }
 
