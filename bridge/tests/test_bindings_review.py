@@ -235,6 +235,8 @@ def test_a_renamed_or_other_element_is_not_the_same(before, now):
 @pytest.mark.parametrize("words, same", [
     ("button  Pay\tnow", "button Pay now"),
     ("row Paid [24 button Undo]", "row Paid"),
+    ("row Paid [34 button Undo]", "row Paid"),
+    ("button Pay(2)", "button Pay"),
     ("button Pay, Description: go to it", "button Pay"),
     ('text field Value: "abc"', "text field"),
     ("button (focused) Pay (2)", "button Pay (2)"),
@@ -247,6 +249,9 @@ def test_each_mark_alone_is_left_out_of_what_identifies_an_element(words, same):
 @pytest.mark.parametrize("line, told", [
     ('button  "Pay  now"', ("button", "Pay now")),
     ("Button Pay, Value: 3", ("button", "Pay")),
+    ("button Pay,Value: 3", ("button", "Pay")),
+    ("button Pay, Value 3", ("button", "Pay")),
+    ("button Pay(on)", ("button", "Pay")),
     ("button (focused) Pay", ("button", "Pay")),
     ("check box [on] Paid", ("check box", "Paid")),
     ("link Pay (a), Description: b (c)", ("link", "Pay")),
