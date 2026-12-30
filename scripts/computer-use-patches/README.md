@@ -250,8 +250,6 @@ Each patch's note says what it does in full. In short:
 - `0098-read-a-window-in-one-visit-on-windows.patch`: on Windows, reading a window asks its application once for all of its
   elements. An application that does not answer so in 800 ms, or in half of the time the read has, is read as before. A
   click or a key still asks the application again before it is sent.
-- `0099-use-mimalloc-in-the-read-engine-on-windows.patch`: on Windows the read engine uses the mimalloc allocator. A whole
-  read took 13 to 22 % less time in three programs. It adds the mimalloc crate to the driver's build.
 - `0100-start-the-picture-helper-ahead-on-windows.patch`: on Windows the helper that takes pictures starts with the driver.
   It captures nothing until it is asked.
 - `0101-keep-the-driver-at-full-speed-on-windows.patch`: on Windows 11 the driver asks Windows not to slow it down. After

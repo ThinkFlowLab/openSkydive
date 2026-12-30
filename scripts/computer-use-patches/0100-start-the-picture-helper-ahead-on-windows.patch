@@ -6,7 +6,7 @@ What: on Windows the first picture of a window comes sooner. The helper process 
   Not measured on its own.
 Default behaviour changed: the helper process also runs when no picture is taken. It captures nothing until it is asked.
 Systems: Windows (native C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0099)
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0098)
 Upstream: TODO
 Remove when: the pinned commit starts its capture helper before the first picture.
 Test: tests/native/windows/CaptureWorkerTests.cs
