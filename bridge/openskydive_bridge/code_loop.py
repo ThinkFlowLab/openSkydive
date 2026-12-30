@@ -500,9 +500,11 @@ NOT_RESET_SAID = ("The driver did not confirm that the code's worker was reset: 
                   "some of its input may have been sent; read the window before acting again.")
 
 
-def limit_note(seconds: float, offers_watch: bool, was_reset: bool = True) -> str:
+def limit_note(seconds: float, offers_watch: bool, was_reset: bool = True, code: str = "") -> str:
     return (f"Stopped after {seconds:g} s: a computer_use call may not run longer ({INPUT_CALL_LIMIT:g} s for code "
             f"that may send input, {READ_CALL_LIMIT:g} s for the rest). " + (RESET_SAID if was_reset else NOT_RESET_SAID)
+            + (" The text it typed may be there whole, in part or not at all. Send long text in several shorter calls."
+               if types_text(code) else "")
             + " To wait longer, wait in several shorter calls. " + (WATCH_HINT if offers_watch else STEP_HINT))
 
 
@@ -519,7 +521,7 @@ PLAN_TYPE_HINT = ("A type step cut short may have typed only part of its text: r
 
 
 def types_text(code: str) -> bool:
-    """Whether a run_plan step's code types text (plan_steps.step_code writes ``.type_text(...)`` or ``.paste(...)`` for a type step)."""
+    """Whether a call's code types text (plan_steps.step_code writes ``.type_text(...)`` or ``.paste(...)`` for a type step)."""
     return any(call in (code or "") for call in (".type_text(", ".paste("))
 
 
@@ -680,7 +682,7 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
         return Cut(plan_paused_note(was_reset, code, after_pause) if plan_step else paused_note(was_reset, after_pause))
     if preparing:
         return Cut(prepare_note(limit, was_reset), timed_out=True)
-    return Cut(plan_limit_note(limit, was_reset, code) if plan_step else limit_note(limit, offers_watch, was_reset))
+    return Cut(plan_limit_note(limit, was_reset, code) if plan_step else limit_note(limit, offers_watch, was_reset, code))
 
 
 class Worker:

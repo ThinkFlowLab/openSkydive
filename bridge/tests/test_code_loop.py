@@ -237,6 +237,8 @@ async def test_a_call_that_may_send_input_is_cut_at_its_limit_and_the_driver_res
     out = await limited(call, BLIND, None, reset=reset)
     assert isinstance(out, Cut) and call.cancelled and reset.count == 1
     assert out.note.startswith("Stopped after 0.05 s") and "watch_and_click" not in out.note
+    assert "whole, in part" not in out.note
+    assert "whole, in part" in (await limited(Calls(5), 'computer.app("TextEdit").type_text("Hello")', None)).note
     assert "watch_and_click" in (await limited(Calls(5), BLIND, None, offers_watch=True)).note
 
 
