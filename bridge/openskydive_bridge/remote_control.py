@@ -147,7 +147,7 @@ class RemoteControl:
         async with self._starting:
             view = await self._start("begin", text.strip(), mode)
         self._driven = view
-        return {"task": view.id, "mode": view.mode, "phase": view.phase}
+        return {name: value for name, value in view.as_dict().items() if name in ("task", "mode", "phase")}
 
     async def act(self, title: str, code: str) -> StepResult:
         """Send one step to the driven task and wait for what became of it."""

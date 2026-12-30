@@ -120,7 +120,8 @@ where it is, and you go on using the computer. These still need you, or your mou
 
 - A step that uses the real mouse or keyboard, such as a click at a point on the screen, brings its app forward. In Safe
   mode it asks first. On Linux any input to an app counts as such a step. Your mouse and keyboard pause the task only while
-  such a step runs; Esc Esc stops it at any time. With `OPENSKYDIVE_BACKGROUND_INPUT=1` on Windows, such a step is refused.
+  such a step runs; Esc Esc stops it at any time. With
+  *Send input directly to controls (Windows)* on in Settings, such a step is refused.
 - On Windows a `run_task` that is an [instant command](using.md#instant-commands-no-model-call), such as "next tab", uses the
   real keyboard on the window in front, without that question.
 - A question waits in the overlay for your Allow or Skip, and `task_status` says `waiting_for_user`. The agent cannot
