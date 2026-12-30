@@ -85,7 +85,8 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setattr(speech, "TRAILING_S", 0.06)
     monkeypatch.setattr(spoken, "recording", lambda words, voice, folder: b"\1\0" * 1600)
     monkeypatch.setattr(spoken, "pids", lambda app: {CALCULATOR_PID} if (tmp_path / app).exists() else set())
-    monkeypatch.setattr(spoken, "calc_tree", lambda: "1 text Description: result, Value: 130,543")
+    # The last line is macOS's display and the first one Linux's: run_demo.py, imported by another test, makes spoken.py read Linux's.
+    monkeypatch.setattr(spoken, "calc_tree", lambda: '0 text field (editable) Value: "130,543"\n1 text Description: result, Value: 130,543')
     kill = os.kill
     monkeypatch.setattr(os, "kill", lambda pid, sig: (tmp_path / "Calculator").unlink() if pid == CALCULATOR_PID else kill(pid, sig))
     monkeypatch.setenv("FAKE", str(tmp_path))
