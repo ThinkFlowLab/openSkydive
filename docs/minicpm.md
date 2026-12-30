@@ -42,9 +42,13 @@ MiniCPM-o 5.5 had one run of each sentence, on the same day and Mac as above. Th
 | "Don't open Calculator, open Dictionary." | failed: gave up, 18 s | not tested |
 
 The Qwen4 results are from the [spoken round of 22 December 2026](benchmarks.md#spoken-round-22-december-2026), which describes its
-set-up and gives the time until the task was finished; here it is the middle one. "Open Calculator." had one run, earlier that day. The
-conditions differ, and they help Qwen4: Gemini Live listened for it, and a task could start before the sentence was over. MiniCPM-o 5.5
-listens itself.
+set-up. The table has the middle one of its times. "Open Calculator." had one run, earlier that day. In a later test, Qwen4 got the
+corrected sum right in 2 of 3 runs.
+
+The conditions differ, and they help Qwen4:
+
+- Gemini Live listened for Qwen4, and a task could start before the sentence was over. MiniCPM-o 5.5 listens itself.
+- The times stop at different moments: Qwen4's when the result was there, MiniCPM-o 5.5's when the agent said that it was done.
 
 For MiniCPM-o 5.5 the test script was `qa/live/spoken.py` with four changes. It waited for the open session before it spoke. It
 answered "yes" when a number was read back correctly. It gave a task 180 s, and the model 60 s to decide that a sentence asks for
@@ -70,7 +74,8 @@ You need:
 
 - an Apple Silicon Mac with 32 GB of memory or more, and 50 GB of free disk space
 - the Xcode Command Line Tools (`xcode-select --install`) and [uv](https://docs.astral.sh/uv/getting-started/installation/)
-- [openSkydive](../README.md#download) in `/Applications` (we used 0.3.3), with Accessibility and Screen Recording on ([check your setup](setup-check.md))
+- [openSkydive](../README.md#download) in `/Applications`, the newest version, with Accessibility and Screen Recording on
+  ([check your setup](setup-check.md)); we used 0.3.3. For an app in another folder, change the path in the commands below
 
 ### 1. Start the model
 
