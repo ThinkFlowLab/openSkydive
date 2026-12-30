@@ -683,7 +683,8 @@ def run_real_once(bt, bridge, server, item, n, seed, out, scratch, confirm) -> d
             hands.append({"t": t, "agreement": ev.get("agreement")})
         reply = bt.answer_for(ev, confirm, tag)
         if reply is not None:
-            questions.append(ev.get("question"))
+            if ev["type"] == "confirm":
+                questions.append(ev.get("question"))
             bridge.send(reply)
         if ev.get("type") == "paused" and paused is None:
             paused = ev.get("reason")

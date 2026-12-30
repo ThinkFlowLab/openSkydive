@@ -17,6 +17,7 @@ import base64
 import importlib.util
 import json
 import os
+import queue
 import subprocess
 import sys
 import tempfile
@@ -642,6 +643,27 @@ def end_to_end():
         check(len(list((out / "pages").glob("*.json"))) == len(demo), "one page result file per run")
 
 
+def esc_is_answered() -> None:
+    import bridge_task
+
+    sent, events = [], queue.Queue()
+
+    def send(message):
+        sent.append(message["type"])
+        if message["type"] == "start":
+            for event in ({"type": "keys", "active": True}, {"type": "keys", "active": False},
+                          {"type": "confirm", "id": "c1", "question": "Submit?"}, {"type": "done"}):
+                events.put((0.0, json.dumps({"task": "qa0", **event})))
+
+    with tempfile.TemporaryDirectory() as d, \
+            mock.patch.object(bridge_task, "prepare", return_value=(dict(before_tree="", reset_ok=True), None, None)), \
+            mock.patch.object(bridge_task, "calc_tree", return_value=""), mock.patch.object(bridge_task.time, "sleep"):
+        bridge = types.SimpleNamespace(q=events, send=send, logs=Path(d))
+        record = bridge_task.run_once(bridge, "calc", 0, Path(d), "calc", d, 5)
+    check(sent == ["start", "keys_ready", "answer"], "a step that presses keys hears that Esc is free", str(sent))
+    check(record["questions"] == ["Submit?"], "only a question counts as asked", str(record["questions"]))
+
+
 def recording_as_a_microphone() -> None:
     """Half a second of quiet before a recording, or the bridge takes its start for missed, and a second after it."""
     sent: list[dict] = []
@@ -660,6 +682,7 @@ def recording_as_a_microphone() -> None:
 if __name__ == "__main__":
     unit()
     recording_as_a_microphone()
+    esc_is_answered()
     local_floor_checks()
     merged()
     switches()

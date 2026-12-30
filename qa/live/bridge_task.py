@@ -125,7 +125,9 @@ def prepare(task, scratch):
 
 
 def answer_for(ev, policy, task):
-    """The suite's answer to a bridge "confirm" event, or None for any other event or with --confirm off."""
+    """The suite's answer to "keys" (Esc is free), and to "confirm" unless --confirm is off; None for any other."""
+    if ev.get("type") == "keys" and ev.get("active"):
+        return {"type": "keys_ready", "task": task}
     if ev.get("type") != "confirm" or policy == "off":
         return None
     return {"type": "answer", "task": task, "id": ev.get("id"), "allow": policy == "allow"}
@@ -219,7 +221,8 @@ def run_once(bridge, task, n, out, label, scratch, timeout, confirm="allow"):
         events.append({"t": t, "ev": ev})
         reply = answer_for(ev, confirm, tag)
         if reply is not None:
-            questions.append(ev.get("question"))
+            if ev["type"] == "confirm":
+                questions.append(ev.get("question"))
             bridge.send(reply)
         if ev.get("type") == "paused" and paused is None:
             paused = ev.get("reason")
