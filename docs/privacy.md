@@ -426,10 +426,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   - They start Word, Excel or the LibreOffice that you name, which may add the file to its list of recent files. On Windows they also start
     PowerShell, `tasklist` and `reg`, to see whether Office is open, to close it and to close the Explorer windows opened during the run.
     The agent's copying replaces what is on your clipboard.
-  - What the agent sees on the screen goes to the model provider, as in any task. With `move-files` that includes the names on your
-    Desktop.
-  - The records stay in `qa/demo/results` until you delete them. They hold the steps, the questions, the agent's words and, for `move-files`,
-    the names of what appeared on or disappeared from your Desktop during the run. Read them before you share them.
+  - What the agent sees on the screen goes to the model provider, as in any task. With the `move-files` items that includes the names on
+    your Desktop, unless openSkydive makes the move itself, which calls no model.
+  - The records stay in `qa/demo/results` until you delete them. They hold the steps, the questions, the agent's words, times and, for the
+    `move-files` items, the names of what appeared on or disappeared from your Desktop during the run. No picture of the screen is among
+    them. Read them before you share them.
 - **The manual Brave test** runs on GitHub's Linux machines. They download a package signing key and Brave
   from `brave-browser-apt-release.s3.brave.com`. The app never starts this test.
 - **The release check** (`.github/workflows/release-check.yml`) is for maintainers and runs on GitHub's machines. It sends the

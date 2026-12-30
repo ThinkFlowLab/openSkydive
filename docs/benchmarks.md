@@ -320,16 +320,22 @@ changed edge cases. End-to-end now also waits at least 1.2 s after each picture,
 
 ## Tasks from user reports
 
-**What it measures.** Three tasks that failed or took minutes on Windows 11 in reports about openSkydive 0.3.4. Each task makes its
-own files, and a check reads the result from the disk. What the agent says does not count.
+**What it measures.** Three tasks that failed or took minutes on Windows 11 in reports about openSkydive 0.3.4, one of them in two
+wordings. Each item makes its own files, and a check reads the result from the disk. What the agent says does not count.
 
 | Item | Report | The agent is asked to | Right when | In the report |
 |---|---|---|---|---|
 | `word` | [#1086](https://github.com/ThinkFlowLab/openSkydive/issues/1086) | give the first of four paragraphs the Title style and center it, add a Chinese sentence as the last paragraph, save | the saved .docx has that style, that alignment and that sentence, and the other three paragraphs have their text, style, alignment, font size, color and emphasis as before | sentence missing, about 208 s, 19 steps |
-| `excel-filter` | [#1089](https://github.com/ThinkFlowLab/openSkydive/issues/1089) | filter 40 rows by a region with the filter menu, copy the rows to a second sheet, save with the filter on | in the saved .xlsx a filter on that column alone shows that region's rows, and the second sheet holds its seven rows and no other | nothing filtered or copied |
-| `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
+| `excel-filter` | [#1089](https://github.com/ThinkFlowLab/openSkydive/issues/1089) | filter 40 rows by a region with the filter menu, copy the rows to a second sheet, save with the filter on | in the saved .xlsx a filter on that column alone, set in any way of its menu, shows that region's rows, and the second sheet holds its seven rows and no other | nothing filtered or copied |
+| `move-files` | [#1092](https://github.com/ThinkFlowLab/openSkydive/issues/1092) | create a folder on the Desktop and move three files with Chinese names into it, in the report's words | the folder holds exactly those three files, unchanged, and none is left on the Desktop | right, about 324 s, 18 steps |
+| `move-files-model` | the same | the same, with "named" and "from the Desktop" added | the same | not in the report |
 
 The numbers in the last column are the reporter's, with another model and other files. This test has not been run with a model yet.
+
+**Why two items move files.** Since [#1121](https://github.com/ThinkFlowLab/openSkydive/pull/1121) openSkydive on Windows recognizes the
+report's words, asks once, and moves the files itself. `move-files` shows what that person gets: a version before #1121 does it
+with the model, a later one without a model call, a driver step or a run profile. `move-files-model` has words that openSkydive does
+not recognize, so in every version it measures how the model moves several files. On macOS and Linux both go to the model.
 
 **What `excel-filter` cannot show.** In #1089 openSkydive's own question took the focus, and that closed the filter menu. This runner
 starts only the bridge. No question window opens, and Allow is sent as a message. So the item measures whether the agent can
@@ -340,20 +346,22 @@ while the filter menu is open.
 **What it needs.** `word` and `excel-filter` need Microsoft Word and Excel on Windows. Without them the item is skipped and the report
 says why. `DEMO_OFFICE=<path of soffice>` runs both in LibreOffice instead; each run records the app under `oracle`. Do not
 compare those runs with Word's and Excel's: a stand-in cannot show a fault of theirs. An item is also skipped while its Office app is
-open or has a recovered file waiting, and when a file of `move-files` is already on the Desktop.
+open or has a recovered file waiting, and when a file of the `move-files` items is already on the Desktop.
 
 **It works beside your own files.** These items run only when `--items` names them; the default list and the presets leave them out.
-Every question is answered Allow unless you give `--confirm skip`, so nothing stops an agent that takes a wrong file.
+Every question is answered Allow unless you give `--confirm skip`, so nothing stops an agent that takes a wrong file. Do not use
+`--confirm off` with `move-files`: openSkydive asks before its own move in that mode too, and no answer comes until the time limit.
 
-- `move-files` puts three files on your real Desktop. After the run it removes those files, copies of them made during the run, and
+- `move-files` and `move-files-model` put three files on your real Desktop. After the run it removes those files, copies of them made during the run, and
   the folder of the task when the run made it and it is empty. It looks on the Desktop and one folder down. Everything else stays.
-  What is new, changed, missing or not found is printed and recorded as `oracle.left`.
+  It then compares names and prints and records as `oracle.left`: names that are new on the Desktop or gone from it, and the task's own
+  files that it did not find or that were changed. It does not see a change inside your own files, or inside your folders.
 - It also closes every Explorer window that was opened during the run, yours too.
 - `word` and `excel-filter` close the task's file without saving and quit the app. The app stays open while any other file is open in it,
   and the run says so. An Excel with only your saved personal macro workbook (`PERSONAL.XLSB`) is quit.
 
-**When a run is cut short.** Ctrl+C, an error and the time limit stop the agent and put things back in the same way. Wait for it: it can
-take about three minutes. If the runner itself is killed, or its terminal window is closed, this stays: the three files, and
+**When a run is cut short.** Ctrl+C, an error and the time limit stop the agent and put things back in the same way. After Ctrl+C the runner
+says so at once. Wait for it: it can take about three minutes, and pressing Ctrl+C again changes nothing. If the runner itself is killed, or its terminal window is closed, this stays: the three files, and
 perhaps the folder `演示归档_20261229`, on the Desktop; Word or Excel with the task's file; a folder `qa-demo-…` in the temporary folder.
 Quit Word or Excel without saving, look into the folder, and delete these. The next run is skipped until then and names what is in the way.
 
@@ -362,7 +370,7 @@ the browsers closed and `OPENROUTER_API_KEY` set (`$python` is the full path of 
 
 ```powershell
 $env:PYTHONUTF8 = "1"
-& $python qa\demo\run_demo.py --agents jiuwen --items word,excel-filter,move-files --runs 3 --seeds 12 `
+& $python qa\demo\run_demo.py --agents jiuwen --items word,excel-filter,move-files,move-files-model --runs 3 --seeds 12 `
   --model qwen/qwen4-35b-a3b --pin= --bridge-python $python --src jiuwen=<commit>
 ```
 

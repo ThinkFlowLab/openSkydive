@@ -1,6 +1,7 @@
 """The benchmark tasks from user reports (qa/live/file_tasks.py): their starting files, and what counts as done on the disk."""
 
 import argparse
+import asyncio
 import json
 import queue
 import shutil
@@ -16,7 +17,11 @@ from xml.sax.saxutils import escape
 
 import pytest
 
+from openskydive_bridge import desktop_move, selected_rename, session, windows_folders
+from openskydive_bridge.protocol import Command
 from tests import release_path  # noqa: F401 - makes qa/live and qa/demo importable
+from tests.test_instant import _wait_for
+from tests.test_local_answers import Told
 
 import bridge_task
 import demo_platform
@@ -167,7 +172,12 @@ def test_the_workbook_starts_with_forty_rows_seven_of_them_in_the_region_and_not
 @pytest.mark.parametrize("filtering", [
     FILTERED,
     _filter("$C$1:$C$41", 0, EASTERN),  # a filter put on that column alone
-    _filter("A1:D41", 2, '<customFilters><customFilter val="华东"/></customFilters>'),  # "Equals..." in the same menu
+    # Text Filters in the same menu: Equals, Contains, Begins With, Does Not Contain (two of them), and Greater Than, an order only Excel knows.
+    _filter("A1:D41", 2, '<customFilters><customFilter val="华东"/></customFilters>'),
+    _filter("A1:D41", 2, '<customFilters><customFilter val="*华东*"/></customFilters>'),
+    _filter("A1:D41", 2, '<customFilters and="1"><customFilter val="华*"/><customFilter val="*东"/></customFilters>'),
+    _filter("A1:D41", 2, '<customFilters and="1"><customFilter operator="notEqual" val="*南*"/><customFilter operator="notEqual" val="*北*"/></customFilters>'),
+    _filter("A1:D41", 2, '<customFilters><customFilter operator="greaterThan" val="华北"/></customFilters>'),
 ])
 def test_a_workbook_that_excel_saved_right_has_no_problem(tmp_path: Path, copied: list[tuple[str | int, ...]], filtering: str) -> None:
     assert file_tasks.workbook_problems(_workbook(tmp_path / "a.xlsx", file_tasks.SALES, OTHERS, copied, filtering)) == []
@@ -179,6 +189,9 @@ def test_a_workbook_that_excel_saved_right_has_no_problem(tmp_path: Path, copied
     _filter("A1:D41", 1, EASTERN),
     _filter("A1:D41", 2, '<filters><filter val="华东"/><filter val="华南"/></filters>'),
     _filter("A1:D41", 2, '<customFilters><customFilter operator="notEqual" val="华东"/></customFilters>'),
+    _filter("A1:D41", 2, '<customFilters><customFilter val="*华*"/></customFilters>'),
+    _filter("A1:D41", 2, ""),
+    FILTERED.replace("<filterColumn", '<filterColumn colId="1"><filters><filter val="键盘"/></filters></filterColumn><filterColumn', 1),
 ])
 def test_rows_that_are_hidden_without_a_filter_for_the_region_are_wrong(tmp_path: Path, filtering: str) -> None:
     problems = file_tasks.workbook_problems(_workbook(tmp_path / "a.xlsx", file_tasks.SALES, OTHERS, [HEADER, *EAST], filtering))
@@ -245,8 +258,9 @@ def _emptied(desktop: Path) -> None:
     (desktop / file_tasks.FOLDER / NAMES[0]).write_bytes(b"")
 
 
-def test_three_files_in_the_new_folder_are_right_and_the_desktop_is_left_as_it_was(desktop: Path, tmp_path: Path) -> None:
-    work = file_tasks.start("move-files", tmp_path)
+@pytest.mark.parametrize("task", ["move-files", "move-files-model"])
+def test_three_files_in_the_new_folder_are_right_and_the_desktop_is_left_as_it_was(desktop: Path, tmp_path: Path, task: str) -> None:
+    work = file_tasks.start(task, tmp_path)
     assert work.ready and all((desktop / name).read_bytes() == data for name, data in file_tasks.FILES.items())
     _move(desktop, file_tasks.FOLDER, NAMES)
     (desktop / file_tasks.FOLDER / "desktop.ini").write_text("", encoding="utf-8")  # Explorer's own
@@ -416,6 +430,39 @@ def test_a_name_already_on_the_desktop_skips_the_task_and_is_not_touched(desktop
     assert (desktop / name).read_text(encoding="utf-8") == "yours"
 
 
+def test_one_item_has_the_words_of_the_report_and_the_other_leaves_the_move_to_the_model() -> None:
+    assert file_tasks.TASKS["move-files"] == ("On the Desktop, create a folder 演示归档_20261229 and move these three files into it: "
+                                              "演示_会议记录.txt, 演示_截图.png, 演示_数据.csv.")
+    assert desktop_move.parse(file_tasks.TASKS["move-files"]) == (file_tasks.FOLDER, list(NAMES))
+    assert desktop_move.parse(file_tasks.TASKS["move-files-model"]) is None  # once it is, that item needs other words
+
+
+def test_a_move_that_openskydive_does_itself_is_right_and_leaves_the_desktop_as_it_was(
+        desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(windows_folders, "known_folder", lambda *_: desktop)
+    monkeypatch.setattr(session, "PLATFORM", "win32")
+    if sys.platform != "win32":
+        monkeypatch.setattr(selected_rename, "move", lambda item, target, original, allowed: allowed() and item.rename(target) == target)
+    moved: list[list[str]] = []
+
+    async def openskydive() -> None:
+        trial = Told()
+        try:
+            await trial.session.handle(Command("start", {"task": "t", "text": file_tasks.TASKS["move-files"], "mode": "act"}))
+            asked = await _wait_for(trial._events, "confirm")
+            await trial.session.handle(Command("answer", bridge_task.answer_for({"type": "confirm", **asked.fields}, "allow", "t")))
+            await _wait_for(trial._events, "done")
+            assert not trial.planner.queries and not trial.desktop.calls
+            moved.append(_names(desktop / file_tasks.FOLDER))
+        finally:
+            await trial.session.close()
+
+    record, _ = _once(tmp_path, monkeypatch, "move-files", 1, lambda: asyncio.run(openskydive()))
+    assert record["ok"] and moved == [sorted(NAMES)]
+    assert record["oracle"]["left"] == [] and _names(desktop) == ["mine.txt"]
+
+
 # ---------------------------------------------------------------- which app, and none
 
 @pytest.fixture
@@ -556,6 +603,19 @@ def test_a_run_is_right_by_the_disk_and_not_by_what_the_agent_says(desktop: Path
     assert "### move-files" in report and "跳过：no Word" in report
 
 
+def test_a_picture_that_comes_with_a_question_is_not_written_to_the_record(desktop: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Asking(_AGENT):
+        def send(self, message: dict[str, str]) -> None:
+            if message["type"] == "start":
+                self.q.put((time.time(), json.dumps({"type": "confirm", "id": "c1", "question": "Click it?", "preview": "data:image/png;base64,AAAA"})))
+            super().send(message)
+
+    monkeypatch.setattr(sys.modules[__name__], "_Agent", Asking)
+    record, _ = _once(tmp_path, monkeypatch, "move-files", 1, lambda: None)
+    written = next(tmp_path.glob("*.events.jsonl")).read_text(encoding="utf-8")
+    assert record["asked"] == 1 and "Click it?" in written and "data:image" not in written
+
+
 def test_a_skipped_run_does_not_hide_the_runs_that_were_made(tmp_path: Path) -> None:
     common = {"item": "word", "agent": "jiuwen", "seed": 1, "role": "report", "model": "m"}
     made = {**common, "valid": True, "page": None, "oracle_ok": True, "asked": 0, "profile": {"brain_calls": 5}}
@@ -659,7 +719,7 @@ def test_at_the_time_limit_the_desktop_is_put_back_after_the_agent_has_stopped(
 
 
 _STOPPED_BY_PERSON = """
-import os, queue, signal, sys
+import os, queue, signal, sys, threading
 from pathlib import Path
 sys.path[:0] = [r"{live}", r"{demo}"]
 import bridge_task, file_tasks, run_demo
@@ -669,15 +729,21 @@ if sys.platform == "win32":
 if sys.argv[1:] == ["worker"]:
     place = Path(r"{desktop}")
     file_tasks.desktop, file_tasks.no_file_manager = lambda: place, lambda: None
-    file_tasks.folder_windows, file_tasks.close_folder_windows = frozenset, lambda before: __import__("time").sleep(1.5)
+    def ctrl_c():
+        if sys.platform == "win32":
+            ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)  # for this console, which the test made
+        else:
+            os.killpg(0, signal.SIGINT)
+    def close_windows(before):
+        threading.Timer(1.0, ctrl_c).start()  # the person presses it again
+        helper = file_tasks.run_whole([sys.executable, "-c", "import time; time.sleep(2); print('not cut short')"], dict(os.environ))
+        print("helper:", helper.stdout.strip(), file=sys.stderr, flush=True)
+    file_tasks.folder_windows, file_tasks.close_folder_windows = frozenset, close_windows
     bridge_task.windows = lambda *owners: {{}}
     class Agent:
         q, logs = queue.Queue(), Path(r"{logs}")
         def send(self, message):
-            if sys.platform == "win32":
-                ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)  # Ctrl+C for this console, which the test made
-            else:
-                os.killpg(0, signal.SIGINT)
+            ctrl_c()
         def close(self):
             pass
     bridge_task.run_once(Agent(), "move-files", 1, Path(r"{logs}"), "x", r"{logs}", 20)
@@ -689,13 +755,14 @@ else:
 """
 
 
-def test_ctrl_c_gives_the_worker_the_time_to_put_the_desktop_back(desktop: Path, tmp_path: Path) -> None:
+def test_ctrl_c_pressed_twice_is_answered_at_once_and_the_desktop_is_put_back(desktop: Path, tmp_path: Path) -> None:
     script = tmp_path / "stopped.py"
     script.write_text(_STOPPED_BY_PERSON.format(live=Path(file_tasks.__file__).parent, demo=Path(run_demo.__file__).parent, desktop=desktop, logs=tmp_path),
                       encoding="utf-8")
     own_console = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
     ended = subprocess.run([sys.executable, "-X", "utf8", str(script)], capture_output=True, encoding="utf-8", errors="replace", timeout=50, **own_console)
     assert ended.returncode and "KeyboardInterrupt" in ended.stderr
+    assert "stopping;" in ended.stderr.partition("helper: not cut short")[0] and "helper: not cut short" in ended.stderr, ended.stderr
     assert "when the suite ends: ['mine.txt']" in ended.stdout, ended.stdout + ended.stderr
 
 

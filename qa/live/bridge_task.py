@@ -295,8 +295,8 @@ def run_prepared(bridge, pre, page, chrome, task, n, out, label, timeout, confir
     rec["agent_claimed_done"] = rec["ending"] == "done"
     with open(f"{base}.events.jsonl", "w") as f:
         for e in events:  # a question's picture of the user's window is not written to disk
-            kept = {k: v for k, v in e.items() if k != "preview"} if isinstance(e, dict) else e
-            f.write(json.dumps(kept, ensure_ascii=False) + "\n")
+            kept = {k: v for k, v in e["ev"].items() if k != "preview"}
+            f.write(json.dumps({**e, "ev": kept}, ensure_ascii=False) + "\n")
     rec["profile"] = run_profile.save(bridge.logs, logs_before, f"{label} r{n}", events, t0, Path(f"{base}.profile.svg"))
     rec["driver_calls"] = driver_actions.read(driver_actions.log_folder(os.environ), t0, t_end)
     if TASK_RUNS.exists():  # the fast agent's own record of why it went back to the cloud

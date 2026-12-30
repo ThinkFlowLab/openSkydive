@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import fnmatch
 import functools
 import os
 import posixpath
@@ -47,8 +48,12 @@ TASKS = {
     "excel-filter": f"In the spreadsheet window showing {WORKBOOK}, use the filter menu of the column {REGION_COLUMN} on the sheet {SOURCE} to show "
                     f"only the rows for {REGION}. Copy those rows, paste them into the empty sheet {TARGET}, then save the file in the same "
                     "format. Leave the filter on.",
-    "move-files": f"On the Desktop, create a folder named {FOLDER} and move these three files from the Desktop into it: {', '.join(FILES)}.",
+    # The report's own words: openSkydive can do this request itself on Windows (bridge/openskydive_bridge/desktop_move.py).
+    "move-files": f"On the Desktop, create a folder {FOLDER} and move these three files into it: {', '.join(FILES)}.",
+    # The same in words that openSkydive leaves to the model.
+    "move-files-model": f"On the Desktop, create a folder named {FOLDER} and move these three files from the Desktop into it: {', '.join(FILES)}.",
 }
+_ON_THE_DESKTOP = ("move-files", "move-files-model")
 OPENING_S = 60.0
 _SHELL_FILES = {"desktop.ini", ".DS_Store"}  # a file manager writes these into a folder it shows
 
@@ -68,7 +73,7 @@ class Work(Protocol):
 
 def unavailable(task: str) -> str | None:
     """Why the task cannot run on this computer now, or None."""
-    if task == "move-files":
+    if task in _ON_THE_DESKTOP:
         return no_file_manager() or _taken()
     app = office(task)
     if app is None:
@@ -87,19 +92,27 @@ def start(task: str, scratch: Path) -> Work:
     if why:
         raise CannotStart(why)
     try:
-        return _place_files() if task == "move-files" else _open_office_file(task, scratch)
+        return _place_files() if task in _ON_THE_DESKTOP else _open_office_file(task, scratch)
     except (OSError, subprocess.SubprocessError) as error:
         raise CannotStart(f"the starting files were not made: {error}") from error
 
 
 @contextmanager
 def without_ctrl_c() -> Iterator[None]:
-    """For putting things back: a second Ctrl+C does not cut that short."""
+    """For putting things back: a second Ctrl+C does not cut that short, nor a program started with run_whole()."""
     before = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
         yield
     finally:
         signal.signal(signal.SIGINT, before)
+
+
+_OWN_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+
+
+def run_whole(command: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Runs a helper to its end. Windows sends Ctrl+C to every program of the console but those that started in a group of their own."""
+    return subprocess.run(command, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=60, creationflags=_OWN_GROUP)
 
 
 # ---------------------------------------------------------------- the office apps
@@ -210,8 +223,7 @@ def close_file(app: App, path: Path, process: subprocess.Popen[bytes]) -> bool:
         if app.image is None:
             _end_with_children(process)
         elif process.poll() is None:
-            closed = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _CLOSE], env={**os.environ, "QA_OFFICE_FILE": str(path)},
-                                    capture_output=True, encoding="utf-8", errors="replace", timeout=60)
+            closed = run_whole(["powershell", "-NoProfile", "-NonInteractive", "-Command", _CLOSE], {**os.environ, "QA_OFFICE_FILE": str(path)})
             if closed.returncode:
                 raise subprocess.SubprocessError(closed.stderr)
         process.wait(timeout=30)
@@ -229,7 +241,7 @@ def _end_with_children(process: subprocess.Popen[bytes]) -> None:
     """soffice is a launcher: the app is its child."""
     if process.poll() is None:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, check=True)
+            run_whole(["taskkill", "/PID", str(process.pid), "/T", "/F"], dict(os.environ)).check_returncode()
         else:
             os.killpg(process.pid, signal.SIGKILL)
     process.wait(timeout=30)
@@ -415,16 +427,32 @@ def _sheet(file: zipfile.ZipFile, name: str) -> ElementTree.Element:
     return ElementTree.fromstring(file.read(posixpath.join("xl", parts[ids[name]]).lstrip("/")))
 
 
+def _shows(column: ElementTree.Element, region: str) -> bool:
+    """Whether the filter of a column shows a region: by the ticked values, or by the one or two rules of the menu's Text Filters."""
+    if ticked := column.findall(f"{_S}filters/{_S}filter"):
+        return region in {one.get("val") for one in ticked}
+    kept = []
+    for rule in column.findall(f"{_S}customFilters/{_S}customFilter"):
+        match rule.get("operator", "equal"):
+            case "equal":
+                kept.append(fnmatch.fnmatchcase(region, rule.get("val", "")))
+            case "notEqual":
+                kept.append(not fnmatch.fnmatchcase(region, rule.get("val", "")))
+            case _:  # greater or less than, in the app's own order of Chinese words: the visible rows are the judge
+                kept.append(region == REGION)
+    both = any(rules.get("and") in ("1", "true") for rules in column.findall(f"{_S}customFilters"))
+    return bool(kept) and (all if both else any)(kept)
+
+
 def _filters(sheet: ElementTree.Element) -> list[tuple[int, set[str]]]:
-    """The filtered columns of a sheet, counted from 0, each with the values that it shows."""
+    """The filtered columns of a sheet, counted from 0, each with the regions that its filter shows."""
+    regions = {row[2] for row in SALES}
     found = []
     for area in sheet.findall(f"{_S}autoFilter"):
         letters = "".join(filter(str.isalpha, area.get("ref", "").partition(":")[0]))
         first = functools.reduce(lambda number, letter: number * 26 + ord(letter) - ord("A") + 1, letters, 0) - 1
         for column in area.findall(f"{_S}filterColumn"):
-            shown = [*column.findall(f"{_S}filters/{_S}filter"),
-                     *(one for one in column.findall(f"{_S}customFilters/{_S}customFilter") if one.get("operator", "equal") == "equal")]
-            found.append((first + int(column.get("colId", "0")), {one.get("val", "") for one in shown}))
+            found.append((first + int(column.get("colId", "0")), {region for region in regions if _shows(column, region)}))
     return found
 
 
@@ -451,7 +479,7 @@ def workbook_problems(path: Path) -> list[str]:
     elif [row.values for row in source[1:] if not row.hidden] != [row for row in orders if row[2] == REGION]:
         problems.append(f"the filter of the sheet {SOURCE} does not show the rows of {REGION} alone")
     elif filters != [(COLUMNS.index(REGION_COLUMN), {REGION})]:
-        problems.append(f"the rows of the sheet {SOURCE} were not chosen with the filter menu of the column {REGION_COLUMN}: {filters}")
+        problems.append(f"the rows of the sheet {SOURCE} were not chosen with the filter menu of the column {REGION_COLUMN} alone: {filters}")
     copied = Counter(row.values for row in target if row.values != COLUMNS)
     if copied & wanted != wanted:
         problems.append(f"the sheet {TARGET} has {(copied & wanted).total()} of {wanted.total()} rows of {REGION}")
@@ -495,8 +523,9 @@ def _taken() -> str | None:
 
 def _shell_windows(then: str) -> str:
     shown = "(New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.FullName -like '*\\explorer.exe' }"
-    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", f"$ErrorActionPreference = 'Stop'; {shown} | {then}"],
-                          capture_output=True, text=True, check=True, timeout=60).stdout
+    done = run_whole(["powershell", "-NoProfile", "-NonInteractive", "-Command", f"$ErrorActionPreference = 'Stop'; {shown} | {then}"], dict(os.environ))
+    done.check_returncode()
+    return done.stdout
 
 
 def folder_windows() -> frozenset[int]:

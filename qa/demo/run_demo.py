@@ -5,7 +5,7 @@
   python3 qa/demo/run_demo.py --agents default,jiuwen,jiuwen+local       # the real desktop (see README: ask first)
 
 Items (--items, default: all of ITEMS but the voice and report ones): a demo page with a level and variant, or a control from
-qa/live (calc, form; word, excel-filter and move-files are from user reports). Every configuration
+qa/live (calc, form; those of the role report are from user reports). Every configuration
 runs every item with the same seeds: run 0 is cold, runs 1..N warm (--runs N), seed of run i =
 seeds[i % len(seeds)].
 
@@ -111,6 +111,7 @@ ITEMS = {
     "word": dict(control="word", role="report", timeout=360),
     "excel-filter": dict(control="excel-filter", role="report", timeout=360),
     "move-files": dict(control="move-files", role="report", timeout=480),
+    "move-files-model": dict(control="move-files-model", role="report", timeout=480),
 }
 MODULE = {"export.html": "export", "whiteboard.html": "whiteboard", "inbox.html": "inbox", "grid.html": "grid",
           "counter.html": "counter"}
@@ -391,9 +392,10 @@ def run_real_worker(a) -> None:
                     sys.exit(CAPABILITY_INVALID)
                 time.sleep(2)
     finally:
-        bridge.close()
-        server.close()
-        shutil.rmtree(scratch, ignore_errors=True)
+        with file_tasks.without_ctrl_c():
+            bridge.close()
+            server.close()
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def tool_gone(stderr_log: Path, agent: str) -> str | None:
@@ -1034,10 +1036,15 @@ def run_worker(cmd: list[str], cwd: Path, env: dict[str, str]) -> int:
     """The worker's exit code. Ctrl+C reaches the worker too, and it then has the time to put the desktop back."""
     worker = subprocess.Popen(cmd, cwd=cwd, env=env)
     try:
-        return worker.wait()
+        while True:
+            try:
+                return worker.wait(timeout=0.2)  # Windows shows Ctrl+C to Python only between two waits
+            except subprocess.TimeoutExpired:
+                continue
     except KeyboardInterrupt:
-        print(f"stopping; the worker closes what the run opened, for up to {PUT_BACK_S:.0f} s", file=sys.stderr, flush=True)
         with file_tasks.without_ctrl_c():
+            print(f"stopping; the worker closes what the run opened, for up to {PUT_BACK_S:.0f} s. Another Ctrl+C changes nothing",
+                  file=sys.stderr, flush=True)
             try:
                 worker.wait(timeout=PUT_BACK_S)
             except subprocess.TimeoutExpired:
