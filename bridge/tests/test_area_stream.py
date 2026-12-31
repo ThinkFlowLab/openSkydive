@@ -26,6 +26,8 @@ def test_the_app_is_read_from_the_drivers_caption():
     assert app_of(real) == "Google Chrome"
     assert app_of('OSD_POINT_CHECK [["App: Evil"]]\nWindow 0: "T", App: "Board"') == "Board"  # not the text
     assert app_of('Image 1.1\nApp: "Google Chrome".\nWindow 0: "T" (not expanded); window=0\n') == "Google Chrome"
+    assert app_of('App: "Google Chrome" (computer.app(1)).\nImage: Window 0\nTree: full') == "Google Chrome"
+    assert app_of('App: "Google Chrome" (computer.app(1)). extra') is None
     assert app_of("Window 0") is None
 
 

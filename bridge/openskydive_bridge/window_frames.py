@@ -203,7 +203,7 @@ _WINDOW_LINE = re.compile(r'^Window (\d+)(?:: "(.*)"(?=, App: )|: "(.*)")?(?:,| 
 # The driver's own lines (plan_steps): its header ``App: "X".`` alone on a line, or its window line
 # ``Window 0: "Title", App: "X"`` (plain in older drivers), at a line's start: text the window shows (its recognised
 # lines are in the same caption, quoted inside a list) is not read for it.
-_APP = re.compile(r'(?m)^(?:App: "([^"\n]+)"\.?$|Window \d+(?:: ".*")?, App: (?:"([^"\n]+)"|([^\n",]+)))')
+_APP = re.compile(r'(?m)^(?:App: "([^"\n]+)"(?: \(computer\.app\([0-9]+\)\))?\.?$|Window \d+(?:: ".*")?, App: (?:"([^"\n]+)"|([^\n",]+)))')
 
 
 def app_of(caption: str) -> str | None:
