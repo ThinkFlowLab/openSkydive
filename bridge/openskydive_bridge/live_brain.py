@@ -71,7 +71,7 @@ from .openjiuwen_shapes import AgentFailed
 from .plan_steps import LEFT_OUT
 from .read_ahead import ahead, aside, on_a_thread, read_ahead
 from .restart import NO_UNIQUE_MATCH, NOT_ALL_SEARCHED, NOT_FOUND
-from .tree_lines import MAX_DIGITS, Span, by_themselves_on, shared_role
+from .tree_lines import MAX_DIGITS, PICTURES, Span, by_themselves_on, shared_role
 from .typed_text import LINES, NOT_CONFIRMED, NOT_SELECTED, can_paste_over, entering, may_paste, pastes_slowly, quote as _quote
 from .voice_numbers import in_digits
 from .voice_proxy import proxy_for
@@ -545,7 +545,7 @@ def parts_of(content: Any) -> list[dict]:
 
 
 def text_of(parts: list[dict]) -> str:
-    return "\n".join(p["text"] for p in parts if "text" in p)
+    return PICTURES.sub("", "\n".join(p["text"] for p in parts if "text" in p))
 
 
 def request_of(text: str) -> str:

@@ -41,6 +41,7 @@ _NO_ROLE = re.compile(r"Actions|Content \d+")  # how the driver heads a column w
 _STATES = re.compile(r" \([^()]*\)$")
 _QUOTED = re.compile(r'(?<!\S)"(?:[^"\\]|\\.)*"')
 _BAR = re.compile(r" \| ")
+PICTURES = re.compile(r"\n\n\d+ image\(s\) attached as multimodal input\.$", re.M)
 
 
 Span = tuple[int, int]  # the first and the last number of a run

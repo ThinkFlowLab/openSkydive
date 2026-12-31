@@ -1460,6 +1460,23 @@ def test_a_point_click_can_change_only_the_controls(waits: int, ripple: bool, st
     assert not any(live_brain.NO_EFFECT in str(item) or live_brain.MISSED in str(item) for item in sent())
 
 
+@pytest.mark.parametrize("counted, again", [("Mugs: 0", True), ("Mugs: 1", False)])
+def test_the_line_that_tells_of_attached_pictures_is_no_answer_to_a_click(counted, again):
+    pic = png(10, 10)
+    page = "Tree: full\n1 document Shop, Document text: {}\n2 button Add a mug\n\n2 image(s) attached as multimodal input.\n\nA note."
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Add a mug", element=2)], [act(3, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Task"}]
+    history += result(ask(b, history).calls[0]["id"], page.format("Mugs: 0"), pic)
+    history += result(ask(b, history).calls[0]["id"], f"{DONE}\n{page.format(counted)}", pic)
+    assert ask(b, history).calls[0]["id"].startswith("osk_wait") is again
+
+
+def test_an_element_with_the_words_of_the_line_about_pictures_stays():
+    line = "1 image(s) attached as multimodal input."
+    tree = f"Tree: full\n{line}\n\t2 text {line}"
+    assert live_brain.text_of([{"text": f"{tree}\n\n{line}"}]) == tree
+
+
 @pytest.mark.parametrize("rejected", ["ComputerUseError: click: disabled\nEffect: none", "Not run: interrupted"])
 def test_a_key_after_a_rejected_click_gets_no_click_wait(rejected: str) -> None:
     b, history = silent_click([act(3, "key", app=1, title="Enter", key="Return")], [act(4, "apps")])

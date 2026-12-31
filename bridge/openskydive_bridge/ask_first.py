@@ -31,7 +31,7 @@ from .kept_names import read_first
 from .plan_steps import LEFT_OUT, reported_focus
 from .read_ahead import ahead
 from .refused import SaidNo, without_folders
-from .tree_lines import alike_on, pieces_on
+from .tree_lines import PICTURES, alike_on, pieces_on
 from .window_close import only_closes
 
 log = logging.getLogger(__name__)
@@ -358,7 +358,6 @@ def proved(said: str, step: Step, now: OwnRead | None, task: Task, charged: str,
 
 
 _PART = re.compile(r'^(?=(?:App: |Window \d+[^\n]*, App: ))', re.M)
-_PICTURES = re.compile(r"\n\d+ image\(s\) attached as multimodal input\.\s*\Z")  # jiuwen's own last line: no element
 _WINDOW = re.compile(r"Window (\d+)")
 _ELEMENT = re.compile(r"\s*Element (\d+)[ \t]*:")
 _NOTE = re.compile(r'[^,:]+: (?:Selected text: ""$|Secondary Actions: )')  # the driver's second line about an element
@@ -460,7 +459,7 @@ class _Part(NamedTuple):
 def _parts(text: str) -> list[_Part]:
     """What this text shows of each window."""
     found = []
-    for part in _PART.split(_PICTURES.sub("\n", text)):
+    for part in _PART.split(PICTURES.sub("", text)):
         head, tree, rest = part.partition("Tree: ")
         kind, _, body = rest.partition("\n")
         if not tree:
