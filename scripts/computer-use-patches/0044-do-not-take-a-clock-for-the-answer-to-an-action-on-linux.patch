@@ -21,13 +21,13 @@ Not covered: an application that shows the result later than 350 ms after the ac
 Systems: Linux only (os_adapter/linux); applied on all three.
 Depends on: patches 0032 and 0034. After patch 0041, whose test makes the object that hears the events by hand: it now also gets
   the key function that the real one always has.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit waits for the answer to an action by number upstream.
 Test: tests/regression/test_linux_action_reaction.py (its new tests fail without the patch, pass with it).
 
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index 79114cf..23b6d46 100644
+index 7f75995..f0a5554 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 @@ -25,6 +25,11 @@ APPLICATION_ROOT, APPLICATION = "/org/a11y/atspi/accessible/root", "org.a11y.ats
@@ -42,7 +42,7 @@ index 79114cf..23b6d46 100644
  # Chrome's page process keeps most changes back for 150 ms before it passes them on, but sends all it has at once when
  # asked what is at a point. That question only reads. It is asked three times per ANSWER_QUIET, so that a further
  # change is still heard.
-@@ -43,6 +48,7 @@ class Space(NamedTuple):
+@@ -46,6 +51,7 @@ class Space(NamedTuple):
  
  class NativeAccessibility:
      answers = None  # (when it was taken in, what reported it) since listen(); None while no action is under way
@@ -50,7 +50,7 @@ index 79114cf..23b6d46 100644
  
      def __init__(self):
          import gi
-@@ -179,8 +185,16 @@ class NativeAccessibility:
+@@ -182,8 +188,16 @@ class NativeAccessibility:
              return
          obj = event.source
          if obj is not None:
@@ -69,7 +69,7 @@ index 79114cf..23b6d46 100644
              if kind == "object:state-changed:focused":
                  key = self.native_key(obj)
                  if event.detail1:
-@@ -222,13 +236,18 @@ class NativeAccessibility:
+@@ -225,13 +239,18 @@ class NativeAccessibility:
  
      def wait_for_answer(self, obj, sent, ctx):
          """Return when obj's application has reported a change and is quiet again, or at the limit: not every
@@ -91,7 +91,7 @@ index 79114cf..23b6d46 100644
          nudge = 0 if point else end
          while (now := time.monotonic()) < until:
              ctx.check()
-@@ -238,17 +256,29 @@ class NativeAccessibility:
+@@ -241,17 +260,29 @@ class NativeAccessibility:
              self.pump()
              heard, self.answers = self.answers, []
              # Each question goes to the accessibility bus: a flood from other applications must not pass the limit.

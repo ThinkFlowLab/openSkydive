@@ -26,7 +26,7 @@ Default behaviour changed: yes, on Linux. An action by number returns later: by 
 Systems: Linux only (os_adapter/linux); applied on all three.
 Not covered: an application that changes after 350 ms (a page that loads); an application that reports changes all the
   time (a clock, a progress bar): the wait can end before the button's own change, as without this patch.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit waits for the answer to an action by number upstream.
 Test: tests/regression/test_linux_action_reaction.py (fails on the pinned commit, passes with the patch).
@@ -71,7 +71,7 @@ index 4380b88..188ac69 100644
          if click_ledger is not None and dispatch == "notDispatched" and error_code in (
              "input_unavailable", "unsupported_operation", "observation_incomplete",
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index 5a52d0b..028fd0a 100644
+index f3f0e3e..028fd0a 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 @@ -21,6 +21,14 @@ LAST_REPLIES_SECONDS = 0.5
@@ -89,25 +89,27 @@ index 5a52d0b..028fd0a 100644
  
  
  class Space(NamedTuple):
-@@ -34,6 +42,8 @@ class Space(NamedTuple):
+@@ -34,7 +42,7 @@ class Space(NamedTuple):
  
  
  class NativeAccessibility:
+-    read_events = None
 +    answers = None  # (when it was taken in, what reported it) since listen(); None while no action is under way
-+
+ 
      def __init__(self):
          import gi
- 
-@@ -168,6 +178,8 @@ class NativeAccessibility:
+@@ -170,8 +178,8 @@ class NativeAccessibility:
              return
          obj = event.source
          if obj is not None:
+-            if self.read_events is not None:
+-                self.read_events.record(self.native_key(obj), kind)
 +            if self.answers is not None and kind not in INPUT_ECHO:
 +                self.answers.append((time.monotonic(), obj))
              if kind == "object:state-changed:focused":
                  key = self.native_key(obj)
                  if event.detail1:
-@@ -195,6 +207,60 @@ class NativeAccessibility:
+@@ -199,6 +207,60 @@ class NativeAccessibility:
                  break
              loop.iteration(False)
  

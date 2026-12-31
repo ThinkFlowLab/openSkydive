@@ -124,7 +124,7 @@ class TheRealPatches(unittest.TestCase):
         self.assertFalse(script, "build.rs ran the script that downloads")
         self.assertEqual(copies, hashes, "the build checks every copy")
         # What the pinned commit's own script made of the pinned Unicode data, before the patch.
-        self.assertEqual(hashes["src/unicode_tables.rs"], "98e5738077fcca2e36b3051bd158deec6c18df08b6446020033047ea4e5bb04e")
+        self.assertEqual(hashes["src/unicode_tables.rs"], "46fc98824d4f138bfbcc08ddc284354a4fb4cb1a20452ea30fd8bfd77de9f954")
         rustc = shutil.which("rustc")
         if rustc:  # it compiles by itself: nothing is made or fetched for it
             with tempfile.TemporaryDirectory() as folder:

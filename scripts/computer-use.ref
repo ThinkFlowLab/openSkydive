@@ -4,4 +4,4 @@
 # start.sh, so that development setups move to it, and make the patches in computer-use-patches again for the new
 # commit (see its UPGRADING.md).
 repo=https://github.com/openJiuwen-ai/computer-use
-ref=0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+ref=a3792d81441a9f7e5b05254331f6542312e37bdf

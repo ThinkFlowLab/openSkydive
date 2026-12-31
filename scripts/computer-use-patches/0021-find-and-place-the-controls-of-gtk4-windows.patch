@@ -50,7 +50,7 @@ Not covered: a control that is refused and has no action of its own, such as a t
   Settings; an application's own
   clickable picture or box inside a control counts as part of it; the cost of listing the X11 windows once more was
   not measured.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: https://github.com/openJiuwen-ai/computer-use/issues/179
 Remove when: the pinned commit places GTK4 controls itself.
 
@@ -93,7 +93,7 @@ index 29569ba..ccc163d 100644
          return point, native
  
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
-index ca5daaa..b0ca6a6 100644
+index ae87e8f..cdc1227 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
 @@ -50,7 +50,7 @@ class NativeElementPointer(NativePointer):
@@ -296,7 +296,7 @@ index ca5daaa..b0ca6a6 100644
  
      def _gesture_geometry(self, operation, read, selection, ctx, *, fixed_point=None):
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index c829b05..7ed4f41 100644
+index e46380d..c753450 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 @@ -10,10 +10,21 @@ composition and route choice are not part of this adapter.
@@ -319,9 +319,9 @@ index c829b05..7ed4f41 100644
 +
 +
  class NativeAccessibility:
-     def __init__(self):
-         import gi
-@@ -31,6 +42,8 @@ class NativeAccessibility:
+     read_events = None
+ 
+@@ -33,6 +44,8 @@ class NativeAccessibility:
          # input unit validates live state and scope instead of trusting order.
          self.focus_events = OrderedDict()
          self.focus_lost = None
@@ -330,7 +330,7 @@ index c829b05..7ed4f41 100644
          self.events = (
              "object:children-changed",
              "object:property-change",
-@@ -250,18 +263,252 @@ class NativeAccessibility:
+@@ -254,18 +267,252 @@ class NativeAccessibility:
          rect = self.call(self.atspi.Component.get_extents, obj, self.atspi.CoordType.SCREEN)
          return (rect.x, rect.y, rect.width, rect.height) if rect.width > 0 and rect.height > 0 else None
  
@@ -584,7 +584,7 @@ index c829b05..7ed4f41 100644
                  bounds = (window.rect, window.frame_rect)
                  if rect and title == window.title:
                      for bound in bounds:
-@@ -269,7 +516,11 @@ class NativeAccessibility:
+@@ -273,7 +520,11 @@ class NativeAccessibility:
                              matches.append(obj)
                              break
              except self.glib.Error:
@@ -610,10 +610,10 @@ index 2ef9985..b10abcf 100644
  
  @dataclass
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-index ed7bec0..7ed8bcc 100644
+index cdb7c2d..2ccfc6c 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-@@ -318,9 +318,18 @@ class NativeExecution:
+@@ -333,9 +333,18 @@ class NativeExecution:
              self.b.ax.begin(ctx)
              self.directory.validate(target, ctx)
              obj = self.store.get(target["node"], target["surface"]).obj
@@ -670,7 +670,7 @@ index c92030e..4f38a70 100644
          )
  
 diff --git a/tests/regression/background/test_linux_click_hit_geometry.py b/tests/regression/background/test_linux_click_hit_geometry.py
-index 55dedaf..9cfea3d 100644
+index f5b07ac..eb4c3e7 100644
 --- a/tests/regression/background/test_linux_click_hit_geometry.py
 +++ b/tests/regression/background/test_linux_click_hit_geometry.py
 @@ -17,6 +17,7 @@ def click(monkeypatch):
@@ -1542,10 +1542,10 @@ index 0000000..e18e8f4
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/tests/regression/background/test_linux_intent_contracts.py b/tests/regression/background/test_linux_intent_contracts.py
-index 4c17ff3..c21b8e1 100644
+index 52d2b84..85180c4 100644
 --- a/tests/regression/background/test_linux_intent_contracts.py
 +++ b/tests/regression/background/test_linux_intent_contracts.py
-@@ -505,10 +505,14 @@ def test_empty_global_insert_needs_no_authorization_but_nonempty_key_does(runtim
+@@ -513,10 +513,14 @@ def test_empty_global_insert_needs_no_authorization_but_nonempty_key_does(runtim
  
  def test_element_locator_uses_only_original_bounds_and_freezes_result(runtime):
      from computer_use_linux.contracts.protocol import Failure, Request

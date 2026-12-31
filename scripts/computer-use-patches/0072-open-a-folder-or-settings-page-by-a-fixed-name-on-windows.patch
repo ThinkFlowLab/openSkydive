@@ -49,7 +49,7 @@ What: on Windows a folder or a Settings page opens by a fixed name.
 Default behaviour changed: yes, for opening an app too: its window is enough, the driver no longer waits for the call,
   and the read that opens it waits for its elements.
 Systems: Windows. The macOS and Linux drivers behave as before.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0071)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0071)
 Upstream: TODO
 Remove when: the pinned commit opens these places by a name.
 Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/ShellWindowTests.cs and ShellOpeningTests.cs;
@@ -59,10 +59,10 @@ Test: tests/regression/test_windows_application_directory.py; the native rules i
   tests/unit_tests/test_read_within.py and CollectionTime in IntentTests.cs for the time a read may take
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 3fdef4648e002d0bcdf40086c5b29fec370e4aba..d6969398e71f7930a71471b5f77b49549c99efaa 100644
+index 12d1808..172d631 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -234,6 +234,12 @@ class McpConnection:
+@@ -380,6 +380,12 @@ class McpConnection:
              front = arguments.pop("_front_keys")
              if name == "computer_use" and front is True:
                  meta["computer-use-front-keys"] = True
@@ -76,26 +76,47 @@ index 3fdef4648e002d0bcdf40086c5b29fec370e4aba..d6969398e71f7930a71471b5f77b4954
          if isinstance(arguments, dict) and "_forget" in arguments:
              arguments = dict(arguments)
 diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
-index 4220fb2927d90f48f3e1689ad92740da4c392ee0..f56ead827870ba2dcef6a980e48957621b433617 100644
+index 02456e2..e6ae68c 100644
 --- a/computer_use_agent/toolkit.py
 +++ b/computer_use_agent/toolkit.py
-@@ -254,8 +254,9 @@ class ComputerUseToolkit:
+@@ -588,14 +588,27 @@ class ComputerUseToolkit:
                  },
              )
              return output
 -        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste and real_keys).
 -        hidden = ("_baseline", "_agreed_paste", "_front_keys")
++        output = await self._call_mcp(name, inputs, sample_gui=name == "computer_use", dispatch=dispatch)
++        if watch and isinstance(output.data, dict):
++            advisory = self.recovery.observe(code, execution_facts(output.data))
++            if advisory:
++                reason, guidance = advisory
++                self.emit("desktop_recovery", {"reason": reason})
++                output.data["content"] += "\n\n" + guidance
++        return output
++
++    async def _call_mcp(self, name, inputs, *, sample_gui, dispatch=None):
++        # Never send user-entered values, page contents or window images to observers in browser mode.
 +        # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste, real_keys and
 +        # read_within).
 +        hidden = ("_baseline", "_agreed_paste", "_front_keys", "_read_within")
          shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
          if isinstance(shown, dict):
              shown.pop("_ask_first", None)
+-        self.emit("tool_call", {"name": name, "arguments": shown})
+-        pause = self._pause if name == "computer_use" else None
+-        if pause is not None:
++        arguments = {"kind": inputs.get("kind")} if self.config.browser else shown
++        self.emit("tool_call", {"name": name, "arguments": arguments})
++        pause = self._pause if name in ("computer_use", BROWSER_TOOL) else None
++        if pause is not None and not self.connection.turn_stopped:
+             try:
+                 advisory = await pause.wait(self.emit)
+             except asyncio.CancelledError:
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 2c25441648709fb4386a8c22bf7f13e7bc540698..a1fc70087ed4823c91c2e723d9c86ffb9a3b0ea0 100644
+index 8fa980a..b8c23d8 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -37,6 +37,7 @@ from computer_use.interaction.agent.requests import (
+@@ -39,6 +39,7 @@ from computer_use.interaction.read.presentation.element_details import captured_
  from computer_use.interaction.requests import ComputerInput
  from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
  from computer_use.native.contracts import Intent
@@ -103,7 +124,7 @@ index 2c25441648709fb4386a8c22bf7f13e7bc540698..a1fc70087ed4823c91c2e723d9c86ffb
  from computer_use.session import ask_first
  from computer_use.protocol.captures import discard_visual_text
  from computer_use.protocol.primitives import nonempty
-@@ -305,7 +306,8 @@ class Computer:
+@@ -316,7 +317,8 @@ class Computer:
          if app is not None and isinstance(selector, str):
              running = self._controller.state(app).running
              if running is not None:
@@ -114,10 +135,10 @@ index 2c25441648709fb4386a8c22bf7f13e7bc540698..a1fc70087ed4823c91c2e723d9c86ffb
                      and self._controller.interfaces.windows.application_ended(running.session, running.application)
                  ):
 diff --git a/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs b/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
-index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc9e882154 100644
+index dbba65e..9d37b71 100644
 --- a/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
 +++ b/computer_use_engine/interaction/read/accessibility/src/publication/loading.rs
-@@ -54,12 +54,19 @@ fn named_content(node: &Value) -> bool {
+@@ -55,12 +55,19 @@ fn named_content(node: &Value) -> bool {
          || nonempty(inner(node, "text", "content"))
  }
  
@@ -139,10 +160,13 @@ index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc
  }
  
  fn shell(observation: &Value) -> bool {
-@@ -223,6 +230,60 @@ fn shell(observation: &Value) -> bool {
-     true
- }
- 
+@@ -437,6 +444,61 @@ pub(crate) fn needs_visual_feedback(snapshot: &FactSnapshot) -> bool {
+             _ => false,
+         }
+     })
++
++}
++
 +/// The title bar that Windows puts on an application it shows in its own frame, and everything in it. That frame is
 +/// there before the application has drawn, and its buttons lie inside the client area.
 +fn frame_title_bar(observation: &Value) -> HashSet<&str> {
@@ -195,12 +219,10 @@ index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc
 +    items(&snapshot.facts, "unread")
 +        .iter()
 +        .any(|key| key.as_str().is_none_or(|key| !around.contains(key)))
-+}
-+
+ }
+ 
  pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
-     let observation = &snapshot.observation;
-     let [key] = items(observation, "roots") else { return false };
-@@ -239,16 +300,19 @@ pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
+@@ -455,16 +517,19 @@ pub(crate) fn window_content_unexposed(snapshot: &FactSnapshot) -> bool {
      let Some((client, [x, y, w, h])) = client else {
          return shell(observation);
      };
@@ -224,7 +246,7 @@ index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc
          {
              continue;
          }
-@@ -278,10 +342,10 @@ pub(crate) fn busy_nodes(snapshot: &FactSnapshot) -> Vec<&str> {
+@@ -497,10 +562,10 @@ pub(crate) fn busy_nodes(capture: &ReadCapture) -> Vec<&str> {
  }
  
  pub(crate) fn refreshable(snapshot: &FactSnapshot) -> bool {
@@ -237,7 +259,7 @@ index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc
          && !items(&snapshot.observation, "issues").iter().any(|issue| {
              match issue.get("state").and_then(Value::as_str) {
                  Some("timeout") => true,
-@@ -341,4 +405,70 @@ mod tests {
+@@ -608,4 +673,70 @@ mod tests {
          );
          assert!(!window_content_unexposed(&content));
      }
@@ -309,33 +331,33 @@ index 4961e6fc8a578436ac193f77e591636b6623e639..755184762da39b34b2bb9365ad4ae6bc
 +    }
  }
 diff --git a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
-index b63371ebf29f9d37784f397dab5232252735499b..785d614333d9e48c5dedc0aa15476a8c6dd766ea 100644
+index 7626fde..54e75e4 100644
 --- a/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
 +++ b/computer_use_engine/interaction/read/acquisition/facts/passes/collect_native_facts.py
-@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
- 
+@@ -10,6 +10,7 @@ from computer_use.interaction.read.acquisition.facts import tree_cache
  from computer_use.interaction.read.acquisition.facts.model import QUERY, CollectedFacts, FactProfile
+ from computer_use.native.queries import reading_foreground_tree, reading_write_result
  from computer_use.pipeline import Contract, Pass
 +from computer_use.session import read_within
  from computer_use.session.operations import current_operation_budget
  
  if TYPE_CHECKING:
-@@ -44,6 +45,9 @@ def create(*, reader: NativeReader) -> Callable[[FactProfile, Control], Awaitabl
+@@ -102,6 +103,9 @@ def create(*, reader: NativeReader) -> Callable[[FactProfile, Control], Awaitabl
                      settling_ms = min(settling_ms, hard_left)
                  if settling_ms > 0:
                      options = {**options, "settle_result_rows_ms": settling_ms}
 +        collect_ms = read_within.collect_ms()
 +        if collect_ms is not None and "nativeReadCollectionTime" in reader.port.capabilities:
 +            options = {**options, "collect_ms": collect_ms}
-         reply = await reader.port.nodes(
-             read.token,
-             target,
+         # Waiting for freshly written result rows to settle is a post-write read: the settled
+         # rows are exactly what distinguishes it from a plain window walk, so it must neither
+         # reuse a retained batch nor retain its own.
 diff --git a/computer_use_engine/interaction/read/acquisition/model.py b/computer_use_engine/interaction/read/acquisition/model.py
-index 639c8aeb2218303de43b2c9268a23ee5efcfec67..d7890298a2bfff6c04e4d1906790296d3d46314b 100644
+index 8dc28c1..f5a609d 100644
 --- a/computer_use_engine/interaction/read/acquisition/model.py
 +++ b/computer_use_engine/interaction/read/acquisition/model.py
-@@ -84,6 +84,11 @@ class Components:
-     image_precedes_tree: bool = False
+@@ -97,6 +97,11 @@ class Components:
+     attached_tree: AttachedTree | None = None
  
  
 +# How often a window may be collected for one read. Only a window this read just opened on Windows gets them all: its
@@ -347,7 +369,7 @@ index 639c8aeb2218303de43b2c9268a23ee5efcfec67..d7890298a2bfff6c04e4d1906790296d
  class ReadRunState:
      """Read-attempt state owned by the bounded acquisition loop.
 diff --git a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
-index b9918a1cb41a32cc65e08946a9632f8eb89c1979..af44d70ab5846ac2564c353eb78c931d5ff75d0c 100644
+index b9918a1..af44d70 100644
 --- a/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
 +++ b/computer_use_engine/interaction/read/acquisition/passes/classify_read_attempt.py
 @@ -16,14 +16,18 @@ from computer_use.interaction.read.acquisition.loading import (
@@ -416,18 +438,18 @@ index b9918a1cb41a32cc65e08946a9632f8eb89c1979..af44d70ab5846ac2564c353eb78c931d
      name="classify_read_attempt",
      function=classify_read_attempt,
 diff --git a/computer_use_engine/interaction/read/acquisition/pipeline.py b/computer_use_engine/interaction/read/acquisition/pipeline.py
-index 9600ef099640b808b5a0d9b1fe66e495ee792b2a..32089f64c1c7dbd6e73ca31073eb703640c49aea 100644
+index dfaeb57..54ba97c 100644
 --- a/computer_use_engine/interaction/read/acquisition/pipeline.py
 +++ b/computer_use_engine/interaction/read/acquisition/pipeline.py
-@@ -19,6 +19,7 @@ from computer_use.interaction.read.acquisition.content import prefer_earlier_bud
- from computer_use.interaction.read.acquisition.directory.service import select_surface
+@@ -21,6 +21,7 @@ from computer_use.interaction.read.acquisition.directory.service import select_s
  from computer_use.interaction.read.acquisition.helpers import window_binding
  from computer_use.interaction.read.acquisition.model import (
+     AttachedTree,
 +    MAX_ATTEMPTS,
      CollectedAttempt,
      Components,
      ReadPlan,
-@@ -409,7 +410,7 @@ class AcquisitionPipeline(Pipeline["ReadPlan", "AcquiredObservation"]):
+@@ -445,7 +446,7 @@ class AcquisitionPipeline(Pipeline["ReadPlan", "AcquiredObservation"]):
              name="AcquisitionPipeline",
              steps=[
                  WindowChoiceServiceNode("SelectObservedScope", services, discover, ReadPlan, ReadRunState),
@@ -437,10 +459,10 @@ index 9600ef099640b808b5a0d9b1fe66e495ee792b2a..32089f64c1c7dbd6e73ca31073eb7036
          )
  
 diff --git a/computer_use_engine/interaction/read/app.py b/computer_use_engine/interaction/read/app.py
-index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995ff22d365 100644
+index ecff2a6..389ba21 100644
 --- a/computer_use_engine/interaction/read/app.py
 +++ b/computer_use_engine/interaction/read/app.py
-@@ -366,6 +366,7 @@ class NativeAppReader:
+@@ -441,6 +441,7 @@ class NativeAppReader:
          installation: str | None = None,
          on_scope: Callable[[RunningApplication | WorkingWindow], None] | None = None,
          profile: SurfaceReadProfile = SurfaceReadProfile.ACCESSIBILITY,
@@ -448,7 +470,7 @@ index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995
          _control: Control | None = None,
      ) -> tuple[ApplicationInfo, DirectoryFacts]:
          """Observe the running scope associated with an application startup.
-@@ -375,6 +376,7 @@ class NativeAppReader:
+@@ -450,6 +451,7 @@ class NativeAppReader:
                  expiration.
              on_scope: Callback that retains the established running/working scope in its
                  existing owner.
@@ -456,7 +478,7 @@ index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995
              _control: Optional inherited control metadata; a subpipeline does not start a new
                  call.
          """
-@@ -383,7 +385,9 @@ class NativeAppReader:
+@@ -458,7 +460,9 @@ class NativeAppReader:
  
          control = _control or self.port.calls.control(remaining)
          return await StartupDirectoryPipeline(self).arun(
@@ -468,7 +490,7 @@ index b38d81d06551904ff7bb11786869a3776134572a..2d74900100a59d7867a3a9925eed9995
          )
  
 diff --git a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
-index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa40452d674bb 100644
+index 76eb921..b6edc7a 100644
 --- a/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
 +++ b/computer_use_engine/interaction/read/app_read/passes/remember_starting_scope.py
 @@ -7,7 +7,7 @@ from __future__ import annotations
@@ -490,7 +512,7 @@ index 76eb9215e5c2e0f7f011e49b3dd6872627714039..b6edc7a993cef816e184cbb0aa6aa404
      return value
  
 diff --git a/computer_use_engine/interaction/read/app_read/pipeline.py b/computer_use_engine/interaction/read/app_read/pipeline.py
-index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa87a1950a2 100644
+index b1a5058..c97b38e 100644
 --- a/computer_use_engine/interaction/read/app_read/pipeline.py
 +++ b/computer_use_engine/interaction/read/app_read/pipeline.py
 @@ -57,7 +57,7 @@ from computer_use.native.query.directory import (
@@ -502,7 +524,7 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa8
  from computer_use.pipeline import Contract, Effect, Pipeline, Scope, Select, Sequence
  from computer_use.pipeline.core import Node
  
-@@ -309,8 +309,10 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
+@@ -313,8 +313,10 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
              except BaseException as error:
                  # NativeUnitPipeline marks interrupted in-flight dispatches
                  # unknown. Earlier cancellation needs no pending launch.
@@ -515,7 +537,7 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa8
                  ):
                      candidates = (value.request.selector, value.application.get("path"))
                      if value.applications.get("platform") == "windows":
-@@ -329,7 +331,13 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
+@@ -333,7 +335,13 @@ class _LaunchDispatch(Node["ApplicationSelection", "ApplicationSelection"]):
              )
              if value.installation is None or receipt["dispatch"] != Dispatch.DISPATCHED.value:
                  installation = None
@@ -530,7 +552,7 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa8
          finally:
              self.children = ()
  
-@@ -367,6 +375,7 @@ class LaunchCoordinator(Pipeline["ApplicationSelection", "ApplicationSelection"]
+@@ -371,6 +379,7 @@ class LaunchCoordinator(Pipeline["ApplicationSelection", "ApplicationSelection"]
                  installation=value.installation,
                  on_scope=value.request.on_scope,
                  profile=value.request.directory_profile,
@@ -538,7 +560,7 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa8
                  _control=control,
              )
              return replace(value, application=application, directory=directory)
-@@ -440,6 +449,7 @@ class AppReadPreparationPipeline(Pipeline["ReadCall", "ApplicationSelection"]):
+@@ -444,6 +453,7 @@ class AppReadPreparationPipeline(Pipeline["ReadCall", "ApplicationSelection"]):
                  installation=selector.installation,
                  on_scope=call.request.on_scope,
                  profile=call.request.directory_profile,
@@ -547,7 +569,7 @@ index 83ae9485349ed64f52dfc45904608956a42e6f64..1b65941385c6f624fc07120eae9f8fa8
              )
              return ApplicationSelection(call, application, directory)
 diff --git a/computer_use_engine/interaction/read/app_read/startup/model.py b/computer_use_engine/interaction/read/app_read/startup/model.py
-index 0721e0296a6b1d038329bb898b586b5d322f0c53..9a620526c3bc9bd9ed70f1419628221c73a5cdea 100644
+index 0721e02..9a62052 100644
 --- a/computer_use_engine/interaction/read/app_read/startup/model.py
 +++ b/computer_use_engine/interaction/read/app_read/startup/model.py
 @@ -36,6 +36,7 @@ class StartupDirectoryState:
@@ -567,7 +589,7 @@ index 0721e0296a6b1d038329bb898b586b5d322f0c53..9a620526c3bc9bd9ed70f1419628221c
  
  @dataclass(frozen=True)
 diff --git a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
-index 79bfdd68842d015733559a5ab1658a5271e290ca..5832fa2ea590dc48f1871dca4d54e243671770dc 100644
+index 79bfdd6..5832fa2 100644
 --- a/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
 +++ b/computer_use_engine/interaction/read/app_read/startup/passes/startup_directory_gate.py
 @@ -22,6 +22,9 @@ if TYPE_CHECKING:
@@ -615,7 +637,7 @@ index 79bfdd68842d015733559a5ab1658a5271e290ca..5832fa2ea590dc48f1871dca4d54e243
      )
  
 diff --git a/computer_use_engine/interaction/read/views/source.py b/computer_use_engine/interaction/read/views/source.py
-index d7b3f54024fda71256de78c15924a1860bb703d0..b871d7fe6c5c5eea904906e52351ee715c684c37 100644
+index 8239bb2..4e3e463 100644
 --- a/computer_use_engine/interaction/read/views/source.py
 +++ b/computer_use_engine/interaction/read/views/source.py
 @@ -37,6 +37,10 @@ class WindowSource:
@@ -630,10 +652,10 @@ index d7b3f54024fda71256de78c15924a1860bb703d0..b871d7fe6c5c5eea904906e52351ee71
      def use_unselected_members(ui, request):
          return False
 diff --git a/computer_use_engine/interaction/read/views/window_collection.py b/computer_use_engine/interaction/read/views/window_collection.py
-index 72d728809ac0419fede7d49dfe6eda263a2586ca..8c8bbe3dfb2216321ffafefc89f8dd8fcec28a7d 100644
+index bf6e8ec..2ec4215 100644
 --- a/computer_use_engine/interaction/read/views/window_collection.py
 +++ b/computer_use_engine/interaction/read/views/window_collection.py
-@@ -332,7 +332,10 @@ async def collect_window_batch(reader, ui, request, directory, first, source, *,
+@@ -467,7 +467,10 @@ async def collect_window_batch(reader, ui, request, directory, first, source, *,
              and principal_error is None
              and window_anchor(ui) is None
              and identity != plan.menu_origin
@@ -646,26 +668,27 @@ index 72d728809ac0419fede7d49dfe6eda263a2586ca..8c8bbe3dfb2216321ffafefc89f8dd8f
          if initial_app_root:
              initial = False
 diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
-index 07afced8b48712e277fb548db80e6fc3b5e993ed..e5329dbd2d7cddcaee0c17758ce6c15cf5a44612 100644
+index f8005a7..204f12b 100644
 --- a/computer_use_engine/interaction/read/views/windows_content.py
 +++ b/computer_use_engine/interaction/read/views/windows_content.py
-@@ -11,6 +11,7 @@ from computer_use.diagnostics import local_failure
- from computer_use.errors import ComputerUseError, format_failure
- from computer_use.interaction.query.instances.scope import allowed, member_target
+@@ -3,7 +3,15 @@
+ """Windows-specific window collection and visible-desktop image recovery."""
+ 
  from computer_use.interaction.read.acquisition.components.support import collect_component
+-from computer_use.interaction.records import instance_state
 +from computer_use.interaction.read.acquisition.loading import window_content_unexposed
- from computer_use.interaction.read.model import AppObservation, MenuAppObservation
- from computer_use.interaction.records import instance_state, window_anchor
- from computer_use.native.contracts import Binding
-@@ -18,6 +19,7 @@ from computer_use.native.query.directory import select_surface
- from computer_use.pipeline import Contract, Effect
- from computer_use.pipeline.core import Node
- from computer_use.protocol.primitives import frozen
++from computer_use.interaction.read.model import AppObservation, MenuAppObservation
++from computer_use.interaction.records import instance_state, window_anchor
++from computer_use.native.contracts import Binding
++from computer_use.native.query.directory import select_surface
++from computer_use.pipeline import Contract, Effect
++from computer_use.pipeline.core import Node
++from computer_use.protocol.primitives import frozen
 +from computer_use.session.interfaces import WindowIdentity
  
- from .source import WindowSource
+ from .preparation import PreparedWindowSource
  
-@@ -130,6 +132,21 @@ class WindowsWindowSource(WindowSource):
+@@ -76,6 +84,21 @@ class WindowsWindowSource(PreparedWindowSource):
              and len(directory["surfaces"]) == 1
          )
  
@@ -688,11 +711,11 @@ index 07afced8b48712e277fb548db80e6fc3b5e993ed..e5329dbd2d7cddcaee0c17758ce6c15c
      def use_unselected_members(ui, request):
          return (
 diff --git a/computer_use_engine/native/port.py b/computer_use_engine/native/port.py
-index f700cda1c631b80f76e56e69e4252e293bd337f3..d90a75dda0a4e9e3518d7da56cec2589c71d3caf 100644
+index d581042..6e41452 100644
 --- a/computer_use_engine/native/port.py
 +++ b/computer_use_engine/native/port.py
-@@ -111,6 +111,7 @@ class NativePort(Protocol):
-         focused_element: bool | None = None,
+@@ -115,6 +115,7 @@ class NativePort(Protocol):
+         viewport_lookup: bool = False,
          strict_window: bool = False,
          settle_result_rows_ms: int | None = None,
 +        collect_ms: int | None = None,
@@ -700,10 +723,10 @@ index f700cda1c631b80f76e56e69e4252e293bd337f3..d90a75dda0a4e9e3518d7da56cec2589
          pass
  
 diff --git a/computer_use_engine/native/queries.py b/computer_use_engine/native/queries.py
-index 79a0c7cd0f9c87f31d4ffc784ca3b335ff40d0ee..6a9f3899b4f05e67ca211f36d3e1019cd764abb4 100644
+index 5c8d7c3..5350dc4 100644
 --- a/computer_use_engine/native/queries.py
 +++ b/computer_use_engine/native/queries.py
-@@ -83,6 +83,7 @@ class NativeNodeQuery:
+@@ -98,6 +98,7 @@ class NativeNodeQuery:
          strict_window: Windows-only collection restricted to the bound native window.
          also_nodes: Optional further nodes to start from in the same collection, after the target.
          settle_result_rows_ms: Optional macOS settling deadline measured from native collection start.
@@ -711,13 +734,13 @@ index 79a0c7cd0f9c87f31d4ffc784ca3b335ff40d0ee..6a9f3899b4f05e67ca211f36d3e1019c
      """
  
      fields: Iterable[str]
-@@ -100,3 +101,4 @@ class NativeNodeQuery:
+@@ -117,3 +118,4 @@ class NativeNodeQuery:
      strict_window: bool = False
      settle_result_rows_ms: int | None = None
      also_nodes: Iterable[str] = ()
 +    collect_ms: int | None = None
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
-index 9aca5b6c06a0041a47dd110bc77f348b26349850..84d75335887cebbb9eb1479d23ffe2fff89830ba 100644
+index 9aca5b6..84d7533 100644
 --- a/computer_use_engine/native/query/closed_apps.py
 +++ b/computer_use_engine/native/query/closed_apps.py
 @@ -29,8 +29,9 @@ if TYPE_CHECKING:
@@ -733,7 +756,7 @@ index 9aca5b6c06a0041a47dd110bc77f348b26349850..84d75335887cebbb9eb1479d23ffe2ff
  # The driver's lookups: by an exact name, ID or program, and by a part of the Start menu name.
  EXACT, PART = "nativeWindowsApplicationLookup", "nativeWindowsApplicationNamePart"
 diff --git a/computer_use_engine/native/scopes.py b/computer_use_engine/native/scopes.py
-index 844aa50cee3ad9bb50bd2ee45df18898268e9b3c..8c87ac4821499dc372351eeedc2e120f5af72441 100644
+index 844aa50..8c87ac4 100644
 --- a/computer_use_engine/native/scopes.py
 +++ b/computer_use_engine/native/scopes.py
 @@ -62,6 +62,15 @@ class QueryRootUnavailable(ComputerUseError):
@@ -753,26 +776,35 @@ index 844aa50cee3ad9bb50bd2ee45df18898268e9b3c..8c87ac4821499dc372351eeedc2e120f
      return replace(binding, node=None, capture=None)
  
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 4af420ad50f58d403ae653b41e6bc0e747be3e12..4139eefde6823649efe714152797ea0474e0bd95 100644
+index 1d11e6f..f326147 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -838,6 +838,7 @@ class ConnectionPort:
-         focused_element=None,
+@@ -417,7 +417,7 @@ class ConnectionPort:
+                 or result["platform"] != self.platform
+                 or query["kind"] == "applications" and (
+                     any(result.get(key) != query.get(key)
+-                        for key in ("path", "installation", "launchSelector", "launchNamePart"))
++                        for key in ("path", "installation", "launchSelector", "launchNamePart", "runningHint", "runningOnly"))
+                     or ("endedApplications" in result) != (query.get("includeEnded") is True)
+                 )
+             )
+@@ -904,6 +904,7 @@ class ConnectionPort:
+         viewport_lookup=False,
          strict_window=False,
          settle_result_rows_ms=None,
 +        collect_ms=None,
      ):
          """Collect unified observation facts with their separate query scope."""
  
-@@ -855,6 +856,7 @@ class ConnectionPort:
-             focused_element=focused_element,
+@@ -924,6 +925,7 @@ class ConnectionPort:
+             viewport_lookup=viewport_lookup,
              strict_window=strict_window,
              settle_result_rows_ms=settle_result_rows_ms,
 +            collect_ms=collect_ms,
          )
          payload, _ = await self._nodes_payload(
              operation, target, request, timeout_ms, decode_response=require_read_engine().open_read_envelope,
-@@ -902,6 +904,10 @@ class ConnectionPort:
+@@ -984,6 +986,10 @@ class ConnectionPort:
              if "nativeReadSeveralNodes" not in self.capabilities:
                  raise ValueError("This driver cannot read several nodes in one request")
              query["alsoNodes"] = list(request.also_nodes)
@@ -783,11 +815,47 @@ index 4af420ad50f58d403ae653b41e6bc0e747be3e12..4139eefde6823649efe714152797ea04
          if (
              request.settle_result_rows_ms is not None and self.platform == "macos"
              and "nativeResultRowSettling" in self.capabilities
+@@ -1334,6 +1340,10 @@ class ConnectionPort:
+             # OCR evidence is collected only for a read that asked for it. A
+             # driver without this capability keeps its existing capture cost.
+             parameters["visualText"] = True
++            if "nativeVisualTextConfidence" in self.capabilities:
++                parameters["visualTextConfidence"] = True
++        elif kind == "window" and max_dimension <= 2048 and use_window_frames():
++            parameters["windowFrame"] = new_ring_name()
+         if not settle_requested() and "nativeCaptureSettleOptional" in self.capabilities:
+             # Only a read that asked for it skips the wait for recent input to paint.
+             parameters["settleInput"] = False
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index 570ecf367b6c06205620fd7cdc44643d664d2e2f..fcc468dd500b332c5bf776bc6acfaff01d046342 100644
+index ab13373..7509c44 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -543,6 +543,7 @@ _inspect_queries = {
+@@ -360,6 +360,8 @@ _capture_request = obj(
+         maxDimension=number(integer=True, min=1, max=4096),
+         retainedCaptures=array(identity).optional(),
+         visualText=boolean().optional(),
++        visualTextConfidence=boolean().optional(),
++        pixelSource=boolean().optional(),
+         settleInput=boolean().optional(),
+         settleReported=boolean().optional(),
+         confirmRetainedWindow=boolean().optional(),
+@@ -536,6 +538,15 @@ _inspect_queries = {
+             "includeEnded": boolean().optional(), "windowTitle": identity.optional(),
+             "windowSummary": boolean().optional(), "launchSelector": identity.optional(),
+             "launchNamePart": identity.optional(),
++            "runningHint": identity.optional(), "runningOnly": boolean().optional(),
++        }
++    ),
++    "windowCatalogue": obj(
++        {
++            "kind": enum("windowCatalogue"),
++            "appName": identity,
++            "includeForegroundWindow": boolean().optional(),
++            "focusedProcess": number(integer=True, min=1, max=2147483647).optional(),
+         }
+     ),
+     "surfaceBatch": obj(
+@@ -593,6 +604,7 @@ _inspect_queries = {
              primaryFields=array(enum("Text.LineRanges"), min=1, max=1).optional(),
              strictWindow=boolean().optional(),
              alsoNodes=array(identity, min=1, max=255).optional(),
@@ -795,9 +863,20 @@ index 570ecf367b6c06205620fd7cdc44643d664d2e2f..fcc468dd500b332c5bf776bc6acfaff0
              poolReadMetadata=enum(True).optional(),
              poolProperties=enum(True).optional(),
              maxNodes=number(integer=True, min=1, max=2000),
+@@ -639,6 +651,10 @@ def decode_inspect_query(value):
+             raise ValueError("protocol: ended lifetimes require a full application query")
+     if "windowTitle" in result and any(key in result for key in ("path", "installation", "includeEnded")):
+         raise ValueError("protocol: window caption and application scope queries cannot be combined")
++    if "runningOnly" in result and (result["runningOnly"] is not True or len(result) != 2):
++        raise ValueError("protocol: running-only discovery cannot select installations or include other scopes")
++    if "runningHint" in result and (len(result) != 2 or result["runningHint"].startswith("/")):
++        raise ValueError("protocol: running application discovery requires a single non-path selector")
+     if ("launchSelector" in result or "launchNamePart" in result) and len(result) != 2:
+         raise ValueError("protocol: Windows launch lookup requires a single application selector")
+     if "profile" in result and "includeAccessibility" in result:
 diff --git a/computer_use_engine/session/read_within.py b/computer_use_engine/session/read_within.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b444c6ecb2e7126cc38ab376d5ffef7fd692310
+index 0000000..0b444c6
 --- /dev/null
 +++ b/computer_use_engine/session/read_within.py
 @@ -0,0 +1,66 @@
@@ -868,7 +947,7 @@ index 0000000000000000000000000000000000000000..0b444c6ecb2e7126cc38ab376d5ffef7
 +    left = left_ms()
 +    return left is None or left >= WHOLE_MS
 diff --git a/computer_use_engine/session/windows.py b/computer_use_engine/session/windows.py
-index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a8a5c4e1f 100644
+index c6ab9e3..fb9516c 100644
 --- a/computer_use_engine/session/windows.py
 +++ b/computer_use_engine/session/windows.py
 @@ -10,6 +10,7 @@ from computer_use.diagnostics import local_failure
@@ -879,7 +958,7 @@ index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a
  from computer_use.session.interfaces import (
      DirectoryMembership,
      InstanceState,
-@@ -66,6 +67,8 @@ class WindowReferences:
+@@ -67,6 +68,8 @@ class WindowReferences:
  
      def remember_application_selector(self, selector, state):
          """Reuse the first exact native instance until its lifetime ends."""
@@ -889,10 +968,10 @@ index 8676d165e941045a5003a25d9ff6b01519d5a34b..cd4da90fdd8fb11e9505932427d8339a
          previous = self._application_selectors.get(key)
          if previous is None or self.application_ended(state.session, previous):
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index e381eb6a18d778f01f0e88cb278e0b27ffad93d1..127deffef541a239eb983bb40fafc0f4c3bb8d63 100644
+index 733e48f..460fe19 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -1042,10 +1042,11 @@ class Runtime:
+@@ -1394,10 +1394,11 @@ class Runtime:
                  acknowledged.add(id(delivery))
          for state in run["deliveredObservations"]:
              observation_delivered(state)
@@ -905,7 +984,7 @@ index e381eb6a18d778f01f0e88cb278e0b27ffad93d1..127deffef541a239eb983bb40fafc0f4
          # Host-only failure metadata retains exact pending pixels for delivery feedback.
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
-@@ -1338,11 +1339,12 @@ class Runtime:
+@@ -1817,11 +1818,12 @@ class Runtime:
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
@@ -920,19 +999,70 @@ index e381eb6a18d778f01f0e88cb278e0b27ffad93d1..127deffef541a239eb983bb40fafc0f4
              try:
                  if run["cancellation"].cancelled.is_set():
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index ef829d64727fb36980bb76910d2cc123640e2a7c..2af24554fcc3cb02a5f39abdf1ce351540c3f083 100644
+index 184d146..a08b49e 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
 @@ -17,7 +17,7 @@ from computer_use.diagnostics import SDK_VERSION
  from computer_use.native.preview import latest_preview_sink
- from computer_use.protocol.primitives import trim
+ from computer_use.protocol.primitives import is_exact_type, trim
  from computer_use.protocol.schema import obj, string
 -from computer_use.session import agreed_paste, element_baseline, real_keys
 +from computer_use.session import agreed_paste, element_baseline, read_within, real_keys
  
  from mcp import types
  from mcp.server.lowlevel import Server
-@@ -159,6 +159,7 @@ class ComputerUseServer:
+@@ -29,7 +29,7 @@ from .preview import PreviewStream
+ from .preview.resources import UI_MIME, UI_URI
+ from .preview.resources import register as register_preview
+ from . import between_calls
+-from .session import ExecutionSession
++from .session import ExecutionSession, clear_tree_baselines, unsent_script
+ 
+ _input = obj(dict(title=string(min=1, max=200).optional(), code=string(min=1, max=65536)))
+ _empty = obj({})
+@@ -137,7 +137,25 @@ class ComputerUseServer:
+         async def call_tool(name, arguments):
+             if name == "computer_use_reset":
+                 _empty.parse(arguments)
+-                return types.CallToolResult.model_validate(await self.reset_session())
++                recovery = None
++                if self.session is not None:
++                    meta = self.server.request_context.meta
++                    recovery = meta.model_dump().get("computer-use-recover-request") if meta else None
++                    if recovery is not None and not is_exact_type(recovery, int):
++                        raise ValueError("Invalid interrupted request ID")
++                result = (
++                    await self.session.reset(recover_request=recovery)
++                    if self.session is not None
++                    else dict(
++                        content=[
++                            dict(
++                                type="text",
++                                text="Execution session: inactive. Capture streams: inactive.",
++                            )
++                        ]
++                    )
++                )
++                return types.CallToolResult.model_validate(result)
+             if name != "computer_use":
+                 raise ValueError("Unknown tool: " + name)
+             context = self.server.request_context
+@@ -164,7 +182,13 @@ class ComputerUseServer:
+             arguments = dict(arguments)
+             if isinstance(arguments.get("title"), str):
+                 arguments["title"] = trim(arguments["title"])
+-            args = _input.parse(arguments)
++            try:
++                args = _input.parse(arguments)
++                if not trim(args["code"]):
++                    raise ValueError("code must not be blank")
++                session = self._execution_session(context)
++            except ValueError as error:
++                return types.CallToolResult.model_validate(unsent_script(str(error)))
+             if not trim(args["code"]):
+                 raise ValueError("code must not be blank")
+             ask_first.CALL_CHORDS.set(ask_first.chords_of(metadata))
+@@ -173,6 +197,7 @@ class ComputerUseServer:
              agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
              real_keys.CALL_CHORD.set(real_keys.chord_of(metadata))
              real_keys.CALL_FRONT.set(real_keys.front_of(metadata))
@@ -941,19 +1071,59 @@ index ef829d64727fb36980bb76910d2cc123640e2a7c..2af24554fcc3cb02a5f39abdf1ce3515
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index b7cbb01c3c40425178e9f2c094007add3df99bf8..0cca3ff1d64debd42c01d8867afe5e8ce8980e1e 100644
+index 8cd5b89..8e2b655 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -15,7 +15,7 @@ from computer_use.session import ask_first
+@@ -16,12 +16,14 @@ from computer_use.session import ask_first
  from computer_use.native import driver_exec
  from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
  from computer_use.native.preview import is_preview_event
 -from computer_use.session import agreed_paste, element_baseline, real_keys
++from computer_use.protocol.primitives import is_exact_type
 +from computer_use.session import agreed_paste, element_baseline, read_within, real_keys
  from computer_use.session.operations import env_milliseconds
  
  from . import between_calls
-@@ -503,6 +503,7 @@ class ExecutionSession:
+ from .diagnostics import Journal
+ from .output import OutputBuffer, is_output
++from .progress import USER_STOP_NOTICE, ProgressHistory, cooperative_stop_notice, interruption_notice, without_delivery
+ from .worker_lifecycle import (
+     EXIT_SETTLE_SECONDS,
+     PREPARE_NATIVE_ENV,
+@@ -270,7 +272,7 @@ class ExecutionSession:
+                 code, signal, title, on_progress, activity_scope, request_id,
+             ))
+         if self._retiring is not None:
+-            return completed(execution_error("Native cleanup: pending. Code execution: not started."))
++            return completed(reject("Native cleanup: pending. Code execution: not started."))
+         if self._prestart is not None:
+             return self._track(self._after_prestart(self._prestart, code, signal, title, on_progress, activity_scope))
+         if self._idle_settings is not None and not (signal is not None and signal.is_set()):
+@@ -279,7 +281,7 @@ class ExecutionSession:
+             if exited or (self._worker is not None and self._worker.failed) or settings != self._worker_settings():
+                 # Nothing was sent to it. A worker with the current settings serves this call.
+                 resetting = self.reset("The prestarted worker no longer fits. Code execution: not started.")
+-                return self._track(self._after_reset(resetting, code, signal, title, on_progress, activity_scope))
++                return self._track(self._after_reset(resetting, None, code, signal, title, on_progress, activity_scope, request_id))
+         if self._pending is not None or self._starting:
+             return completed(reject("Another call is running. This call's code execution: not started."))
+         if signal is not None and signal.is_set():
+@@ -387,7 +389,7 @@ class ExecutionSession:
+         await asyncio.gather(asyncio.shield(prestart), return_exceptions=True)
+         return await self.execute(code, signal, title, on_progress, activity_scope=activity_scope)
+ 
+-    async def _after_reset(self, resetting, code, signal, title, on_progress, activity_scope):
++    async def _after_reset(self, resetting, previous, code, signal, title, on_progress, activity_scope, request_id):
+         result = await asyncio.shield(resetting)
+         if result.get("isError"):
+             return result if code is None else _blocked_by_reset(result, previous)
+@@ -567,11 +569,13 @@ class ExecutionSession:
+                     dict(
+                         code=code,
+                         executionId=id_,
++                        **({"clearBaselines": True} if clear_tree_baselines.get() else {}),
+                         **ask_first.message_fields(),
+                         **({"activityScope": activity_scope} if activity_scope is not None else {}),
                          **element_baseline.message_fields(),
                          **agreed_paste.message_fields(),
                          **real_keys.message_fields(),
@@ -961,8 +1131,108 @@ index b7cbb01c3c40425178e9f2c094007add3df99bf8..0cca3ff1d64debd42c01d8867afe5e8c
                          **between_calls.message_fields(),
                      ),
                  )
+@@ -875,6 +879,12 @@ class ExecutionSession:
+                         not is_output(block) for block in message["content"]
+                     ):
+                         raise ValueError("Execution process returned invalid output.")
++                    draining = self._pending.get("draining")
++                    if draining is not None:
++                        # Reset owns this reply. Acknowledge the terminal state but
++                        # never publish observations into the next worker generation.
++                        draining.set_result(message)
++                        return
+                     left = message.pop("leftover", None)
+                     left = left if isinstance(left, dict) else {}
+                     threads = left.get("threads") if type(left.get("threads")) is int else 0
+@@ -1116,26 +1126,25 @@ class ExecutionSession:
+         failed = self._end(child, stray)
+         return f"Leftover processes: {failed} could not be ended." if failed else None
+ 
+-    def reset(self, reason="Execution reset requested."):
+-        if self._resetting is not None:
+-            return asyncio.shield(self._resetting)
+-        # Once code was sent, resetting Python state cannot prove how far that
+-        # code ran. Keep that execution fact alongside any streamed receipts.
+-        pending = self._pending
+-        dispatch = (
+-            "Code dispatch: sent. Completion: unknown."
+-            if pending is not None and pending["sent"]
+-            else "Code dispatch: not sent."
+-            if pending is not None
+-            else None
+-        )
+-        self._select_preview(None)
+-        self._idle_settings = None
+-        self._generation += 1
+-        worker, self._worker = self._worker, None
+-        if worker is not None:
+-            worker.stop_startup()
+-        starting = self._start_task
++    def _cancel_write(self, pending):
++        """Give an active SDK write a bounded chance to release its input and report it."""
++        if pending is None or not pending["sent"]:
++            return None
++        if pending["evidence"] is None or not pending["evidence"].writing:
++            return None
++        if self._writer is None or self._child is None or self._child.returncode is not None:
++            return None
++        # Esc already sent the stop. A concurrent RPC cancellation still
++        # needs the same write's release and terminal evidence.
++        if not pending["userStopped"]:
++            try:
++                write_message(self._writer, {"cancelExecutionId": pending["id"]})
++            except (OSError, RuntimeError):
++                return None
++        pending["draining"] = asyncio.get_running_loop().create_future()
++        return pending["draining"]
++
++    def _terminate_worker(self):
+         child, self._child = self._child, None
+         ended = None
+         if child is not None and child.returncode is None:
+@@ -1154,6 +1163,7 @@ class ExecutionSession:
+             self._writer.close()
+             self._writer = None
+         self._reader = None
++        return ended
+ 
+     def reset(self, reason="Execution reset requested.", *, recover_request=None, cancel_running=False):
+         # A late automatic reset must not discard a different script's state.
+@@ -1174,14 +1184,14 @@ class ExecutionSession:
+         if worker is not None:
+             worker.stop_startup()
+         starting = self._start_task
+-        if draining is None:
+-            self._terminate_worker()
++        ended = self._terminate_worker() if draining is None else None
+         earlier = self._retiring if self._retiring is not None else self._exited
+         self._exited = None
+         if pending is not None:
+             pending["cleanup"]()
+ 
+         async def retire():
++            nonlocal ended
+             if draining is not None:
+                 # This wait uses part of the existing reset timeout. Preserve
+                 # the normal hard retirement barrier for an unresponsive task.
+@@ -1199,14 +1209,7 @@ class ExecutionSession:
+             late_worker, self._worker = self._worker, None
+             if late_worker is not None:
+                 late_worker.stop_startup()
+-            if late is not None and late.returncode is None:
+-                try:
+-                    _kill_group(late) if os.name != "nt" else late.kill()
+-                except ProcessLookupError:
+-                    _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
+-            if self._writer is not None:
+-                self._writer.close()
+-                self._writer = None
++            ended = self._terminate_worker() or ended
+             exited, self._exited = self._exited, None
+             if earlier is not None:
+                 await asyncio.shield(earlier)
 diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-index d82a1b304dab53983e8904507ee137a6e8fb03fe..6f138d0c17b8004121cce7b6f3f04b965c8a5d0a 100644
+index 5e5c729..d7247dd 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
 @@ -8,6 +8,13 @@ namespace ComputerUse.Windows
@@ -979,24 +1249,28 @@ index d82a1b304dab53983e8904507ee137a6e8fb03fe..6f138d0c17b8004121cce7b6f3f04b96
          static readonly string[] FollowRelations = { "RawViewChildren",
                                                       "LabeledBy",
                                                       "Selection.Selection",
-@@ -72,9 +79,11 @@ namespace ComputerUse.Windows
+@@ -79,11 +86,15 @@ namespace ComputerUse.Windows
                  break;
              case "nodes":
                  Wire.Keys(query, "kind,fields,maxNodes,maxDepth",
 -                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes");
-+                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes,collectMs");
++                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,visibleOnly,poolReadMetadata,poolProperties,observationBase");
++                if (query.ContainsKey("observationBase"))
++                    Wire.Num(query, "observationBase", 0, 9007199254740991L, true);
                  if (query.ContainsKey("strictWindow"))
                      Wire.Bool(query, "strictWindow");
+                 if (query.ContainsKey("visibleOnly"))
+                     Wire.Bool(query, "visibleOnly");
 +                if (query.ContainsKey("collectMs"))
 +                    CollectMs(query);
                  if (query.ContainsKey("poolReadMetadata"))
                      Wire.Bool(query, "poolReadMetadata");
                  if (query.ContainsKey("poolProperties"))
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322d6e55c2b 100644
+index 73d74da..e82efbd 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -448,7 +448,7 @@ namespace ComputerUse.Windows
+@@ -462,7 +462,7 @@ namespace ComputerUse.Windows
              applicationNames.Dispose();
          }
  
@@ -1006,23 +1280,22 @@ index 3c2802db4f81554fd90645bb3c9e4b38df2d5647..1f28def0a6454aa6eb852948d2841322
              var found = new List<IntPtr>();
              // Window classes are readable for every process, so an elevated
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 7912953c1d8a81deeeabd949a295b559f79dfe1c..8ef2adce6c1d11ff11d456b40339628ff84de57d 100644
+index 9bb3e7f..5939759 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1820,7 +1820,7 @@ namespace ComputerUse.Windows
+@@ -1931,6 +1931,7 @@ namespace ComputerUse.Windows
          public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
          {
              request = r;
--            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + 2500));
 +            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
              string kind = Wire.Str(query, "kind");
-             if (kind == "nodes" && Wire.Now >= until)
-                 throw new Failure("observation_unavailable",
+             // Capture used to wait *after* the list of windows was frozen.
+             // Share that input timestamp with the directory so a late popup
 diff --git a/os_adapter/windows/Sources/Read/NativeReadEvents.cs b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
-index b97174c0d09e64f65e124ec7af3d9556449f113d..ac479843967733daa47242eba3ca56cb0e3deb3e 100644
+index 92cf146..59130c3 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadEvents.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
-@@ -119,6 +119,7 @@ namespace ComputerUse.Windows
+@@ -148,6 +148,7 @@ namespace ComputerUse.Windows
          readonly NativeReadSubscription<Listener> subscriptions;
          // Only the subscription thread uses the following COM references.
          Listener listener;
@@ -1030,7 +1303,36 @@ index b97174c0d09e64f65e124ec7af3d9556449f113d..ac479843967733daa47242eba3ca56cb
          UIA.IUIAutomationElement root;
          UIA.IUIAutomation client;
          bool structure, properties, text, selection;
-@@ -152,6 +153,7 @@ namespace ComputerUse.Windows
+@@ -159,15 +160,25 @@ namespace ComputerUse.Windows
+             subscriptions = new NativeReadSubscription<Listener>(Attach, Detach);
+         }
+ 
+-        // 0: this window has no listener now, it came after the
+-        // newest input, or it reported nothing yet.
++        // Read and polled on the same serialized worker as the observation.
++        // Desktop input and window moves can race or omit UIA notifications.
++        uint? desktopInput;
++        Native.RECT desktopRect;
++
++        internal void PrimeForeground(NativeWindowRecord selected)
++        {
++            // Registration may overlap root discovery. It grants no token
++            // until Observe actually sees a fully connected listener.
++            subscriptions.Observe(selected, true);
++        }
++
+         internal double LastChange(NativeWindowRecord selected)
+         {
+             var current = subscriptions.Current(selected);
+             return current == null ? 0 : current.LastChange;
+         }
+ 
+-        internal string Observe(NativeWindowRecord selected)
++        internal string Observe(NativeWindowRecord selected, bool foreground)
+         {
+             selected.Native.Validate();
+             var active = subscriptions.Observe(selected, foreground);
+@@ -214,6 +225,7 @@ namespace ComputerUse.Windows
              {
                  selected.Native.Validate();
                  listener = new Listener();
@@ -1038,7 +1340,7 @@ index b97174c0d09e64f65e124ec7af3d9556449f113d..ac479843967733daa47242eba3ca56cb
                  client = UiaClient.Current;
                  using (UiaClient.TransactionBudget(300))
                  {
-@@ -222,58 +224,24 @@ namespace ComputerUse.Windows
+@@ -302,58 +314,24 @@ namespace ComputerUse.Windows
              // Its CCW retains the managed object for as long as COM needs it.
              var old = listener;
              old.Stop();
@@ -1110,10 +1412,10 @@ index b97174c0d09e64f65e124ec7af3d9556449f113d..ac479843967733daa47242eba3ca56cb
                  client = null;
                  structure = properties = text = selection = false;
 diff --git a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
-index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..ad8732d718e3edc2044eb0f6ccce8b8485bc0cb8 100644
+index 312063c..8c5ef6b 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
-@@ -1,10 +1,58 @@
+@@ -1,6 +1,7 @@
  // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
  
  using System;
@@ -1121,7 +1423,10 @@ index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..ad8732d718e3edc2044eb0f6ccce8b84
  using System.Threading;
  
  namespace ComputerUse.Windows
- {
+@@ -22,6 +23,50 @@ namespace ComputerUse.Windows
+         internal string Since(long version, long sequence)
+         {
+             return version >= start && version < last && last <= sequence ? current : null;
 +    // Windows refuses to remove the listener of a window that has closed. Such a
 +    // window reports nothing more and its listener is stopped, so the worker
 +    // stays: a new one would drop every element reference read so far.
@@ -1166,17 +1471,14 @@ index 268a06ec40a0755a76b8e45a285dd4bb70ea0b3c..ad8732d718e3edc2044eb0f6ccce8b84
 +            {
 +                return true;
 +            }
-+        }
-+    }
-+
-     // UIA requires serial registration/removal on one MTA. Removing an event
-     // handler can outlive the entire tree read, even with a transaction timeout.
-     // Keep only the newest request. A cold or switching listener has no token,
+         }
+     }
+ 
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index 8a3879946c8ab8cd5fa30b088e09b4a6ab2d8c3f..0ad27b164bd70c2a6831d568e1e0a106932bc96f 100644
+index 398fac4..d1c1b1c 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -21,6 +21,7 @@ namespace ComputerUse.Windows
+@@ -22,6 +22,7 @@ namespace ComputerUse.Windows
                                                        "nativeReadMetadataPoolV1",
                                                        "nativePropertyPoolV1",
                                                        "nativeReadSeveralNodes",
@@ -1184,8 +1486,18 @@ index 8a3879946c8ab8cd5fa30b088e09b4a6ab2d8c3f..0ad27b164bd70c2a6831d568e1e0a106
                                                        "nativeRelations",
                                                        "nativeNodePages",
                                                        "nativeNodeDepthBudget",
+@@ -44,7 +45,8 @@ namespace ComputerUse.Windows
+         {
+             get {
+                 return ReadCapabilities.Concat(writer == null ? new string[0] : writer.Capabilities)
+-                    .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
++                    .Concat(reader is INativeReadEventBackend
++                        ? new[] { "nativeReadEvents", "nativeReadChangePollV1" } : new string[0])
+                     .Concat(launch == null ? new string[0] : new[] { "nativeWindowsApplicationNamePart" })
+                     .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
+                     .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional", "nativeCaptureSettleReported" })
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index 2c3494cba695334842c20923d0c49295417ca5f3..e6411a9096db467a68423626c718571fd3477d52 100644
+index 2c3494c..e6411a9 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 @@ -13,6 +13,7 @@ namespace ComputerUse.Windows
@@ -1374,7 +1686,7 @@ index 2c3494cba695334842c20923d0c49295417ca5f3..e6411a9096db467a68423626c718571f
              {
                  window.Native.Validate();
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a31618023894dc531e 100644
+index ab4e381..0f09486 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 @@ -13,6 +13,7 @@ namespace ComputerUse.Windows
@@ -1401,7 +1713,7 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a316180238
                     NativeApplicationShell.Same(Executable, entry.Executable);
          }
      }
-@@ -185,6 +191,9 @@ namespace ComputerUse.Windows
+@@ -190,6 +196,9 @@ namespace ComputerUse.Windows
          internal static NativeApplicationEntry[] Find(string selector, Request request)
          {
              CheckLookup(request);
@@ -1411,7 +1723,7 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a316180238
              string path = ExecutablePath(selector);
              if (path != null)
                  return File.Exists(path) ? new[] { new NativeApplicationEntry(Path.GetFileNameWithoutExtension(path), null, path) }
-@@ -265,45 +274,75 @@ namespace ComputerUse.Windows
+@@ -270,45 +279,75 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -1514,7 +1826,7 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a316180238
          }
  
          static void OpenEntry(NativeApplicationEntry entry, Action sending)
-@@ -313,7 +352,9 @@ namespace ComputerUse.Windows
+@@ -318,7 +357,9 @@ namespace ComputerUse.Windows
              {
                  shell = Shell();
                  string target;
@@ -1527,7 +1839,7 @@ index f21941cab50b08a56c47edadf55df73d8ebf8af4..cd0745c31b3d6e692ccf09a316180238
                          throw new Failure("stale_target", "the selected Windows executable is no longer available");
 diff --git a/os_adapter/windows/Sources/Windowing/NativePlaces.cs b/os_adapter/windows/Sources/Windowing/NativePlaces.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..539f3806f075b60a448566c171cb27f3e44ba2dd
+index 0000000..539f380
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativePlaces.cs
 @@ -0,0 +1,91 @@
@@ -1624,7 +1936,7 @@ index 0000000000000000000000000000000000000000..539f3806f075b60a448566c171cb27f3
 +}
 diff --git a/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs b/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527eebc48dc
+index 0000000..1d5a26c
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeShellOpening.cs
 @@ -0,0 +1,144 @@
@@ -1773,13 +2085,22 @@ index 0000000000000000000000000000000000000000..1d5a26c3bf65ffcea37b6bba743e7527
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index f35d84db1cb89ca169fbbb37c3a842f6e25f78e1..db795bd7732f3e815e21aee4e79f7bdda249e28a 100644
+index 4b34bd6..0e58bad 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -138,6 +138,35 @@ namespace ComputerUse.Windows
+@@ -152,15 +152,35 @@ namespace ComputerUse.Windows
                  Require(threads.Count == 1 && !threads.Contains(Thread.CurrentThread.ManagedThreadId),
                          "UIA subscription lifecycle escaped its single worker");
              }
+-            int attempts = 0;
+-            using (var retry = new NativeReadSubscription<NativeWindowRecord>(
+-                (window, foreground) => ++attempts == 1 ? null : window, () => {}))
+-            {
+-                retry.Observe(first, true);
+-                Require(SpinWait.SpinUntil(() => retry.Observe(first, true) == first, 1000),
+-                        "a cold registration failure disabled all following foreground checks");
+-                Require(attempts == 2, "a healthy listener should remain attached");
+-            }
 +            ListenerRemovals();
 +            CollectionTime();
 +        }
@@ -1812,7 +2133,7 @@ index f35d84db1cb89ca169fbbb37c3a842f6e25f78e1..db795bd7732f3e815e21aee4e79f7bdd
          }
  
          static void Require(bool condition, string message)
-@@ -1708,6 +1737,7 @@ namespace ComputerUse.Windows
+@@ -1872,6 +1892,7 @@ namespace ComputerUse.Windows
              HeldDragTests.Run();
              AppHeldDragTests.Run();
              ShellWindowTests.Run();
@@ -1821,7 +2142,7 @@ index f35d84db1cb89ca169fbbb37c3a842f6e25f78e1..db795bd7732f3e815e21aee4e79f7bdd
              WindowWalkTests.Run();
              GeometryRecoveryTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index b5e280716c69bc5b53778447793cbc326c3ffb64..cb3221ad71b8c485fe0de798361ddbd068421a10 100644
+index a200400..a2fe846 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -14,6 +14,8 @@
@@ -1832,10 +2153,10 @@ index b5e280716c69bc5b53778447793cbc326c3ffb64..cb3221ad71b8c485fe0de798361ddbd0
 +    <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
-     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeForegroundInput.cs" />
 diff --git a/tests/native/windows/ShellOpeningTests.cs b/tests/native/windows/ShellOpeningTests.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..d73f7200fc21ec5ce7a4e6f81d401855bb72c1b7
+index 0000000..d73f720
 --- /dev/null
 +++ b/tests/native/windows/ShellOpeningTests.cs
 @@ -0,0 +1,168 @@
@@ -2008,7 +2329,7 @@ index 0000000000000000000000000000000000000000..d73f7200fc21ec5ce7a4e6f81d401855
 +    }
 +}
 diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
-index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720df46035b4 100644
+index 9741c9f..dac0066 100644
 --- a/tests/native/windows/ShellWindowTests.cs
 +++ b/tests/native/windows/ShellWindowTests.cs
 @@ -1,6 +1,7 @@
@@ -2052,7 +2373,7 @@ index 9741c9fe644e7d85e9d26dc99fe2610177a90718..dac00668cfbb3b542c6d79a3cca9720d
          static void Role(string expected, string name, uint pid, bool icons, bool empty)
 diff --git a/tests/regression/test_opening_reads_a_window_once.py b/tests/regression/test_opening_reads_a_window_once.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad923c77b74ae888a05faf71e3a7069c29952512
+index 0000000..ad923c7
 --- /dev/null
 +++ b/tests/regression/test_opening_reads_a_window_once.py
 @@ -0,0 +1,123 @@
@@ -2180,7 +2501,7 @@ index 0000000000000000000000000000000000000000..ad923c77b74ae888a05faf71e3a7069c
 +def test_any_other_read_repeats_once_at_most(frame_first, case):
 +    assert reads_until(None, **case) == 2
 diff --git a/tests/regression/test_windows_application_directory.py b/tests/regression/test_windows_application_directory.py
-index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b9165f96244 100644
+index ae3f2fc..ce52f9b 100644
 --- a/tests/regression/test_windows_application_directory.py
 +++ b/tests/regression/test_windows_application_directory.py
 @@ -2,6 +2,7 @@
@@ -2301,7 +2622,7 @@ index ae3f2fc3eccbac4d571ea22cdeb8d425e00aa814..ce52f9b33f81d1696723f1bc33233b91
      class IntegerSubclass(int):
          pass
 diff --git a/tests/unit_tests/test_linux_startup_elements.py b/tests/unit_tests/test_linux_startup_elements.py
-index f64b77349693bedf08c0f142bcc80b618c36fd9c..d40795db1ca7f86d135af5606eefe18076511f74 100644
+index f64b773..d40795d 100644
 --- a/tests/unit_tests/test_linux_startup_elements.py
 +++ b/tests/unit_tests/test_linux_startup_elements.py
 @@ -1,7 +1,7 @@
@@ -2386,7 +2707,7 @@ index f64b77349693bedf08c0f142bcc80b618c36fd9c..d40795db1ca7f86d135af5606eefe180
      (listing(True, False), {}),  # one of its windows can be read
 diff --git a/tests/unit_tests/test_read_within.py b/tests/unit_tests/test_read_within.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..700c7b47b3d091a5060e127495e87371a1f4c22b
+index 0000000..ed7e0ca
 --- /dev/null
 +++ b/tests/unit_tests/test_read_within.py
 @@ -0,0 +1,144 @@
@@ -2429,7 +2750,7 @@ index 0000000000000000000000000000000000000000..700c7b47b3d091a5060e127495e87371
 +
 +    port = SimpleNamespace(platform="windows", capabilities=capabilities, nodes=nodes)
 +    read = SimpleNamespace(remaining=lambda: 9000, token="t")
-+    request = SimpleNamespace(read=read, query_remaining=None, settle_result_rows=False, max_nodes=2000, scope_kind="window")
++    request = SimpleNamespace(children_page=None, relation_page=None, strict_window=True, read=read, query_remaining=None, settle_result_rows=False, max_nodes=2000, scope_kind="window")
 +    plan = SimpleNamespace(scope=SimpleNamespace(request=request, target="w"), options={}, fields=[], max_depth=9)
 +    pass_ = create(reader=SimpleNamespace(port=port))
 +    try:
@@ -2519,7 +2840,7 @@ index 0000000000000000000000000000000000000000..700c7b47b3d091a5060e127495e87371
 +        host = ComputerUseServer()
 +        try:
 +            async with create_connected_server_and_client_session(host.server) as client:
-+                connection = object.__new__(McpConnection)
++                connection = McpConnection(None)
 +                connection.session, connection._active, connection._needs_reset = client, None, False
 +
 +                async def left(**more):

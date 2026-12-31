@@ -15,14 +15,14 @@ Pasting: the driver's own Ctrl+V arrived as a plain v in that case. It is refuse
 Limits: Alt+Up no longer closes an open combo box of Windows, which read Alt from the message while it had captured the mouse.
 Default behaviour changed: yes, as above. What did not work fails instead of saying that it was sent.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0065)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0065)
 Upstream: TODO
 Remove when: the driver itself refuses a shortcut whose modifiers it cannot set.
 Test: tests/native/windows (WindowKeyboardTests, WindowPasteTests). DirectedPair, which asks for the decision, is not in that
   project: openSkydive's qa/live/browser_keys.py fails on a Windows desktop without that call.
 
 diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
-index 32cac9a..1cd31b4 100644
+index ea8a176..8c56162 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 @@ -28,7 +28,6 @@ namespace ComputerUse.Windows
@@ -125,7 +125,7 @@ index 32cac9a..1cd31b4 100644
          }
  
          int StateKey { get { return wheel ? 0 : key ? value : value == 16 ? 4 : value; } }
-@@ -928,7 +889,11 @@ namespace ComputerUse.Windows
+@@ -935,7 +896,11 @@ namespace ComputerUse.Windows
                  }
                  PrepareState(first, end, limit);
                  Validate();
@@ -138,7 +138,7 @@ index 32cac9a..1cd31b4 100644
                  if (TakenOver) throw new InputTakenOver();
                  timeout = limit.Remaining(NativeDragSession.Uptime, timeout);
                  if (end) closed = true; // never retry an uncertain KEYUP
-@@ -1113,7 +1078,6 @@ namespace ComputerUse.Windows
+@@ -1120,7 +1085,6 @@ namespace ComputerUse.Windows
                  {
                      try
                      {

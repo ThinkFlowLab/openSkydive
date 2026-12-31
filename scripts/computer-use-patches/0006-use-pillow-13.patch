@@ -4,7 +4,7 @@ What: the driver uses Pillow 13. The package allowed Pillow 12.3 only, and the L
 Default behaviour changed: no. The driver uses none of what Pillow 12 and 13 removed. Pillow 13 needs Python 3.11, as
   the driver already does.
 Systems: pyproject.toml on all three; os_adapter/linux on Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits allow Pillow 13 upstream, on Linux too.
 
@@ -32,7 +32,7 @@ index b8d96db..242216d 100644
 -Pillow==11.3.0
 +Pillow==13.0.0
 diff --git a/pyproject.toml b/pyproject.toml
-index 28fc11c..ed33da0 100644
+index 117e831..1abae00 100644
 --- a/pyproject.toml
 +++ b/pyproject.toml
 @@ -2,7 +2,7 @@

@@ -19,16 +19,24 @@ What: on Windows an app that was closed opens again by its name. A name stays bo
   have a window on another virtual desktop is not called closed, also when no listing has shown that window.
 Default behaviour changed: yes, on Windows only.
 Systems: Windows. The macOS and Linux drivers and what a read there says are unchanged.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0058)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0058)
 Upstream: TODO
 Remove when: the pinned commit reports ended applications on Windows.
 Test: tests/regression/test_windows_closed_apps.py; the native rules in tests/native/windows/ApplicationEndTests.cs
 
 diff --git a/computer_use_engine/interaction/application_reopen.py b/computer_use_engine/interaction/application_reopen.py
-index 885d2acc18f91c995a29db765a9fd66b7c0fcff5..d3f0d102c176b416b03258864da8a5b8b5b9c147 100644
+index 0a4061f..fc1531c 100644
 --- a/computer_use_engine/interaction/application_reopen.py
 +++ b/computer_use_engine/interaction/application_reopen.py
-@@ -19,6 +19,14 @@ from computer_use.session.results import action_result
+@@ -3,6 +3,7 @@
+ """One background lifecycle request on the retained application and its bounded read suffix."""
+ 
+ import asyncio
++from contextlib import nullcontext
+ import time
+ 
+ from computer_use.diagnostics import local_failure
+@@ -21,6 +22,14 @@ from computer_use.session.results import action_result
  from computer_use.session.surface_content import content_kind
  
  APP_REOPEN_HINT = "To request a window from this running application in the background, call app.reopen()."
@@ -43,7 +51,7 @@ index 885d2acc18f91c995a29db765a9fd66b7c0fcff5..d3f0d102c176b416b03258864da8a5b8
  ONLY_DESKTOP = "only the desktop and taskbar, no folder window"
  ONLY_DESKTOP_HINT = (
      "Only the desktop and taskbar are open, no folder window. "
-@@ -56,6 +64,10 @@ def has_working_window(directory):
+@@ -58,6 +67,10 @@ def has_working_window(directory):
  
  def can_reopen_application(controller, directory):
      """Use completeness of window roots independently of gaps in attached menu content."""
@@ -54,7 +62,7 @@ index 885d2acc18f91c995a29db765a9fd66b7c0fcff5..d3f0d102c176b416b03258864da8a5b8
      return (
          "nativeBackgroundApplicationReopen" in controller.transport.capabilities
          and not has_working_window(directory)
-@@ -63,6 +75,11 @@ def can_reopen_application(controller, directory):
+@@ -65,6 +78,11 @@ def can_reopen_application(controller, directory):
      )
  
  
@@ -67,7 +75,7 @@ index 885d2acc18f91c995a29db765a9fd66b7c0fcff5..d3f0d102c176b416b03258864da8a5b8
      """Give the retained process time to publish its window inside the original call."""
      directory, _ = await resolve(controller, ui, "tree", allow_startup=False)
 diff --git a/computer_use_engine/interaction/read/views/application_view.py b/computer_use_engine/interaction/read/views/application_view.py
-index 88a55e0ff70121933b34a46c6bbebb6c2d6d2602..03fb48394802a89f2e4733eb2830ed5914208b07 100644
+index e0fab41..ca91bca 100644
 --- a/computer_use_engine/interaction/read/views/application_view.py
 +++ b/computer_use_engine/interaction/read/views/application_view.py
 @@ -6,7 +6,7 @@ from __future__ import annotations
@@ -89,10 +97,10 @@ index 88a55e0ff70121933b34a46c6bbebb6c2d6d2602..03fb48394802a89f2e4733eb2830ed59
              lines.append(related_window_summary(related, directory, instance.windows))
          if isinstance(launch, Mapping) and "detail" in launch:
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index af84943b0c899911a43c3f71c1430a2f5d6962e1..98d3df70df2b62cd27a2a7a91d23becf9c0b3d38 100644
+index dbffbf2..5c38266 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -94,6 +94,7 @@ _schemas = {
+@@ -109,6 +109,7 @@ _schemas = {
              }), max=512),
              rootDiscoveryComplete=boolean(),
              onlyDesktop=boolean().optional(),
@@ -100,7 +108,7 @@ index af84943b0c899911a43c3f71c1430a2f5d6962e1..98d3df70df2b62cd27a2a7a91d23becf
              endedWindows=array(
                  obj({"window": identity, "instance": identity, "surface": identity}), max=4096
              ).optional(),
-@@ -225,10 +226,13 @@ def decode_directory(value):
+@@ -240,10 +241,13 @@ def decode_directory(value):
              raise ValueError("protocol: duplicate application lifetime")
          if "endedApplications" in result:
              ended = result["endedApplications"]
@@ -118,7 +126,7 @@ index af84943b0c899911a43c3f71c1430a2f5d6962e1..98d3df70df2b62cd27a2a7a91d23becf
              if not valid_instances or len(set(ended)) != len(ended) or set(ended).intersection(identifiers):
                  raise ValueError("protocol: conflicting ended application lifetime")
          if "windowTitle" in result:
-@@ -273,6 +277,8 @@ def decode_directory(value):
+@@ -288,6 +292,8 @@ def decode_directory(value):
                  raise ValueError("protocol: duplicate application root identity")
      else:
          entries = result["surfaces"]
@@ -128,10 +136,10 @@ index af84943b0c899911a43c3f71c1430a2f5d6962e1..98d3df70df2b62cd27a2a7a91d23becf
              values = [item[key] for item in entries]
              if len(set(values)) != len(values):
 diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
-index 33d166be9b348e6a34b3778654aa646a7b36174a..651f29943832f9e88933f635090a0bc0cf276210 100644
+index 36c0ef7..e2100e0 100644
 --- a/computer_use_engine/protocol/records.py
 +++ b/computer_use_engine/protocol/records.py
-@@ -228,6 +228,12 @@ macOS and Windows endedWindows carries positive native/process end evidence inde
+@@ -230,6 +230,12 @@ macOS and Windows endedWindows carries positive native/process end evidence inde
  of visible catalogue completeness; a hidden window's absence is not its end.
  onlyDesktop on a Windows summary or surface directory: the application shows the
  desktop or the taskbar while no folder window exists.
@@ -145,11 +153,11 @@ index 33d166be9b348e6a34b3778654aa646a7b36174a..651f29943832f9e88933f635090a0bc0
  """
  
 diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-index d7eaf89a067f9f4609775769b26daf581c0216e7..d82a1b304dab53983e8904507ee137a6e8fb03fe 100644
+index 62ac7a9..5e5c729 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-@@ -43,9 +43,14 @@ namespace ComputerUse.Windows
-                 Wire.Str(query, "appName");
+@@ -45,9 +45,14 @@ namespace ComputerUse.Windows
+                     Wire.Bool(query, "includeForegroundWindow");
                  break;
              case "applications":
 -                Wire.Keys(query, "kind", "windowTitle,launchSelector,launchNamePart,installation,windowSummary");
@@ -166,10 +174,10 @@ index d7eaf89a067f9f4609775769b26daf581c0216e7..d82a1b304dab53983e8904507ee137a6
                      throw new Failure("invalid_request", "windowTitle exceeds the Win32 caption query limit");
                  if (query.ContainsKey("windowSummary") && !Wire.Bool(query, "windowSummary"))
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38df2d5647 100644
+index dd237f7..73d74da 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -142,10 +142,14 @@ namespace ComputerUse.Windows
+@@ -143,10 +143,14 @@ namespace ComputerUse.Windows
                  .ToArray();
          }
  
@@ -186,7 +194,7 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38
                  var item = Wire.Object(raw);
                  var handle = new IntPtr(Convert.ToInt64(item["handle"]));
                  var w = new Window { Handle = handle,
-@@ -156,22 +160,31 @@ namespace ComputerUse.Windows
+@@ -157,22 +161,31 @@ namespace ComputerUse.Windows
                                       Scope = (string)item["surface"],
                                       Selector = (string)item["instance"],
                                       Name = (string)item["name"] };
@@ -225,7 +233,7 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38
                  windows[handle] = entry;
                  surfaces[w.Scope] = entry;
                  RememberApplication(ApplicationKey(w, entry.ApplicationIdentifier), entry.Application);
-@@ -366,6 +379,7 @@ namespace ComputerUse.Windows
+@@ -380,6 +393,7 @@ namespace ComputerUse.Windows
                  try
                  {
                      windows[h].Native.Validate();
@@ -233,7 +241,7 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38
                  }
                  catch (NativeWindowEnded)
                  {
-@@ -513,8 +527,7 @@ namespace ComputerUse.Windows
+@@ -527,8 +541,7 @@ namespace ComputerUse.Windows
                  r.Check();
                  try { window.Validate(); }
                  catch (NativeWindowEnded) { continue; }
@@ -243,7 +251,7 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38
                  // Taskbar style and ownership indicate a preference for the
                  // ordinary document. A tool may itself be the working window.
                  bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
-@@ -543,6 +556,95 @@ namespace ComputerUse.Windows
+@@ -557,6 +570,95 @@ namespace ComputerUse.Windows
                  "the retained application has no restorable window or independent background reopen endpoint");
          }
  
@@ -340,10 +348,10 @@ index 7ad4739ea28d0033006513a6ec5a24d37c9861bf..3c2802db4f81554fd90645bb3c9e4b38
          {
              return endedWindows.Where(item => item.Application == application)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 764dd786bb9aa48c57d1fb89b901d265a2726425..7912953c1d8a81deeeabd949a295b559f79dfe1c 100644
+index ae906d1..9bb3e7f 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1668,6 +1668,8 @@ namespace ComputerUse.Windows
+@@ -1773,6 +1773,8 @@ namespace ComputerUse.Windows
                          query.ContainsKey("windowSummary") && catalogue.NativeProcessNames != null));
                  if (catalogue.NativeProcessNames != null)
                      result["nativeProcessNames"] = catalogue.NativeProcessNames;
@@ -352,7 +360,7 @@ index 764dd786bb9aa48c57d1fb89b901d265a2726425..7912953c1d8a81deeeabd949a295b559
                  return result;
              }
  
-@@ -1795,7 +1797,8 @@ namespace ComputerUse.Windows
+@@ -1906,7 +1908,8 @@ namespace ComputerUse.Windows
              }
  
              var ended = store.EndedWindows(application);
@@ -362,7 +370,7 @@ index 764dd786bb9aa48c57d1fb89b901d265a2726425..7912953c1d8a81deeeabd949a295b559
                  throw new Failure("stale_target", "the observed running application no longer has an available window");
              var directory = Wire.Obj("kind", kind, "session", session, "platform", "windows", "observed", Stamp(start),
                              "rootDiscoveryComplete", notes.Count == 0 && rows.Cast<Dictionary<string, object>>()
-@@ -1810,6 +1813,7 @@ namespace ComputerUse.Windows
+@@ -1921,6 +1924,7 @@ namespace ComputerUse.Windows
                                       "attribute", null, "writeStatus", null),
                              "surfaces", rows, "endedWindows", ended);
              if (NativeReadStore.OnlyDesktop(entries)) directory["onlyDesktop"] = true;
@@ -371,10 +379,10 @@ index 764dd786bb9aa48c57d1fb89b901d265a2726425..7912953c1d8a81deeeabd949a295b559
          }
  
 diff --git a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
-index d5a0bbdbcceb35a2b0ef6bbe09c28a01c74c5002..6db45ea85ef7bf473d0dcab1ff6a5d0cf9bf8afc 100644
+index b9454d0..2792d0e 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
-@@ -55,6 +55,7 @@ namespace ComputerUse.Windows
+@@ -56,6 +56,7 @@ namespace ComputerUse.Windows
          readonly Dictionary<string, Dictionary<string, object>> windows =
              new Dictionary<string, Dictionary<string, object>>();
          readonly Dictionary<string, long> generations = new Dictionary<string, long>();
@@ -382,7 +390,7 @@ index d5a0bbdbcceb35a2b0ef6bbe09c28a01c74c5002..6db45ea85ef7bf473d0dcab1ff6a5d0c
          readonly NativePointerCaptures captures = new NativePointerCaptures();
          readonly HashSet<string> completedReads = new HashSet<string>();
          readonly Queue<string> completedOrder = new Queue<string>();
-@@ -199,6 +200,7 @@ namespace ComputerUse.Windows
+@@ -202,6 +203,7 @@ namespace ComputerUse.Windows
              foreach (string id in windows.Keys.ToArray())
                  if (!Valid(windows[id], generations[id]))
                  {
@@ -390,7 +398,7 @@ index d5a0bbdbcceb35a2b0ef6bbe09c28a01c74c5002..6db45ea85ef7bf473d0dcab1ff6a5d0c
                      ForgetWindow(id);
                  }
              child = createChild();
-@@ -206,6 +208,7 @@ namespace ComputerUse.Windows
+@@ -210,6 +212,7 @@ namespace ComputerUse.Windows
              try
              {
                  child.Send(Wire.Obj("session", session, "heldPipe", heldBridge.Name, "windows", windows.Values.ToArray(),
@@ -398,7 +406,7 @@ index d5a0bbdbcceb35a2b0ef6bbe09c28a01c74c5002..6db45ea85ef7bf473d0dcab1ff6a5d0c
                                      "captures", captures.Checkpoints(CaptureScopeRetained)));
                  var ready = Receive(request, Wire.Now + 5000);
                  if (!ready.ContainsKey("ready") || !Equals(ready["ready"], true))
-@@ -298,10 +301,22 @@ namespace ComputerUse.Windows
+@@ -302,10 +305,22 @@ namespace ComputerUse.Windows
                  // has since been reused. Never import it into a fresh worker.
                  if (!Valid(item, generation))
                  {
@@ -422,7 +430,7 @@ index d5a0bbdbcceb35a2b0ef6bbe09c28a01c74c5002..6db45ea85ef7bf473d0dcab1ff6a5d0c
                  {
                      windows[id] = item;
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index 71852e1d1d145a40628eca3f5de658a7df16eb1c..8a3879946c8ab8cd5fa30b088e09b4a6ab2d8c3f 100644
+index 62ce7e5..398fac4 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 @@ -11,7 +11,7 @@ namespace ComputerUse.Windows
@@ -434,7 +442,7 @@ index 71852e1d1d145a40628eca3f5de658a7df16eb1c..8a3879946c8ab8cd5fa30b088e09b4a6
                                                        "requestDedup",
                                                        "nativeOperations",
                                                        "nativeDirectory",
-@@ -35,7 +35,8 @@ namespace ComputerUse.Windows
+@@ -37,7 +37,8 @@ namespace ComputerUse.Windows
                                                        "nativeWindowContent",
                                                        "nativeRawNodeMetadata",
                                                        "nativeObservationScopes",
@@ -445,7 +453,7 @@ index 71852e1d1d145a40628eca3f5de658a7df16eb1c..8a3879946c8ab8cd5fa30b088e09b4a6
          public string[] Capabilities
          {
 diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
-index 5e2deee9fc92b02dc97b16efb7a3dc63d2e25090..a1036681adf68793192e952556c55b8f35cc1726 100644
+index ae722cc..40de19f 100644
 --- a/os_adapter/windows/Sources/Runtime/Program.cs
 +++ b/os_adapter/windows/Sources/Runtime/Program.cs
 @@ -14,12 +14,13 @@ namespace ComputerUse.Windows
@@ -463,7 +471,7 @@ index 5e2deee9fc92b02dc97b16efb7a3dc63d2e25090..a1036681adf68793192e952556c55b8f
              workerStore = reader.Store;
              var captures = new NativePointerCaptures();
              foreach (object raw in capturesCheckpoint)
-@@ -74,6 +75,7 @@ namespace ComputerUse.Windows
+@@ -75,6 +76,7 @@ namespace ComputerUse.Windows
                      var bootstrap = Wire.Object(Wire.Serializer().DeserializeObject(line));
                      heldDrag = new NativeDragProxy(Wire.Str(bootstrap, "heldPipe"), Wire.Str(bootstrap, "session"));
                      checkpoint = Wire.Array(bootstrap["windows"]);
@@ -473,7 +481,7 @@ index 5e2deee9fc92b02dc97b16efb7a3dc63d2e25090..a1036681adf68793192e952556c55b8f
                      Console.Out.Flush();
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3d76ad8eb3e8676174eb11a6fe52bcc4e825e4d
+index 0000000..f3d76ad
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationEnd.cs
 @@ -0,0 +1,64 @@
@@ -543,7 +551,7 @@ index 0000000000000000000000000000000000000000..f3d76ad8eb3e8676174eb11a6fe52bcc
 +}
 diff --git a/os_adapter/windows/Sources/Windowing/NativeEndedWindows.cs b/os_adapter/windows/Sources/Windowing/NativeEndedWindows.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..51160f3ce21ce61c51df80aaf6017c7c70a164f7
+index 0000000..51160f3
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeEndedWindows.cs
 @@ -0,0 +1,35 @@
@@ -584,7 +592,7 @@ index 0000000000000000000000000000000000000000..51160f3ce21ce61c51df80aaf6017c7c
 +}
 diff --git a/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs b/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b491aadf433666b33fb5e5f502271b2835345970
+index 0000000..b491aad
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeVirtualDesktop.cs
 @@ -0,0 +1,54 @@
@@ -644,7 +652,7 @@ index 0000000000000000000000000000000000000000..b491aadf433666b33fb5e5f502271b28
 +}
 diff --git a/tests/native/windows/ApplicationEndTests.cs b/tests/native/windows/ApplicationEndTests.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e1cdbad80da6b407d67aa848f0f6a850d99dd6be
+index 0000000..e1cdbad
 --- /dev/null
 +++ b/tests/native/windows/ApplicationEndTests.cs
 @@ -0,0 +1,103 @@
@@ -752,10 +760,10 @@ index 0000000000000000000000000000000000000000..e1cdbad80da6b407d67aa848f0f6a850
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index a8fb1ddd388b649cf3273b92ba34c2ffaeffd3ee..73957f6b1e9537dd0d6709d00c562c39c1b2c282 100644
+index cf2b831..7d8c6c6 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1587,6 +1587,7 @@ namespace ComputerUse.Windows
+@@ -1857,6 +1857,7 @@ namespace ComputerUse.Windows
              WindowWalkTests.Run();
              GeometryRecoveryTests.Run();
              WindowLifetimeTests.Run();
@@ -764,7 +772,7 @@ index a8fb1ddd388b649cf3273b92ba34c2ffaeffd3ee..73957f6b1e9537dd0d6709d00c562c39
              PreviewHandoff.Check(true);
              PreviewHandoff.Check(false, false);
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 5aba58263687900d49bb14b05ddb42887d0456f6..053a6a1f7dfa7c9785c567e70fe572c2ac998567 100644
+index 295a970..a3bd604 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -10,6 +10,8 @@
@@ -778,7 +786,7 @@ index 5aba58263687900d49bb14b05ddb42887d0456f6..053a6a1f7dfa7c9785c567e70fe572c2
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
 diff --git a/tests/regression/test_windows_closed_apps.py b/tests/regression/test_windows_closed_apps.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..be2d2e220d939dea26d38200b66d4c94406d5af5
+index 0000000..be2d2e2
 --- /dev/null
 +++ b/tests/regression/test_windows_closed_apps.py
 @@ -0,0 +1,192 @@

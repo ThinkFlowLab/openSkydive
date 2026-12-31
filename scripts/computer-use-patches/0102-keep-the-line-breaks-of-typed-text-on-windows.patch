@@ -13,7 +13,7 @@ Not covered: the editor's limit on the length of its text does not stop a break.
   window class nor by the system's class number keeps the old behaviour.
 Default behaviour changed: yes, line breaks in typed text now arrive in rich text editors.
 Systems: Windows only (C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0101)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0101)
 Upstream: TODO
 Remove when: the pinned commit keeps the line breaks of typed text in Notepad.
 Test: tests/native/windows/WindowKeyboardTests.cs (RichEditorLineBreaks)
@@ -104,10 +104,10 @@ index 745d3e0..bb7960a 100644
                  if (cleanup != null) effects.Add(Effect("cleanup", "keyboard", (key ?? packet).UpMessage == 0x105 ? "WM_SYSKEYUP" : "WM_KEYUP", cleanup));
                  if (navigation != null && navigation.FocusReturn != null) effects.Add(navigation.FocusReturn);
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index b922884..079cf0c 100644
+index 7703c3b..1c8c815 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-@@ -920,7 +920,19 @@ namespace ComputerUse.Windows
+@@ -967,7 +967,19 @@ namespace ComputerUse.Windows
                  currentRequest = request;
              }
  
@@ -128,7 +128,7 @@ index b922884..079cf0c 100644
              {
                  // WM_UNICHAR + UNICODE_NOCHAR queries the protocol without
                  // editing the control. Never spend the last send budget on it.
-@@ -1087,6 +1099,16 @@ namespace ComputerUse.Windows
+@@ -1134,6 +1146,16 @@ namespace ComputerUse.Windows
                      if (queuedText) Native.NoteVisualInput();
                      return;
                  }

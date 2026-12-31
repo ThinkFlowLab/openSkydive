@@ -6,25 +6,25 @@ What: on Windows the first picture of a window comes sooner. The helper process 
   Not measured on its own.
 Default behaviour changed: the helper process also runs when no picture is taken. It captures nothing until it is asked.
 Systems: Windows (native C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0098)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0098)
 Upstream: TODO
 Remove when: the pinned commit starts its capture helper before the first picture.
 Test: tests/native/windows/CaptureWorkerTests.cs
 
 diff --git a/os_adapter/windows/Sources/Capture/NativeCapture.cs b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-index 3356052..841a679 100644
+index efa6dff..eb23dba 100644
 --- a/os_adapter/windows/Sources/Capture/NativeCapture.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-@@ -24,6 +24,7 @@ namespace ComputerUse.Windows
+@@ -25,6 +25,7 @@ namespace ComputerUse.Windows
              this.store = store;
              desktopScope = session + ":desktop";
              this.captures = captures;
 +            worker.Prepare();
          }
- 
-         static void Check(Request r)
+         internal void Attach(FrameStreamHost host)
+         {
 diff --git a/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs b/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
-index ca99540..be997bc 100644
+index 359daf9..64ac533 100644
 --- a/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeCaptureWorker.cs
 @@ -2,6 +2,7 @@
@@ -94,7 +94,7 @@ index ca99540..be997bc 100644
              var previous = worker;
              worker = null;
              if (previous == null)
-@@ -42,6 +88,7 @@ namespace ComputerUse.Windows
+@@ -43,6 +89,7 @@ namespace ComputerUse.Windows
                  try
                  {
                      double deadline = Math.Min(request.Deadline, Wire.Now + budgetMs);
@@ -103,10 +103,10 @@ index ca99540..be997bc 100644
                          worker = create();
                      var message = new Dictionary<string, object>(parameters);
 diff --git a/os_adapter/windows/Workers/Capture/Program.cs b/os_adapter/windows/Workers/Capture/Program.cs
-index 887f87a..30678b0 100644
+index 847c022..4e72ea3 100644
 --- a/os_adapter/windows/Workers/Capture/Program.cs
 +++ b/os_adapter/windows/Workers/Capture/Program.cs
-@@ -353,6 +353,17 @@ namespace ComputerUse.Windows
+@@ -365,6 +365,17 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -124,15 +124,15 @@ index 887f87a..30678b0 100644
          [MTAThread]
          static int Main(string[] args)
          {
-@@ -370,7 +381,7 @@ namespace ComputerUse.Windows
-                     {
-                         var parameters = Wire.Object(Wire.Serializer().DeserializeObject(line));
-                         id = (long)Wire.Num(parameters, "id", 1, 9007199254740991, true);
--                        var output = Wire.Object(Capture(parameters));
-+                        var output = Equals(parameters["route"], "prepare") ? Prepare() : Wire.Object(Capture(parameters));
+@@ -392,6 +403,8 @@ namespace ComputerUse.Windows
+                                 "visualText",
+                                 CaptureOcr.Read(png, Convert.ToInt32(parameters["width"]), Convert.ToInt32(parameters["height"]))));
+                         }
++                        else if (Equals(parameters["route"], "prepare"))
++                            output = Prepare();
+                         else
+                             output = Wire.Object(Capture(parameters));
                          output["id"] = id;
-                         Console.WriteLine(Wire.Json(output));
-                         Console.Out.Flush();
 diff --git a/tests/native/windows/CaptureWorkerTests.cs b/tests/native/windows/CaptureWorkerTests.cs
 new file mode 100644
 index 0000000..88700c5
@@ -268,10 +268,10 @@ index 0000000..88700c5
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 14d0b1c..8d62597 100644
+index c256c98..a2162b3 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1682,6 +1682,7 @@ namespace ComputerUse.Windows
+@@ -1835,6 +1835,7 @@ namespace ComputerUse.Windows
              CheckSegmentedRangeContract();
              CheckInputSettle();
              CaptureSourceTests.Run();
@@ -280,10 +280,10 @@ index 14d0b1c..8d62597 100644
              Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
                      !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index ad40f33..0f2e8d3 100644
+index 42abdf8..ac79963 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -36,6 +36,7 @@
+@@ -37,6 +37,7 @@
      <Compile Include="$(NativeSources)/Read/NativeTreeBudget.cs" />
      <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs;$(NativeSources)/Read/NativeWireMeter.cs" />
      <Compile Include="$(NativeSources)/Capture/NativeCaptureGeometry.cs;$(NativeSources)/Capture/WindowPreview.cs" />

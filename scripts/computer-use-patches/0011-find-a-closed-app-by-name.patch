@@ -32,7 +32,7 @@ What: computer.list_apps(closed="Calculator") gives the running applications and
 Default behaviour changed: not in what a call gives: without closed= it gives what it gave, aliases too. On Linux every
   listing now also reads the processes as above, with or without closed=.
 Systems: Linux and Windows use it; on macOS closed= gives the running applications only. It is applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit lists a named closed application on Linux and Windows.
 Test: tests/unit_tests/test_closed_apps_by_name.py, on both commits.
@@ -77,18 +77,18 @@ index 0000000..9b93588
 +
 +    return list_apps
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 5a3c199..beb78e5 100644
+index f67c8e6..779a9a5 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -48,6 +48,7 @@ from ..visual.index import build_visual_index, visual_frame_id
+@@ -52,6 +52,7 @@ from ..visual.index import build_visual_index, visual_frame_id
  from ..visual.model import VisualIndex, VisualRef
- from ..visual.render import render_marks
+ from ..visual.render import MarkedCopy, render_marks, visual_reference_hint
  from . import parameters
 +from .closed_apps import with_closed
  from .execution import on_session, session_executor, synchronous
  from .handles import handle_created
  from .host import global_input_allowed
-@@ -250,6 +251,8 @@ class Computer:
+@@ -317,6 +318,8 @@ class Computer:
          point = self._input_point(target if target is not None else at)
          return self._global_input("scroll", {"direction": direction, "pages": pages}, (point,))
  
@@ -98,10 +98,10 @@ index 5a3c199..beb78e5 100644
      def drag(self, start, end):
          points = self._input_point(start), self._input_point(end)
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index 56b9c1f..bd5a33b 100644
+index 600abf0..1f1916f 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -132,8 +132,8 @@ class AgentInterfacePipeline:
+@@ -152,8 +152,8 @@ class AgentInterfacePipeline:
              state.running = RunningApplication(entry.selector, entry.display_name, entry.session)
          return dict(selector=entry.selector, _nativeState=state, _identifier=entry.identifier)
  
@@ -110,9 +110,9 @@ index 56b9c1f..bd5a33b 100644
 +    async def list_applications(self, closed: str | None = None) -> list[AppInfo]:
 +        return await self.discovery.run(closed)
  
-     async def list_windows(self, app_name: str) -> WindowCatalogue:
-         catalogue = await self._window_catalogue(app_name)
-@@ -982,7 +982,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
+     async def list_windows(self, app_name: str, *, focused_process: int | None = None) -> WindowCatalogue:
+         if focused_process is None:
+@@ -1187,7 +1187,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
          if isinstance(request, ObserveText):
              return await api.read_text(owner, request.snapshot, request.cursor, request.length)
          if isinstance(request, DiscoverApps):
@@ -122,10 +122,10 @@ index 56b9c1f..bd5a33b 100644
              return await api.list_windows(request.app_name)
          if isinstance(request, ResolveElement):
 diff --git a/computer_use_engine/interaction/agent/requests.py b/computer_use_engine/interaction/agent/requests.py
-index 42677ef..5841f66 100644
+index 0afa62a..a7a1942 100644
 --- a/computer_use_engine/interaction/agent/requests.py
 +++ b/computer_use_engine/interaction/agent/requests.py
-@@ -94,7 +94,7 @@ class ObserveText:
+@@ -98,7 +98,7 @@ class ObserveText:
  class DiscoverApps:
      """Discover selectable application instances and publish their references."""
  
@@ -134,6 +134,14 @@ index 42677ef..5841f66 100644
  
  
  @dataclass(frozen=True)
+@@ -142,6 +142,7 @@ class ActOnElement:
+     intent: str
+     parameters: Record
+     global_input: bool = False
++    observe: bool = True
+     by_number: bool = False  # given by its number (App.element(N)): checked against its baseline (element_baseline)
+ 
+ 
 diff --git a/computer_use_engine/interaction/query/instances/pipeline.py b/computer_use_engine/interaction/query/instances/pipeline.py
 index 8245697..ec28588 100644
 --- a/computer_use_engine/interaction/query/instances/pipeline.py
@@ -165,10 +173,10 @@ index 8245697..ec28588 100644
                  directory["session"],
                  application["id"],
 diff --git a/computer_use_engine/interaction/read/acquisition/directory/service.py b/computer_use_engine/interaction/read/acquisition/directory/service.py
-index 9190004..d4fe6c9 100644
+index 58b967b..9ad7904 100644
 --- a/computer_use_engine/interaction/read/acquisition/directory/service.py
 +++ b/computer_use_engine/interaction/read/acquisition/directory/service.py
-@@ -43,6 +43,14 @@ class NativeDirectory:
+@@ -45,6 +45,14 @@ class NativeDirectory:
              query["includeEnded"] = True
          return await self._query(query, timeout_ms, application_selector=selector)
  
@@ -459,10 +467,10 @@ index 0000000..e354192
 +        return False  # as in may_run: cmd.exe is not the application it is told to run
 +    return ntpath.normpath(program.path).casefold() == path
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 7095f13..8597cfe 100644
+index 5f0b014..ad5c372 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -326,6 +326,13 @@ class ConnectionPort:
+@@ -365,6 +365,13 @@ class ConnectionPort:
              raise local_failure(
                  "Windows launch lookup requires a supporting Windows driver", "unsupported_operation"
              )
@@ -476,51 +484,92 @@ index 7095f13..8597cfe 100644
          if "windowTitle" in query and (
              self.platform != "windows"
              or not {"nativeWindowTitleSelection", "nativeStrictWindowRead"} <= set(self.capabilities)
-@@ -356,7 +363,8 @@ class ConnectionPort:
-                 and result["application"] != query["application"]
+@@ -408,7 +415,7 @@ class ConnectionPort:
                  or result["platform"] != self.platform
                  or query["kind"] == "applications" and (
--                    any(result.get(key) != query.get(key) for key in ("path", "installation", "launchSelector"))
-+                    any(result.get(key) != query.get(key)
+                     any(result.get(key) != query.get(key)
+-                        for key in ("path", "installation", "launchSelector", "runningHint", "runningOnly"))
 +                        for key in ("path", "installation", "launchSelector", "launchNamePart"))
                      or ("endedApplications" in result) != (query.get("includeEnded") is True)
                  )
              )
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index 5680529..dfdf820 100644
+index 9613fdf..312818a 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -18,2 +18,3 @@ _application = obj(
+@@ -16,6 +16,7 @@ _application = obj(
+         isRunning=boolean(),
+         path=string().nullable(),
          identifier=string().nullable(),
 +        closed=boolean().optional(),
          aliases=array(identity, max=16).optional(),
-@@ -75,2 +76,3 @@ _schemas = {
+         matchKeys=array(identity, max=64).optional(),
+         windowSummary=obj({"count": count, "titles": array(identity, max=2)}).optional(),
+@@ -88,8 +89,7 @@ _schemas = {
+             path=identity.optional(),
+             installation=identity.optional(),
              launchSelector=identity.optional(),
+-            runningHint=identity.optional(),
+-            runningOnly=boolean().optional(),
 +            launchNamePart=identity.optional(),
              endedApplications=array(identity, max=4096).optional(),
-@@ -187,4 +189,5 @@ def decode_directory(value):
+             nativeProcessNames=array(obj({"application": identity.nullable(), "name": identity}), max=512).optional(),
+             windowTitle=obj({"title": identity, "complete": boolean()}).optional(),
+@@ -203,23 +203,9 @@ def decode_directory(value):
+             if not native_metadata or item["selector"] in foreground and item["appIsForeground"] is not True:
+                 raise ValueError("protocol: window catalogue requires native metadata for the exact instance")
      elif result["kind"] == "applications":
--        if "launchSelector" in result:
+-        if "runningOnly" in result:
+-            extra = set(result) - _common.keys() - {"kind", "applications", "runningOnly"}
+-            running_only = result["platform"] == "macos" and result["runningOnly"] is True
+-            if not running_only or extra or any(not item["isRunning"] for item in result["applications"]):
+-                raise ValueError("protocol: invalid running-only application directory")
+-        if "runningHint" in result:
+-            scope_fields = (
+-                "path", "installation", "scope", "windowTitle", "endedApplications",
+-                "launchSelector", "nativeProcessNames",
+-            )
+-            if (
+-                result["platform"] != "macos" or result["runningHint"].startswith("/")
+-                or any(key in result for key in scope_fields)
+-            ):
+-                raise ValueError("protocol: invalid running application hint scope")
+-        elif "launchSelector" in result:
 +        if "launchSelector" in result or "launchNamePart" in result:
              mixed_scope = any(key in result for key in ("path", "installation", "scope", "windowTitle"))
 +            mixed_scope = mixed_scope or {"launchSelector", "launchNamePart"} <= set(result)
              invalid_candidate = any(
+                 item["isRunning"] or not (item["identifier"] or item["path"]) for item in result["applications"]
+             )
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index 382eef0..3493eaf 100644
+index 69cdc9a..d52cf81 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -489,6 +489,7 @@ _inspect_queries = {
+@@ -534,15 +534,7 @@ _inspect_queries = {
              "kind": enum("applications"), "path": identity.optional(), "installation": identity.optional(),
              "includeEnded": boolean().optional(), "windowTitle": identity.optional(),
              "windowSummary": boolean().optional(), "launchSelector": identity.optional(),
+-            "runningHint": identity.optional(), "runningOnly": boolean().optional(),
+-        }
+-    ),
+-    "windowCatalogue": obj(
+-        {
+-            "kind": enum("windowCatalogue"),
+-            "appName": identity,
+-            "includeForegroundWindow": boolean().optional(),
+-            "focusedProcess": number(integer=True, min=1, max=2147483647).optional(),
 +            "launchNamePart": identity.optional(),
          }
      ),
-     "windowCatalogue": obj(dict(kind=enum("windowCatalogue"), appName=identity)),
-@@ -582,7 +583,7 @@ def decode_inspect_query(value):
+     "surfaceBatch": obj(
+@@ -645,11 +637,7 @@ def decode_inspect_query(value):
              raise ValueError("protocol: ended lifetimes require a full application query")
      if "windowTitle" in result and any(key in result for key in ("path", "installation", "includeEnded")):
          raise ValueError("protocol: window caption and application scope queries cannot be combined")
+-    if "runningOnly" in result and (result["runningOnly"] is not True or len(result) != 2):
+-        raise ValueError("protocol: running-only discovery cannot select installations or include other scopes")
+-    if "runningHint" in result and (len(result) != 2 or result["runningHint"].startswith("/")):
+-        raise ValueError("protocol: running application discovery requires a single non-path selector")
 -    if "launchSelector" in result and len(result) != 2:
 +    if ("launchSelector" in result or "launchNamePart" in result) and len(result) != 2:
          raise ValueError("protocol: Windows launch lookup requires a single application selector")
@@ -641,7 +690,7 @@ index 0000000..cac1f72
 +            closed.append(app_id)
 +    return closed
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index ea26a39..0514698 100644
+index 18e75d3..8790fd8 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -11,6 +11,7 @@ from typing import Any, NamedTuple
@@ -652,7 +701,7 @@ index ea26a39..0514698 100644
  from computer_use_linux.windowing.desktop import process_start
  from computer_use_linux.windowing.native_installation import NativeInstallation, window_class_keys
  from computer_use_linux.windowing.process_identity import process_birth
-@@ -270,7 +271,9 @@ class NativeDirectory:
+@@ -289,7 +290,9 @@ class NativeDirectory:
  
      def applications(self, ctx, *, window_summary=False):
          start = int(now())
@@ -663,7 +712,7 @@ index ea26a39..0514698 100644
          return dict(
              kind="applications",
              session=self.session,
-@@ -280,6 +283,27 @@ class NativeDirectory:
+@@ -299,6 +302,27 @@ class NativeDirectory:
              applications=list(apps.values()),
          )
  
@@ -692,19 +741,27 @@ index ea26a39..0514698 100644
          start = int(now())
          apps, members, windows, notes = self.discover(ctx, include_installations=False)
 diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-index 392e016..71bc58e 100644
+index 348503f..58c856e 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-@@ -45,3 +45,3 @@ namespace ComputerUse.Windows
+@@ -45,7 +45,7 @@ namespace ComputerUse.Windows
+                     Wire.Bool(query, "includeForegroundWindow");
+                 break;
              case "applications":
 -                Wire.Keys(query, "kind", "windowTitle,launchSelector,installation,windowSummary");
 +                Wire.Keys(query, "kind", "windowTitle,launchSelector,launchNamePart,installation,windowSummary");
                  if (query.Count > 2)
-@@ -54,2 +54,4 @@ namespace ComputerUse.Windows
+                     throw new Failure("invalid_request", "applications discovery accepts one scope");
+                 if (query.ContainsKey("windowTitle") && Wire.Str(query, "windowTitle").Length > 4094)
+@@ -54,6 +54,8 @@ namespace ComputerUse.Windows
+                     throw new Failure("invalid_request", "windowSummary must be true when requested");
+                 if (query.ContainsKey("launchSelector"))
                      Wire.Str(query, "launchSelector");
 +                if (query.ContainsKey("launchNamePart"))
 +                    Wire.Str(query, "launchNamePart");
                  if (query.ContainsKey("installation"))
+                     Wire.Str(query, "installation");
+                 break;
 diff --git a/os_adapter/windows/Sources/Read/Query/Pipeline.cs b/os_adapter/windows/Sources/Read/Query/Pipeline.cs
 index 792fc69..8176987 100644
 --- a/os_adapter/windows/Sources/Read/Query/Pipeline.cs
@@ -720,13 +777,16 @@ index 792fc69..8176987 100644
                      throw new Failure("unsupported_operation", "this native driver has no Windows launch provider");
                  if (launchContract)
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index 304867b..27fa337 100644
+index 363689f..51a2ef5 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -41,6 +41,7 @@ namespace ComputerUse.Windows
+@@ -42,8 +42,8 @@ namespace ComputerUse.Windows
+         {
              get {
                  return ReadCapabilities.Concat(writer == null ? new string[0] : writer.Capabilities)
-                     .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
+-                    .Concat(reader is INativeReadEventBackend
+-                        ? new[] { "nativeReadEvents", "nativeReadChangePollV1" } : new string[0])
++                    .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
 +                    .Concat(launch == null ? new string[0] : new[] { "nativeWindowsApplicationNamePart" })
                      .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
                      .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional" })
@@ -751,10 +811,10 @@ index 6d8790d..6dbbca4 100644
                                            "isRunning", false, "path", entry.Executable, "identifier", entry.ShellId))
                                       .ToArray()
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index f3c2d72..de5e570 100644
+index 2025bcb..b9ac2fc 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-@@ -235,6 +235,51 @@ namespace ComputerUse.Windows
+@@ -266,6 +266,51 @@ namespace ComputerUse.Windows
              }
          }
  

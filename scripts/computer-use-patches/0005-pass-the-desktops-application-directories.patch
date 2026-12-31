@@ -13,16 +13,16 @@ Default behaviour changed: only where the host sets these variables. The server'
   unset variable stays unset. Nothing else of the host's environment is passed.
 Systems: the variables are read on Linux (Gio); macOS and Windows normally have none of them set, and the server
   ignores them there. Applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0004)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0004)
 Upstream: TODO
 Remove when: the pinned commit passes these variables to the MCP server upstream.
 Test: tests/unit_tests/test_connection_desktop_env.py (fails on the pinned commit, passes with the patch).
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 352376a..1a54cfe 100644
+index b31bb73..bdee4cd 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -25,6 +25,18 @@ _DESKTOP_ENV = (
+@@ -30,6 +30,18 @@ _DESKTOP_ENV = (
      "XDG_RUNTIME_DIR",
      "XDG_SESSION_TYPE",
      "WAYLAND_DISPLAY",

@@ -16,16 +16,16 @@ Default behaviour changed: no for ordinary windows, which come from EnumWindows 
   layers is listed at once, also where UI Automation was too slow. The Shell's input helpers without any area, which UI
   Automation leaves out too, are not listed.
 Systems: Windows (native C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0048)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0048)
 Upstream: TODO
 Remove when: the pinned commit no longer waits for UI Automation's list of the desktop's windows.
 Test: tests/native/windows/WindowWalkTests.cs
 
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 46b0897..7ad4739 100644
+index 0b24e5e..dd237f7 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -357,7 +357,7 @@ namespace ComputerUse.Windows
+@@ -371,7 +371,7 @@ namespace ComputerUse.Windows
              int primaryCount;
              bool primaryComplete;
              var current = NativeWindowDiscovery.Collect(r, notes, out primaryCount, out primaryComplete,
@@ -35,10 +35,10 @@ index 46b0897..7ad4739 100644
              // Preserve its selector through hide/show and discovery failures;
              // retire only when the native identity actually becomes invalid.
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 2f7b515..764dd78 100644
+index a99994f..ae906d1 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -43,7 +43,7 @@ namespace ComputerUse.Windows
+@@ -70,7 +70,7 @@ namespace ComputerUse.Windows
          internal bool NeedsRestart
          {
              get {
@@ -47,7 +47,7 @@ index 2f7b515..764dd78 100644
              }
          }
  
-@@ -216,7 +216,6 @@ namespace ComputerUse.Windows
+@@ -249,7 +249,6 @@ namespace ComputerUse.Windows
              nativeValuesByObject.Clear();
              rangeNodes.Clear();
              store.Release();
@@ -55,7 +55,7 @@ index 2f7b515..764dd78 100644
          }
  
          public void Dispose()
-@@ -227,14 +226,7 @@ namespace ComputerUse.Windows
+@@ -260,14 +259,7 @@ namespace ComputerUse.Windows
              }
              finally
              {
@@ -72,10 +72,10 @@ index 2f7b515..764dd78 100644
          }
  
 diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
-index 81770aa..5e2deee 100644
+index ecd21fe..ae722cc 100644
 --- a/os_adapter/windows/Sources/Runtime/Program.cs
 +++ b/os_adapter/windows/Sources/Runtime/Program.cs
-@@ -45,8 +45,6 @@ namespace ComputerUse.Windows
+@@ -46,8 +46,6 @@ namespace ComputerUse.Windows
          {
              Console.InputEncoding = new UTF8Encoding(false);
              Console.OutputEncoding = new UTF8Encoding(false);
@@ -85,10 +85,10 @@ index 81770aa..5e2deee 100644
                  return NativeApplicationNames.RunWorker();
              try
 diff --git a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
-index bc726a0..cafc6c8 100644
+index eae5e99..cafc6c8 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
-@@ -2,42 +2,23 @@
+@@ -2,48 +2,23 @@
  
  using System;
  using System.Collections.Generic;
@@ -117,10 +117,16 @@ index bc726a0..cafc6c8 100644
 -        }
 -
 -        static readonly object gate = new object ();
--        const int SupplementMs = 1200, CapturePublicationMs = 200;
+-        const int SupplementMs = 1200, RetryMs = 250, BusyRestartMs = 10000, CapturePublicationMs = 200;
 -        static INativeWorkerProcess supplement;
 -        static long sequence;
 -        static bool unavailableForLease;
+-        // A request that outlives its read stays with the worker. A cold
+-        // restart for every read would pay the whole budget again while one
+-        // unresponsive top-level window keeps the UIA desktop snapshot waiting.
+-        static long outstanding;
+-        static double outstandingSince;
+-        static bool lastTimedOut;
 -        internal static bool RequiresRestart { get; private set; }
 +        [DllImport("user32.dll")]
 +        static extern IntPtr GetDesktopWindow();
@@ -137,7 +143,7 @@ index bc726a0..cafc6c8 100644
              return kind == "applications" && accessibility && rootWindow == null;
          }
  
-@@ -56,211 +37,24 @@ namespace ComputerUse.Windows
+@@ -62,240 +37,24 @@ namespace ComputerUse.Windows
              return Native.DwmGetWindowAttribute(handle, 14, out cloaked, 4) != 0 || cloaked == 0;
          }
  
@@ -258,6 +264,8 @@ index bc726a0..cafc6c8 100644
 +        // them as well, but some computers need more than a second to end it.
 +        static List<IntPtr> Supplement(List<string> notes)
          {
+-            outstanding = 0;
+-            lastTimedOut = false;
 -            if (supplement == null)
 -                return true;
 -            if (!supplement.Stop())
@@ -302,7 +310,24 @@ index bc726a0..cafc6c8 100644
 -                try
 -                {
 -                    request.Check();
--                    double until = Math.Min(request.Deadline, Wire.Now + SupplementMs);
+-                    if (outstanding != 0)
+-                    {
+-                        string late = supplement.Poll(0);
+-                        if (late != null)
+-                        {
+-                            WorkerReply(late, outstanding, new Dictionary<IntPtr, long>());
+-                            outstanding = 0;
+-                        }
+-                        else if (Wire.Now - outstandingSince < BusyRestartMs)
+-                        {
+-                            NativeReadStore.Note(notes, "UIA desktop metadata supplement is still answering an earlier read; using native window discovery for this read.");
+-                            return null;
+-                        }
+-                        else if (!StopSupplement())
+-                            throw new InvalidOperationException("an unresponsive directory worker could not be stopped");
+-                    }
+-                    double started = Wire.Now;
+-                    double until = Math.Min(request.Deadline, started + (lastTimedOut ? RetryMs : SupplementMs));
 -                    if (captureDeadline.HasValue)
 -                    {
 -                        // Leave time for confirmed helper exit, Win32 rows, and delivery of the pixels.
@@ -314,6 +339,9 @@ index bc726a0..cafc6c8 100644
 -                        }
 -                    }
 -
+-                    // Only a request given the whole budget proves the snapshot outlasts it.
+-                    // A missed short retry or a trimmed budget must not pin later reads to RetryMs.
+-                    bool wholeBudget = until - started >= SupplementMs;
 -                    var before = Native.GenerationSnapshot();
 -                    if (supplement == null)
 -                        supplement = createWorker == null ? new NativeChildProcess("--window-directory-worker") : createWorker();
@@ -327,13 +355,20 @@ index bc726a0..cafc6c8 100644
 -                        if (line != null)
 -                        {
 -                            request.Check();
+-                            lastTimedOut = false;
 -                            return WorkerReply(line, id, before);
 -                        }
 -                    }
 -
--                    throw new NativeFieldUnavailable("timeout", captureDeadline.HasValue
+-                    outstanding = id;
+-                    outstandingSince = Wire.Now;
+-                    lastTimedOut = wholeBudget;
+-                    request.Check();
+-                    NativeReadStore.Note(notes, "UIA desktop enumeration unavailable: " + (captureDeadline.HasValue
 -                        ? "UIA desktop enumeration exceeded its capture metadata budget"
--                        : "UIA desktop enumeration exceeded its isolated 1200 ms budget");
+-                        : "UIA desktop enumeration exceeded its isolated read budget") +
+-                        "; native window identities and independent target root collection remain available.");
+-                    return null;
 -                }
 -                catch (Exception error)
 -                {
@@ -363,7 +398,7 @@ index bc726a0..cafc6c8 100644
          {
              request.Check();
              var handles = new List<IntPtr>();
-@@ -280,23 +74,11 @@ namespace ComputerUse.Windows
+@@ -315,23 +74,11 @@ namespace ComputerUse.Windows
              if (Visible(root) && seen.Add(root))
                  handles.Insert(0, root);
              primaryCount = handles.Count;
@@ -447,10 +482,10 @@ index 0000000..128fdad
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index e39faca..2ec7c9a 100644
+index 5f46d92..ca0fd81 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1583,6 +1583,7 @@ namespace ComputerUse.Windows
+@@ -1853,6 +1853,7 @@ namespace ComputerUse.Windows
              HeldDragTests.Run();
              AppHeldDragTests.Run();
              ShellWindowTests.Run();
@@ -459,7 +494,7 @@ index e39faca..2ec7c9a 100644
              WindowLifetimeTests.Run();
              PreviewHandoff.Check(false);
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 42673aa..1d622e5 100644
+index b891cd5..df96e2a 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -11,6 +11,7 @@
@@ -468,8 +503,8 @@ index 42673aa..1d622e5 100644
      <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
 +    <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeForegroundInput.cs" />
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
-     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
 diff --git a/tests/native/windows/WindowWalkTests.cs b/tests/native/windows/WindowWalkTests.cs
 new file mode 100644
 index 0000000..c121436

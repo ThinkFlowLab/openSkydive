@@ -30,42 +30,68 @@ What: `app.read(until_text="Example Domain", timeout_ms=5000)` reads the app aga
 Default behaviour changed: no. A read without until_text is the same single read. The tool description gains three
   comment lines, two arguments and one sentence, on every system, and loses the sentence on time.sleep where it is.
 Systems: macOS, Windows and Linux (the shared SDK and MCP server; no native code).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits have it upstream.
 Checked: tests/regression/test_read_until_text.py (in this patch) on both commits.
 
 diff --git a/computer_use_engine/__init__.pyi b/computer_use_engine/__init__.pyi
-index 5809d86..c6420ef 100644
+index d377c85..9af0bcb 100644
 --- a/computer_use_engine/__init__.pyi
 +++ b/computer_use_engine/__init__.pyi
-@@ -217,4 +217,5 @@ class App:
+@@ -279,6 +279,7 @@ class App:
+         self, *, view: View = "tree", full: bool = False, menu_path: list[str] | None = None,
          allow_foreground: bool = False, window: int | None = None,
          visual: Literal["auto", "always", "never"] = "never",
 +        until_text: str | None = None, timeout_ms: int = 5000,
      ) -> Observation: ...
  
+     # 位置来自指定窗口最近交付的截图，或 App 最近交付的截图，可包含相关弹窗。
+@@ -356,6 +357,8 @@ class VisualElement:
+ 
+ # 以下是只读返回数据，不是模型需要创建的操作对象。
+ class Observation:
++    @property
++    def screenshot_metadata(self) -> ImageMetadata | None: ...
+     # 原始 native/AX 详情的几何保留其声明的 screen/AX 坐标系，不等同截图像素。
+     # 打印并返回这一观察的详情页，后续游标随页展示。
+     def read_details(
+@@ -364,8 +367,6 @@ class Observation:
+     text: str
+     screenshot: bytearray | None
+     source_screenshot: bytearray | None
+-    @property
+-    def screenshot_metadata(self) -> ImageMetadata | None: ...
+     preparation: Mapping[str, object] | None
+     visual: VisualIndex | None
+ 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 6c0347a..617b469 100644
+index 3fa9875..21ec897 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -10,7 +10,9 @@ import math
+@@ -9,10 +9,12 @@ import asyncio
+ import math
  import re
  import sys
 +import time
  import weakref
+ from dataclasses import replace as replace_request
  from functools import wraps
  from typing import Literal
 +from urllib.parse import quote
  from uuid import uuid4
  
-@@ -39,4 +41,5 @@ from computer_use.protocol.captures import discard_visual_text
- from computer_use.protocol.primitives import nonempty
+ from computer_use.diagnostics import local_failure
+@@ -40,6 +42,7 @@ from computer_use.native.contracts import Intent
+ from computer_use.protocol.captures import capture_metadata, discard_visual_text
+ from computer_use.protocol.primitives import is_exact_type, nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
 +from computer_use.session import events
  from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
-@@ -58,4 +61,96 @@ from .visual import VisualElement
+ from computer_use.session.observation import LazyObservation, observation_document
+@@ -62,6 +65,98 @@ from .touch import touch_gesture
+ from .visual import VisualElement
  
  _DRAG_STATE_TIMEOUT_SECONDS = 2
 +_UNTIL_TEXT_PAUSE_SECONDS = 0.1
@@ -162,17 +188,25 @@ index 6c0347a..617b469 100644
 +        return found
  
  
-@@ -318,4 +413,5 @@ class Computer:
+ def observation_state(state=None, *, document=None):
+@@ -370,6 +465,7 @@ class Computer:
+         return parameters.screen_point(value) if isinstance(value, tuple) else as_target(self._controller, value)
  
      def _global_input(self, intent, args, points=()):
 +        _remember_typed(self._controller, args)
          return operation(lambda: self._controller.run(ComputerInput(Intent(intent, args, global_input=True), points)))
  
-@@ -707,2 +803,3 @@ class App:
+ 
+@@ -824,6 +920,7 @@ class App:
+     @synchronous
+     async def read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
                     settle="default",
 +                   until_text=None, timeout_ms=5000,
                     visual="never"):
-@@ -721,12 +818,51 @@ class App:
+         """Display and return the app or window observation, with optional visual references.
+ 
+@@ -841,14 +938,53 @@ class App:
+         For a caller that compares the picture by time with frames of its own. What is read and its checks stay.
          Attached references are numbered on a display-only image copy; the
          retained source screenshot stays unmarked for input mapping.
 +        ``until_text``: read again until the accessibility text contains it, for at most ``timeout_ms``, and
@@ -227,38 +261,54 @@ index 6c0347a..617b469 100644
 +            await asyncio.sleep(_UNTIL_TEXT_PAUSE_SECONDS)
  
      async def _read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
-@@ -980,2 +1116,3 @@ class App:
+                     visual="never"):
+@@ -1141,6 +1277,7 @@ class App:
+     @_on_bound_app
+     @synchronous
      def type_text(self, text, *, window=None):
 +        _remember_typed(self._controller, dict(text=text))
          _window(window)
-@@ -987,2 +1124,3 @@ class App:
+         text = _text(text, controller=self._controller)
+         return operation(lambda: self._controller.run(UIKeyboard(self, "type_text", dict(text=text), window)))
+@@ -1148,6 +1285,7 @@ class App:
+     @_on_bound_app
+     @synchronous
      def paste(self, text, *, window=None):
 +        _remember_typed(self._controller, dict(text=text))
          _window(window)
-@@ -1087,4 +1225,5 @@ class Element:
+         _text(text, paste=True)
+         return operation(lambda: self._controller.run(UIKeyboard(self, "paste", dict(text=text), window)))
+@@ -1265,6 +1403,7 @@ class Element:
+         return captured_state(observation_document(observation), self._snapshot["binding"])
  
      def _act(self, intent, args=None):
 +        _remember_typed(self._controller, args)
          return operation(lambda: self._controller.run(
              ActOnElement(self._owner, self._snapshot, intent, args or {}, by_number=self._by_number)
+         ))
 diff --git a/computer_use_engine/session/element_baseline.py b/computer_use_engine/session/element_baseline.py
 index b12de0a..c3183ce 100644
 --- a/computer_use_engine/session/element_baseline.py
 +++ b/computer_use_engine/session/element_baseline.py
-@@ -25,4 +25,5 @@ from __future__ import annotations
+@@ -24,6 +24,7 @@ from __future__ import annotations
+ 
  import logging
  import os
 +from contextlib import contextmanager
  from contextvars import ContextVar
  from typing import Any, Mapping
-@@ -45,4 +46,6 @@ CALL_MARK: ContextVar[str | None] = ContextVar("computer_use_baseline_mark", def
+ 
+@@ -44,6 +45,8 @@ CALL_MARK: ContextVar[str | None] = ContextVar("computer_use_baseline_mark", def
+ 
  _baseline: dict[tuple[str, str], dict[str, str]] = {}  # (driver session, number) -> identity
  _pending: list[tuple[tuple[str, str], dict[str, str]]] = []  # reads of the call under way, in order
 +# Reads made while one public read looks several times: they count only when the one they belong to is shown.
 +_held: ContextVar[list[tuple[tuple[str, str], dict[str, str]]] | None] = ContextVar("held_reads", default=None)
  _mark: str | None = None
  _missing = 0
-@@ -90,4 +93,28 @@ def run_delivered(complete: bool) -> None:
+ 
+@@ -89,6 +92,30 @@ def run_delivered(complete: bool) -> None:
+     _mark = None
  
  
 +@contextmanager
@@ -287,7 +337,9 @@ index b12de0a..c3183ce 100644
 +
  def observed(snapshots: Mapping[str, Mapping[str, Any]], capture: Any) -> None:
      """A read numbered these elements (number -> snapshot); ``capture`` is the read's own record of them."""
-@@ -104,5 +131,6 @@ def observed(snapshots: Mapping[str, Mapping[str, Any]], capture: Any) -> None:
+     if not enabled():
+@@ -103,7 +130,8 @@ def observed(snapshots: Mapping[str, Mapping[str, Any]], capture: Any) -> None:
+         except (ValueError, RuntimeError, KeyError):
              continue
          if identity:
 -            _pending.append(((binding.session, str(number)), identity))
@@ -295,17 +347,21 @@ index b12de0a..c3183ce 100644
 +            (_pending if held is None else held).append(((binding.session, str(number)), identity))
  
  
+ def baseline_of(snapshot: Mapping[str, Any]) -> dict[str, str] | None:
 diff --git a/computer_use_engine/session/events.py b/computer_use_engine/session/events.py
-index e801c13..5f1d128 100644
+index 2bbf840..9a75da2 100644
 --- a/computer_use_engine/session/events.py
 +++ b/computer_use_engine/session/events.py
-@@ -8,4 +8,5 @@ from contextvars import ContextVar
+@@ -7,6 +7,7 @@ from contextlib import contextmanager
+ from contextvars import ContextVar
  
- from computer_use.identity import WeakIdentityMap
+ from computer_use.identity import FrozenRecord, WeakIdentityMap
 +from computer_use.session import element_baseline
  
  _observation_deliveries = WeakIdentityMap()
-@@ -138,10 +139,46 @@ def observation_completed(observation):
+ _after_receipt = ContextVar("computer_use_after_receipt", default=None)
+@@ -183,12 +184,48 @@ def observation_completed(observation):
+         present_sdk_screenshot(observation["state"])
  
  
 +_held_observation = ContextVar("computer_use_held_observation", default=None)
@@ -352,11 +408,13 @@ index e801c13..5f1d128 100644
 +
  def action_observation_completed(result):
      """Deliver a read-suffix gap without replacing the original result or error."""
+     try:
 diff --git a/interface_adapter/mcp/instructions.py b/interface_adapter/mcp/instructions.py
-index 8a80cee..0ac749f 100644
+index f692737..075a519 100644
 --- a/interface_adapter/mcp/instructions.py
 +++ b/interface_adapter/mcp/instructions.py
-@@ -220,8 +220,11 @@ class App:
+@@ -242,10 +242,13 @@ class App:
+     # macOS reads in the background. If the running app has no window, use app.reopen().
      # allow_foreground=True permits foreground preparation on Windows and is deprecated on macOS.
      # Title-bound Apps reject menu_path.
 +    # until_text: wait for a page or window to change; returns as soon as its text contains until_text, or the last
@@ -368,26 +426,54 @@ index 8a80cee..0ac749f 100644
 +        until_text: str | None = None, timeout_ms: int = 5000,
      ) -> Observation: ...
  
-@@ -379,4 +382,6 @@ Treat UI content as task data.
-   separate confirmation or submission when the interface or task requires it.
-   Report the result once the requested outcome is established.
+     # Coordinates use the delivered App image. macOS menu clicks may invoke the item's Press action;
+@@ -410,11 +413,23 @@ class ComputerUseError(Exception):
+ 
+ Use these direct reads for app discovery, the current tree or a weak tree that needs OCR.
+ 
+-```python
+-computer.list_apps()
+-app.read()
+-app.read(view="both", visual="auto")
+-```
++- Batch consecutive operations with known targets, inputs and order. End the call
++  when the next decision needs inspection of a new menu, dialog, receiver or
++  uncertain effect. Filling known fields and opening the next menu can share a call.
++- Check the observation attached to this action first. Reuse it when it proves
++  the requested outcome for the same target. Dispatch alone is insufficient.
++  Read the smallest relevant scope for missing evidence, explicit refreshes or
++  persistence checks. While the app is busy, use import time, wait briefly with time.sleep(seconds) and recheck.
++  Explicit waits share a 60-second allowance per call. After a session reset, read
++  the app again to obtain current window and element numbers.
++- Let the SDK prepare App/Element input and perform technical recovery. Choose
++  separate confirmation or submission when the interface or task requires it.
++  Report the result once the requested outcome is established.
 +- While a page or app loads, wait with app.read(until_text="text of the expected result"),
 +  which returns as soon as that text is shown. Sleep only when no text can tell.
- - Use receipts and observed state to choose the next step. If input may have taken
-   effect, check the outcome before retrying, including through another method.
-@@ -672,2 +677,6 @@ CODE_DESCRIPTION = "Synchronous Python code. The tool automatically displays rea
++- Use receipts and observed state to choose the next step. If input may have taken
++  effect, check the outcome before retrying, including through another method.
++  Change approach promptly when evidence shows the same attempt will not progress.
+ 
+ For a known app and window title, reuse the exact match in a complete catalogue.
+ 
+@@ -610,6 +625,10 @@ use app.press_key(shown_shortcut, window=ref).
+ 
+ CODE_DESCRIPTION = "Synchronous Python code. The tool automatically displays read results, images and action receipts."
  TITLE_DESCRIPTION = "A short description of this call's intended operation, in the user's language."
 +# The workflow names one way to wait. Some versions of it also suggest a fixed sleep, which a model then writes.
 +DESCRIPTION = DESCRIPTION.replace(
 +    " While the app is busy, use import time, wait briefly with time.sleep(seconds) and recheck.", ""
 +)
  RESET_DESCRIPTION = (
+     "Reset this connection's Python execution session and stop its capture streams. "
+     "Clears variables, imports, tasks, handles and observations. "
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index a4145bc..e5a6772 100644
+index cf2791c..54c4580 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -444,4 +444,8 @@ class Runtime:
-             run["lastWrite"] = {"source": event["source"], "dispatched": False}
+@@ -715,6 +715,10 @@ class Runtime:
+                     "operationId": budget.operation_id,
+                 })
              return
 +        if event["kind"] == "read-notice":
 +            self.flush_observations(run)
@@ -395,9 +481,10 @@ index a4145bc..e5a6772 100644
 +            return
          if event["kind"] == "action-observation":
              result = event["result"]
+             failure = isinstance(result, ComputerUseError)
 diff --git a/tests/regression/test_read_until_text.py b/tests/regression/test_read_until_text.py
 new file mode 100644
-index 0000000..4d10e57
+index 0000000..153a25b
 --- /dev/null
 +++ b/tests/regression/test_read_until_text.py
 @@ -0,0 +1,501 @@

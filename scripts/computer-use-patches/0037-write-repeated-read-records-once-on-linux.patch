@@ -7,13 +7,13 @@ What: on Linux, a reply of the driver holds each read record that repeats once, 
   one click there, mean of 36 clicks: 134 ms to 105.
 Default behaviour changed: no. The reply is shorter.
 Systems: Linux only (os_adapter/linux); applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit writes repeated read records once on Linux upstream.
 Test: tests/regression/test_linux_read_records.py (fails on the pinned commit, passes with the patch).
 
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_observation.py b/os_adapter/linux/src/computer_use_linux/read/native_observation.py
-index 50d092a..2563871 100644
+index 93c6bc1..8df57de 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_observation.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_observation.py
 @@ -5,6 +5,7 @@

@@ -4,14 +4,14 @@ What: on Linux, a program had 250 ms for its first accessibility answer. LibreOf
 Default behaviour changed: yes. A program that already hangs when the driver first meets it makes that list up to
   1.5 s slower.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0030, 0032 and 0044.
 Remove when: the pinned commit gives a new program longer upstream.
 Test: tests/regression/test_linux_first_answer.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index f0a55547..22e7217a 100644
+index ea1b22e..99911cc 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 @@ -50,6 +50,7 @@ class Space(NamedTuple):
@@ -33,7 +33,7 @@ index f0a55547..22e7217a 100644
          finally:
 diff --git a/tests/regression/test_linux_first_answer.py b/tests/regression/test_linux_first_answer.py
 new file mode 100644
-index 00000000..4bb563f8
+index 0000000..4bb563f
 --- /dev/null
 +++ b/tests/regression/test_linux_first_answer.py
 @@ -0,0 +1,31 @@

@@ -32,7 +32,7 @@ What: a computer_use call's code can leave a thread or another program running a
 Default behaviour changed: yes, only for code that leaves threads or processes running: its call is marked an
   error and the worker is reset (its Python variables are cleared). A call that leaves nothing behaves as before.
 Systems: macOS (libproc), Linux (/proc), Windows (job listing, Toolhelp parent and image map).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (scripts/computer-use.ref).
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (not filed yet).
 Remove when: the pinned commit ends what a call leaves running, upstream.
 Order: independent of 0002 (click-and-read-without-waits): no file in common; applies with or without it.
@@ -51,10 +51,10 @@ Not covered: native threads made through ctypes; the thread count, which only th
   before it runs (code_check.py); this patch is the next line, not a sandbox.
 
 diff --git a/computer_use_engine/native/connection.py b/computer_use_engine/native/connection.py
-index 9c132c2..b8be413 100644
+index d94142b..260b5c9 100644
 --- a/computer_use_engine/native/connection.py
 +++ b/computer_use_engine/native/connection.py
-@@ -296,6 +296,8 @@ class Connection:
+@@ -317,6 +317,8 @@ class Connection:
                  stdin=asyncio.subprocess.PIPE,
                  stdout=asyncio.subprocess.PIPE,
                  stderr=asyncio.subprocess.PIPE,
@@ -63,7 +63,7 @@ index 9c132c2..b8be413 100644
                  env=env,
                  **options,
              )
-@@ -309,6 +311,7 @@ class Connection:
+@@ -330,6 +332,7 @@ class Connection:
              if write_fd >= 0:
                  os.close(write_fd)
          self._child = child
@@ -71,7 +71,7 @@ index 9c132c2..b8be413 100644
          self._child_uses_eof = windows
          if preview is not None:
              reader = asyncio.StreamReader()
-@@ -1248,3 +1251,12 @@ class Connection:
+@@ -1349,3 +1352,12 @@ class Connection:
      async def wait_closed(self):
          if self._retiring is not None:
              await asyncio.shield(self._retiring)
@@ -85,10 +85,10 @@ index 9c132c2..b8be413 100644
 +        return
 +    own(pid)
 diff --git a/computer_use_engine/native/macos_app.py b/computer_use_engine/native/macos_app.py
-index 33d06e7..830d27d 100644
+index e000802..c17770d 100644
 --- a/computer_use_engine/native/macos_app.py
 +++ b/computer_use_engine/native/macos_app.py
-@@ -94,6 +94,15 @@ async def _reader(loop, file, owner):
+@@ -101,6 +101,15 @@ async def _reader(loop, file, owner):
      return reader
  
  
@@ -104,7 +104,7 @@ index 33d06e7..830d27d 100644
  class MacAppProcess:
      """The driver's streams and PID, with Launch Services waiting for its exit."""
  
-@@ -157,6 +166,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None):
+@@ -155,6 +164,7 @@ async def start_app(bundle, *, lifetime_fd, picker_windows=None, pointer=None):
              stdout=asyncio.subprocess.DEVNULL,
              stderr=launch_log,
          )
@@ -362,30 +362,34 @@ index 0000000..3aac610
 +        sdk |= under
 +    return found - sdk
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index d6baf28..85d408e 100644
+index 710c5b3..181becf 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -20,6 +20,8 @@ import types
+@@ -20,7 +20,9 @@ import types
  from collections import deque
  from contextvars import ContextVar
  from dataclasses import replace
+-from itertools import islice, pairwise
 +
 +from . import leftover as _leftover
- from itertools import pairwise
++from itertools import pairwise
  
  from computer_use import Computer
-@@ -1087,6 +1089,10 @@ class Runtime:
+ from computer_use.client.execution import ExecutionCancellation, SessionExecutor, execution_scope
+@@ -1542,7 +1544,11 @@ class Runtime:
          scope = application_activity_scope.get()
          if scope:
              result["activityRetained"] = self.executor.has_activity_scope(scope)
+-        self.send({**result, "executionId": run["id"]})
 +        # Threads are seen only from here; the processes are listed by the session, from outside (leftover.py).
 +        threads = _leftover.threads()
 +        if threads or _leftover.OWNED:
 +            result["leftover"] = {"threads": threads, "owned": sorted(_leftover.OWNED)}
-         self.send(result)
++        self.send(result)
          return result
  
-@@ -1362,6 +1368,10 @@ async def main(argv=None):
+     def script_builtins(self):
+@@ -1857,6 +1863,10 @@ async def main(argv=None):
      )
      sys.stdout = sys.stderr = ConsoleWriter(runtime)
      builtins.print = runtime.print
@@ -397,7 +401,7 @@ index d6baf28..85d408e 100644
          messages.send(dict(ready=True))
          await writer.drain()
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index e4cd136..09ac804 100644
+index e7cd2df..2c237fa 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -6,6 +6,7 @@
@@ -407,10 +411,10 @@ index e4cd136..09ac804 100644
 +import signal
  import socket
  import sys
- from collections import deque
-@@ -32,6 +33,48 @@ RESET_NOTICE = "Execution session cleared. Python variables and handles cleared.
- 
+ from contextvars import ContextVar
+@@ -36,6 +37,48 @@ RESET_NOTICE = "Execution session cleared. Python variables and handles cleared.
  _LOG = logging.getLogger(__name__)
+ clear_tree_baselines = ContextVar("computer_use_clear_tree_baselines", default=False)
  
 +LEFTOVER_NOTICE = (
 +    "The code left {what} running after it ended. The worker was reset to end them: Python variables and handles "
@@ -457,7 +461,7 @@ index e4cd136..09ac804 100644
  
  def execution_error(message):
      return dict(content=[dict(type="text", text=message)], isError=True)
-@@ -72,6 +115,10 @@ class ExecutionSession:
+@@ -97,6 +140,10 @@ class ExecutionSession:
          self.timeout_ms, self.on_preview = timeout_ms, on_preview
          self.preview_stream = None
          self._child = self._pending = self._retiring = self._resetting = self._exited = None
@@ -468,7 +472,7 @@ index e4cd136..09ac804 100644
          self._writer = self._reader = None
          self._closed = self._starting = False
          self._start_task = None
-@@ -413,12 +460,21 @@ class ExecutionSession:
+@@ -506,12 +553,21 @@ class ExecutionSession:
  
              def spawned(child, job, listener):
                  self._child = child
@@ -491,7 +495,7 @@ index e4cd136..09ac804 100644
                      finally:
                          job.close()
                          try:
-@@ -469,6 +525,7 @@ class ExecutionSession:
+@@ -564,6 +620,7 @@ class ExecutionSession:
                  stderr=asyncio.subprocess.PIPE,
                  pass_fds=(child_socket.fileno(), life_write),
                  env=env,
@@ -499,7 +503,7 @@ index e4cd136..09ac804 100644
              )
          except BaseException:
              parent_value.close()
-@@ -478,6 +535,9 @@ class ExecutionSession:
+@@ -573,6 +630,9 @@ class ExecutionSession:
              child_socket.close()
              os.close(life_write)
          self._child = child
@@ -509,7 +513,7 @@ index e4cd136..09ac804 100644
          worker.attach(child)
          parent_value.setblocking(False)
          self._reader, self._writer = await asyncio.open_connection(sock=parent_value, limit=12 * 1024 * 1024)
-@@ -489,6 +549,7 @@ class ExecutionSession:
+@@ -584,6 +644,7 @@ class ExecutionSession:
          async def exited():
              try:
                  await worker.exited
@@ -517,7 +521,7 @@ index e4cd136..09ac804 100644
                  while await lifetime.read(65536):
                      pass
              finally:
-@@ -547,6 +608,16 @@ class ExecutionSession:
+@@ -642,6 +703,16 @@ class ExecutionSession:
                              _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
                  elif "diagnostic" in message:
                      event = message["diagnostic"]
@@ -534,10 +538,16 @@ index e4cd136..09ac804 100644
                      if isinstance(event, dict):
                          self._journal.record({**event, "executionId": message.get("executionId")})
                          pending = self._pending
-@@ -592,7 +663,28 @@ class ExecutionSession:
+@@ -702,13 +773,28 @@ class ExecutionSession:
                          not is_output(block) for block in message["content"]
                      ):
                          raise ValueError("Execution process returned invalid output.")
+-                    draining = self._pending.get("draining")
+-                    if draining is not None:
+-                        # Reset owns this reply. Acknowledge the terminal state but
+-                        # never publish observations into the next worker generation.
+-                        draining.set_result(message)
+-                        return
 +                    left = message.pop("leftover", None)
 +                    left = left if isinstance(left, dict) else {}
 +                    threads = left.get("threads") if type(left.get("threads")) is int else 0
@@ -563,10 +573,24 @@ index e4cd136..09ac804 100644
          except Exception as failure:
              error = failure
          if self._child is not child:
-@@ -702,6 +794,55 @@ class ExecutionSession:
+@@ -879,27 +965,84 @@ class ExecutionSession:
          if not pending["future"].done():
              pending["future"].set_result(result)
  
+-    def _cancel_write(self, pending):
+-        """Give an active SDK write a bounded chance to release its input and report it."""
+-        if pending is None or not pending["sent"]:
+-            return None
+-        if pending["evidence"] is None or not pending["evidence"].writing:
+-            return None
+-        if self._writer is None or self._child is None or self._child.returncode is not None:
+-            return None
+-        # Esc already sent the stop. A concurrent RPC cancellation still
+-        # needs the same write's release and terminal evidence.
+-        if not pending["userStopped"]:
+-            try:
+-                write_message(self._writer, {"cancelExecutionId": pending["id"]})
+-            except (OSError, RuntimeError):
 +    def _leftovers(self, child):
 +        """The processes the code left: not the worker's, not the SDK's (leftover.py); None when they cannot be
 +        listed. POSIX: the worker's process group and descendants; Windows: the worker's Job Object."""
@@ -579,7 +603,9 @@ index e4cd136..09ac804 100644
 +                return _leftover.posix_strays(child.pid, self._owned)
 +            job = self._job
 +            if job is None or not hasattr(job, "pids"):
-+                return None
+                 return None
+-        pending["draining"] = asyncio.get_running_loop().create_future()
+-        return pending["draining"]
 +            from .windows_worker import parents
 +
 +            members = job.pids()
@@ -590,7 +616,8 @@ index e4cd136..09ac804 100644
 +            _LOG.warning("The worker's processes could not be listed.", exc_info=True)
 +            return None
 +        return _leftover.job_strays(members, table, child.pid, self._worker_pid, self._helpers, _helper_image())
-+
+ 
+-    def _terminate_worker(self):
 +    def _end(self, child, pids):
 +        """End ``pids`` (what the code left); how many could not be ended."""
 +        failed = 0
@@ -616,12 +643,25 @@ index e4cd136..09ac804 100644
 +        failed = self._end(child, stray)
 +        return f"Leftover processes: {failed} could not be ended." if failed else None
 +
-     def reset(self, reason="Execution reset requested."):
-         if self._resetting is not None:
-             return asyncio.shield(self._resetting)
-@@ -722,7 +863,15 @@ class ExecutionSession:
-             worker.stop_startup()
-         starting = self._start_task
++    def reset(self, reason="Execution reset requested."):
++        if self._resetting is not None:
++            return asyncio.shield(self._resetting)
++        # Once code was sent, resetting Python state cannot prove how far that
++        # code ran. Keep that execution fact alongside any streamed receipts.
++        pending = self._pending
++        dispatch = (
++            "Code dispatch: sent. Completion: unknown."
++            if pending is not None and pending["sent"]
++            else "Code dispatch: not sent."
++            if pending is not None
++            else None
++        )
++        self._select_preview(None)
++        self._generation += 1
++        worker, self._worker = self._worker, None
++        if worker is not None:
++            worker.stop_startup()
++        starting = self._start_task
          child, self._child = self._child, None
 +        ended = None
          if child is not None and child.returncode is None:
@@ -635,16 +675,23 @@ index e4cd136..09ac804 100644
              try:
                  child.kill()
              except ProcessLookupError:
-@@ -753,7 +902,7 @@ class ExecutionSession:
+@@ -953,7 +1096,14 @@ class ExecutionSession:
+             late_worker, self._worker = self._worker, None
+             if late_worker is not None:
                  late_worker.stop_startup()
-             if late is not None and late.returncode is None:
-                 try:
--                    late.kill()
+-            self._terminate_worker()
++            if late is not None and late.returncode is None:
++                try:
 +                    _kill_group(late) if os.name != "nt" else late.kill()
-                 except ProcessLookupError:
-                     _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
-             if self._writer is not None:
-@@ -781,6 +930,8 @@ class ExecutionSession:
++                except ProcessLookupError:
++                    _LOG.debug("Worker cleanup or notification did not complete.", exc_info=True)
++            if self._writer is not None:
++                self._writer.close()
++                self._writer = None
+             exited, self._exited = self._exited, None
+             if earlier is not None:
+                 await asyncio.shield(earlier)
+@@ -976,6 +1126,8 @@ class ExecutionSession:
                  failure = "Native cleanup: pending. Capture stop: unknown."
              except Exception as error:
                  failure = str(error)
@@ -654,10 +701,10 @@ index e4cd136..09ac804 100644
                  if self._retiring is retired:
                      self._retiring = None
 diff --git a/interface_adapter/mcp/windows_worker.py b/interface_adapter/mcp/windows_worker.py
-index 8c79deb..a748cd6 100644
+index 7f9b179..5a624a9 100644
 --- a/interface_adapter/mcp/windows_worker.py
 +++ b/interface_adapter/mcp/windows_worker.py
-@@ -121,6 +121,46 @@ def resume_suspended(pid):
+@@ -123,6 +123,46 @@ def resume_suspended(pid):
          kernel.CloseHandle(thread)
  
  
@@ -704,7 +751,7 @@ index 8c79deb..a748cd6 100644
  class WindowsJob:
      def __init__(self):
          self.handle = None
-@@ -134,6 +174,8 @@ class WindowsJob:
+@@ -136,6 +176,8 @@ class WindowsJob:
              "IsProcessInJob": ([handle, handle, ctypes.POINTER(boolean)], boolean),
              "OpenProcess": ([uint, boolean, uint], handle),
              "CloseHandle": ([handle], boolean),
@@ -713,7 +760,7 @@ index 8c79deb..a748cd6 100644
          }
          for name, (arguments, result) in declarations.items():
              function = getattr(self.kernel, name)
-@@ -181,6 +223,53 @@ class WindowsJob:
+@@ -183,6 +225,53 @@ class WindowsJob:
                  return
              await asyncio.sleep(0.025)
  

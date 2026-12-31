@@ -14,17 +14,17 @@ Default behaviour changed: no, unless the host sets COMPUTER_USE_PRESTART_WORKER
 Systems: the MCP session and worker (interface_adapter/mcp), on all three. Applied on all three; the bridge turns it
   on on macOS and Linux only. On Windows the prestarted worker's native driver would start before the session's
   input guard is set (it is set around each call), so it starts without COMPUTER_USE_WINDOWS_INPUT_GUARD.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0007)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0007)
 Upstream: TODO (made from computer-use commit 5d1b2e3, which is written against the unpatched driver)
 Remove when: the pinned commit prestarts a worker after reset upstream.
 Test: tests/unit_tests/test_execution_session.py (prestart cases) and test_worker_prepare_native.py; the fake
   workers there end by their own kill(), never by a process group.
 
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index 85d408e..d51e8fb 100644
+index 181becf..4043997 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -84,7 +84,7 @@ from .preview.targets import PreviewTargets
+@@ -96,7 +96,7 @@ from .preview.targets import PreviewTargets
  from .receipts import failure_evidence, failure_text, receipt_evidence
  from .receipts import receipt_summary as _receipt_summary
  from .window_images import independent_window_images
@@ -33,7 +33,7 @@ index 85d408e..d51e8fb 100644
  from .worker_transport import PIPELINE_TAG_ENV, WorkerMessageWriter, consume_protocol, read_message
  
  _runs = ContextVar("computer_use_execution", default=None)
-@@ -1137,6 +1137,24 @@ class Runtime:
+@@ -1594,6 +1594,24 @@ class Runtime:
          )
          return namespace
  
@@ -58,7 +58,7 @@ index 85d408e..d51e8fb 100644
      def offer_experience(self, card):
          key = card["app"], card["revision"]
          run = _runs.get()
-@@ -1349,6 +1367,7 @@ async def main(argv=None):
+@@ -1844,6 +1862,7 @@ async def main(argv=None):
  
      protocol = consume_protocol()
      ready_requested = os.environ.pop(READY_ENV, None) == "1"
@@ -66,7 +66,7 @@ index 85d408e..d51e8fb 100644
      canonical_pipeline = os.environ.pop(PIPELINE_TAG_ENV, None) == "1"
      reader, writer = await worker_connection()
  
-@@ -1368,6 +1387,9 @@ async def main(argv=None):
+@@ -1863,6 +1882,9 @@ async def main(argv=None):
      )
      sys.stdout = sys.stderr = ConsoleWriter(runtime)
      builtins.print = runtime.print
@@ -76,34 +76,33 @@ index 85d408e..d51e8fb 100644
      _leftover.started()  # what runs from here on that is not the driver's is a call's code's (leftover.py)
      # The session tells the worker's own processes from what the code started by this pid: on Windows the process
      # it spawned can be a virtual environment's launcher, with this interpreter its child.
-diff --git a/interface_adapter/mcp/worker_lifecycle.py b/interface_adapter/mcp/worker_lifecycle.py
-index efee610..670bcbf 100644
---- a/interface_adapter/mcp/worker_lifecycle.py
-+++ b/interface_adapter/mcp/worker_lifecycle.py
-@@ -16,6 +16,8 @@ STDERR_BYTES = 16 * 1024
- STDERR_SETTLE_SECONDS = 0.1
- EXIT_SETTLE_SECONDS = 0.25
- READY_ENV = "COMPUTER_USE_WORKER_READY"
-+# A prestarted worker connects its native backend before reporting readiness.
-+PREPARE_NATIVE_ENV = "COMPUTER_USE_WORKER_PREPARE_NATIVE"
- 
- _missing = re.compile(r"^ModuleNotFoundError: No module named '([A-Za-z_][\w.]{0,255})'$", re.MULTILINE)
- _import = re.compile(
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index f191c40..07a23ff 100644
+index 9aaf4dc..ec20a22 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
-@@ -55,2 +55,6 @@ def _supports(client_capabilities, key, version):
+@@ -54,6 +54,10 @@ def _supports(client_capabilities, key, version):
+     return isinstance(value, dict) and type(value.get("version")) in (int, float) and value["version"] == version
+ 
  
 +# Opt in from the host: after reset, start the next clean worker and native connection.
 +PRESTART_ENV = "COMPUTER_USE_PRESTART_WORKER"
 +
 +
  class ComputerUseServer:
-@@ -118,15 +122,3 @@ class ComputerUseServer:
+     def __init__(self, *, allow_global_input=True, input_mode="default", browser=None):
+         if allow_global_input is not True and allow_global_input is not False:
+@@ -130,25 +134,7 @@ class ComputerUseServer:
+         async def call_tool(name, arguments):
+             if name == "computer_use_reset":
                  _empty.parse(arguments)
+-                recovery = None
+-                if self.session is not None:
+-                    meta = self.server.request_context.meta
+-                    recovery = meta.model_dump().get("computer-use-recover-request") if meta else None
+-                    if recovery is not None and not is_exact_type(recovery, int):
+-                        raise ValueError("Invalid interrupted request ID")
 -                result = (
--                    await self.session.reset()
+-                    await self.session.reset(recover_request=recovery)
 -                    if self.session is not None
 -                    else dict(
 -                        content=[
@@ -117,7 +116,11 @@ index f191c40..07a23ff 100644
 -                return types.CallToolResult.model_validate(result)
 +                return types.CallToolResult.model_validate(await self.reset_session())
              if name != "computer_use":
-@@ -199,2 +191,11 @@ class ComputerUseServer:
+                 raise ValueError("Unknown tool: " + name)
+             context = self.server.request_context
+@@ -225,6 +211,15 @@ class ComputerUseServer:
+             self.session.preview_stream = self.preview
+         return self.session
  
 +    async def reset_session(self):
 +        if self.session is None:
@@ -129,12 +132,17 @@ index f191c40..07a23ff 100644
 +        return result
 +
      async def close(self):
+         if self._closing is None:
+             self._closing = asyncio.create_task(self._close())
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index b17f648..fd919f1 100644
+index baafd88..487ba49 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -20,3 +20,9 @@ from .diagnostics import Journal
+@@ -20,8 +20,13 @@ from computer_use.session.operations import env_milliseconds
+ 
+ from .diagnostics import Journal
  from .output import OutputBuffer, is_output
+-from .progress import USER_STOP_NOTICE, ProgressHistory, cooperative_stop_notice, interruption_notice, without_delivery
 -from .worker_lifecycle import EXIT_SETTLE_SECONDS, READY_ENV, WorkerLifecycle, WorkerStartupFailure
 +from .worker_lifecycle import (
 +    EXIT_SETTLE_SECONDS,
@@ -144,18 +152,33 @@ index b17f648..fd919f1 100644
 +    WorkerStartupFailure,
 +)
  from .worker_transport import (
-@@ -119,3 +125,3 @@ class ExecutionSession:
+     FRAMED_PROTOCOL,
+     PIPELINE_TAG_ENV,
+@@ -147,7 +152,7 @@ class ExecutionSession:
+         self._owned: set[int] = set()  # the processes the worker's SDK started, as the worker reports them
+         self._writer = self._reader = None
          self._closed = self._starting = False
 -        self._start_task = None
 +        self._start_task = self._prestart = None
          self._current_call = None
-@@ -214,2 +220,4 @@ class ExecutionSession:
-             return completed(execution_error("Native cleanup: pending. Code execution: not started."))
+         self._current_scope = None
+         self._activity_ends = {}
+@@ -262,7 +267,9 @@ class ExecutionSession:
+                 code, signal, title, on_progress, activity_scope, request_id,
+             ))
+         if self._retiring is not None:
+-            return completed(reject("Native cleanup: pending. Code execution: not started."))
++            return completed(execution_error("Native cleanup: pending. Code execution: not started."))
 +        if self._prestart is not None:
 +            return self._track(self._after_prestart(self._prestart, code, signal, title, on_progress, activity_scope))
          if self._pending is not None or self._starting:
-@@ -238,2 +246,40 @@ class ExecutionSession:
+             return completed(reject("Another call is running. This call's code execution: not started."))
+         if signal is not None and signal.is_set():
+@@ -298,7 +305,45 @@ class ExecutionSession:
+         execution.add_done_callback(finished)
+         return execution
  
+-    async def _after_reset(self, resetting, previous, code, signal, title, on_progress, activity_scope, request_id):
 +    def prestart(self):
 +        """Start the next clean worker and its native connection while the session is idle.
 +
@@ -194,17 +217,41 @@ index b17f648..fd919f1 100644
 +        await asyncio.gather(asyncio.shield(prestart), return_exceptions=True)
 +        return await self.execute(code, signal, title, on_progress, activity_scope=activity_scope)
 +
-     async def _after_reset(self, resetting, code, signal, title, on_progress, activity_scope):
-@@ -431,3 +477,3 @@ class ExecutionSession:
++    async def _after_reset(self, resetting, code, signal, title, on_progress, activity_scope):
+         result = await asyncio.shield(resetting)
+         if result.get("isError"):
+             return result if code is None else _blocked_by_reset(result, previous)
+@@ -524,7 +569,7 @@ class ExecutionSession:
+             except Exception:  # noqa: BLE001 - viewer callbacks do not own execution receipts
+                 _LOG.debug("Window preview selection failed.", exc_info=True)
  
 -    async def _start(self):
 +    async def _start(self, *, prepare_native=False):
          if self._child is not None:
-@@ -447,3 +493,3 @@ class ExecutionSession:
+             if self._worker is not None and self._worker.failed:
+                 worker = self._worker
+@@ -540,7 +585,7 @@ class ExecutionSession:
+             COMPUTER_USE_DEMO_FOREGROUND="1" if self.demo_foreground else "0",
+             COMPUTER_USE_LIFETIME_FD="4",
              COMPUTER_USE_WORKER_PROTOCOL=FRAMED_PROTOCOL,
 -            **{READY_ENV: "1", PIPELINE_TAG_ENV: "1"},
 +            **{READY_ENV: "1", PIPELINE_TAG_ENV: "1", PREPARE_NATIVE_ENV: "1" if prepare_native else ""},
          )
+         worker_args = ("--allow-global-input" if self.allow_global_input else "--no-allow-global-input",)
+         if self.input_mode != "default":
+diff --git a/interface_adapter/mcp/worker_lifecycle.py b/interface_adapter/mcp/worker_lifecycle.py
+index efee610..670bcbf 100644
+--- a/interface_adapter/mcp/worker_lifecycle.py
++++ b/interface_adapter/mcp/worker_lifecycle.py
+@@ -16,6 +16,8 @@ STDERR_BYTES = 16 * 1024
+ STDERR_SETTLE_SECONDS = 0.1
+ EXIT_SETTLE_SECONDS = 0.25
+ READY_ENV = "COMPUTER_USE_WORKER_READY"
++# A prestarted worker connects its native backend before reporting readiness.
++PREPARE_NATIVE_ENV = "COMPUTER_USE_WORKER_PREPARE_NATIVE"
+ 
+ _missing = re.compile(r"^ModuleNotFoundError: No module named '([A-Za-z_][\w.]{0,255})'$", re.MULTILINE)
+ _import = re.compile(
 diff --git a/tests/unit_tests/test_execution_session.py b/tests/unit_tests/test_execution_session.py
 index 2898d20..8dfea73 100644
 --- a/tests/unit_tests/test_execution_session.py

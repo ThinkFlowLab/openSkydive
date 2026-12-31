@@ -19,7 +19,7 @@ Default behaviour changed: yes, typing into a named field that has no focus now 
  A password field, or a field that does not say whether it is one, gets no focus and is refused as before. Its whole
  text can still be replaced when it takes a value.
 Systems: Windows only (C#). Needs 0092.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit gives a named field the focus before it types.
 Test: tests/native/windows/FocusFirstTests.cs
@@ -150,10 +150,10 @@ index 0000000..0f7b67b
 +    }
 +}
 diff --git a/os_adapter/windows/Sources/Control/NativeExecution.cs b/os_adapter/windows/Sources/Control/NativeExecution.cs
-index 3f06b00..8d9b86e 100644
+index aaf89fe..d934656 100644
 --- a/os_adapter/windows/Sources/Control/NativeExecution.cs
 +++ b/os_adapter/windows/Sources/Control/NativeExecution.cs
-@@ -131,6 +131,12 @@ namespace ComputerUse.Windows
+@@ -145,6 +145,12 @@ namespace ComputerUse.Windows
                  ValidateIntent(intent);
          }
  
@@ -166,7 +166,7 @@ index 3f06b00..8d9b86e 100644
          static bool KeyboardIntent(Dictionary<string, object> intent)
          {
              return new[] { "focus", "key", "insert", "paste" }.Contains((string)intent["kind"]);
-@@ -213,7 +219,7 @@ namespace ComputerUse.Windows
+@@ -227,7 +233,7 @@ namespace ComputerUse.Windows
                  if (keyboard != null && Equals(operation.Intent["kind"], "replace"))
                  {
                      directEdit = Wire.Object(keyboard.Inspect(operation, target, within, r));
@@ -175,7 +175,7 @@ index 3f06b00..8d9b86e 100644
                          return directEdit;
                  }
              }
-@@ -228,7 +234,8 @@ namespace ComputerUse.Windows
+@@ -242,7 +248,8 @@ namespace ComputerUse.Windows
              if (KeyboardIntent(operation.Intent) && keyboard != null)
              {
                  var keyboardFacts = Wire.Object(keyboard.Inspect(operation, target, within, r));
@@ -185,7 +185,7 @@ index 3f06b00..8d9b86e 100644
                      return keyboardFacts;
                  var inserts = provider as INativeSelectionInsertProvider;
                  if ((string)operation.Intent["kind"] == "insert")
-@@ -265,8 +272,9 @@ namespace ComputerUse.Windows
+@@ -279,8 +286,9 @@ namespace ComputerUse.Windows
                              Wire.Obj("id", contract.Id, "unit", contract.Unit, "channel", "object", "globalInput", "no", "supported", "yes",
                                       "readiness", "yes", "pending", new string[0], "backgroundPreparation", "no",
                                       "preparationOptions", new string[0]);
@@ -197,7 +197,7 @@ index 3f06b00..8d9b86e 100644
                      }
                  }
                  return keyboardFacts;
-@@ -432,6 +440,14 @@ namespace ComputerUse.Windows
+@@ -446,6 +454,14 @@ namespace ComputerUse.Windows
                  try
                  {
                      var keyboardFacts = directEdit ?? Wire.Object(keyboard.Inspect(operation, target, within, r));
@@ -213,10 +213,20 @@ index 3f06b00..8d9b86e 100644
                      result["input"] = keyboardFacts["input"];
                      if (keyboardFacts.ContainsKey("addressIssue")) result["addressIssue"] = keyboardFacts["addressIssue"];
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index 9654bcc..a2e57ee 100644
+index 6595aa2..a1f3fa4 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-@@ -470,6 +470,16 @@ namespace ComputerUse.Windows
+@@ -291,6 +291,9 @@ namespace ComputerUse.Windows
+                 throw new Failure("invalid_request", "desktop key batches require an explicit Computer operation");
+             var desktop = RequireGlobalInput();
+             provider.RequireIdle(events, r);
++            // A foreground UIA query can run application callbacks. Check clipboard
++            // ownership and the pinned sequence after those callbacks, next to SendInput.
++            if (operation.CheckReceiver != null) operation.CheckReceiver();
+             SendBatch(operation, desktop, events, r, result, guard);
+         }
+ 
+@@ -470,6 +473,16 @@ namespace ComputerUse.Windows
                          var trace = new KeyboardPreparation(operation, r, preparation);
                          try
                          {
@@ -333,7 +343,7 @@ index 0000000..6f57a7c
 +    }
 +}
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 96b25c1..89a154d 100644
+index fa24520..0c001dd 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 @@ -311,7 +311,7 @@ namespace ComputerUse.Windows
@@ -356,7 +366,7 @@ index 96b25c1..89a154d 100644
              internal void PinEditor(UiaElement editor, Request r)
              {
                  string identity = NativeReadStore.Runtime(editor);
-@@ -450,6 +454,8 @@ namespace ComputerUse.Windows
+@@ -452,6 +456,8 @@ namespace ComputerUse.Windows
                  if (local != null ? !local.Current(r) : shared && !selectionItem && document == null &&
                      !Equals(NativeUiaBoundary.Property(node.Element, AutomationElement.HasKeyboardFocusProperty, r), true))
                      throw new Failure("input_unavailable", "the shared HWND no longer directs keys to the original element");
@@ -392,13 +402,13 @@ index 5a529bb..06343ad 100644
              if (cleanup) FocusReturn = last;
              else Effects.Add(last);
 diff --git a/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs b/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
-index ac8fdfb..964de79 100644
+index ccb418c..0746e55 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
-@@ -30,6 +30,9 @@ namespace ComputerUse.Windows
-         readonly Func<bool> sameOwner;
+@@ -31,6 +31,9 @@ namespace ComputerUse.Windows
          internal string RevocationReason { get; private set; }
          internal bool DispatchEvidence;
+         internal Action CheckReceiver;
 +        // The driver moved focus for this operation. It does so once: when
 +        // focus goes elsewhere after that, no renewed offer takes it back.
 +        internal bool FocusGiven;
@@ -722,10 +732,10 @@ index 0000000..066b453
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index b31be3a..99484fe 100644
+index 1caf152..1203c2e 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1700,6 +1700,7 @@ namespace ComputerUse.Windows
+@@ -1855,6 +1855,7 @@ namespace ComputerUse.Windows
              WindowKeyboardTests.Run();
              ForegroundChordTests.Run();
              ForegroundActivationTests.Run();

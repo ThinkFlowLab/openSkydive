@@ -20,7 +20,7 @@ Default behaviour changed: yes, as above, for windows in the background. A left 
   unavailable is refused, and so is a drag that starts on one of these buttons. Other clicks on a window's frame, such as
   on the title, are as before.
 Systems: Windows. The macOS and Linux drivers are unchanged.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0089)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0089)
 Upstream: TODO
 Remove when: the pinned commit closes a window whose menu bar is active and sends the title bar buttons' commands.
 Test: tests/regression/test_windows_close_window.py, tests/native/windows/DirectedInputTests.cs
@@ -83,7 +83,7 @@ index 3d287c2..b273dd4 100644
              }
              catch (NativeWindowEnded) { /* The original menu ended with its window. */ }
 diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
-index 62f237e..483ddcd 100644
+index 992e41b..220a98e 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 @@ -25,6 +25,7 @@ namespace ComputerUse.Windows
@@ -94,7 +94,7 @@ index 62f237e..483ddcd 100644
          readonly bool key, queued, held, wheel;
          bool localEntry, skipBorrow;
          readonly bool accelerator;
-@@ -806,10 +807,19 @@ namespace ComputerUse.Windows
+@@ -813,10 +814,19 @@ namespace ComputerUse.Windows
                  ProjectStart();
                  frameHit = PointerFrame.Refresh(frameHit, NativeClientPoint.FrameHit(root.Handle, start, timeout));
              }
@@ -115,7 +115,7 @@ index 62f237e..483ddcd 100644
              {
                  Native.GUI gui;
                  if (TryQueue(out gui) && gui.Capture != IntPtr.Zero && Native.Inside(root.Handle, gui.Capture))
-@@ -832,12 +842,16 @@ namespace ComputerUse.Windows
+@@ -839,12 +849,16 @@ namespace ComputerUse.Windows
              var parameter = NativeClientPoint.Pack(point.X, point.Y);
              int argument;
              uint message = PointerFrame.Message(down, up, first, end, region, out argument);
@@ -134,7 +134,7 @@ index 62f237e..483ddcd 100644
                  throw new DirectedNotSent("input_unavailable", "the window rejected the frame gesture (Win32 " +
                                            Marshal.GetLastWin32Error() + ")");
              pressed = !end;
-@@ -1233,6 +1247,8 @@ namespace ComputerUse.Windows
+@@ -1240,6 +1254,8 @@ namespace ComputerUse.Windows
              pendingMouseUp = false;
              if (!captureOnly && (closed || !pressed)) return;
              closed = true;
@@ -235,10 +235,10 @@ index 8499168..9d512cb 100644
          {
              var handle = root.Handle;
 diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
-index 5b0becb..9e015b0 100644
+index be84f8d..ae70ce9 100644
 --- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
 +++ b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
-@@ -532,6 +532,14 @@ namespace ComputerUse.Windows
+@@ -553,6 +553,14 @@ namespace ComputerUse.Windows
          [DllImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
          static extern bool PostWindowMessage(IntPtr window, uint message, IntPtr key, IntPtr value);
  
@@ -253,7 +253,7 @@ index 5b0becb..9e015b0 100644
          static Action PrepareClose(NativeWindowRecord window, Request r)
          {
              var w = window.Native;
-@@ -547,13 +555,14 @@ namespace ComputerUse.Windows
+@@ -568,13 +576,14 @@ namespace ComputerUse.Windows
                          root.TryGetCurrentPattern(WindowPattern.Pattern, out provider))
                      {
                          var pattern = (UIA.IUIAutomationWindowPattern)provider;
@@ -269,7 +269,7 @@ index 5b0becb..9e015b0 100644
                  if (!PostWindowMessage(w.Handle, 0x10, IntPtr.Zero, IntPtr.Zero))
                      throw new DirectedNotSent("input_unavailable", "WM_CLOSE failed (Win32 " +
                                                Marshal.GetLastWin32Error() + ")");
-@@ -626,7 +635,10 @@ namespace ComputerUse.Windows
+@@ -673,7 +682,10 @@ namespace ComputerUse.Windows
              case "ScrollItem.ScrollIntoView":
                  return WithRepaint(() => ((UIA.IUIAutomationScrollItemPattern)pattern).ScrollIntoView());
              case "Window.Close":

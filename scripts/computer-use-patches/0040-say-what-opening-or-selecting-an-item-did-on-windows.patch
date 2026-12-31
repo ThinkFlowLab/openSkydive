@@ -19,17 +19,17 @@ What: on Windows three results now say what a caller needs for its next step.
 Default behaviour changed: the texts, yes. The look at other applications is off unless the host sets the variable;
   a host that limits its model to one application must leave it off. The bridge sets it to 0 in Private mode.
 Systems: Windows. The shared Python code tests for it; macOS and Linux are unchanged.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit says these things in its results upstream.
 Test: tests/regression/test_windows_open_receipts.py.
 
 diff --git a/computer_use_engine/interaction/write/progress.py b/computer_use_engine/interaction/write/progress.py
-index 2c727f6..cf7adf6 100644
+index 0614982..7ffeee8 100644
 --- a/computer_use_engine/interaction/write/progress.py
 +++ b/computer_use_engine/interaction/write/progress.py
 @@ -575,6 +575,13 @@ def classify_write_progress(outcome: AttemptOutcome, progress: ProgressView) ->
-                     "this window-directed drag. Check whether the control moved."
+                     " Native drag tracking may end before release. Verify the drop target."
                  )
                  break
 +    selects = command.primitive.unit == "native_action" and command.primitive.action == "SelectionItem.Select"
@@ -43,19 +43,26 @@ index 2c727f6..cf7adf6 100644
          receipt["context"] = dict(step.context)
      reports_input_intent = step.observation_intent is not None and (not command.prepare)
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
-index 15978b6..1cfc973 100644
+index 53c424f..23cc362 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
 +++ b/computer_use_engine/interaction/write/request/observation.py
-@@ -21,6 +21,8 @@ from computer_use.interaction.requests import ExecuteAction
- from computer_use.interaction.write.request.foreground_return import complete_return
+@@ -24,12 +24,15 @@ from computer_use.interaction.write.request.foreground_return import complete_re
+ from computer_use.interaction.write.request.local_edit import local_edit
  from computer_use.interaction.write.request.menu_observation import observed_menu_window
  from computer_use.interaction.write.request.model import ObservedAction
 +from computer_use.interaction.write.request.offered_actions import explain_selection, explain_unknown_action
 +from computer_use.interaction.write.request.opened_elsewhere import OtherApplications
  from computer_use.native.contracts import Binding
- from computer_use.native.foreground_return import foreground_return_scope
+ from computer_use.native.foreground_return import current_return, foreground_return_scope
  from computer_use.native.queries import write_result_observation
-@@ -86,6 +88,14 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+ from computer_use.native.scopes import FixedWindowInvalidated, FixedWindowUnconfirmed, window_binding
+ from computer_use.pipeline import Contract, Effect
+ from computer_use.pipeline.core import Node
++from computer_use.session.events import action_completed, input_dispatched
+ from computer_use.session.capture_options import settle_reported_requested
+ from computer_use.session.interfaces import WindowIdentity
+ from computer_use.session.observation_data import observation_data
+@@ -102,6 +105,14 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
          )
  
      async def _arun(self, request: ExecuteAction, control: Control) -> ObservedAction:
@@ -70,7 +77,7 @@ index 15978b6..1cfc973 100644
          # A new read claim must not grant a new deadline after a failed write.
          # limit() also covers element scope refresh before native admission.
          with self.controller.port.calls.limit(WRITE_WITH_OBSERVATION_MS):
-@@ -175,6 +185,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -214,6 +225,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
          try:
              receipt = await self.body.arun(request, control)
          except ComputerUseError as error:
@@ -78,15 +85,86 @@ index 15978b6..1cfc973 100644
              close_unavailable = request.intent.kind == "closeWindow" and error.code == "input_unavailable"
              refresh_needed = error.code in TARGET_OBSERVATION_ERRORS or close_unavailable
              # Internal failure metadata requests observation without changing the public error.
-@@ -230,6 +241,8 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
-         baseline = receipt.pop("appChangeBaseline", None)
-         input_baseline = receipt.pop("appChangeInputBaseline", None)
-         observe_layout = receipt.pop("observeWindowLayout", False)
+@@ -281,6 +293,8 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         paste_started = receipt.pop("pasteStarted", None)
+         if not request.observe:
+             return ObservedAction(receipt, observation_status="not_requested")
 +        if receipt.pop("selectedItem", False):
 +            explain_selection(receipt, request, before_tree, before_target)
          if related is not None and baseline is not None and receipt["status"] == "dispatched":
              related = replace(related, changes=PostwriteChanges(
                  input_baseline or baseline, before_tree, recover_window_layout=(
+@@ -309,14 +323,34 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+                 selection_target=selection_target(request, before_tree, before_target),
+                 seek_editor=request.intent.kind == "key" and request.intent.parameters.get("key") == "Return",
+             )
+-        return await self.observe(
+-            request,
+-            ObservedAction(receipt),
+-            f"Action already {receipt['status']}: {receipt['detail']}",
+-            session_identity,
+-            related,
+-            answered,
+-        )
++        outcome = ObservedAction(receipt)
++        progress = f"Action already {receipt['status']}: {receipt['detail']}"
++        owner = current_return.get()
++        can_defer = observations is not None and current_observations(self.controller) is observations
++        directed = can_defer and related is not None and not request.intent.global_input
++        defer_window = directed and not related.window_family_only
++        if defer_window and isinstance(target, Binding) and target.root_window is not None:
++            if owner is not None and owner.operation is not None:
++                if owner.separate_cleanup and (owner.receipt is not receipt or not input_dispatched(receipt)):
++                    return await self.observe(request, outcome, progress, session_identity, related, answered=answered)
++                watched = await watch_foreground_return(self.controller, request.owner, related)
++                if watched is None:
++                    return await self.observe(request, outcome, progress, session_identity, related, answered=answered)
++                related = watched
++            edit = local_edit(request, related, receipt) if observations.pending is None else None
++            observe = partial(self.observe, request, outcome, progress, session_identity, related, edit=edit)
++            pending = observations.defer(request, session_identity, receipt, related, observe, edit=edit)
++            has_owner = owner is not None and owner.operation is not None
++            has_changes = has_owner and related.changes is not None
++            if has_changes and related.changes.response is not None and owner.receipt is receipt:
++                # Only a fully released input reaches this handoff. Transfer
++                # restitution once, retaining the original record for impact.
++                owner.deadline = self.controller.port.calls.retained_deadline()
++                observations.protect(pending, partial(complete_return, replace(owner), published=True))
++                owner.operation = None
++                action_completed(receipt)
++            return replace(outcome, observation_status="not_requested", pending=pending)
++        return await self.observe(request, outcome, progress, session_identity, related, answered=answered)
+ 
+     async def observe(
+         self,
+@@ -325,7 +359,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         progress: str,
+         session_identity: tuple[int, str] | None,
+         related: RelatedRead | None = None,
+-        answered: bool = False,
++        *, answered=False, observed=None, edit=None,
+     ) -> ObservedAction:
+         """Publish a bounded related read for a completed or uncertain write.
+ 
+@@ -355,12 +389,12 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+             # read also gives the application time to act: only a click whose application has already reported a change
+             # goes without it. After any other one (no change reported, by the mouse, failed) the window is read.
+             return replace(outcome, observation_status="not_requested")
+-        view = "tree"
+-        if getattr(self.controller.port, "platform", None) == "windows" and request.intent.kind != "closeWindow":
+-            # A fixed window has no related-directory scan. Its inline
+-            # menu is part of the original tree, even on an owned popup site.
+-            inline_menu = strict_window and request.intent.kind == "openMenu"
+-            view = "both" if request.intent.kind == "action" or inline_menu else "image"
++        view = result_view(
++            getattr(self.controller.port, "platform", None),
++            request.intent,
++            strict_window=strict_window,
++            target=request.target,
++        )
+         if not self.session_usable(request, session_identity):
+             return replace(
+                 outcome,
 diff --git a/computer_use_engine/interaction/write/request/offered_actions.py b/computer_use_engine/interaction/write/request/offered_actions.py
 new file mode 100644
 index 0000000..d51c6db
@@ -181,7 +259,7 @@ index 0000000..d51c6db
 +    receipt["detail"] += f" This click was sent as a selection of the item. If the item did not open, {how}."
 diff --git a/computer_use_engine/interaction/write/request/opened_elsewhere.py b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 new file mode 100644
-index 0000000..5e54262
+index 0000000..c536fb7
 --- /dev/null
 +++ b/computer_use_engine/interaction/write/request/opened_elsewhere.py
 @@ -0,0 +1,123 @@
@@ -310,7 +388,7 @@ index 0000000..5e54262
 +            )
 diff --git a/tests/regression/test_windows_open_receipts.py b/tests/regression/test_windows_open_receipts.py
 new file mode 100644
-index 0000000..b03c0f4
+index 0000000..11818e2
 --- /dev/null
 +++ b/tests/regression/test_windows_open_receipts.py
 @@ -0,0 +1,360 @@

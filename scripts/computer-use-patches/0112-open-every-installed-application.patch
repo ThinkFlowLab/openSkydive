@@ -13,14 +13,14 @@ Not covered: after its last window closed, the process can live on (Files 12 s, 
   refused until the driver restarts. Entries without a command are refused. Not checked: Flatpak, where the bus name
   may belong to a proxy process.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0010, 0109 and 0110.
 Remove when: the pinned commit opens D-Bus activated programs upstream.
 Test: tests/regression/test_linux_open_bus_applications.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_launch.py b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
-index 95b6adc7..352494a6 100644
+index 95b6adc..352494a 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_launch.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
 @@ -12,6 +12,7 @@ from __future__ import annotations
@@ -180,7 +180,7 @@ index 95b6adc7..352494a6 100644
                      record.validate(ctx)
                      ctx.sent()
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
-index 39b2bf90..39b28d3b 100644
+index 39b2bf9..39b28d3 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
 @@ -3,6 +3,8 @@
@@ -207,7 +207,7 @@ index 39b2bf90..39b28d3b 100644
      def ensure_unlocked(self):
          ensure_unlocked(self.ax)
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index 54bf6eb0..7ddbd556 100644
+index 54bf6eb..7ddbd55 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -104,6 +104,16 @@ class NativeDirectory:
@@ -228,7 +228,7 @@ index 54bf6eb0..7ddbd556 100644
      def accessibility_gap(error, ctx, notes, detail, *, allow_stale=False):
          ctx.check()
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
-index 6eba6dd2..6c5b6299 100644
+index 6eba6dd..6c5b629 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_installation.py
 @@ -144,6 +144,11 @@ def _executable(value):
@@ -285,7 +285,7 @@ index 6eba6dd2..6c5b6299 100644
      def validate(self, ctx=None):
 diff --git a/tests/regression/test_linux_open_bus_applications.py b/tests/regression/test_linux_open_bus_applications.py
 new file mode 100644
-index 00000000..e88ab262
+index 0000000..e88ab26
 --- /dev/null
 +++ b/tests/regression/test_linux_open_bus_applications.py
 @@ -0,0 +1,331 @@

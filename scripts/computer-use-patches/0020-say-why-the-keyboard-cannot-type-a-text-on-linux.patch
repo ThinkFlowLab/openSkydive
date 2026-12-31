@@ -6,7 +6,7 @@ their reason too, for example a modifier key that is held down. The text itself 
 is not editable keeps its own refusal. Paste itself is unchanged, and may be refused for its own reasons.
 Default behaviour changed: no input is sent that was not sent before; only the reason of the refusal is new.
 Systems: Linux; it is applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits have it upstream.
 
@@ -44,7 +44,7 @@ index 6ffaa49..4237530 100644
  
      def prepare(self, operation, contract, foreground, ctx, preparation):
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11_text.py b/os_adapter/linux/src/computer_use_linux/system/x11_text.py
-index 48e0289..4c550b8 100644
+index 48e0289..4fcf3bd 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11_text.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11_text.py
 @@ -81,7 +81,8 @@ def plan_text(text, snapshot):
@@ -59,7 +59,7 @@ index 48e0289..4c550b8 100644
          keys.append(choices.get(value))
 diff --git a/tests/regression/test_linux_unmapped_text_reason.py b/tests/regression/test_linux_unmapped_text_reason.py
 new file mode 100644
-index 0000000..ea9d88b
+index 0000000..3e97bb4
 --- /dev/null
 +++ b/tests/regression/test_linux_unmapped_text_reason.py
 @@ -0,0 +1,63 @@

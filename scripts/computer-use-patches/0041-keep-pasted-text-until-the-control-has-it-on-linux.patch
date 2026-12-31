@@ -9,7 +9,7 @@ Default behaviour changed: on Linux only, the text is on the clipboard until it 
 target first took it, and then the clipboard holds again what it held before; a
 paste into a control that reports nothing takes up to 1 s longer. Who may take it is unchanged: only the target process.
 Systems: Linux.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits have it upstream.
 
@@ -198,10 +198,10 @@ index 8bb5674..156bf45 100644
                  # control value. Business confirmation remains unavailable.
                  ctx.check()
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index 028fd0a..79114cf 100644
+index 6e10de1..7f75995 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-@@ -62,6 +62,7 @@ class NativeAccessibility:
+@@ -65,6 +65,7 @@ class NativeAccessibility:
          # input unit validates live state and scope instead of trusting order.
          self.focus_events = OrderedDict()
          self.focus_lost = None
@@ -209,7 +209,7 @@ index 028fd0a..79114cf 100644
          # The desktop's current windows, to prove that a GTK4 window has no twin.
          self.desktop_windows = None
          self.events = (
-@@ -193,6 +194,10 @@ class NativeAccessibility:
+@@ -196,6 +197,10 @@ class NativeAccessibility:
                          # The owner compares retained native identity; no
                          # ancestry/provider queries belong in this callback.
                          self.focus_lost(obj)

@@ -8,16 +8,16 @@ What: on Windows the driver works as fast after the first typed text as before i
 Default behaviour changed: the driver may use the fast cores while it works. It uses no processor time while it waits.
 Systems: Windows (native C#). A Windows that does not know the setting (before Windows 10 version 1709) refuses
   it and works as before.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0100)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0100)
 Upstream: TODO
 Remove when: the pinned commit sets its own power throttling.
 Test: tests/native/windows/FullSpeedTests.cs
 
 diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
-index cc3a573..43f63d3 100644
+index 920fa04..db4477e 100644
 --- a/os_adapter/windows/Sources/Runtime/Program.cs
 +++ b/os_adapter/windows/Sources/Runtime/Program.cs
-@@ -46,6 +46,7 @@ namespace ComputerUse.Windows
+@@ -47,6 +47,7 @@ namespace ComputerUse.Windows
          {
              Console.InputEncoding = new UTF8Encoding(false);
              Console.OutputEncoding = new UTF8Encoding(false);
@@ -100,10 +100,35 @@ index 0000000..a69405c
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 8d62597..1f912ce 100644
+index a2162b3..c6412d8 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1683,6 +1683,7 @@ namespace ComputerUse.Windows
+@@ -152,6 +152,15 @@ namespace ComputerUse.Windows
+                 Require(threads.Count == 1 && !threads.Contains(Thread.CurrentThread.ManagedThreadId),
+                         "UIA subscription lifecycle escaped its single worker");
+             }
++            int attempts = 0;
++            using (var retry = new NativeReadSubscription<NativeWindowRecord>(
++                (window, foreground) => ++attempts == 1 ? null : window, () => {}))
++            {
++                retry.Observe(first, true);
++                Require(SpinWait.SpinUntil(() => retry.Observe(first, true) == first, 1000),
++                        "a cold registration failure disabled all following foreground checks");
++                Require(attempts == 2, "a healthy listener should remain attached");
++            }
+             ListenerRemovals();
+             CollectionTime();
+         }
+@@ -1816,6 +1825,8 @@ namespace ComputerUse.Windows
+             catch (Failure error) { conflict = error.Code == "stale_target"; }
+             Require(conflict, "A changed live RuntimeId cannot borrow a new address");
+             TargetOrder();
++            ObservationRefreshTests.Run();
++            ObservationFrameTests.Run();
+             LastUsedWindow();
+             HeldDragTests.Run();
+             AppHeldDragTests.Run();
+@@ -1836,6 +1847,7 @@ namespace ComputerUse.Windows
              CheckInputSettle();
              CaptureSourceTests.Run();
              CaptureWorkerTests.Run();
@@ -112,7 +137,7 @@ index 8d62597..1f912ce 100644
              Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
                      !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 0f2e8d3..b4115ba 100644
+index ac79963..a8ca6ba 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -19,6 +19,7 @@
@@ -121,5 +146,17 @@ index 0f2e8d3..b4115ba 100644
      <Compile Include="$(NativeSources)/System/NativeForegroundActivation.cs" />
 +    <Compile Include="$(NativeSources)/System/NativeFullSpeed.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeForegroundInput.cs" />
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
-     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
+@@ -40,5 +41,11 @@
+     <Compile Include="$(NativeSources)/Capture/NativeCaptureWorker.cs" />
+     <Compile Include="$(NativeSources)/Control/Object/**/*.cs;$(NativeSources)/Control/Click/**/*.cs;$(NativeSources)/Control/SelectionInsert/**/*.cs;$(NativeSources)/Control/Keyboard/Preparation/**/*.cs;$(NativeSources)/Control/Keyboard/TextDispatch/**/*.cs;$(NativeSources)/Control/Keyboard/CharacterDispatch/**/*.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeExecution.cs;$(NativeSources)/Control/NativeKeyboard.cs;$(NativeSources)/Control/NativeText.cs;$(NativeSources)/Control/NativeStartMenu.cs;$(NativeSources)/Control/NativeSegmentedTextUia.cs;$(NativeSources)/Control/NativePaste.cs;$(NativeSources)/Control/NativeClipboard.cs;$(NativeSources)/Control/NativePointer.cs;$(NativeSources)/Control/NativeElementHit.cs;$(NativeSources)/Control/NativePointerClickAdmission.cs;$(NativeSources)/Control/NativeCapturedPointerFrame.cs;$(NativeSources)/Control/NativePointerCapture.cs;$(NativeSources)/Control/NativeScroll.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeReadChildRoute.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeReadParentBoundary.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeReadPrefetch.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeObservationGraph.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeObservationFrames.cs" />
++    <Compile Include="$(NativeSources)/Control/NativeDocumentStart.cs" />
+   </ItemGroup>
+ </Project>

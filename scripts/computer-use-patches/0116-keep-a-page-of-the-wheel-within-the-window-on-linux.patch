@@ -6,17 +6,34 @@ What: on Linux a page of scrolling was always eight turns of the wheel: 960 pixe
   Finding the window takes time, so the check for held keys is made again after it.
 Default behaviour changed: yes, on Linux: a page is shorter in windows below 1160 pixels, or 680 for the other toolkits.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0021, 0032, 0044 and 0086.
 Remove when: the pinned commit derives the turns of a page from the window.
 Test: tests/regression/test_linux_page_scroll.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index ea1b22e9..4583316e 100644
+index 99911cc..46ef801 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-@@ -502,6 +502,15 @@ class NativeAccessibility:
+@@ -50,6 +50,7 @@ class Space(NamedTuple):
+ 
+ 
+ class NativeAccessibility:
++    read_events = None
+     FIRST_ANSWER_MS = 1500
+     answers = None  # (when it was taken in, what reported it) since listen(); None while no action is under way
+     unasked = None  # key: (when, what) of the last changes that were reported while no action was under way
+@@ -189,6 +190,8 @@ class NativeAccessibility:
+             return
+         obj = event.source
+         if obj is not None:
++            if self.read_events is not None:
++                self.read_events.record(self.native_key(obj), kind)
+             if kind not in INPUT_ECHO:
+                 if self.answers is not None:
+                     self.answers.append((time.monotonic(), obj))
+@@ -503,6 +506,15 @@ class NativeAccessibility:
                  gap(notes, "Native application top-levels unavailable: " + str(error))
          return result
  
@@ -33,10 +50,10 @@ index ea1b22e9..4583316e 100644
          if not self.call(self.atspi.Accessible.get_component_iface, obj):
              return None
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
-index 39b2bf90..a8f1e6e4 100644
+index 39b28d3..4978131 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native_backend.py
-@@ -19,6 +19,7 @@ class NativeBackend:
+@@ -21,6 +21,7 @@ class NativeBackend:
          try:
              self.desktop = connect_desktop(self.ax, self.registry.retire, allow_global_input=allow_global_input)
              self.ax.desktop_windows = self.desktop.windows
@@ -45,7 +62,7 @@ index 39b2bf90..a8f1e6e4 100644
              self.ax.close()
              raise
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index 93e3ccf6..5f309cbf 100644
+index 7aa282b..58b079f 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
 @@ -11,7 +11,7 @@ import time
@@ -57,7 +74,7 @@ index 93e3ccf6..5f309cbf 100644
  from computer_use_linux.system.x11_pointer import PointerCallbacks, PointerPlacementChanged
  
  _RESOURCE_UNQUERIED = object()
-@@ -784,6 +784,13 @@ class X11:
+@@ -814,6 +814,13 @@ class X11:
              count = max(1, round(pages * 8))
          return dict(points=tuple(normalized), button=number, count=count, motion=motion)
  
@@ -71,7 +88,7 @@ index 93e3ccf6..5f309cbf 100644
      def pointer_sequence(
          self,
          kind,
-@@ -823,6 +830,10 @@ class X11:
+@@ -853,6 +860,10 @@ class X11:
          if callbacks.freeze_points is not None:
              points = callbacks.freeze_points()
              plan = self.pointer_preflight(kind, points, button, count, direction, pages)
@@ -83,7 +100,7 @@ index 93e3ccf6..5f309cbf 100644
          ctx.check()
          number = plan["button"]
 diff --git a/tests/regression/background/test_linux_gtk4_windows.py b/tests/regression/background/test_linux_gtk4_windows.py
-index e18e8f49..0edc39b7 100644
+index e18e8f4..0edc39b 100644
 --- a/tests/regression/background/test_linux_gtk4_windows.py
 +++ b/tests/regression/background/test_linux_gtk4_windows.py
 @@ -821,6 +821,7 @@ class Wiring(unittest.TestCase):
@@ -95,7 +112,7 @@ index e18e8f49..0edc39b7 100644
      def test_x11_reads_the_shadow_that_gtk_declares(self):
          from computer_use_linux.system.x11 import X11
 diff --git a/tests/regression/test_linux_capture_pointer_translation.py b/tests/regression/test_linux_capture_pointer_translation.py
-index 28fb6d4b..8669955f 100644
+index 28fb6d4..8669955 100644
 --- a/tests/regression/test_linux_capture_pointer_translation.py
 +++ b/tests/regression/test_linux_capture_pointer_translation.py
 @@ -116,6 +116,7 @@ def scene(native_modules):
@@ -108,7 +125,7 @@ index 28fb6d4b..8669955f 100644
          request.check()
 diff --git a/tests/regression/test_linux_page_scroll.py b/tests/regression/test_linux_page_scroll.py
 new file mode 100644
-index 00000000..92635192
+index 0000000..9263519
 --- /dev/null
 +++ b/tests/regression/test_linux_page_scroll.py
 @@ -0,0 +1,84 @@

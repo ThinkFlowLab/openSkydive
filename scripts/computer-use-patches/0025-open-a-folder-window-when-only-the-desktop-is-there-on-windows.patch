@@ -27,7 +27,7 @@ Default behaviour changed: yes, in the case above on Windows. A read of the runn
   host's checks before reopen apply unchanged.
 Systems: Windows (native C# and the texts); the shared Python code accepts one new optional field that only the
   Windows driver sends.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit opens a folder window for a File Explorer that shows only the desktop upstream.
 Test: tests/native/windows/ShellWindowTests.cs (which window counts, which of the three things is done),
@@ -35,18 +35,19 @@ Test: tests/native/windows/ShellWindowTests.cs (which window counts, which of th
   test_compat_d34_read_contracts.py.
 
 diff --git a/computer_use_engine/interaction/application_reopen.py b/computer_use_engine/interaction/application_reopen.py
-index 996a3ed..885d2ac 100644
+index 3088e63..0a4061f 100644
 --- a/computer_use_engine/interaction/application_reopen.py
 +++ b/computer_use_engine/interaction/application_reopen.py
-@@ -3,6 +3,7 @@
+@@ -3,7 +3,7 @@
  """One background lifecycle request on the retained application and its bounded read suffix."""
  
  import asyncio
+-from contextlib import nullcontext
 +import time
  
  from computer_use.diagnostics import local_failure
  from computer_use.errors import ComputerUseError
-@@ -18,6 +19,35 @@ from computer_use.session.results import action_result
+@@ -21,6 +21,35 @@ from computer_use.session.results import action_result
  from computer_use.session.surface_content import content_kind
  
  APP_REOPEN_HINT = "To request a window from this running application in the background, call app.reopen()."
@@ -82,8 +83,8 @@ index 996a3ed..885d2ac 100644
  
  
  def has_working_window(directory):
-@@ -40,7 +70,8 @@ async def observe_reopened(controller, ui):
-     for delay in (0.08, 0.16, 0.32, 0.64):
+@@ -45,7 +74,8 @@ async def observe_reopened(controller, ui):
+     for delay in (*first, 0.16, 0.32, 0.64):
          # A complete list of window roots is still a point-in-time observation.
          # In particular, partial menu content does not settle a dispatched reopen.
 -        if has_working_window(directory):
@@ -92,7 +93,7 @@ index 996a3ed..885d2ac 100644
              break
          remaining = budget.remaining() if budget is not None else None
          if remaining is not None and remaining <= int(delay * 1000) + 100:
-@@ -69,6 +100,11 @@ async def reopen_application(controller, ui, collect):
+@@ -83,6 +113,11 @@ async def _reopen(controller, ui, collect, *, windows):
      if not windows and not window_present and not can_reopen_application(controller, directory):
          raise local_failure("The application's current window catalogue is incomplete.", "observation_incomplete")
  
@@ -103,8 +104,8 @@ index 996a3ed..885d2ac 100644
 +
      receipt = {
          "intent": "reopen", "target": target.application, "status": "verified",
-         "detail": "The original running application already has a window.",
-@@ -83,6 +119,9 @@ async def reopen_application(controller, ui, collect):
+         "detail": "The original running application already has a window. "
+@@ -98,6 +133,9 @@ async def _reopen(controller, ui, collect, *, windows):
                  async with controller.port.calls.operation(target, remaining, intent=Intent("reopen")) as lease:
                      native = await controller.port.reopen_application(lease.token, lease.target, lease.remaining())
                      dispatched = native["dispatch"] == "dispatched"
@@ -114,7 +115,7 @@ index 996a3ed..885d2ac 100644
                      if dispatched:
                          receipt.update(
                              status="dispatched", detail="The original running application accepted a background reopen."
-@@ -93,6 +132,9 @@ async def reopen_application(controller, ui, collect):
+@@ -108,6 +146,9 @@ async def _reopen(controller, ui, collect, *, windows):
                          )
                      action_completed(receipt)
          except BaseException as error:
@@ -124,7 +125,7 @@ index 996a3ed..885d2ac 100644
              if receipt["status"] == "dispatched":
                  error.action_receipt = receipt
                  error.add_note("The background reopen was already dispatched.")
-@@ -101,6 +143,11 @@ async def reopen_application(controller, ui, collect):
+@@ -116,6 +157,11 @@ async def _reopen(controller, ui, collect, *, windows):
      try:
          if receipt["status"] == "dispatched":
              directory = await observe_reopened(controller, ui)
@@ -158,28 +159,43 @@ index ec28588..f5ab587 100644
                  FrozenRecord(
                      {
 diff --git a/computer_use_engine/interaction/read/presentation/headers.py b/computer_use_engine/interaction/read/presentation/headers.py
-index ddb147c..c5640c6 100644
+index 4aca7e2..012b6c2 100644
 --- a/computer_use_engine/interaction/read/presentation/headers.py
 +++ b/computer_use_engine/interaction/read/presentation/headers.py
-@@ -9,6 +9,7 @@ from collections.abc import Mapping
- from dataclasses import dataclass, fields, is_dataclass
+@@ -10,6 +10,7 @@ from dataclasses import dataclass, fields, is_dataclass
+ from itertools import groupby
  from typing import Literal
  
 +from computer_use.interaction.application_reopen import ONLY_DESKTOP_HINT
  from computer_use.interaction.read.delivery.image_caption import window_state_notes
  from computer_use.interaction.read.presentation.formatting import json_string
  from computer_use.identity import freeze
-@@ -195,6 +196,8 @@ def interface_header(header: InterfaceHeader, *, name_in_body: bool = False) ->
-     for window in header.windows:
-         if not window.in_scope or not window.expanded:
-             lines.append(member_heading(window))
+@@ -224,18 +225,11 @@ def interface_header(header: InterfaceHeader, *, name_in_body: bool = False) ->
+         )
+     elif single is not None and (header.current is None or header.reported_input != header.current):
+         lines.append("Reported input window: " + reported_input_label(header.reported_input))
+-    # Share the scope only across adjacent unexpanded windows. Expanded
+-    # bodies, supplements and other addressing rules break the group.
+-    for label, group in groupby(header.windows, _window_group):
+-        members = tuple(group)
+-        if label is not None and len(members) > 1:
+-            lines.append(f"{label} ({len(members)})")
+-            lines.extend(f'\twindow={w.ref} {_quoted(w.title)}{_suffix(_flags(w))}' for w in members)
+-        else:
+-            lines.extend(member_heading(w) for w in members if not w.in_scope or not w.expanded)
+-    notice = _duplicate_titles(header)
+-    if notice:
+-        lines.append(notice)
++    for window in header.windows:
++        if not window.in_scope or not window.expanded:
++            lines.append(member_heading(window))
 +    if header.directory.get("onlyDesktop"):
 +        lines.append(ONLY_DESKTOP_HINT)
      lines.extend("Directory partial: " + reason for reason in header.directory_gaps)
      return "\n".join(lines)
  
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index dfdf820..4d6039c 100644
+index 312818a..623635f 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
 @@ -19,7 +19,9 @@ _application = obj(
@@ -193,8 +209,8 @@ index dfdf820..4d6039c 100644
          windows=array(obj(dict(selector=identity, window=identity)), max=512).optional(),
      )
  )
-@@ -88,6 +90,7 @@ _schemas = {
-             appChange=app_change.nullable().optional(),
+@@ -104,6 +106,7 @@ _schemas = {
+             responseRevision=unknown().optional(),
              surfaces=array(obj({**_surface_fields, "windowLayoutToken": unknown().optional()}), max=512),
              rootDiscoveryComplete=boolean(),
 +            onlyDesktop=boolean().optional(),
@@ -202,7 +218,7 @@ index dfdf820..4d6039c 100644
                  obj({"window": identity, "instance": identity, "surface": identity}), max=4096
              ).optional(),
 diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
-index 6b21f5f..459c25f 100644
+index 082ceb9..b88e73f 100644
 --- a/computer_use_engine/protocol/records.py
 +++ b/computer_use_engine/protocol/records.py
 @@ -126,6 +126,7 @@ class FactCollection(TypedDict):
@@ -213,7 +229,7 @@ index 6b21f5f..459c25f 100644
  
  
  class ApplicationInfo(TypedDict):
-@@ -222,6 +223,8 @@ are complete, independently of attached-content discovery. stopReasons retain
+@@ -224,6 +225,8 @@ are complete, independently of attached-content discovery. stopReasons retain
  diagnostic details and full-catalogue gaps; their wording does not select a root.
  macOS and Windows endedWindows carries positive native/process end evidence independently
  of visible catalogue completeness; a hidden window's absence is not its end.
@@ -223,10 +239,10 @@ index 6b21f5f..459c25f 100644
  """
  
 diff --git a/docs/mcp.en.md b/docs/mcp.en.md
-index 0c0a779..96ed630 100644
+index fa73983..d7af1f2 100644
 --- a/docs/mcp.en.md
 +++ b/docs/mcp.en.md
-@@ -181,6 +181,7 @@ same-name instances. On macOS, if a display name has no match, an exact bundle n
+@@ -271,6 +271,7 @@ same-name instances. On macOS, if a display name has no match, an exact bundle n
  `computer.app(row.app_id).read(window=row.window_ref)`.
  On Windows, `computer.app(window_title=title)` binds a unique window by full title.
  Windows `app.reopen()` can restore a hidden or minimized window of the bound instance.
@@ -235,10 +251,10 @@ index 0c0a779..96ed630 100644
  sends one Return character. Use `paste` for literal multiline text or tabs. Check the original
  target after dispatch before choosing another action.
 diff --git a/docs/mcp.md b/docs/mcp.md
-index 40492fd..23a2eaa 100644
+index c926707..32a6fd0 100644
 --- a/docs/mcp.md
 +++ b/docs/mcp.md
-@@ -163,7 +163,7 @@ macOS 和支持窗口目录的 Windows 驱动可用 `computer.list_windows(app_n
+@@ -193,7 +193,7 @@ macOS 和支持窗口目录的 Windows 驱动可用 `computer.list_windows(app_n
  在 macOS 上，显示名无匹配时，也可以按准确的应用包名称定位唯一运行实例，例如使用 `TextEdit` 查找本地化显示名的文本编辑应用。
  从 `catalogue.windows` 选择后调用 `computer.app(row.app_id).read(window=row.window_ref)`。
  Windows 可用 `computer.app(window_title=title)` 绑定完整标题对应的唯一窗口。
@@ -248,10 +264,10 @@ index 40492fd..23a2eaa 100644
  若要原样插入多行文本和制表符，使用 `paste`。收到派发回执后先观察原目标，再决定下一步操作。
  macOS 和 Windows 支持 `app.close_window(ref)`，保存确认由调用方处理。
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 1a139f3..b0e432d 100644
+index 4cc6047..ba38a07 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -434,14 +434,64 @@ namespace ComputerUse.Windows
+@@ -448,14 +448,64 @@ namespace ComputerUse.Windows
              applicationNames.Dispose();
          }
  
@@ -318,10 +334,10 @@ index 1a139f3..b0e432d 100644
              bool otherOpen = false;
              foreach (var window in roots)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 7c2d990..786aaf2 100644
+index 7ff4b70..bfc21fd 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1469,7 +1469,9 @@ namespace ComputerUse.Windows
+@@ -1616,7 +1616,9 @@ namespace ComputerUse.Windows
                  {
                      var visible = g.Where(w => NativeWindowDiscovery.Visible(w.Native.Handle)).ToArray();
                      var titles = visible.Select(w => Native.Title(w.Native.Handle)).Where(t => t.Length > 0).Take(2);
@@ -332,7 +348,7 @@ index 7c2d990..786aaf2 100644
                  }
                  if (item.DisplayName != item.Native.Name)
                      row["aliases"] = new[] { NativeReadStore.Text(item.Native.Name) };
-@@ -1727,7 +1729,7 @@ namespace ComputerUse.Windows
+@@ -1890,7 +1892,7 @@ namespace ComputerUse.Windows
              var ended = store.EndedWindows(application);
              if (selected.Count == 0 && ended.Length == 0)
                  throw new Failure("stale_target", "the observed running application no longer has an available window");
@@ -341,7 +357,7 @@ index 7c2d990..786aaf2 100644
                              "rootDiscoveryComplete", notes.Count == 0 && rows.Cast<Dictionary<string, object>>()
                                  .All(x => (string)x["parentState"] != "unknown"),
                              "stopReasons", notes, "application", application, "provider",
-@@ -1739,6 +1741,8 @@ namespace ComputerUse.Windows
+@@ -1902,6 +1904,8 @@ namespace ComputerUse.Windows
                                           : "unavailable",
                                       "attribute", null, "writeStatus", null),
                              "surfaces", rows, "endedWindows", ended);
@@ -437,10 +453,10 @@ index 6dbbca4..8811469 100644
              // A hosted window can declare its own AUMID. Packaged desktop
              // apps such as Paint can instead expose it on the owning process.
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index de5e570..4430ccd 100644
+index b9ac2fc..8b2694f 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-@@ -304,9 +304,26 @@ namespace ComputerUse.Windows
+@@ -335,9 +335,26 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -468,7 +484,7 @@ index de5e570..4430ccd 100644
              try
              {
                  shell = Shell();
-@@ -325,7 +342,20 @@ namespace ComputerUse.Windows
+@@ -356,7 +373,20 @@ namespace ComputerUse.Windows
                          throw new Failure("stale_target", "the selected Windows launch entry changed");
                      target = AppsFolder + @"\" + entry.ShellId;
                  }
@@ -489,7 +505,7 @@ index de5e570..4430ccd 100644
                  windows = ((dynamic)shell).Windows();
                  int desktopHandle;
                  desktop = ((dynamic)windows).FindWindowSW(0, 0, 8, out desktopHandle, 1); // SWC_DESKTOP, SWFO_NEEDDISPATCH
-@@ -344,8 +374,6 @@ namespace ComputerUse.Windows
+@@ -375,8 +405,6 @@ namespace ComputerUse.Windows
                  Release(view);
                  Release(desktop);
                  Release(windows);
@@ -557,11 +573,11 @@ index 0000000..027fe4e
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 1cb1da7..69cd943 100644
+index 938f5b4..2eb6e62 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1575,6 +1575,7 @@ namespace ComputerUse.Windows
-             TargetOrder();
+@@ -1845,6 +1845,7 @@ namespace ComputerUse.Windows
+             ObservationFrameTests.Run();
              HeldDragTests.Run();
              AppHeldDragTests.Run();
 +            ShellWindowTests.Run();
@@ -569,7 +585,7 @@ index 1cb1da7..69cd943 100644
              WindowLifetimeTests.Run();
              PreviewHandoff.Check(false);
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 4bcab50..133fe81 100644
+index 80c5a25..fd585bc 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -10,6 +10,7 @@
@@ -578,8 +594,8 @@ index 4bcab50..133fe81 100644
      <Compile Include="$(NativeSources)/Windowing/NativeProcessLifetime.cs" />
 +    <Compile Include="$(NativeSources)/Windowing/NativeShellWindows.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeForegroundInput.cs" />
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
-     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
 diff --git a/tests/native/windows/ShellWindowTests.cs b/tests/native/windows/ShellWindowTests.cs
 new file mode 100644
 index 0000000..3984637
@@ -639,7 +655,7 @@ index 0000000..3984637
 +    }
 +}
 diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
-index 52ddedc..8ebab9d 100644
+index 900dc0b..f8849fd 100644
 --- a/tests/regression/test_compat_d34_read_contracts.py
 +++ b/tests/regression/test_compat_d34_read_contracts.py
 @@ -4,6 +4,7 @@
@@ -678,10 +694,10 @@ index 52ddedc..8ebab9d 100644
  def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypatch, seed, focused, native_read):
      from computer_use.interaction.read.delivery.diff.formatting import plan_document_diff
 diff --git a/tests/regression/test_compat_window_catalogue.py b/tests/regression/test_compat_window_catalogue.py
-index ca4776c..057aa5e 100644
+index 79f7336..39d8403 100644
 --- a/tests/regression/test_compat_window_catalogue.py
 +++ b/tests/regression/test_compat_window_catalogue.py
-@@ -201,6 +201,7 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
+@@ -232,6 +232,7 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
          ("a", "Fixture", {"count": 0, "titles": []}),
          ("b", "Fixture", {"count": 3, "titles": ["Document", "Long\n" + "x" * 70]}),
          ("c", "Unknown", None),
@@ -689,7 +705,7 @@ index ca4776c..057aa5e 100644
      ]
  
      async def discover(_token, _binding, query, _timeout):
-@@ -217,12 +218,15 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
+@@ -248,12 +249,15 @@ def test_app_discovery_reports_owned_visible_windows_in_one_metadata_query():
  
      native.directory = AsyncMock(side_effect=discover)
      with computer_for_controller(session_controller(native)) as computer:

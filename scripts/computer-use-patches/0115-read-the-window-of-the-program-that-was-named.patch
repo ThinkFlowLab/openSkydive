@@ -8,16 +8,16 @@ Not covered: if no open window has the class, or it gives no accessibility tree,
   for typing: once Calc was closed, its name means Writer. An element is still searched by its text in the window read
   last, and coordinates belong to the last screenshot, whatever the name.
 Systems: Linux with X11. The other drivers tell no class.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit reads the window of the program that was named upstream.
 Test: tests/regression/test_linux_window_of_a_name.py
 
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index b1ebb641..8ea97b3a 100644
+index deee731..507c13f 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -888,11 +888,12 @@ class AgentInterfacePipeline:
+@@ -981,11 +981,12 @@ class AgentInterfacePipeline:
      async def keyboard(
          self, ui: UIHandle, method: str, parameters: Record, control: Control, *, global_input=False, target=None
      ) -> ActionResult:
@@ -29,10 +29,41 @@ index b1ebb641..8ea97b3a 100644
          validate_session(self.controller, ui)
 +        require_named_window(self.controller, ui)
          intent = Intent({"type_text": "insert", "press_key": "key"}.get(method, method), parameters, global_input)
-         select_key_context = target is None and method == "press_key" and not global_input
-         if select_key_context:
+         implicit = target is None and not global_input
+         select_key_context = implicit and method == "press_key"
+@@ -1029,18 +1030,18 @@ class AgentInterfacePipeline:
+ 
+     async def act_element(
+         self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
+-        *, global_input=False, by_number=False,
++        *, global_input=False, observe=True, by_number=False,
+     ) -> ActionResult:
+         """Act on an element; one given by number is first checked against what was last seen of it (element_baseline)."""
+         if by_number:
+             from computer_use.session import element_baseline
+ 
+             await element_baseline.check(self.controller, snapshot, intent)
+-        return await self._act_element(ui, snapshot, intent, parameters, control, global_input=global_input)
++        return await self._act_element(ui, snapshot, intent, parameters, control, global_input=global_input, observe=observe)
+ 
+     async def _act_element(
+         self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
+-        *, global_input=False,
++        *, global_input=False, observe=True,
+     ) -> ActionResult:
+         """Validate an element and dispatch direct or current-container input.
+ 
+@@ -1241,7 +1242,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
+         if isinstance(request, ActOnElement):
+             return await api.act_element(
+                 owner, request.snapshot, request.intent, request.parameters, control,
+-                global_input=request.global_input, by_number=request.by_number,
++                global_input=request.global_input, observe=request.observe, by_number=request.by_number,
+             )
+         if isinstance(request, ReopenApplication):
+             from computer_use.interaction.application_reopen import reopen_application
 diff --git a/computer_use_engine/interaction/agent/scope.py b/computer_use_engine/interaction/agent/scope.py
-index d4b7d4d0..c72c0031 100644
+index 8410bdd..c72c003 100644
 --- a/computer_use_engine/interaction/agent/scope.py
 +++ b/computer_use_engine/interaction/agent/scope.py
 @@ -8,7 +8,12 @@ them. Elements returned by scoped lookup continue to belong to the public App.
@@ -49,19 +80,25 @@ index d4b7d4d0..c72c0031 100644
  from computer_use.native.query.directory import SurfaceReadProfile, select_application, select_surface
  from computer_use.native.scopes import RunningApplication
  from computer_use.session.interfaces import LookupContext, WindowIdentity
-@@ -154,6 +159,7 @@ async def request_scope(controller, app, ref):
-             if selector.startswith("/")
-             else await controller.reader.directory.applications()
-         )
+@@ -149,7 +154,12 @@ async def request_scope(controller, app, ref):
+         # existing window never launches a second application or reads a tree.
+         # pylint: disable-next=protected-access
+         selector = app._instance.selector
+-        applications = await controller.reader.directory.applications(selector=selector)
++        applications = (
++            await controller.reader.directory.applications(selector=selector)
++            if selector.startswith("/")
++            else await controller.reader.directory.applications()
++        )
 +        remember_window_keys(controller, app, applications, selector)
          application = select_application(applications, selector)
          if not application["isRunning"]:
              raise local_failure("the selected window's application is no longer running", "stale_target")
 diff --git a/computer_use_engine/interaction/controller.py b/computer_use_engine/interaction/controller.py
-index 4eadd210..55ed5374 100644
+index b23497d..f0ab54d 100644
 --- a/computer_use_engine/interaction/controller.py
 +++ b/computer_use_engine/interaction/controller.py
-@@ -213,7 +213,9 @@ class SessionController:
+@@ -240,7 +240,9 @@ class SessionController:
          self.bindings.register(owner, scope)
          if scope.get("_nativeState") is None and getattr(owner, "_window_title", None) is None:
              state = self.bindings.state(owner)
@@ -73,10 +110,10 @@ index 4eadd210..55ed5374 100644
                  state.running = RunningApplication(retained.selector, retained.name, retained.session)
                  state.directory, state.refs = retained.directory, retained.refs
 diff --git a/computer_use_engine/interaction/query/instances/scope.py b/computer_use_engine/interaction/query/instances/scope.py
-index f74de054..f3b5a48c 100644
+index 825467e..3efef05 100644
 --- a/computer_use_engine/interaction/query/instances/scope.py
 +++ b/computer_use_engine/interaction/query/instances/scope.py
-@@ -17,6 +17,7 @@ from computer_use.native.contracts import Binding, Knowledge
+@@ -18,6 +18,7 @@ from computer_use.native.contracts import Binding, Knowledge
  from computer_use.native.lifecycle import NativeClaimDeadline
  from computer_use.native.query.directory import (
      SurfaceReadProfile,
@@ -84,7 +121,7 @@ index f74de054..f3b5a48c 100644
      select_or_query_application,
  )
  from computer_use.native.scopes import (
-@@ -156,10 +157,42 @@ def retain_fixed_failure(instance: InstanceState, selection: WorkingWindow, erro
+@@ -158,10 +159,42 @@ def retain_fixed_failure(instance: InstanceState, selection: WorkingWindow, erro
          instance.anchor = None
  
  
@@ -129,15 +166,21 @@ index f74de054..f3b5a48c 100644
                 if not transient_content(item) and content_host(item) not in sources}
      if not entries:
          # A menu-only/status-item application still has observable content.
-@@ -369,6 +402,7 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
-             if selector.startswith("/")
-             else await controller.reader.directory.applications()
-         )
+@@ -434,7 +467,12 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
+         selector = ui._instance.selector
+         if controller.reader.pending_launch(selector) is not None:
+             return await observe_application(controller, ui, selector, view, allow_launch=allow_startup)
+-        applications = await controller.reader.directory.applications(selector=selector)
++        applications = (
++            await controller.reader.directory.applications(selector=selector)
++            if selector.startswith("/")
++            else await controller.reader.directory.applications()
++        )
 +        remember_window_keys(controller, ui, applications, selector)
          application, lookup = select_or_query_application(
              applications, selector, controller.transport.capabilities, lookup_installed=lookup_installed,
          )
-@@ -385,7 +419,7 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
+@@ -457,7 +495,7 @@ async def resolve(controller, ui, view, *, lookup_installed=False, allow_startup
      # pylint: disable-next=protected-access
      if ui._anchor is None:
          # pylint: disable-next=protected-access
@@ -146,22 +189,22 @@ index f74de054..f3b5a48c 100644
      return directory, None
  
  
-@@ -410,11 +444,11 @@ async def observe_application(controller, ui, selector, view, *, source_applicat
+@@ -500,11 +538,11 @@ async def observe_application(
          state.running = RunningApplication(choices.application, choices.display_name, choices.directory["session"])
          adopt(controller, ui, choices.directory)
          # pylint: disable-next=protected-access
 -        ui._instance.anchor = display_selection(controller, ui._instance, choices.directory)
 +        ui._instance.anchor = display_selection(controller, ui._instance, choices.directory, state)
          return choices.directory, choices.launch
-     adopt(controller, ui, observed.directory, observed.selection)
+     adopt(controller, ui, observed_directory, observed_selection)
      # pylint: disable-next=protected-access
--    ui._instance.anchor = display_selection(controller, ui._instance, observed.directory)
-+    ui._instance.anchor = display_selection(controller, ui._instance, observed.directory, state)
-     return observed.directory, observed
+-    ui._instance.anchor = display_selection(controller, ui._instance, observed_directory)
++    ui._instance.anchor = display_selection(controller, ui._instance, observed_directory, state)
+     return observed_directory, observed
  
  
 diff --git a/computer_use_engine/native/query/directory.py b/computer_use_engine/native/query/directory.py
-index a7fa508a..b55951ab 100644
+index 2c1f7aa..6fa5252 100644
 --- a/computer_use_engine/native/query/directory.py
 +++ b/computer_use_engine/native/query/directory.py
 @@ -83,6 +83,16 @@ def _running_match(directory, installation):
@@ -182,10 +225,10 @@ index a7fa508a..b55951ab 100644
      """Resolve observed facts in Python; selection never starts an application."""
      if not isinstance(selector, str) or not selector.strip():
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index b20939c3..3fa7d03d 100644
+index e871d06..588c10e 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -43,6 +43,7 @@ _surface_fields = {
+@@ -44,6 +44,7 @@ _surface_fields = {
          "evidence": identity,
          "hostNode": identity.nullable().optional(),
      }).optional(),
@@ -193,8 +236,49 @@ index b20939c3..3fa7d03d 100644
  }
  surface_schema = obj(_surface_fields)
  _common = dict(
+@@ -91,6 +92,8 @@ _schemas = {
+             path=identity.optional(),
+             installation=identity.optional(),
+             launchSelector=identity.optional(),
++            runningHint=identity.optional(),
++            runningOnly=boolean().optional(),
+             launchNamePart=identity.optional(),
+             endedApplications=array(identity, max=4096).optional(),
+             nativeProcessNames=array(obj({"application": identity.nullable(), "name": identity}), max=512).optional(),
+@@ -103,6 +106,7 @@ _schemas = {
+             kind=enum("surfaces"),
+             application=identity,
+             appChange=app_change.nullable().optional(),
++            responseRevision=unknown().optional(),
+             surfaces=array(obj({
+                 **_surface_fields, "windowLayoutToken": unknown().optional(),
+                 "shellRole": enum("desktop", "background").optional(),
+@@ -209,7 +213,22 @@ def decode_directory(value):
+             if not native_metadata or item["selector"] in foreground and item["appIsForeground"] is not True:
+                 raise ValueError("protocol: window catalogue requires native metadata for the exact instance")
+     elif result["kind"] == "applications":
+-        if "launchSelector" in result or "launchNamePart" in result:
++        if "runningOnly" in result:
++            extra = set(result) - _common.keys() - {"kind", "applications", "runningOnly"}
++            running_only = result["platform"] == "macos" and result["runningOnly"] is True
++            if not running_only or extra or any(not item["isRunning"] for item in result["applications"]):
++                raise ValueError("protocol: invalid running-only application directory")
++        if "runningHint" in result:
++            scope_fields = (
++                "path", "installation", "scope", "windowTitle", "endedApplications",
++                "launchSelector", "nativeProcessNames",
++            )
++            if (
++                result["platform"] != "macos" or result["runningHint"].startswith("/")
++                or any(key in result for key in scope_fields)
++            ):
++                raise ValueError("protocol: invalid running application hint scope")
++        elif "launchSelector" in result or "launchNamePart" in result:
+             mixed_scope = any(key in result for key in ("path", "installation", "scope", "windowTitle"))
+             mixed_scope = mixed_scope or {"launchSelector", "launchNamePart"} <= set(result)
+             invalid_candidate = any(
 diff --git a/computer_use_engine/session/state.py b/computer_use_engine/session/state.py
-index fecfec7f..d370470e 100644
+index fecfec7..d370470 100644
 --- a/computer_use_engine/session/state.py
 +++ b/computer_use_engine/session/state.py
 @@ -47,6 +47,7 @@ class AppState:
@@ -206,7 +290,7 @@ index fecfec7f..d370470e 100644
      delivered_pixels: tuple[Binding, bytes, int] | None = None
      capture_expired: bool = False
 diff --git a/computer_use_engine/session/windows.py b/computer_use_engine/session/windows.py
-index cd4da90f..294d2643 100644
+index fb9516c..ed07279 100644
 --- a/computer_use_engine/session/windows.py
 +++ b/computer_use_engine/session/windows.py
 @@ -43,6 +43,7 @@ class WindowReferences:
@@ -216,9 +300,9 @@ index cd4da90f..294d2643 100644
 +        self.window_keys = {}
          self._ended_applications = set()
          self._physical = {}
-         self._variants = {}
+         self._native_identities = {}
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index 7e1068a4..b854d53f 100644
+index 7e1068a..b854d53 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -446,6 +446,7 @@ class NativeDirectory:
@@ -231,7 +315,7 @@ index 7e1068a4..b854d53f 100644
              self.surfaces.move_to_end(item.scope)
 diff --git a/tests/regression/test_linux_window_of_a_name.py b/tests/regression/test_linux_window_of_a_name.py
 new file mode 100644
-index 00000000..6587ef7a
+index 0000000..6587ef7
 --- /dev/null
 +++ b/tests/regression/test_linux_window_of_a_name.py
 @@ -0,0 +1,238 @@

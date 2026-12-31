@@ -7,13 +7,13 @@ What: the changes of a read (Tree: diff) that take more than 4,000 characters ar
   beside a whole read in the same call: it may show a message that was gone again by then.
 Default behaviour changed: yes, as said. No action, receipt, picture or element number is left out.
 Systems: the read engine's delivery (Python); all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0058)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0058)
 Upstream: TODO
 Remove when: the pinned commit gives no changes longer than the window.
 Test: tests/unit_tests/test_text_after_an_action.py
 
 diff --git a/computer_use_engine/interaction/read/delivery/diff/pipeline.py b/computer_use_engine/interaction/read/delivery/diff/pipeline.py
-index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7e488c68b 100644
+index d3bc428..0b87242 100644
 --- a/computer_use_engine/interaction/read/delivery/diff/pipeline.py
 +++ b/computer_use_engine/interaction/read/delivery/diff/pipeline.py
 @@ -18,7 +18,7 @@ from computer_use.interaction.read.delivery.diff.passes.plan_observation_diff im
@@ -34,12 +34,12 @@ index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7
 +LONG_CHANGES = 4000
 +
 +
- class _RenderPlannedDelivery(Node["PlannedDelivery", "str"]):
+ class _RenderPlannedDelivery(Node["PlannedDelivery", "SelectedText"]):
      """Run the shared terminal rendering flow for the selected observation delivery.
  
-@@ -44,6 +49,15 @@ class _RenderPlannedDelivery(Node["PlannedDelivery", "str"]):
+@@ -44,6 +49,15 @@ class _RenderPlannedDelivery(Node["PlannedDelivery", "SelectedText"]):
  
-     def _run(self, value: PlannedDelivery, control: Control) -> str:
+     def _run(self, value: PlannedDelivery, control: Control) -> SelectedText:
          observation = value.observation
 +        document = observation.get("document")
 +        text = observation["state"]["text"] if not isinstance(document, DisplayDocument) else None
@@ -51,9 +51,9 @@ index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7
 +                if len(whole_text) <= len(text):
 +                    value, text = whole, whole_text
          plan = value.plan
-         summaries = plan.summaries if isinstance(plan, RustDeltaPlan) else (
+         summaries = plan.summaries if isinstance(plan, RustDeltaPlan) else tuple(
              None if tree is None else (len(tree.changes), len(tree.missing), len(tree.context)) for tree in plan.trees
-@@ -67,13 +81,13 @@ class _RenderPlannedDelivery(Node["PlannedDelivery", "str"]):
+@@ -71,14 +85,13 @@ class _RenderPlannedDelivery(Node["PlannedDelivery", "SelectedText"]):
                  ],
              }
          )
@@ -62,9 +62,10 @@ index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7
 -            request = DocumentRenderRequest(
 -                document, value.plan, observation.get("publicApi", False), observation.get("presentationDraft")
 -            )
--            return self.rendering.run(request, control)
--        return observation["state"]["text"]
-+        return text
+-            body = self.rendering.run(request, control)
+-            return SelectedText(body, plan.mode, modes)
+-        return SelectedText(observation["state"]["text"], "full", ())
++        return SelectedText(text, plan.mode, modes)
 +
 +    def _render(self, document: DisplayDocument, value: PlannedDelivery, control: Control) -> str:
 +        observation = value.observation
@@ -72,11 +73,11 @@ index 3736e835132b585b39201c1f8e0b326f4a89ddb2..479223eea0b40d0ed637e9054e230fa7
 +            document, value.plan, observation.get("publicApi", False), observation.get("presentationDraft")
 +        ), control)
  
-     async def _arun(self, value: PlannedDelivery, control: Control) -> str:
+     async def _arun(self, value: PlannedDelivery, control: Control) -> SelectedText:
          return self._run(value, control)
 diff --git a/tests/unit_tests/test_text_after_an_action.py b/tests/unit_tests/test_text_after_an_action.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..5c7fc25cea4a5ca2e3780ef9be631a9d346c47a3
+index 0000000..5c7fc25
 --- /dev/null
 +++ b/tests/unit_tests/test_text_after_an_action.py
 @@ -0,0 +1,132 @@

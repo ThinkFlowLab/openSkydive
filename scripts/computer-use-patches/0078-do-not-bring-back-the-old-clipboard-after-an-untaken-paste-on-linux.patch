@@ -12,13 +12,13 @@ Not covered: a clipboard manager that puts its last text back into an empty clip
   the X server while the paste keys are released: the earlier copy is put back then.
 Systems: Linux.
 Needs: 0041.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits do not put the old clipboard back after a paste that was not taken.
 Test: tests/regression/test_linux_paste_not_taken.py (six of its tests fail without the patch).
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
-index 8a4c8f91..e594ef85 100644
+index 8a4c8f9..e594ef8 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
 @@ -550,10 +550,15 @@ class NativeClipboard:
@@ -42,7 +42,7 @@ index 8a4c8f91..e594ef85 100644
              self.until_landed(ctx, landed)
 diff --git a/tests/regression/test_linux_paste_not_taken.py b/tests/regression/test_linux_paste_not_taken.py
 new file mode 100644
-index 00000000..434a5034
+index 0000000..434a503
 --- /dev/null
 +++ b/tests/regression/test_linux_paste_not_taken.py
 @@ -0,0 +1,117 @@

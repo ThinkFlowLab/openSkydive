@@ -16,16 +16,16 @@ What: on GNOME, Super, Super+A or Super+S opens the overview of the desktop shel
   Checked with GNOME 42 on Ubuntu 22.04.
 Default behaviour changed: yes, on Linux with GNOME. Input to a program closes an open overview first.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit handles the overview upstream.
 Test: tests/regression/test_linux_shell_overview.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-index 7ed8bcc0..11377973 100644
+index 2ccfc6c..aa078fa 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-@@ -33,6 +33,7 @@ from computer_use_linux.objects.native_store import NativeStore
+@@ -34,6 +34,7 @@ from computer_use_linux.objects.read_events import ReadEvents
  from computer_use_linux.read.native_facts import FOLLOW_RELATIONS, NativeFacts
  from computer_use_linux.read.pipeline import NativeQueryPipeline
  from computer_use_linux.runtime.resource_scope.pipeline import NativeResourceScope
@@ -33,7 +33,7 @@ index 7ed8bcc0..11377973 100644
  from computer_use_linux.windowing.native_directory import NativeDirectory
  
  CAPABILITIES = [
-@@ -204,6 +205,7 @@ class NativeExecution:
+@@ -209,6 +210,7 @@ class NativeExecution:
          self.paste = NativePaste(backend, self.store, self.directory, recipients=self.keyboard_recipients)
          self.pointer = NativePointer(backend, self.store, self.directory, self.captures)
          self.launch = NativeLaunch(backend, self.directory)
@@ -41,7 +41,7 @@ index 7ed8bcc0..11377973 100644
          self.global_input = NativeGlobalInput(backend)
          self.drags = self.global_input.drags
          self.app_drag = NativeAppDrag(backend, self.store, self.directory, self.captures, self.drags)
-@@ -344,9 +346,17 @@ class NativeExecution:
+@@ -359,9 +361,17 @@ class NativeExecution:
                  self.b.ax.begin(ctx)
              self.directory.validate(target, ctx)
          ctx.check()
@@ -62,7 +62,7 @@ index 7ed8bcc0..11377973 100644
          # Validate the entire frame before touching a provider or taking a
 diff --git a/os_adapter/linux/src/computer_use_linux/system/shell_overview.py b/os_adapter/linux/src/computer_use_linux/system/shell_overview.py
 new file mode 100644
-index 00000000..090f5f59
+index 0000000..090f5f5
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/system/shell_overview.py
 @@ -0,0 +1,63 @@
@@ -131,7 +131,7 @@ index 00000000..090f5f59
 +            ctx.pause(0.3)
 diff --git a/tests/regression/test_linux_shell_overview.py b/tests/regression/test_linux_shell_overview.py
 new file mode 100644
-index 00000000..3c5b3957
+index 0000000..3c5b395
 --- /dev/null
 +++ b/tests/regression/test_linux_shell_overview.py
 @@ -0,0 +1,245 @@

@@ -8,16 +8,18 @@ What: `Element.click(observe="none")` leaves out the read after that one click, 
 Default behaviour changed: no. Every check before the click is the same with the option.
 Systems: Python only, on all three. openSkydive uses it on Windows, where the picture and the wait are.
 Depends on: patch 0002 (the option of the read after a write) and patch 0013 (the lines beside it).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0026)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0026)
 Upstream: TODO
 Remove when: the pinned commits have such an option.
 Test: tests/unit_tests/test_element_click_observe.py (in this patch).
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 9c8a510..82067d2 100644
+index 21ec897..9ef8382 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -1223,5 +1223,8 @@ class Element:
+@@ -1455,16 +1455,23 @@ class Element:
+         return operation(lambda: self._controller.run(ObserveText(self._owner, self._snapshot, cursor, length)))
+ 
      @synchronous
 -    def click(self, options=None, *, settle="default"):
 +    def click(self, options=None, *, settle="default", observe="default"):
@@ -27,7 +29,10 @@ index 9c8a510..82067d2 100644
 +        rendering grace). For a caller that reads the element or window itself. Every check before the click is the same.
 +
          ``settle="reported"`` (Windows): the picture after this click is taken once the window has reported a change
-@@ -1232,3 +1235,7 @@ class Element:
+         and is quiet, not always 500 ms after the click. It can show a state on the way to the result, so it is for a
+         caller that does not judge that picture.
+         """
+         if settle not in ("default", "reported"):
              raise local_failure('settle must be "default" or "reported"')
 +        if observe not in ("default", "none"):
 +            raise local_failure('observe must be "default" or "none"')
@@ -35,6 +40,8 @@ index 9c8a510..82067d2 100644
 +        if observe == "none":
 +            return _with_postwrite_view(observe, action)
          return action if settle == "default" else _with_reported_settle(action)
+ 
+     @synchronous
 diff --git a/tests/unit_tests/test_element_click_observe.py b/tests/unit_tests/test_element_click_observe.py
 new file mode 100644
 index 0000000..34230a5

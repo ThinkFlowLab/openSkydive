@@ -7,16 +7,16 @@ What: on Windows, looking up which installed applications have a text in their n
   Shell.Application's.
 Default behaviour changed: no; the same entries are given.
 Systems: Windows (native C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0055)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0055)
 Upstream: TODO
 Remove when: the pinned commit reads the names of the launch entries in one pass.
 Test: tests/native/windows/LaunchNameTests.cs
 
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index 4430ccd..de1702d 100644
+index 8b2694f..6f87d64 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-@@ -240,44 +240,20 @@ namespace ComputerUse.Windows
+@@ -271,44 +271,20 @@ namespace ComputerUse.Windows
          internal static NativeApplicationEntry[] FindNamePart(string part, Request request)
          {
              CheckLookup(request);
@@ -264,10 +264,10 @@ index 0000000..5eb6f2f
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 7a7a79b..a8fb1dd 100644
+index 0d9401f..cf2b831 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1583,6 +1583,7 @@ namespace ComputerUse.Windows
+@@ -1853,6 +1853,7 @@ namespace ComputerUse.Windows
              HeldDragTests.Run();
              AppHeldDragTests.Run();
              ShellWindowTests.Run();
@@ -276,7 +276,7 @@ index 7a7a79b..a8fb1dd 100644
              GeometryRecoveryTests.Run();
              WindowLifetimeTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 1d622e5..5aba582 100644
+index df96e2a..295a970 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -11,6 +11,7 @@
@@ -286,7 +286,7 @@ index 1d622e5..5aba582 100644
 +    <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
-     <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeForegroundInput.cs" />
 diff --git a/tests/native/windows/LaunchNameTests.cs b/tests/native/windows/LaunchNameTests.cs
 new file mode 100644
 index 0000000..593f0d9

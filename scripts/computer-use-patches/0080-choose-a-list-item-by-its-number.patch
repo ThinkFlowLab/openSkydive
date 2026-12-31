@@ -21,7 +21,7 @@ What: a click by number on an item of an open list of a web page in Chrome was r
   either, and a list of 60 items scrolled to its end.
 Default behaviour changed: yes, on Linux. A click that was refused now chooses the item.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0032, which waits for the program's answer. If the closing takes longer than about a second, a clock on the page can end
   that wait early.
@@ -30,7 +30,7 @@ Test: tests/regression/test_linux_choose_a_list_item.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py b/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
 new file mode 100644
-index 00000000..c40cea9f
+index 0000000..c40cea9
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
 @@ -0,0 +1,145 @@
@@ -180,7 +180,7 @@ index 00000000..c40cea9f
 +                raise Failure(failure + " " + str(error), getattr(error, "code", "observation_incomplete")) from error
 +        ctx.pause(0.02)
 diff --git a/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py b/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py
-index 58b2706f..8a0e9478 100644
+index 58b2706..8a0e947 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/action/passes/collect_action_index.py
 @@ -21,7 +21,9 @@ def collect_action_index(contract, selected, target, within, ctx, target_service
@@ -195,7 +195,7 @@ index 58b2706f..8a0e9478 100644
          require(
              equivalent_action(kind, role, [item["name"] for item in catalogue["items"]]) == selected["name"],
 diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
-index b2e0c9e3..453a6b08 100644
+index b2e0c9e..453a6b0 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
 @@ -8,6 +8,7 @@ from contextlib import nullcontext
@@ -240,7 +240,7 @@ index b2e0c9e3..453a6b08 100644
                  error.code
                  if isinstance(error, Failure)
 diff --git a/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py b/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py
-index d342db6d..20f41c7d 100644
+index d342db6..20f41c7 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/click/passes/project_click_offers.py
 @@ -14,7 +14,10 @@ def project_click_offers(operation, result):
@@ -268,7 +268,7 @@ index d342db6d..20f41c7d 100644
              admission, reason = "unavailable", "This AT-SPI action does not implement the requested primary click."
          elif primitive["supported"] != "yes":
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_action.py b/os_adapter/linux/src/computer_use_linux/control/native_action.py
-index 126cc6f4..a2e68c4b 100644
+index 126cc6f..a2e68c4 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_action.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_action.py
 @@ -10,6 +10,7 @@ persistent action identities. Resolve the exact declared name again at dispatch.
@@ -302,7 +302,7 @@ index 126cc6f4..a2e68c4b 100644
                  # them would falsely tell Python that a primary action is absent.
 diff --git a/tests/regression/test_linux_choose_a_list_item.py b/tests/regression/test_linux_choose_a_list_item.py
 new file mode 100644
-index 00000000..4a644b17
+index 0000000..4a644b1
 --- /dev/null
 +++ b/tests/regression/test_linux_choose_a_list_item.py
 @@ -0,0 +1,526 @@

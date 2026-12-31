@@ -14,14 +14,14 @@ Limits: a key the user presses in that window during the shortcut joins it, as C
   50 to 110 ms, and for at most the 4 s of the reservation if the driver stalls. If the input process ends during a shortcut
   and another window has come to the front, its recovery does nothing, and the modifier may stay marked.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0063)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0063)
 Upstream: TODO
 Remove when: the driver gives a shortcut to the window in front its modifiers.
 Test: by hand on Windows 11 with Notepad in front: Ctrl+S saved 0 of 2 times before and 4 of 4 after, when the check
   for a held key covered only the modifiers and the key of the shortcut. It needs a desktop.
 
 diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
-index 76d28afa..53a17e90 100644
+index 808b541..ddec57f 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedQueueState.cs
 @@ -7,7 +7,8 @@ using System.Threading;
@@ -34,7 +34,7 @@ index 76d28afa..53a17e90 100644
      // SendMessageTimeout has no useful timeout. This thread owns no windows.
      internal sealed class DirectedQueueState : IDisposable
      {
-@@ -102,6 +103,37 @@ namespace ComputerUse.Windows
+@@ -103,6 +104,37 @@ namespace ComputerUse.Windows
                  (info.Capture == IntPtr.Zero || recovery || allowCapture);
          }
  
@@ -72,7 +72,7 @@ index 76d28afa..53a17e90 100644
          // A held physical button belongs to the foreground editor only
          // when that separate queue actually owns capture. A key-down bit
          // by itself cannot tell us which application the user is dragging.
-@@ -158,7 +190,7 @@ namespace ComputerUse.Windows
+@@ -159,7 +191,7 @@ namespace ComputerUse.Windows
  
          bool CanAssociate()
          {
@@ -81,7 +81,7 @@ index 76d28afa..53a17e90 100644
          }
  
          bool PhysicalConflict(int code)
-@@ -211,7 +243,7 @@ namespace ComputerUse.Windows
+@@ -246,7 +278,7 @@ namespace ComputerUse.Windows
          internal static void Recover(Window target, uint thread, int key, int modifiers)
          {
              var lease = new DirectedQueueState(target, thread, key, modifiers, 0, true);
@@ -90,7 +90,7 @@ index 76d28afa..53a17e90 100644
              lease.worker.Start();
              try
              {
-@@ -231,7 +263,7 @@ namespace ComputerUse.Windows
+@@ -333,7 +365,7 @@ namespace ComputerUse.Windows
                  PeekMessage(out ignored, IntPtr.Zero, 0, 0, 0);
                  DirectedQueueTransition.BeforeChange();
                  target.Validate();
@@ -99,7 +99,7 @@ index 76d28afa..53a17e90 100644
                  attached = true;
                  target.Validate();
                  if (release.IsSet || !CanAssociate()) return;
-@@ -363,10 +395,11 @@ namespace ComputerUse.Windows
+@@ -465,10 +497,11 @@ namespace ComputerUse.Windows
              var state = new byte[256];
              if (!GetKeyboardState(state)) return false;
              uint pid;

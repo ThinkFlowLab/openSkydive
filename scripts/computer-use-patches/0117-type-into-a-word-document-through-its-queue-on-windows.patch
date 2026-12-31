@@ -21,7 +21,7 @@ What: on Windows text typed into a Word document never arrived, and the receipt 
 Default behaviour changed: yes, for the document window of Word, which Outlook uses for a message too. Other windows
   get the same messages as before.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0033, 0091, 0092 and 0102.
 Remove when: the pinned commit posts text to windows of the class _WwG, or Word takes text that is sent to it.
@@ -323,7 +323,7 @@ index 031353b..8cd9288 100644
          {
              r.Check();
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 22d6998..6b7c87b 100644
+index c8bdf73..7778ed4 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 @@ -179,8 +179,10 @@ namespace ComputerUse.Windows
@@ -364,7 +364,7 @@ index 22d6998..6b7c87b 100644
              public bool EditPaste { get { return classes.PreferPasteMessage(shared); } }
              public NativePasteCommand FindPasteCommand(Request r)
              {
-@@ -785,7 +790,7 @@ namespace ComputerUse.Windows
+@@ -787,7 +792,7 @@ namespace ComputerUse.Windows
              {
                  // QueueMatches also accepts an empty focus sample for a bound
                  // address. Only a competing receiver rules out that queue.
@@ -373,7 +373,7 @@ index 22d6998..6b7c87b 100644
                  // A posted key can inherit Shift from foreground typing. Use
                  // the synchronous modifier projection when that matters.
                  return QueueMatches() && (menuQueue || !DirectedQueueState.ForegroundModifiers);
-@@ -795,7 +800,7 @@ namespace ComputerUse.Windows
+@@ -797,7 +802,7 @@ namespace ComputerUse.Windows
              {
                  IntPtr layout;
                  int data = KeyData(code, out layout);
@@ -382,7 +382,7 @@ index 22d6998..6b7c87b 100644
                  // Keep ordinary document keys, including CHAR and UP,
                  // inside local activation. Even a posted printable key
                  // can edit successfully but lose its release on blur.
-@@ -810,7 +815,7 @@ namespace ComputerUse.Windows
+@@ -812,7 +817,7 @@ namespace ComputerUse.Windows
  
              public NativeWindowKey DirectAfterQueueRejection(NativeWindowKey key, Request request)
              {
@@ -391,7 +391,7 @@ index 22d6998..6b7c87b 100644
                  FinishInput();
                  Validate(request);
                  if (!QueueMatches() || OwnsMenu(root.Handle) == true) return null;
-@@ -946,8 +951,20 @@ namespace ComputerUse.Windows
+@@ -993,8 +998,20 @@ namespace ComputerUse.Windows
                  return replied && supported.ToUInt64() == 1;
              }
  
@@ -412,7 +412,7 @@ index 22d6998..6b7c87b 100644
                  // Editors, documents, shared hosts and open menus have their
                  // own way in. This is for a window that has none of them.
                  if (Edit || shared || directEditor || document != null || local != null ||
-@@ -1026,6 +1043,7 @@ namespace ComputerUse.Windows
+@@ -1073,6 +1090,7 @@ namespace ComputerUse.Windows
              // The character before it can have put other buttons in the window.
              bool TextQueueReady(char next)
              {
@@ -420,7 +420,7 @@ index 22d6998..6b7c87b 100644
                  var now = NativeWindowTexts.Read(root.Handle, recipient.Handle, queuedRequest);
                  return now != null && !QueuedText.PressesLabel(next.ToString(), now.Labels) && TextQueueReady();
              }
-@@ -1074,7 +1092,7 @@ namespace ComputerUse.Windows
+@@ -1121,7 +1139,7 @@ namespace ComputerUse.Windows
                  if (directEditor) validate();
                  if (queued && message == 0x100 && !PlainKeyQueueReady())
                      throw new DirectedNotSent("input_unavailable", "the original queue cannot deliver the plain key");

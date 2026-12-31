@@ -20,14 +20,14 @@ Limits: a minimized folder window, or a small window of the Shell such as the tr
   read(window=...).
 Systems: Windows (native C#); the shared Python code accepts one new optional field that only the Windows driver
   sends. Without it the choice is as before.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0041)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0041)
 Upstream: TODO
 Remove when: the pinned commit expands the only folder window, or the desktop, on a first read of File Explorer.
 Test: tests/native/windows/ShellWindowTests.cs (which role a window has) and
   tests/regression/test_compat_d34_read_contracts.py (which window a read shows).
 
 diff --git a/computer_use_engine/interaction/query/instances/scope.py b/computer_use_engine/interaction/query/instances/scope.py
-index f2c6ae3..f74de05 100644
+index 88d55f3..825467e 100644
 --- a/computer_use_engine/interaction/query/instances/scope.py
 +++ b/computer_use_engine/interaction/query/instances/scope.py
 @@ -5,6 +5,7 @@
@@ -38,7 +38,7 @@ index f2c6ae3..f74de05 100644
  from typing import TYPE_CHECKING
  
  from computer_use.diagnostics import local_failure
-@@ -171,25 +172,36 @@ def display_selection(controller, instance, directory):
+@@ -173,25 +174,36 @@ def display_selection(controller, instance, directory):
      if classified:
          entries = classified
      focused = display_host(sources, directory.get("focusedWindow"))
@@ -100,13 +100,14 @@ index dabcd4e..844aa50 100644
 +    # Shown only because the application had no other window; nobody chose it.
 +    by_default: bool = False
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index 4d6039c..af84943 100644
+index 623635f..dbffbf2 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -88,7 +88,10 @@ _schemas = {
+@@ -103,8 +103,10 @@ _schemas = {
              kind=enum("surfaces"),
              application=identity,
              appChange=app_change.nullable().optional(),
+-            responseRevision=unknown().optional(),
 -            surfaces=array(obj({**_surface_fields, "windowLayoutToken": unknown().optional()}), max=512),
 +            surfaces=array(obj({
 +                **_surface_fields, "windowLayoutToken": unknown().optional(),
@@ -116,11 +117,11 @@ index 4d6039c..af84943 100644
              onlyDesktop=boolean().optional(),
              endedWindows=array(
 diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
-index 459c25f..33d166b 100644
+index b88e73f..36c0ef7 100644
 --- a/computer_use_engine/protocol/records.py
 +++ b/computer_use_engine/protocol/records.py
-@@ -177,6 +177,8 @@ class SurfaceInfo(TypedDict):
-         nativeWindow: Whether a native window identity was observed.
+@@ -178,6 +178,8 @@ class SurfaceInfo(TypedDict):
+         detachedDocument: The background document has no attached rendering window.
          accessibility: Whether an accessibility root was observed.
          windowLayoutToken: Exact window layout marker within the sampled app observer incarnation.
 +        shellRole: On Windows, a window that the Shell itself always shows: "desktop" holds the desktop
@@ -128,8 +129,8 @@ index 459c25f..33d166b 100644
      """
  
      window: str
-@@ -192,6 +194,7 @@ class SurfaceInfo(TypedDict):
-     nativeWindow: bool
+@@ -194,6 +196,7 @@ class SurfaceInfo(TypedDict):
+     detachedDocument: NotRequired[bool]
      accessibility: bool
      windowLayoutToken: NotRequired[str]
 +    shellRole: NotRequired[Literal["desktop", "background"]]
@@ -137,10 +138,10 @@ index 459c25f..33d166b 100644
  
  class DesktopWindowInfo(TypedDict):
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 7a9d9b1..46b0897 100644
+index 6f41b36..0b24e5e 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -460,6 +460,20 @@ namespace ComputerUse.Windows
+@@ -474,6 +474,20 @@ namespace ComputerUse.Windows
                     NativeShellWindows.Desktop(Native.Class(handle), Native.PID(handle), Native.PID(shell));
          }
  
@@ -162,13 +163,16 @@ index 7a9d9b1..46b0897 100644
          // window of any process is on the screen or in the taskbar.
          internal static bool OnlyDesktop(IEnumerable<NativeWindowRecord> application)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index fe93774..2f7b515 100644
+index 1abf9df..a99994f 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1778,6 +1778,8 @@ namespace ComputerUse.Windows
+@@ -1889,9 +1889,8 @@ namespace ComputerUse.Windows
                                    : owner == IntPtr.Zero ? "none"
                                                           : "unknown",
                                    "modal", modal, "nativeWindow", true, "accessibility", node != null);
+-                if (query.ContainsKey("settleVisualInput") && Wire.Bool(query, "settleVisualInput") &&
+-                    Native.DetachedDocumentFrame(entry.Native.Handle))
+-                    row["detachedDocument"] = true;
 +                string role = NativeReadStore.ShellRole(entry.Native.Handle);
 +                if (role != null) row["shellRole"] = role;
                  var menu = NativeRootProbe.MenuContent(entry.ObservedPopupRole,
@@ -232,10 +236,10 @@ index 3984637..94175e1 100644
          {
              return new NativeFolderWindow { Handle = new IntPtr(handle), Visible = visible, Minimized = minimized,
 diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
-index 91018a6..34fe4aa 100644
+index f8849fd..79d399c 100644
 --- a/tests/regression/test_compat_d34_read_contracts.py
 +++ b/tests/regression/test_compat_d34_read_contracts.py
-@@ -330,6 +330,64 @@ def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue,
+@@ -332,6 +332,64 @@ def test_windows_delivered_window_pins_app_key(catalogue, view, native_read, mon
          set_observation_handler(None)
  
  
@@ -298,5 +302,5 @@ index 91018a6..34fe4aa 100644
 +
 +
  @pytest.mark.parametrize("focused", ["Sheet", "Other", None])
- def test_delivered_exact_member_supplies_app_key_context(monkeypatch, focused, native_read):
-     from computer_use.interaction.read.model import AppObservation
+ @pytest.mark.parametrize("keystroke", ["Tab", "super+shift+g"])
+ def test_delivered_exact_member_supplies_app_key_context(monkeypatch, focused, native_read, keystroke):

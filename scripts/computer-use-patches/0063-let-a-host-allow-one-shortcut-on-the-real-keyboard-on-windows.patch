@@ -18,38 +18,89 @@ Limits: only a window of the class Chrome_WidgetWin_* or MozillaWindowClass that
   the keys. The receipt names `globalHID`.
 Default behaviour changed: no. Without the host's word every key goes as before. On macOS and Linux it changes nothing.
 Systems: Windows. The client, the server and the worker only pass the chord on.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0062)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0062)
 Upstream: TODO
 Remove when: the driver itself sends such a chord so that a browser in front takes it.
 Test: tests/native/windows/ForegroundChordTests.cs, tests/unit_tests/test_real_keys.py
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index af8fca2..b3a187d 100644
+index cd8af32..824f3a2 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -185,7 +185,8 @@ class McpConnection:
+@@ -320,7 +320,8 @@ class McpConnection:
          finally:
-             self.session = None
+             self.session = self._requests = self._interrupted = self._recovered = self._reported_recovery = None
  
--    async def call(self, name, arguments):
+-    async def call(self, name, arguments, *, before_dispatch=None):
 +    async def call(self, name, arguments, *, real_keys=None):
 +        """``real_keys``: the chord that this call may press on the person's keyboard (computer_use.session.real_keys)."""
          turn = self._turn.get()
          async with self._lock:
-             if turn is not None and turn.ended:
-@@ -195,9 +196,9 @@ class McpConnection:
-                 reset = await self._invoke("computer_use_reset", {}, turn=turn)
+             if turn is not None and turn.inactive:
+@@ -340,58 +341,10 @@ class McpConnection:
+                 meta = {"computer-use-recover-request": request_id} if request_id is not None else None
+                 reset = await self._invoke("computer_use_reset", {}, turn=turn, meta=meta)
                  if reset.isError:
-                     return reset
--            return await self._invoke(name, arguments, turn=turn)
+-                    notice = TextContent(type="text", text="Recovery reset failed. The current script was not sent.")
+-                    reset = self._deliver_reset(reset, recovery)
+-                    metadata = dict(reset.meta or {})
+-                    metadata["computer-use"] = {**metadata.get("computer-use", {}), "scriptDispatched": False}
+-                    return reset.model_copy(update={"content": [notice, *reset.content], "meta": metadata})
+-                # Retrying cleanup must still target that request, without
+-                # claiming its already reported receipts in a later script.
+-                if recovery is None or recovery is not self._reported_recovery:
+-                    self._remember_recovery(reset, recovery)
+-                self._reported_recovery = None
+-            result = await self._invoke(name, arguments, turn=turn, before_dispatch=before_dispatch)
+-            return self._deliver_reset(result, recovery) if explicit and recovery else self._deliver(result)
+-
+-    def _deliver_reset(self, reset, recovery):
+-        # Worker retirement can fail after the server recorded a lost script's
+-        # input. Its progress belongs to that script even on a failed reset.
+-        received = self._remember_recovery(reset, recovery)
+-        if not reset.isError:
+-            self._reported_recovery = None
+-        elif received:
+-            self._reported_recovery = recovery
+-        return self._deliver(reset, recovered_reset=received)
+-
+-    def _deliver(self, result, *, recovered_reset=False):
+-        if self._recovered is not None:
+-            current = (result.meta or {}).get("computer-use", {}).get("progress")
+-            if self._recovered.matches(self.session, current):
+-                result = self._recovered.attach(result, recovered_reset=recovered_reset, turn=self._turn.get())
+-            self._recovered = None
+-        return result
+-
+-    def _remember_recovery(self, reset, recovery):
+-        request_id = recovery.request_id if recovery else None
+-        metadata = (getattr(reset, "meta", None) or {}).get("computer-use", {})
+-        record = _interrupted_progress(metadata, request_id)
+-        if record is None:
+-            return False
+-        if self._recovered is None or not self._recovered.matches(self.session, record):
+-            self._recovered = _Recoveries(self.session)
+-        # Older hosts can supply useful progress without proving a request
+-        # match. Only the originating turn can inherit an authenticated stop.
+-        matched = recovery is not None and metadata.get("progressRequestId") == request_id
+-        owner = recovery.turn if matched else None
+-        previous = owner is not None and owner.ended and bool(record.get("sessionId"))
+-        self._recovered.add(record, previous_turn=previous)
+-        if owner is not None and not owner.ended and record.get("stopReason") == "user_stopped":
+-            owner.stopped = True
+-        return True
+-
+-    async def _invoke(self, name, arguments, *, turn=None, meta=None, before_dispatch=None):
+-        script = name == "computer_use" and "code" in arguments
+-        capabilities = getattr(getattr(self.info, "capabilities", None), "experimental", None) or {}
++                    return reset
 +            return await self._invoke(name, arguments, turn=turn, real_keys=real_keys)
- 
--    async def _invoke(self, name, arguments, *, turn=None, scope=None):
++
 +    async def _invoke(self, name, arguments, *, turn=None, scope=None, real_keys=None):
          if turn is not None:
              # Startup or the recovery reset may have outlived the host turn.
-             if turn.ended:
-@@ -207,6 +208,8 @@ class McpConnection:
+             if turn.inactive:
+@@ -401,6 +354,8 @@ class McpConnection:
                  turn.session = self.session
                  scope = {"id": turn.id}
          meta = {"computer-use-activity-scope": scope} if scope is not None else {}
@@ -59,18 +110,18 @@ index af8fca2..b3a187d 100644
          # as an argument: the tool's schema takes none it does not list.
          if isinstance(arguments, dict) and "_baseline" in arguments:
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 834e6ac..9d0bf07 100644
+index 1b04e65..8fd96af 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -41,6 +41,7 @@ from computer_use.protocol.captures import discard_visual_text
- from computer_use.protocol.primitives import nonempty
+@@ -43,6 +43,7 @@ from computer_use.protocol.captures import capture_metadata, discard_visual_text
+ from computer_use.protocol.primitives import is_exact_type, nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
  from computer_use.session import events
 +from computer_use.session import real_keys
  from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
- from computer_use.session.operations import operation
-@@ -151,6 +152,11 @@ def _key(key, controller):
+ from computer_use.session.observation import LazyObservation, observation_document
+@@ -200,6 +201,11 @@ def _key(key, controller):
          raise local_failure(str(error)) from error
  
  
@@ -82,7 +133,7 @@ index 834e6ac..9d0bf07 100644
  def _window(window):
      if window is not None:
          parameters.reference(window, "window reference")
-@@ -1100,8 +1106,10 @@ class App:
+@@ -1296,8 +1302,10 @@ class App:
          _window(window)
          if observe not in ("default", "none"):
              raise local_failure('observe must be "default" or "none"')
@@ -151,7 +202,7 @@ index 0000000..29707ae
 +    run_ended()
 +    return True
 diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
-index 2017e73..fea03dc 100644
+index 8282a80..77f48a4 100644
 --- a/docs/windows-directed-input.md
 +++ b/docs/windows-directed-input.md
 @@ -1,6 +1,6 @@
@@ -163,10 +214,10 @@ index 2017e73..fea03dc 100644
  **能力边界**　SDK 对接收窗口投递输入，跟踪应用自己改变的捕获与焦点。在已核实的非前台队列中，可以让应用同步读到按下的键和按钮。系统指针、全局命中测试、异步键态等仍反映用户桌面。应用也有可能自行激活或移动指针。不能将此能力视为每个应用都有一套独立的完整 Windows 桌面。
  
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index c7c1ffc..a15b99e 100644
+index da138c9..8ef5dd8 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -1336,10 +1336,11 @@ class Runtime:
+@@ -1816,10 +1816,11 @@ class Runtime:
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
@@ -179,28 +230,28 @@ index c7c1ffc..a15b99e 100644
          try:
              try:
                  if run["cancellation"].cancelled.is_set():
-@@ -1363,6 +1364,7 @@ class Runtime:
+@@ -1848,6 +1849,7 @@ class Runtime:
                  return await self.finish(error)
              return await self.finish(script_error)
          finally:
 +            real_keys.run_ended()
              _runs.reset(token)
              application_activity_scope.reset(scope)
-             self.executions.discard(execution)
+             self.executions.pop(execution)
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index f8d8355..68c1b42 100644
+index de28ef0..84716fc 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
 @@ -16,7 +16,7 @@ from computer_use.diagnostics import SDK_VERSION
  from computer_use.native.preview import latest_preview_sink
- from computer_use.protocol.primitives import trim
+ from computer_use.protocol.primitives import is_exact_type, trim
  from computer_use.protocol.schema import obj, string
 -from computer_use.session import agreed_paste, element_baseline
 +from computer_use.session import agreed_paste, element_baseline, real_keys
  
  from mcp import types
  from mcp.server.lowlevel import Server
-@@ -155,6 +155,7 @@ class ComputerUseServer:
+@@ -169,6 +169,7 @@ class ComputerUseServer:
              session = self._execution_session(context)
              element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
              agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
@@ -209,10 +260,10 @@ index f8d8355..68c1b42 100644
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 0e09b72..4d07046 100644
+index 53ffa35..2090fd7 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -14,7 +14,7 @@ from collections import deque
+@@ -15,7 +15,7 @@ from copy import deepcopy
  from computer_use.native import driver_exec
  from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
  from computer_use.native.preview import is_preview_event
@@ -221,7 +272,7 @@ index 0e09b72..4d07046 100644
  from computer_use.session.operations import env_milliseconds
  
  from . import between_calls
-@@ -495,6 +495,7 @@ class ExecutionSession:
+@@ -570,6 +570,7 @@ class ExecutionSession:
                          **({"activityScope": activity_scope} if activity_scope is not None else {}),
                          **element_baseline.message_fields(),
                          **agreed_paste.message_fields(),
@@ -316,7 +367,7 @@ index 0000000..b7fd0e8
 +    }
 +}
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index 268d577..ddd0cb0 100644
+index f740247..d198576 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -151,7 +151,7 @@ namespace ComputerUse.Windows
@@ -347,10 +398,10 @@ index 268d577..ddd0cb0 100644
                  try
                  {
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index dcc5f10..47f22c9 100644
+index 0e274a1..5b80d8f 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-@@ -147,7 +147,8 @@ namespace ComputerUse.Windows
+@@ -152,7 +152,8 @@ namespace ComputerUse.Windows
                  Wire.Keys(p, "");
              else if (kind == "key")
              {
@@ -360,10 +411,13 @@ index dcc5f10..47f22c9 100644
                  NativeKeys.Chord(Wire.Str(p, "key"));
              }
              else if (SupportsText && (kind == "insert" || kind == "replace"))
-@@ -282,6 +283,12 @@ namespace ComputerUse.Windows
+@@ -287,9 +288,12 @@ namespace ComputerUse.Windows
                  throw new Failure("invalid_request", "desktop key batches require an explicit Computer operation");
              var desktop = RequireGlobalInput();
              provider.RequireIdle(events, r);
+-            // A foreground UIA query can run application callbacks. Check clipboard
+-            // ownership and the pinned sequence after those callbacks, next to SendInput.
+-            if (operation.CheckReceiver != null) operation.CheckReceiver();
 +            SendBatch(operation, desktop, events, r, result, guard);
 +        }
 +
@@ -373,7 +427,7 @@ index dcc5f10..47f22c9 100644
              guard();
              events = DesktopKeyBatch.Owned(events, desktop.Held);
              bool priorInput = operation.Dispatched, priorEffect = r.Effect, priorRequestInput = r.Dispatched;
-@@ -340,6 +347,43 @@ namespace ComputerUse.Windows
+@@ -348,6 +352,43 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -417,7 +471,7 @@ index dcc5f10..47f22c9 100644
          static void DispatchFocus(NativeWriteOperation operation, NativeInputContract contract, Request r,
                                    Dictionary<string, object> result)
          {
-@@ -403,6 +447,7 @@ namespace ComputerUse.Windows
+@@ -411,6 +452,7 @@ namespace ComputerUse.Windows
                          !restore && contract.WindowKeyboard == null && contract.WindowCommand == null)
                          throw new Failure("input_unavailable", "object keyboard input requires a window-directed contract");
                      if (restore) contract.VirtualKeyboard.Prepare(operation, r, result, preparation);
@@ -426,7 +480,7 @@ index dcc5f10..47f22c9 100644
                      {
                          var trace = new KeyboardPreparation(operation, r, preparation);
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 1aff2a5..205cb97 100644
+index 1431944..835181f 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 @@ -295,7 +295,7 @@ namespace ComputerUse.Windows
@@ -438,7 +492,7 @@ index 1aff2a5..205cb97 100644
          {
              readonly NativeUiaKeyboard owner;
              DirectedInputClient pair;
-@@ -721,6 +721,15 @@ namespace ComputerUse.Windows
+@@ -723,6 +723,15 @@ namespace ComputerUse.Windows
                  return NativeWindowKey.EditShortcut(17, code, editData);
              }
  
@@ -669,10 +723,10 @@ index 0000000..76de4f5
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 73957f6..2c72d19 100644
+index 7d8c6c6..959eae2 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1621,6 +1621,7 @@ namespace ComputerUse.Windows
+@@ -1891,6 +1891,7 @@ namespace ComputerUse.Windows
                      "Another foreground or unknown launcher state cannot receive Escape");
              CheckPasteEvidence();
              WindowKeyboardTests.Run();
@@ -681,10 +735,10 @@ index 73957f6..2c72d19 100644
              VirtualKeyboardTests.Run();
              WindowPasteTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 1fc49ff..b5e2807 100644
+index 8d1e26e..a200400 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -20,6 +20,7 @@
+@@ -21,6 +21,7 @@
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowQueuedText.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyEffect.cs" />

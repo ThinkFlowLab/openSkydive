@@ -12,14 +12,14 @@ Privacy: what is read is compared in memory only, never logged or returned. A pa
 Default behaviour changed: yes, for keys to a window of the class Windows.UI.Core.CoreWindow: the receipt above, and two
   reads of the window. Text, replacements and every other kind of window are as before.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0061)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0061)
 Upstream: TODO
 Remove when: the driver sends such a window keys that it takes, or says itself that a key had no effect.
 Test: tests/native/windows/WindowKeyboardTests.cs (KeyWithoutEffect)
 
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..611f09b1283eee0021fdbd6a526fb45337922caa
+index 0000000..611f09b
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyEffect.cs
 @@ -0,0 +1,47 @@
@@ -71,7 +71,7 @@ index 0000000000000000000000000000000000000000..611f09b1283eee0021fdbd6a526fb453
 +    }
 +}
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index 9a7b3f51be5df3ddbe17e3082ca0af60e3f16dcd..268d5779dcb55987a82eaffc3b88767b070f6aa7 100644
+index e652695..f740247 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -478,6 +478,7 @@ namespace ComputerUse.Windows
@@ -102,7 +102,7 @@ index 9a7b3f51be5df3ddbe17e3082ca0af60e3f16dcd..268d5779dcb55987a82eaffc3b88767b
              catch (Exception error)
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowContent.cs b/os_adapter/windows/Sources/Control/NativeWindowContent.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..00da6b2c43fa304c168d615e92f09745d944938f
+index 0000000..00da6b2
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Control/NativeWindowContent.cs
 @@ -0,0 +1,130 @@
@@ -237,7 +237,7 @@ index 0000000000000000000000000000000000000000..00da6b2c43fa304c168d615e92f09745
 +    }
 +}
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index cf75378778567b37045759c5d5b37735ca7d71f0..1aff2a58900a114c24518f838a4f17dbb73468ca 100644
+index df0ae98..1431944 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 @@ -295,7 +295,7 @@ namespace ComputerUse.Windows
@@ -249,7 +249,7 @@ index cf75378778567b37045759c5d5b37735ca7d71f0..1aff2a58900a114c24518f838a4f17db
          {
              readonly NativeUiaKeyboard owner;
              DirectedInputClient pair;
-@@ -912,6 +912,13 @@ namespace ComputerUse.Windows
+@@ -959,6 +959,13 @@ namespace ComputerUse.Windows
                  return new TextRoute { Queued = queuedText, Changed = () => before.Differs(request) };
              }
  
@@ -264,10 +264,10 @@ index cf75378778567b37045759c5d5b37735ca7d71f0..1aff2a58900a114c24518f838a4f17db
              {
                  return QueueMatches() && OwnsMenu(root.Handle) == false;
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 053a6a1f7dfa7c9785c567e70fe572c2ac998567..1fc49ff5e5ce1ab6ff368386e4336e9ee4f48ce0 100644
+index a3bd604..8d1e26e 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -19,6 +19,7 @@
+@@ -20,6 +20,7 @@
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />
      <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowQueuedText.cs" />
@@ -276,7 +276,7 @@ index 053a6a1f7dfa7c9785c567e70fe572c2ac998567..1fc49ff5e5ce1ab6ff368386e4336e9e
      <Compile Include="$(NativeSources)/Runtime/NativeTargetLayer.cs" />
      <Compile Include="$(NativeSources)/Control/NativeDragSession.cs" />
 diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
-index 594d2faa659ad1e8a01ca99707665c860b8d0807..20d8f7db16b3e373e90d6cb4620463ffd85e47dd 100644
+index f5da147..daa3238 100644
 --- a/tests/native/windows/WindowKeyboardTests.cs
 +++ b/tests/native/windows/WindowKeyboardTests.cs
 @@ -10,7 +10,7 @@ namespace ComputerUse.Windows

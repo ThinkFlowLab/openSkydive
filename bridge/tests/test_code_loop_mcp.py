@@ -51,7 +51,9 @@ async def call(name, arguments):
     try:
         await asyncio.shield(state["worker"])
     except asyncio.CancelledError:
-        pass
+        # A cancelled MCP request has already been answered by the server.
+        if asyncio.current_task().cancelling():
+            raise
     return [types.TextContent(type="text", text="ended")]
 
 async def main():

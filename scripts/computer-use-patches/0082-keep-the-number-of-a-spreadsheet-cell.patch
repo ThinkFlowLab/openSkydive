@@ -19,14 +19,14 @@ What: on Linux, every read gave the cells of a LibreOffice Calc sheet new elemen
 Default behaviour changed: yes, on Linux. Such numbers stay valid, for a click also after a pause, and an unchanged cell
   is not sent again.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0030 and 0032.
 Remove when: the pinned commit keeps these numbers upstream.
 Test: tests/regression/test_linux_cell_numbers.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
-index 14a4218f..9848e2c6 100644
+index 14a4218..9848e2c 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
 @@ -61,6 +61,7 @@ class NativeKeyboard:
@@ -50,7 +50,7 @@ index 14a4218f..9848e2c6 100644
              native = self.desktop.validate(selected)
              focused = states.contains(self.ax.atspi.StateType.FOCUSED)
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_selection.py b/os_adapter/linux/src/computer_use_linux/control/native_selection.py
-index 8855f5da..515b4b3e 100644
+index 8855f5d..515b4b3 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_selection.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_selection.py
 @@ -347,7 +347,9 @@ class NativeSelection:
@@ -84,7 +84,7 @@ index 8855f5da..515b4b3e 100644
                          "stale_target",
                      )
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_store.py b/os_adapter/linux/src/computer_use_linux/objects/native_store.py
-index 0e377a09..773775c7 100644
+index 0e377a0..773775c 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_store.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_store.py
 @@ -5,6 +5,7 @@
@@ -218,7 +218,7 @@ index 0e377a09..773775c7 100644
          self.texts.clear()
          self.pages.clear()
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-index 6bb22685..0d258702 100644
+index 5f0574d..dc46fa7 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 @@ -5,9 +5,11 @@
@@ -233,7 +233,7 @@ index 6bb22685..0d258702 100644
  import time
  from collections import deque
  from typing import Any, NamedTuple
-@@ -16,6 +18,8 @@ from computer_use_linux.contracts.observation import stamp
+@@ -17,6 +19,8 @@ from computer_use_linux.contracts.observation import stamp
  from computer_use_linux.contracts.protocol import Failure, now
  from computer_use_linux.read.native_read_ahead import BATCH_NODES, BATCH_SECONDS, NOTHING, ReadAhead
  
@@ -242,7 +242,7 @@ index 6bb22685..0d258702 100644
  RELATIONS = ("children", "parent", "labelled-by", "label-for", "TableCell.table")
  # Ownership links are observable but are not traversal edges. In particular a
  # cell read must not silently expand its table and all the table's other cells.
-@@ -109,6 +113,7 @@ class NativeFacts:
+@@ -110,6 +114,7 @@ class NativeFacts:
          self.ax, self.store, self.session = ax, store, session
          self.until = 0
          self.ahead = None  # only while one window is collected
@@ -250,10 +250,11 @@ index 6bb22685..0d258702 100644
          self.wordings = {}  # see ReadAhead.learn
          self.names = {}  # key: (when, name) of the controls read last, since the last action
  
-@@ -692,6 +697,38 @@ class NativeFacts:
+@@ -693,7 +698,39 @@ class NativeFacts:
              gap = "Table coordinate prefix incomplete: " + status.get("detail", status["state"])
          return TableCellRead(objects, total, gap, shape)
  
+-    def relation(self, node, relation_property, *, limit=128, cursor=None, retain=None, gaps=None):
 +    def cells(self, node, relation_property, objects):
 +        nothing = [None] * len(objects)
 +        if not objects or relation_property not in CELL_RELATIONS:
@@ -286,10 +287,11 @@ index 6bb22685..0d258702 100644
 +            failure_status(error)
 +            return None
 +
-     def relation(self, node, relation_property, *, limit=128, cursor=None, retain=None):
++    def relation(self, node, relation_property, *, limit=128, cursor=None, retain=None):
          base = dict(source=node.ref, property=relation_property, targets=[], certainty="confirmed")
          failures = []
-@@ -725,7 +762,8 @@ class NativeFacts:
+         page = None
+@@ -726,7 +763,8 @@ class NativeFacts:
                  # Table getters address row/column slots. A provider may return
                  # fresh objects for those slots on every read. Continue the
                  # coordinate range, not the old object sequence; old element
@@ -299,7 +301,7 @@ index 6bb22685..0d258702 100644
                  if page and (page.total != total or page.coordinate_basis != basis):
                      raise Failure("Native table coordinate space changed since the observed page.", "snapshot_expired")
                  base["detail"] += " Live coordinate page; values and native objects may change between reads."
-@@ -738,7 +776,8 @@ class NativeFacts:
+@@ -739,7 +777,8 @@ class NativeFacts:
                  if invalid_page:
                      raise Failure("Native relation changed since the observed page.", "snapshot_expired")
                  objects = objects[offset:]
@@ -309,7 +311,7 @@ index 6bb22685..0d258702 100644
              if retain is not None:
                  retain.update(targets)
              base.update(
-@@ -780,6 +819,7 @@ class NativeFacts:
+@@ -784,6 +823,7 @@ class NativeFacts:
              return self._collect(target, query, ctx)
          finally:
              self.ahead = None
@@ -317,7 +319,7 @@ index 6bb22685..0d258702 100644
  
      def _collect(self, target, query, ctx):
          start = int(now())
-@@ -819,6 +859,7 @@ class NativeFacts:
+@@ -824,6 +864,7 @@ class NativeFacts:
                  seen.add(ref)
                  self.read_ahead(ref, pending, query["maxNodes"] - len(nodes), target["surface"])
                  collected = self.node(node, query["fields"])
@@ -326,7 +328,7 @@ index 6bb22685..0d258702 100644
                  wire_size += len(json.dumps(collected, ensure_ascii=True))
                  for property_name in properties:
 diff --git a/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py b/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py
-index 5acaac3a..4978f6e7 100644
+index 5acaac3..4978f6e 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/passes/register_observed_objects.py
 @@ -10,7 +10,9 @@ this leaf never selects another route, retries or acquires another budget.
@@ -341,10 +343,10 @@ index 5acaac3a..4978f6e7 100644
  
  CONTRACT = {
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-index 11377973..f68e6de5 100644
+index aa078fa..3a20ade 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-@@ -449,7 +449,8 @@ class NativeExecution:
+@@ -468,7 +468,8 @@ class NativeExecution:
          if method == "capture":
              return self.capture_pipeline.run(params, ctx)
          if method == "execute":
@@ -356,7 +358,7 @@ index 11377973..f68e6de5 100644
  
 diff --git a/tests/regression/test_linux_cell_numbers.py b/tests/regression/test_linux_cell_numbers.py
 new file mode 100644
-index 00000000..3446cfa6
+index 0000000..3446cfa
 --- /dev/null
 +++ b/tests/regression/test_linux_cell_numbers.py
 @@ -0,0 +1,492 @@

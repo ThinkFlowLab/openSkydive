@@ -72,8 +72,6 @@ Each patch's note says what it does in full. In short:
 - `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows.patch`: on Windows `app.reopen()` for File
   Explorer opens one folder window at This PC when only the desktop and the taskbar are there. The lists
   say so and name the action that opens an item on the desktop. A read also names `app.reopen()` for a folder elsewhere.
-- `0026-handle-repeated-records-once-on-windows.patch`: on Windows a read handles the records that almost every element
-  repeats (absent fields, empty relations) once, not at every element. The reply is the same.
 - `0027-click-an-element-without-the-picture-after-it-on-windows.patch`: `Element.click(observe="none")` leaves out the
   read after that click. openSkydive uses it for a plan's clicks on Windows, whose picture nobody looks at. It is written
   on top of patch 0013, whose own option openSkydive does not use.

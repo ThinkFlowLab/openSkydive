@@ -10,13 +10,13 @@ What: on Windows, replacing the text of an editor that shares its window with ot
   address 10 times of 10 before and 0 of 10 after; a field in the page, 3 of 3 before and 0 of 3 after.
 Default behaviour changed: yes, for such editors only. Native edit controls are unchanged.
 Systems: Windows only (C#); applied on macOS too, where nothing builds it.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit selects and checks the text of a window's own editor before replacing it.
 Test: tests/native/windows (WindowKeyboardTests, RangeReplacement).
 
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index fa7c599..9a7b3f5 100644
+index c67ee4d..e652695 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -48,6 +48,8 @@ namespace ComputerUse.Windows
@@ -41,7 +41,7 @@ index fa7c599..9a7b3f5 100644
              };
              try
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 141bcd1..cf75378 100644
+index 0b9c70e..df0ae98 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 @@ -125,7 +125,9 @@ namespace ComputerUse.Windows
@@ -126,7 +126,7 @@ index 141bcd1..cf75378 100644
                  this.combo = combo;
                  this.owner = owner; this.binding = binding; this.within = within; this.root = root;
                  this.node = node; this.classes = classes; this.writing = writing; this.shared = shared;
-@@ -536,9 +543,16 @@ namespace ComputerUse.Windows
+@@ -538,9 +545,16 @@ namespace ComputerUse.Windows
  
              public void SelectAll(Request request, Action entering)
              {
@@ -144,7 +144,7 @@ index 141bcd1..cf75378 100644
                      document.SelectAll(request, () => {
                          CheckRecipient(request);
                          pair.CheckActivation();
-@@ -548,6 +562,11 @@ namespace ComputerUse.Windows
+@@ -550,6 +564,11 @@ namespace ComputerUse.Windows
                  catch (COMException) { request.Check(); throw new InputProbeUnavailable(); }
              }
  
@@ -156,7 +156,7 @@ index 141bcd1..cf75378 100644
              public void RequireFullSelection(Request r)
              {
                  CheckRecipient(r);
-@@ -557,6 +576,12 @@ namespace ComputerUse.Windows
+@@ -559,6 +578,12 @@ namespace ComputerUse.Windows
                      catch (COMException) { r.Check(); throw new InputProbeUnavailable(); }
                      return;
                  }
@@ -294,10 +294,10 @@ index 444cb24..6060392 100644
          // procedure. Observe the previous character's progress before
          // checking focus for the next one. Length is a scheduling hint:
 diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
-index 17c17be..594d2fa 100644
+index f3995c7..f5da147 100644
 --- a/tests/native/windows/WindowKeyboardTests.cs
 +++ b/tests/native/windows/WindowKeyboardTests.cs
-@@ -714,6 +714,12 @@ namespace ComputerUse.Windows
+@@ -721,6 +721,12 @@ namespace ComputerUse.Windows
              entering();
              selections++;
          }
@@ -310,7 +310,7 @@ index 17c17be..594d2fa 100644
  
          static void RangeReplacement()
          {
-@@ -744,6 +750,17 @@ namespace ComputerUse.Windows
+@@ -751,6 +757,17 @@ namespace ComputerUse.Windows
                  else changed.Expect(0x100, 0x101, 0x102, 0x102);
                  Check(changed.values[0] == 'A' && changed.values[1] == 'A');
                  if (text != "") Check(changed.reserved.Modifiers == 2 && changed.reserved.Code == 'A');

@@ -12,14 +12,14 @@ What: replacing the text of a number field by element number changed only the te
   comes, and its counterpart then returns a random number.
 Default behaviour changed: yes, on Linux. The number typed into such a field takes effect at once.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit applies the number upstream.
 Test: tests/regression/test_linux_number_field.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/text/number_field.py b/os_adapter/linux/src/computer_use_linux/control/text/number_field.py
 new file mode 100644
-index 00000000..3bff6c78
+index 0000000..3bff6c7
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/control/text/number_field.py
 @@ -0,0 +1,108 @@
@@ -132,7 +132,7 @@ index 00000000..3bff6c78
 +        " or the program applies the text later or when the focus leaves the field. Read it again."
 +    )
 diff --git a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
-index 712f222a..0226ffc9 100644
+index 712f222..0226ffc 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
 @@ -6,7 +6,9 @@
@@ -178,7 +178,7 @@ index 712f222a..0226ffc9 100644
          except (Failure, self.ax.glib.Error) as error:
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/current_value.py b/os_adapter/linux/src/computer_use_linux/objects/current_value.py
 new file mode 100644
-index 00000000..3b957a81
+index 0000000..3b957a8
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/objects/current_value.py
 @@ -0,0 +1,53 @@
@@ -237,7 +237,7 @@ index 00000000..3b957a81
 +        self.ask(obj, "Set", variant("(ssv)", (VALUE, "CurrentValue", variant("d", number))), "()")
 diff --git a/tests/regression/test_linux_number_field.py b/tests/regression/test_linux_number_field.py
 new file mode 100644
-index 00000000..37800348
+index 0000000..3780034
 --- /dev/null
 +++ b/tests/regression/test_linux_number_field.py
 @@ -0,0 +1,483 @@

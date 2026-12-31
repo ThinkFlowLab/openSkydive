@@ -7,14 +7,14 @@ Default behaviour changed: yes. Such a program takes up to 5 s longer to open wh
 Not covered: LibreOffice's Document Recovery window, which has another class. After Writer was opened by its number,
   its name reads nothing: it means "oosplash". A window of the same class of another program can be taken.
 Systems: Linux with X11 only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0109.
 Remove when: the pinned commit waits for the declared window of a started program upstream.
 Test: tests/regression/test_linux_window_of_another_process.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_launch.py b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
-index a37a73fd..95b6adc7 100644
+index a37a73f..95b6adc 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_launch.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
 @@ -86,12 +86,17 @@ class NativeLaunch:
@@ -48,10 +48,10 @@ index a37a73fd..95b6adc7 100644
              detail = str(error)
              error_code = (
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index bb39625b..b6da8361 100644
+index 1abf3fa..7aa282b 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
-@@ -148,6 +148,21 @@ class X11:
+@@ -152,6 +152,21 @@ class X11:
                  continue
          return found
  
@@ -74,7 +74,7 @@ index bb39625b..b6da8361 100644
          from computer_use_linux.contracts.protocol import gap
  
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
-index 65f35fa1..a62a38ac 100644
+index 65f35fa..a62a38a 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
 @@ -16,3 +16,12 @@ def process_birth(pid):
@@ -92,7 +92,7 @@ index 65f35fa1..a62a38ac 100644
 +    return False
 diff --git a/tests/regression/test_linux_window_of_another_process.py b/tests/regression/test_linux_window_of_another_process.py
 new file mode 100644
-index 00000000..b9c122bf
+index 0000000..b9c122b
 --- /dev/null
 +++ b/tests/regression/test_linux_window_of_another_process.py
 @@ -0,0 +1,154 @@

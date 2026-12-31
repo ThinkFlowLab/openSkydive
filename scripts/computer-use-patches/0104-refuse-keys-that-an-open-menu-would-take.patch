@@ -8,13 +8,13 @@ What: on Linux, keys sent by element number while a menu is open.
   out.
 Default behaviour changed: yes, on Linux, for keys, typed text and pasted text that name an element.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit refuses such keys.
 Test: tests/regression/test_linux_keys_with_an_open_menu.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
-index 9848e2c6..6a1883db 100644
+index 9848e2c..6a1883d 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_keyboard.py
 @@ -29,6 +29,9 @@ def keyboard_intent(value):
@@ -45,7 +45,7 @@ index 9848e2c6..6a1883db 100644
  
      def continuous_guard(self, contract, ctx, sequence):
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index dfac9062..413a0549 100644
+index b20aa1f..201fb35 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
 @@ -231,6 +231,19 @@ class X11:
@@ -70,7 +70,7 @@ index dfac9062..413a0549 100644
              raise Failure(
 diff --git a/tests/regression/test_linux_keys_with_an_open_menu.py b/tests/regression/test_linux_keys_with_an_open_menu.py
 new file mode 100644
-index 00000000..fb413a67
+index 0000000..fb413a6
 --- /dev/null
 +++ b/tests/regression/test_linux_keys_with_an_open_menu.py
 @@ -0,0 +1,122 @@

@@ -22,33 +22,44 @@ What: a shortcut that never reached a window could look like a success, in two w
      a cancelled call, whose answer the host writes.
 Default behaviour changed: yes, as above. No key is sent that was not sent before.
 Systems: 1 on Windows, 2 on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0009, 0071, 0088 and 0117.
 Remove when: the pinned commit reports both itself.
 Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index a99622e..83d597c 100644
+index 60feff7..52f2385 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -12,6 +12,7 @@ import sys
- import time
+@@ -13,6 +13,7 @@ import time
  import weakref
+ from dataclasses import replace as replace_request
  from functools import wraps
 +from inspect import unwrap
  from typing import Literal
  from urllib.parse import quote
  from uuid import uuid4
-@@ -44,6 +45,7 @@ from computer_use.protocol.primitives import nonempty
+@@ -39,14 +40,15 @@ from computer_use.interaction.read.presentation.element_details import captured_
+ from computer_use.interaction.requests import ComputerInput
+ from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
+ from computer_use.native.contracts import Intent
++from computer_use.protocol.captures import capture_metadata, discard_visual_text
++from computer_use.protocol.primitives import is_exact_type, nonempty
+ from computer_use.native.scopes import is_place
+ from computer_use.session import ask_first
+-from computer_use.protocol.captures import discard_visual_text
+-from computer_use.protocol.primitives import nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
  from computer_use.session import events
  from computer_use.session import real_keys
+-from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
 +from computer_use.session import unsent_keys
- from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
++from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_overflow, visual_text_scope
  from computer_use.session.events import drag_result_completed
+ from computer_use.session.observation import LazyObservation, observation_document
  from computer_use.session.operations import operation
-@@ -200,6 +202,28 @@ def _key(key, controller):
+@@ -204,6 +206,28 @@ def _key(key, controller):
          raise local_failure(str(error)) from error
  
  
@@ -77,7 +88,58 @@ index a99622e..83d597c 100644
  def _on_windows(controller):
      platform = getattr(getattr(controller, "transport", None), "platform", None)
      return platform == "windows" or (platform is None and sys.platform == "win32")
-@@ -408,6 +432,7 @@ class Computer:
+@@ -398,6 +422,41 @@ class Computer:
+             raise local_failure("visual must be auto, always, or never")
+         return operation(lambda: self._controller.run(ObserveDesktop(view, full)))
+ 
++    @synchronous
++    def show_window(self, *, window):
++        """Bring this session's exact window forward on macOS or Windows without clicking its contents."""
++        parameters.reference(window, "window reference")
++        return self._global_input("showWindow", {"window": window})
++
++    @synchronous
++    async def _frame_display(self, bounds):
++        """Select a display without changing the active stream or reading another AX tree."""
++        from .watch import _needs_frame_negotiation
++
++        transport = self._controller.transport
++        if _needs_frame_negotiation(transport):
++            await transport.connect()
++        if "nativeFrameDisplayV1" not in transport.capabilities:
++            return None
++        params = {"action": "display"}
++        if bounds:
++            params["bounds"] = list(bounds)
++        reply = await transport.request("frameStream", params, {"timeoutMs": 1000})
++        return reply["display"]
++
++    @synchronous
++    async def _watch_display(self, display, fps):
++        from .watch import watch as start_watch
++
++        return await start_watch(self._controller, kind="desktop", display=display, fps=fps)
++
++    @synchronous
++    async def watch(self, *, region=None, fps=60):
++        """Start a desktop frame stream and return its latest-frame view."""
++        from .watch import watch as start_watch
++
++        return await start_watch(self._controller, kind="desktop", region=region, fps=fps)
++
+     @synchronous
+     def click(self, options=None, *, at=None, target=None, observe="default"):
+         """Click a screen point, or on macOS and Windows expose the target window and click its point or element.
+@@ -410,8 +469,6 @@ class Computer:
+         if observe not in ("default", "none"):
+             raise local_failure('observe must be "default" or "none"')
+         point = self._input_point(target if target is not None else at)
+-        if isinstance(point, Target):
+-            check_previewed_click(point)
+         action = self._global_input("click", parameters.click(options), (point,))
+         return action if observe == "default" else _with_postwrite_view(observe, action)
+ 
+@@ -458,6 +515,7 @@ class Computer:
          return self._global_input("insert", {"text": text})
  
      @synchronous
@@ -85,15 +147,96 @@ index a99622e..83d597c 100644
      def press_key(self, key):
          return self._global_input("key", {"key": _key(key, self._controller)})
  
-@@ -1151,6 +1176,7 @@ class App:
+@@ -1238,7 +1296,7 @@ class App:
  
      @_on_bound_app
      @synchronous
+-    def click(self, *given, at=None, options=None, window=None, force_pointer=False):
++    def click(self, *given, at=None, options=None, window=None, force_pointer=False, observe=True):
+         """Click an image location or retained element; force_pointer requires an image location.
+ 
+         The place and the ClickOption may each be given by position, in either order, or by name.
+@@ -1302,14 +1360,22 @@ class App:
+ 
+     @_on_bound_app
+     @synchronous
+-    def press_key(self, key, *, window=None, observe="default"):
 +    @unsent_keys.noted
-     def press_key(self, key, *, window=None, observe="default"):
++    def press_key(self, key, *, window=None, at=None, observe="default"):
++        """Send a key, optionally positioning inside a delivered image for a hover-sensitive canvas."""
          _window(window)
          if observe not in ("default", "none"):
-@@ -1323,6 +1349,7 @@ class Element:
+             raise local_failure('observe must be "default" or "none"')
+-        parameters = {"key": _key(key, self._controller)}
++        key = _key(key, self._controller)
++        if at is not None:
++            if isinstance(at, Target):
++                return self._point_action(at, "key", {"key": key}, window=window)
++            point = parameters.point(at)
++            return operation(lambda: self._controller.run(UIPointer(self, "key", (point,), {"key": key}, window)))
++        params = {"key": _key(key, self._controller)}
+         if _on_windows(self._controller):
+-            parameters.update(real_keys.take(parameters["key"]))
+-        action = operation(lambda: self._controller.run(UIKeyboard(self, "press_key", parameters, window)))
++            params.update(real_keys.take(params["key"]))
++        action = operation(lambda: self._controller.run(UIKeyboard(self, "press_key", params, window)))
+         return action if observe == "default" else _with_postwrite_view(observe, action)
+ 
+     @_on_bound_app
+@@ -1467,7 +1533,7 @@ class Element:
+         return operation(lambda: self._controller.run(ObserveText(self._owner, self._snapshot, cursor, length)))
+ 
+     @synchronous
+-    def click(self, options=None, *, settle="default", observe="default"):
++    def click(self, options=None, *, settle="default", observe=True):
+         """Click this element.
+ 
+         ``observe="none"``: no read is made after the click (by default one is: on Windows an image, captured after a
+@@ -1479,13 +1545,41 @@ class Element:
+         """
+         if settle not in ("default", "reported"):
+             raise local_failure('settle must be "default" or "reported"')
++        if observe is False:
++            observe = "none"
++        elif observe is True:
++            observe = "default"
+         if observe not in ("default", "none"):
+-            raise local_failure('observe must be "default" or "none"')
+-        action = self._act("click", parameters.click(options))
++            raise local_failure('observe must be a boolean, "default" or "none"')
++        action = self._click(parameters.click(options), observe != "none")
+         if observe == "none":
+             return _with_postwrite_view(observe, action)
+         return action if settle == "default" else _with_reported_settle(action)
+ 
++    @synchronous
++    def activate(self, *, observe=True, pointer_first=False):
++        """Activate the original element once, without requiring a physical pointer event.
++
++        In macOS foreground mode a compatible driver prefers a directly offered AXPress.
++        With pointer_first=True, prefer a mouse click and reserve AXPress for same-window
++        coverage. Older drivers use the pointer. Verify the outcome separately for observe=False.
++        """
++        from computer_use.interaction.global_input import foreground_enabled
++
++        if pointer_first is not True and pointer_first is not False:
++            raise local_failure("pointer_first must be a boolean")
++        options = parameters.click(None)
++        capability = "nativePointerFirstActivationV1" if pointer_first else "nativeForegroundElementActivationV1"
++        if foreground_enabled(self._controller) and capability in self._controller.transport.capabilities:
++            options["preferPress"] = not pointer_first
++        return self._click(options, observe)
++
++    def _click(self, options, observe):
++        if observe is not True and observe is not False:
++            raise local_failure("observe must be a boolean")
++        request = ActOnElement(self._owner, self._snapshot, "click", options, observe=observe, by_number=self._by_number)
++        return operation(lambda: self._controller.run(request))
++
+     @synchronous
+     def scroll(self, direction, *, pages=1):
+         parameters.scroll(direction, pages)
+@@ -1531,6 +1625,7 @@ class Element:
          return self._act("paste", dict(text=text))
  
      @synchronous
@@ -209,26 +352,49 @@ index 0000000..68ececf
 +            said.append(f"Shortcuts that this call {what}: {named(some)}. Do not press them again because of this error.")
 +    return refusal or uncertain, "\n".join(said)
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index 127deff..d975bc6 100644
+index 460fe19..07fa333 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -26,6 +26,7 @@ from . import leftover as _leftover
- from itertools import pairwise
+@@ -23,9 +23,10 @@ from dataclasses import replace
+ 
+ from . import between_calls
+ from . import leftover as _leftover
+-from itertools import pairwise
++from itertools import islice, pairwise
  
  from computer_use import Computer
 +from computer_use.client.computer import app_in_words, key_in_words
  from computer_use.client.execution import ExecutionCancellation, SessionExecutor, execution_scope
  from computer_use.client.host import (
      disable_global_input_for_process,
-@@ -58,6 +59,7 @@ from computer_use.json import utf8
+@@ -55,8 +56,10 @@ from computer_use.identity import Record, WeakIdentityMap
+ from computer_use.interaction.read.presentation.actions.presentation import ActionPresentation
+ from computer_use.json import utf8
  from computer_use.native.preview import latest_preview_sink
- from computer_use.session.events import observation_delivered
+-from computer_use.session.events import observation_delivered
++from computer_use.protocol.primitives import required_item
++from computer_use.session.events import input_dispatched, observation_delivered
  from computer_use.session import ask_first
 +from computer_use.session import unsent_keys
  from computer_use.session.images import presented_capture
  from computer_use.session.observation import (
      CapturedObservationText,
-@@ -1051,6 +1053,16 @@ class Runtime:
+@@ -224,6 +227,14 @@ class Runtime:
+             set_preview_handler(latest_preview_sink(preview))
+         with execution_scope(self.executor):
+             self.task_namespace = self.namespace()
++        # Retain the host's original handle independently of later script assignments.
++        self._list_windows = None
++        if os.environ.get("COMPUTER_USE_REALTIME_WINDOW_CATALOGUE") == "1":
++            computer = self.task_namespace["computer"]
++            self._list_windows = computer.list_windows
++            # The same numbers in a second Computer belong to a different namespace.
++            # pylint: disable-next=protected-access
++            self._catalogue_source = computer._controller
+         self._objects_changed = False  # by a script that set an attribute: that outlives its names (between_calls.py)
+         self._computer = self.task_namespace["computer"]  # its connection and numbers outlive a task's names (forget)
+ 
+@@ -1403,6 +1414,16 @@ class Runtime:
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
          point_hint = self.reconcile_image_hints(run, acknowledged, pending_point)
@@ -245,16 +411,34 @@ index 127deff..d975bc6 100644
          run["active"] = False
          run["phase"] = "finished"
          output = run["output"]
-@@ -1077,6 +1089,8 @@ class Runtime:
-                     f"Use its menu elements in Window {error.observed_menu_window}. Exact opener unconfirmed."
-                 )
-             hints = menu_hint + point_hint
+@@ -1446,6 +1467,8 @@ class Runtime:
+                         "\nThis effect applies to the failed operation only. "
+                         f"Check {count} dispatched {noun} in this call before retrying."
+                     ) + hints
 +            if unsent is not None:
 +                hints += "\n" + unsent[1]
              verification = getattr(error, "experience_verification", None)
              if isinstance(verification, dict):
                  result["_meta"]["computer-use"]["verification"] = verification
-@@ -1336,6 +1350,7 @@ class Runtime:
+@@ -1552,7 +1575,7 @@ class Runtime:
+         threads = _leftover.threads()
+         if threads or _leftover.OWNED:
+             result["leftover"] = {"threads": threads, "owned": sorted(_leftover.OWNED)}
+-        self.send(result)
++        self.send({**result, "executionId": run["id"]})
+         return result
+ 
+     def script_builtins(self):
+@@ -1757,7 +1780,7 @@ class Runtime:
+                 result = self.forget(message["forget"])
+             except Exception as error:  # noqa: BLE001 - the host resets the worker then
+                 result = {"isError": True, "content": [{"type": "text", "text": f"Forgetting: {type(error).__name__}"}]}
+-            self.send(result)
++            self.send({**result, "executionId": message["executionId"]})
+             return result
+         if message.get("code") is None and message.get("activityScope"):
+             result = {"content": []}
+@@ -1815,9 +1838,11 @@ class Runtime:
              cancellation=ExecutionCancellation() if cancellation is None else cancellation,
          )
          ask_first.run_started(message.get("askFirst"))
@@ -262,14 +446,18 @@ index 127deff..d975bc6 100644
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
-@@ -1369,6 +1384,7 @@ class Runtime:
++        self.executions[execution] = run
+         from computer_use.session import agreed_paste, element_baseline, read_within, real_keys  # what this call's reads may set (openSkydive patch 0009)
+ 
+         element_baseline.run_started(message.get("baseline"))
+@@ -1853,6 +1878,7 @@ class Runtime:
              return await self.finish(script_error)
          finally:
              real_keys.run_ended()
 +            unsent_keys.run_ended()
              _runs.reset(token)
              application_activity_scope.reset(scope)
-             self.executions.discard(execution)
+             self.executions.pop(execution)
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 index 10d0917..1160944 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs

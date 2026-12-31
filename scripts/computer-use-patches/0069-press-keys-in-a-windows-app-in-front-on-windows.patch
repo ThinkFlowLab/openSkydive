@@ -20,17 +20,17 @@ Limits: only while the app is in front with no menu open, and only when the host
   controls in a window of another class (WinUI 3, XAML islands) are not covered.
 Default behaviour changed: no. It needs the host's word with the call.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0068)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0068)
 Upstream: TODO
 Remove when: the driver itself sends such a window keys that it takes.
 Test: tests/native/windows/ForegroundChordTests.cs (WindowsAppInFront, WindowsAppKeepsItsMessages, WindowsAppLosesTheFront),
   tests/unit_tests/test_real_keys.py (test_front_keys_*)
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index b3a187d..2c5ce2b 100644
+index 824f3a2..8fedf9b 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -223,6 +223,12 @@ class McpConnection:
+@@ -369,6 +369,12 @@ class McpConnection:
              agreed = arguments.pop("_agreed_paste")
              if name == "computer_use" and isinstance(agreed, str):
                  meta["computer-use-agreed-paste"] = agreed
@@ -44,10 +44,10 @@ index b3a187d..2c5ce2b 100644
          if isinstance(arguments, dict) and "_forget" in arguments:
              arguments = dict(arguments)
 diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
-index 7783ae0..f510c76 100644
+index ca4a0a7..da2951a 100644
 --- a/computer_use_agent/toolkit.py
 +++ b/computer_use_agent/toolkit.py
-@@ -254,8 +254,8 @@ class ComputerUseToolkit:
+@@ -588,8 +588,8 @@ class ComputerUseToolkit:
                  },
              )
              return output
@@ -59,10 +59,10 @@ index 7783ae0..f510c76 100644
          self.emit("tool_call", {"name": name, "arguments": shown})
          pause = self._pause if name == "computer_use" else None
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index c96797c..4af420a 100644
+index 476f772..1d11e6f 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -51,7 +51,7 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
+@@ -59,7 +59,7 @@ from computer_use.native.queries import (
  from computer_use.protocol.captures import capture_metadata
  from computer_use.protocol.primitives import utf16_length
  from computer_use.protocol.records import relation_end, relation_slots
@@ -71,7 +71,7 @@ index c96797c..4af420a 100644
  from computer_use.session.capture_options import settle_reported_requested, settle_requested
  from computer_use.session.capture_options import visual_text_requested
  from computer_use.session.operations import application_activity_scope, current_operation_budget
-@@ -392,6 +392,8 @@ class ConnectionPort:
+@@ -443,6 +443,8 @@ class ConnectionPort:
      def _intent_payload(self, intent, target=None):
          value = dict(kind=intent.kind, parameters=dict(intent.parameters))
          value["parameters"].update(agreed_paste.intent_fields(self.platform, intent))
@@ -79,7 +79,7 @@ index c96797c..4af420a 100644
 +            value["parameters"].update(real_keys.intent_fields(self.platform, intent))
          if self.platform == "macos" or isinstance(target, GlobalTarget):
              value["globalInput"] = intent.global_input
-         return value
+         activate = intent.kind == "launch" and intent.activate_on_launch
 diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
 index 29707ae..ce4e520 100644
 --- a/computer_use_engine/session/real_keys.py
@@ -177,10 +177,10 @@ index 77f48a4..eaba0d9 100644
  **能力边界**　SDK 对接收窗口投递输入，跟踪应用自己改变的捕获与焦点。在已核实的非前台队列中，可以让应用同步读到按下的键和按钮。系统指针、全局命中测试、异步键态等仍反映用户桌面。应用也有可能自行激活或移动指针。不能将此能力视为每个应用都有一套独立的完整 Windows 桌面。
  
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index a15b99e..ff638d2 100644
+index 8ef5dd8..6068357 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -1340,7 +1340,7 @@ class Runtime:
+@@ -1820,7 +1820,7 @@ class Runtime:
  
          element_baseline.run_started(message.get("baseline"))
          agreed_paste.run_started(message.get("agreedPaste"))
@@ -190,10 +190,10 @@ index a15b99e..ff638d2 100644
              try:
                  if run["cancellation"].cancelled.is_set():
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index 68c1b42..ba44879 100644
+index 84716fc..0fbc784 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
-@@ -156,6 +156,7 @@ class ComputerUseServer:
+@@ -170,6 +170,7 @@ class ComputerUseServer:
              element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
              agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
              real_keys.CALL_CHORD.set(real_keys.chord_of(metadata))
@@ -286,7 +286,7 @@ index b7fd0e8..165a37b 100644
      }
  
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index 2394342..bf5d989 100644
+index 5b80d8f..5a53bf0 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 @@ -152,8 +152,9 @@ namespace ComputerUse.Windows
@@ -338,10 +338,10 @@ index 2394342..bf5d989 100644
                                  accelerator: trace.PrepareCommand(provider as INativeMenuAccelerator, contract));
                          }
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 9d7be4e..9aeabe5 100644
+index e10efc4..ee040b3 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-@@ -738,10 +738,17 @@ namespace ComputerUse.Windows
+@@ -740,10 +740,17 @@ namespace ComputerUse.Windows
                  return NativeWindowKey.EditShortcut(17, code, editData);
              }
  
@@ -360,7 +360,7 @@ index 9d7be4e..9aeabe5 100644
                      throw new Failure("input_unavailable", ForegroundChord.Refused);
                  var desktop = new NativeDesktopKeyboard(request.GlobalInputAllowed);
                  return new ForegroundChordInput(desktop, () => { desktop.RequireIdle(null, request); root.Validate(); }, inFront);
-@@ -940,7 +947,7 @@ namespace ComputerUse.Windows
+@@ -987,7 +994,7 @@ namespace ComputerUse.Windows
  
              public Func<bool?> ObserveKey(Request request)
              {

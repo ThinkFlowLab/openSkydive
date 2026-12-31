@@ -9,7 +9,7 @@ What stays: the reply, byte for byte, and the element at which a read stops at i
  same input for nine reads of two web pages (one cut at the limit) and File Explorer, and for 240 made-up reads.
 Default behaviour changed: no, the same result with less work.
 Systems: Windows only (C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit makes these records once.
 
@@ -185,155 +185,11 @@ index 0000000..bad5948
 +        }
 +    }
 +}
-diff --git a/os_adapter/windows/Sources/Read/NativeObservationGraph.cs b/os_adapter/windows/Sources/Read/NativeObservationGraph.cs
-index e5d5c13..66f6081 100644
---- a/os_adapter/windows/Sources/Read/NativeObservationGraph.cs
-+++ b/os_adapter/windows/Sources/Read/NativeObservationGraph.cs
-@@ -374,6 +374,13 @@ namespace ComputerUse.Windows
-         {
-             if (depth > maximumDepth)
-                 maximumDepth = depth;
-+            if (data is NativeRepeated)
-+            {
-+                // Plain values one level down, and no object.
-+                if (depth + 1 > maximumDepth)
-+                    maximumDepth = depth + 1;
-+                return;
-+            }
-             var record = data as IDictionary<string, object>;
-             if (record != null)
-             {
-@@ -416,6 +423,8 @@ namespace ComputerUse.Windows
-         {
-             readonly Dictionary<Tuple<string, string, string>, Dictionary<string, object>> fields =
-                 new Dictionary<Tuple<string, string, string>, Dictionary<string, object>>();
-+            readonly Dictionary<Tuple<string, object>, Dictionary<string, object>> values =
-+                new Dictionary<Tuple<string, object>, Dictionary<string, object>>();
-             readonly Dictionary<string, Dictionary<string, object>> relations =
-                 new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
-             readonly HashSet<object> shared = new HashSet<object>(new SameObject());
-@@ -444,6 +453,22 @@ namespace ComputerUse.Windows
-                 return record;
-             }
- 
-+            // Only a value that is its own evidence, such as a role or a flag.
-+            internal Dictionary<string, object> Plain(string name, object payload)
-+            {
-+                if (payload != null && !(payload is string || payload is bool || payload is int))
-+                    return null;
-+                var key = Tuple.Create(name, payload);
-+                Dictionary<string, object> record;
-+                if (!values.TryGetValue(key, out record))
-+                {
-+                    record = Property(name, payload, true);
-+                    values.Add(key, record);
-+                    shared.Add(record);
-+                }
-+                return record;
-+            }
-+
-             // Only a relation without members whose other facts are plain
-             // values. Its source is not part of the record, except behind a
-             // cursor, so an edge with a cursor is never shared.
-@@ -485,7 +510,7 @@ namespace ComputerUse.Windows
- 
-         static int WireBytes(object value)
-         {
--            return Encoding.UTF8.GetByteCount(Wire.Json(value));
-+            return (int)NativeJson.Size(value);
-         }
- 
-         sealed class SharedRead
-@@ -525,7 +550,7 @@ namespace ComputerUse.Windows
-                         entry.Owners.Add(owner);
-                     return;
-                 }
--                string json = Wire.Json(read);
-+                string json = NativeJson.Text(read);
-                 if (!repeated.TryGetValue(json, out entry))
-                 {
-                     // A pooled record has no native-resource dependencies.
-@@ -560,7 +585,7 @@ namespace ComputerUse.Windows
-                 // unselected candidates simply retain the original inline form.
-                 if (bytes + entry.Bytes + 1 > WireBudget / 8)
-                     continue;
--                var marker = Wire.Obj("metadataRead", values.Count);
-+                var marker = new NativeRepeated("metadataRead", values.Count);
-                 values.Add(entry.Value);
-                 bytes += entry.Bytes + 1;
-                 foreach (var owner in entry.Owners)
-@@ -672,9 +697,8 @@ namespace ComputerUse.Windows
-             // Measure each repeated candidate once, after structural equality
-             // has found its occurrences; unique properties stay untouched.
-             var candidates = repeated.Values.Where(entry => entry.Owners.Count > 1).ToArray();
--            var serializer = Wire.Serializer();
-             foreach (var entry in candidates)
--                entry.Bytes = Encoding.UTF8.GetByteCount(serializer.Serialize(entry.Value));
-+                entry.Bytes = WireBytes(entry.Value);
-             var pool = new List<object>();
-             int bytes = 0;
-             foreach (var entry in candidates.OrderByDescending(entry => entry.Savings))
-@@ -683,8 +707,9 @@ namespace ComputerUse.Windows
-                 int index = pool.Count;
-                 pool.Add(entry.Value);
-                 bytes += entry.Bytes + 1;
-+                var marker = new NativeRepeated("property", index);
-                 foreach (var owner in entry.Owners)
--                    owner.Item1[owner.Item2] = Wire.Obj("property", index);
-+                    owner.Item1[owner.Item2] = marker;
-             }
-             if (pool.Count != 0) graph["propertyPool"] = pool;
-         }
-@@ -751,7 +776,7 @@ namespace ComputerUse.Windows
-                 internal EncodedNode(Dictionary<string, object> record, int depth)
-                 {
-                     Record = record;
--                    Json = Wire.Json(record);
-+                    Json = depth <= Wire.JsonRecursionLimit ? NativeJson.Text(record) : Wire.Json(record);
-                     Bytes = Encoding.UTF8.GetByteCount(Json) + 1;
-                     Depth = depth;
-                 }
-@@ -926,6 +951,8 @@ namespace ComputerUse.Windows
-             // Query field lists describe a shared request, not per-node data.
-             var metadataValues = new List<object>();
-             var fieldCatalogues = new Dictionary<string, object>();
-+            // Every row of a read carries the same list, and so the same record.
-+            var rowReads = new Dictionary<object, Dictionary<string, object>[]>(new SameObject());
-             Func<string[], object> requestedFields = fields =>
-             {
-                 string key = Wire.Json(fields);
-@@ -977,7 +1004,9 @@ namespace ComputerUse.Windows
-                     if (has && nativeValues != null && nativeValues.TryGetValue(id, out exact) &&
-                         exact.ContainsKey(field))
-                         payload = exact[field];
-+                    bool plain = has && status == null && (nativeValues == null || !nativeValues.ContainsKey(id));
-                     properties.Add(repeated.Field(field, has, status) ??
-+                                   (plain ? repeated.Plain(field, payload) : null) ??
-                                    Property(field, payload, has, status, opaque: opaque));
-                 }
- 
-@@ -993,9 +1022,13 @@ namespace ComputerUse.Windows
-                                         opaque: opaque) });
-                 properties.Add(catalogue);
-                 declarations[id]["properties"] = properties;
--                declarations[id]["read"] =
--                    Read("IUIAutomation.RawView", statuses.Count == 0,
--                        new[] { new object[] { "requested_fields", requestedFields(fields) } });
-+                Dictionary<string, object>[] rowRead;
-+                if (!rowReads.TryGetValue(row["requestedFields"], out rowRead))
-+                    rowReads.Add(row["requestedFields"], rowRead = new Dictionary<string, object>[2]);
-+                int complete = statuses.Count == 0 ? 1 : 0;
-+                declarations[id]["read"] = rowRead[complete] ??
-+                    (rowRead[complete] = Read("IUIAutomation.RawView", complete == 1,
-+                        new[] { new object[] { "requested_fields", requestedFields(fields) } }));
-             }
- 
-             foreach (object raw in edges)
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 8ef2adc..3efdad2 100644
+index 9b0177e..ba248d4 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1085,6 +1085,13 @@ namespace ComputerUse.Windows
+@@ -1152,6 +1152,13 @@ namespace ComputerUse.Windows
                      "Foreground changed during passive UIA focus observation; no focused object was retained.");
          }
  
@@ -347,7 +203,7 @@ index 8ef2adc..3efdad2 100644
          void ReadFields(NodeRead row, IEnumerable<string> fields, NativeCapturedText.Budget budget)
          {
              TextSourceResolution earlier;
-@@ -1096,9 +1103,7 @@ namespace ComputerUse.Windows
+@@ -1163,9 +1170,7 @@ namespace ComputerUse.Windows
                  {
                      if (primaryFields.Contains(field) && !PrimaryTextCandidate(row.Values, row.Depth))
                      {
@@ -358,17 +214,25 @@ index 8ef2adc..3efdad2 100644
                          continue;
                      }
  
-@@ -1111,8 +1116,7 @@ namespace ComputerUse.Windows
+@@ -1175,16 +1180,7 @@ namespace ComputerUse.Windows
                      if (NativeReadSchema.RequiredPatterns.TryGetValue(field, out requiredPattern) &&
                          !Patterns(row.Node.Element).Any(pattern => pattern.Id == requiredPattern.Id))
                      {
--                        row.Statuses[field] = Wire.Obj("state", "unsupported", "detail",
--                            "UIA does not expose the required pattern");
+-                        row.Statuses[field] = MissingPattern;
+-                        continue;
+-                    }
+-                    TraceMember("field", row.Node.Id, field);
+-                    // A prefetched non-window role already establishes the
+-                    // exact unsupported result without throwing on every row.
+-                    if (field == "Win32.WindowContentScope" && cache.KnownNonWindow(row.Node.Element))
+-                    {
+-                        Check();
+-                        row.Statuses[field] = NonWindowStatus;
 +                        row.Statuses[field] = PatternAbsent;
                          continue;
                      }
                      object value = Field(row.Node, field, budget.RequestLimit);
-@@ -1339,7 +1343,7 @@ namespace ComputerUse.Windows
+@@ -1431,7 +1427,7 @@ namespace ComputerUse.Windows
              var primaryText = textFields.Where(f => f == "Text.DocumentRange" || f == "Text.Source").ToArray();
              Action<NodeRead, string[], bool> enrich = (row, names, relations) =>
              {
@@ -377,7 +241,7 @@ index 8ef2adc..3efdad2 100644
                  double saved = until;
                  until = Math.Min(saved, Wire.Now + 350);
                  try
-@@ -1491,11 +1495,12 @@ namespace ComputerUse.Windows
+@@ -1586,11 +1582,12 @@ namespace ComputerUse.Windows
                          ? "Bounded UIA collection time exhausted; remaining fields and relations are unread."
                          : "Native collection wire budget exhausted; remaining fields and relations are unread.";
                  NativeReadStore.Note(notes, detail);
@@ -530,10 +394,10 @@ index fc5f3f1..931d951 100644
      }
  }
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index adcf84f..b8e61db 100644
+index 71d0bc6..5fc88d7 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1646,6 +1646,7 @@ namespace ComputerUse.Windows
+@@ -1905,6 +1905,7 @@ namespace ComputerUse.Windows
              CheckSegmentedRangeContract();
              CheckInputSettle();
              CaptureSourceTests.Run();
@@ -542,13 +406,20 @@ index adcf84f..b8e61db 100644
                      !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
                      "An independently focusable unknown wrapper or an action owner cannot lend its child editor to an outer composite");
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index cb3221a..c10023f 100644
+index bcb3247..22aabaf 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -31,7 +31,7 @@
+@@ -33,14 +33,7 @@
      <Compile Include="$(NativeSources)/Contracts/**/*.cs" />
      <Compile Include="$(NativeSources)/Runtime/NativeWriteOperation.cs" />
      <Compile Include="$(NativeSources)/Read/NativeReadSubscription.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeReadChildRoute.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeReadParentBoundary.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeReadPrefetch.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeObservationGraph.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeObservationFrames.cs" />
+-    <Compile Include="$(NativeSources)/Capture/NativeCaptureWorker.cs" />
+-    <Compile Include="$(NativeSources)/Control/NativeDocumentStart.cs" />
 -    <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs" />
 +    <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs;$(NativeSources)/Read/NativeWireMeter.cs" />
      <Compile Include="$(NativeSources)/Capture/NativeCaptureGeometry.cs;$(NativeSources)/Capture/WindowPreview.cs" />

@@ -25,7 +25,7 @@ What: on Linux, text typed into LibreOffice: into the window while the focus is 
 Default behaviour changed: yes, on Linux, for text typed into a window, and for text, keys and pastes for a paragraph
   of Writer.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0079-apply-a-number-typed-into-a-number-field.patch, 0104-refuse-keys-that-an-open-menu-would-take.patch.
 Remove when: the pinned commit goes on typing in the editor that the first character opens, and
@@ -33,7 +33,7 @@ Remove when: the pinned commit goes on typing in the editor that the first chara
 Test: tests/regression/test_linux_typing_opens_an_editor.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py b/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py
-index 7dc8ca8f..1ce5971f 100644
+index 7dc8ca8..1ce5971 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/keyboard/passes/prepare_native_receiver.py
 @@ -13,6 +13,8 @@ def prepare_native_receiver(r, ctx, preparation, desktop, target_service):
@@ -46,7 +46,7 @@ index 7dc8ca8f..1ce5971f 100644
  
  
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py b/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py
-index 7b1e9beb..11ece3a9 100644
+index 7b1e9be..11ece3a 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_sequence_receiver.py
 @@ -7,7 +7,8 @@ This is not editor selection or a session focus lock. Capture happens after
@@ -136,7 +136,7 @@ index 7b1e9beb..11ece3a9 100644
          self._native_focus()
          require(
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_target.py b/os_adapter/linux/src/computer_use_linux/control/native_target.py
-index 6df65715..257cc667 100644
+index a32c7cb..dfbab81 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_target.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_target.py
 @@ -38,6 +38,12 @@ class NativeTarget:
@@ -153,7 +153,7 @@ index 6df65715..257cc667 100644
          flag = getattr(self.ax.atspi.StateType, "READ_ONLY", None)
          return flag is not None and states.contains(flag)
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
-index 4237530d..2e6cf124 100644
+index 4237530..2e6cf12 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
 @@ -286,7 +286,7 @@ class NativeTypedText(NativeKeyboard):
@@ -166,7 +166,7 @@ index 4237530d..2e6cf124 100644
          try:
              if operation.intent["kind"] != "insert" or operation.intent["parameters"]["text"]:
 diff --git a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
-index 0226ffc9..98c0e1a8 100644
+index 0226ffc..98c0e1a 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/text/pipeline.py
 @@ -52,6 +52,7 @@ class NativeTextPipeline:
@@ -186,7 +186,7 @@ index 0226ffc9..98c0e1a8 100644
              else:
                  return dict(
 diff --git a/tests/regression/test_linux_number_field.py b/tests/regression/test_linux_number_field.py
-index 37800348..58a95bca 100644
+index 3780034..58a95bc 100644
 --- a/tests/regression/test_linux_number_field.py
 +++ b/tests/regression/test_linux_number_field.py
 @@ -139,7 +139,8 @@ def edit(module, monkeypatch):
@@ -201,7 +201,7 @@ index 37800348..58a95bca 100644
          raise ProviderError("no value")
 diff --git a/tests/regression/test_linux_typing_opens_an_editor.py b/tests/regression/test_linux_typing_opens_an_editor.py
 new file mode 100644
-index 00000000..a30140b0
+index 0000000..a30140b
 --- /dev/null
 +++ b/tests/regression/test_linux_typing_opens_an_editor.py
 @@ -0,0 +1,355 @@

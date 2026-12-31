@@ -16,7 +16,7 @@ Default behaviour changed: yes, on Windows versions that announce that size: the
   without the border around it, comes from the compositor and no longer has the note about PrintWindow. PrintWindow is
   still used when the compositor cannot supply the window. What the host checks before an action is the same.
 Systems: Windows (native C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0048)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0048)
 Upstream: TODO
 Remove when: the pinned commit captures a maximized window on Windows 10 build 19045 without the PrintWindow note.
 Test: tests/native/windows/CaptureSourceTests.cs (which part of the screen a frame shows, that a window changing size
@@ -58,7 +58,7 @@ index e08f457..c4080e2 100644
          {
              return Wire.Obj("space", "window-pixels", "origin", "top-left", "nativeSpace", "screen-pixels", "toNative", new double[] { (double)NativeWidth / Width, 0, 0, (double)NativeHeight / Height, X, Y });
 diff --git a/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs b/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs
-index 461ff73..458df81 100644
+index 09e810e..6881114 100644
 --- a/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeWindowPixels.cs
 @@ -24,13 +24,12 @@ namespace ComputerUse.Windows
@@ -82,10 +82,10 @@ index 461ff73..458df81 100644
                  request.Check();
                  window.Validate();
 diff --git a/os_adapter/windows/Workers/Capture/Program.cs b/os_adapter/windows/Workers/Capture/Program.cs
-index e932ded..887f87a 100644
+index 119367d..847c022 100644
 --- a/os_adapter/windows/Workers/Capture/Program.cs
 +++ b/os_adapter/windows/Workers/Capture/Program.cs
-@@ -145,6 +145,7 @@ namespace ComputerUse.Windows
+@@ -157,6 +157,7 @@ namespace ComputerUse.Windows
          static Bitmap FrameBitmap(Direct3D11CaptureFrame frame, Stopwatch watch)
          {
              var size = frame.ContentSize;
@@ -93,7 +93,7 @@ index e932ded..887f87a 100644
              var copy = SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Premultiplied);
              try
              {
-@@ -158,9 +159,10 @@ namespace ComputerUse.Windows
+@@ -170,9 +171,10 @@ namespace ComputerUse.Windows
  
                  using (var software = copy.GetResults())
                  {
@@ -106,7 +106,7 @@ index e932ded..887f87a 100644
                      software.CopyToBuffer(buffer);
                      var bytes = new byte[buffer.Length];
                      using (var reader = DataReader.FromBuffer(buffer))
-@@ -170,7 +172,7 @@ namespace ComputerUse.Windows
+@@ -182,7 +184,7 @@ namespace ComputerUse.Windows
                      try
                      {
                          for (int row = 0; row < size.Height; row++)
@@ -115,8 +115,8 @@ index e932ded..887f87a 100644
                      }
                      finally
                      {
-@@ -267,14 +269,12 @@ namespace ComputerUse.Windows
-                     throw new TimeoutException("WGC did not publish a frame within 1500 ms");
+@@ -279,14 +281,12 @@ namespace ComputerUse.Windows
+                     throw new TimeoutException("WGC did not publish a frame within 250 ms");
                  using (frame)
                  {
 -                    if (frame.ContentSize.Width != size.Width || frame.ContentSize.Height != size.Height)
@@ -234,10 +234,10 @@ index 0000000..4ffe757
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index e39faca..5011f0f 100644
+index ca0fd81..0d9401f 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1591,6 +1591,7 @@ namespace ComputerUse.Windows
+@@ -1862,6 +1862,7 @@ namespace ComputerUse.Windows
              CheckEditProtocolIdentity();
              CheckSegmentedRangeContract();
              CheckInputSettle();

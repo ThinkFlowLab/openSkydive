@@ -12,17 +12,17 @@ Not covered: after a listing a program can still be started twice, for example b
   and only its launcher ended, or if its launcher clears the environment. One whose launcher ended first and that runs
   under another name stays refused by its name while it runs.
 Systems: Linux. The changed client code is shared, but macOS and Windows do not take the new path.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0096 and 0110.
 Remove when: the pinned commit refuses the number of a closed program and waits for one whose launcher ended.
 Test: tests/regression/test_linux_reopen_a_closed_program.py
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 72badc49..a99622ed 100644
+index 6d78bb9..60feff7 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -303,7 +303,7 @@ class Computer:
+@@ -314,7 +314,7 @@ class Computer:
          app = self._apps.get(key)
          # A new lookup may outlive the prior driver or process. Previously
          # returned handles keep their original identity.
@@ -32,10 +32,10 @@ index 72badc49..a99622ed 100644
              if running is not None:
                  # A place is asked for to open it: the process behind it outlives its window.
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index f4081639..b1ebb641 100644
+index ef8711c..deee731 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -134,6 +134,8 @@ class AgentInterfacePipeline:
+@@ -150,6 +150,8 @@ class AgentInterfacePipeline:
          state = AppState(entry.selector)
          if entry.running:
              state.running = RunningApplication(entry.selector, entry.display_name, entry.session)
@@ -45,7 +45,7 @@ index f4081639..b1ebb641 100644
  
      async def list_applications(self, closed: str | None = None) -> list[AppInfo]:
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index a7804055..7e1068a4 100644
+index a780405..7e1068a 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -14,7 +14,7 @@ from computer_use_linux.contracts.protocol import Failure, gap, now, token
@@ -116,7 +116,7 @@ index a7804055..7e1068a4 100644
          selected = {item.window.key: item for item in members.get(application, ())}
          # WM_TRANSIENT_FOR or AT-SPI subwindow relations may cross processes.
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
-index a62a38ac..be425fcc 100644
+index a62a38a..be425fc 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/process_identity.py
 @@ -3,6 +3,8 @@
@@ -147,7 +147,7 @@ index a62a38ac..be425fcc 100644
 +    return False
 diff --git a/tests/regression/test_linux_reopen_a_closed_program.py b/tests/regression/test_linux_reopen_a_closed_program.py
 new file mode 100644
-index 00000000..13a3ec7e
+index 0000000..13a3ec7
 --- /dev/null
 +++ b/tests/regression/test_linux_reopen_a_closed_program.py
 @@ -0,0 +1,183 @@

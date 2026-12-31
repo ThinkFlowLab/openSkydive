@@ -3,27 +3,153 @@ What: Windows can deliver a queued shortcut after its modifier has gone. A host 
   chord with a process ID and a window handle. It refuses a different window, a global target or any held key.
 Default behaviour changed: no. The host must pass the new permission for one call.
 Systems: Windows. The Python client and server also run on macOS.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the driver can restrict a one-time keyboard permission to a specific window.
 Test: test_real_keys.py and ForegroundChordTests check reuse, the wrong process and a different window.
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index d696939..a201867 100644
+index 172d631..33afc97 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -235,4 +235,6 @@ class McpConnection:
+@@ -320,8 +320,7 @@ class McpConnection:
+         finally:
+             self.session = self._requests = self._interrupted = self._recovered = self._reported_recovery = None
+ 
+-    async def call(self, name, arguments, *, real_keys=None):
+-        """``real_keys``: the chord that this call may press on the person's keyboard (computer_use.session.real_keys)."""
++    async def call(self, name, arguments, *, before_dispatch=None, real_keys=None):
+         turn = self._turn.get()
+         async with self._lock:
+             if turn is not None and turn.inactive:
+@@ -341,19 +340,67 @@ class McpConnection:
+                 meta = {"computer-use-recover-request": request_id} if request_id is not None else None
+                 reset = await self._invoke("computer_use_reset", {}, turn=turn, meta=meta)
+                 if reset.isError:
+-                    return reset
+-            return await self._invoke(name, arguments, turn=turn, real_keys=real_keys)
+-
+-    async def _invoke(self, name, arguments, *, turn=None, scope=None, real_keys=None):
++                    notice = TextContent(type="text", text="Recovery reset failed. The current script was not sent.")
++                    reset = self._deliver_reset(reset, recovery)
++                    metadata = dict(reset.meta or {})
++                    metadata["computer-use"] = {**metadata.get("computer-use", {}), "scriptDispatched": False}
++                    return reset.model_copy(update={"content": [notice, *reset.content], "meta": metadata})
++                # Retrying cleanup must still target that request, without
++                # claiming its already reported receipts in a later script.
++                if recovery is None or recovery is not self._reported_recovery:
++                    self._remember_recovery(reset, recovery)
++                self._reported_recovery = None
++            result = await self._invoke(name, arguments, turn=turn, real_keys=real_keys, before_dispatch=before_dispatch)
++            return self._deliver_reset(result, recovery) if explicit and recovery else self._deliver(result)
++
++    def _deliver_reset(self, reset, recovery):
++        # Worker retirement can fail after the server recorded a lost script's
++        # input. Its progress belongs to that script even on a failed reset.
++        received = self._remember_recovery(reset, recovery)
++        if not reset.isError:
++            self._reported_recovery = None
++        elif received:
++            self._reported_recovery = recovery
++        return self._deliver(reset, recovered_reset=received)
++
++    def _deliver(self, result, *, recovered_reset=False):
++        if self._recovered is not None:
++            current = (result.meta or {}).get("computer-use", {}).get("progress")
++            if self._recovered.matches(self.session, current):
++                result = self._recovered.attach(result, recovered_reset=recovered_reset, turn=self._turn.get())
++            self._recovered = None
++        return result
++
++    def _remember_recovery(self, reset, recovery):
++        request_id = recovery.request_id if recovery else None
++        metadata = (getattr(reset, "meta", None) or {}).get("computer-use", {})
++        record = _interrupted_progress(metadata, request_id)
++        if record is None:
++            return False
++        if self._recovered is None or not self._recovered.matches(self.session, record):
++            self._recovered = _Recoveries(self.session)
++        # Older hosts can supply useful progress without proving a request
++        # match. Only the originating turn can inherit an authenticated stop.
++        matched = recovery is not None and metadata.get("progressRequestId") == request_id
++        owner = recovery.turn if matched else None
++        previous = owner is not None and owner.ended and bool(record.get("sessionId"))
++        self._recovered.add(record, previous_turn=previous)
++        if owner is not None and not owner.ended and record.get("stopReason") == "user_stopped":
++            owner.stopped = True
++        return True
++
++    async def _invoke(self, name, arguments, *, turn=None, meta=None, before_dispatch=None, real_keys=None):
++        script = name == "computer_use" and "code" in arguments
++        capabilities = getattr(getattr(self.info, "capabilities", None), "experimental", None) or {}
+         if turn is not None:
+             # Startup or the recovery reset may have outlived the host turn.
+             if turn.inactive:
+                 return turn.rejected_call()
+-            capabilities = getattr(getattr(self.info, "capabilities", None), "experimental", None) or {}
+-            if name == "computer_use" and capabilities.get("computer-use-activity-scope") == {"version": 1}:
+-                turn.session = self.session
+-                scope = {"id": turn.id}
+-        meta = {"computer-use-activity-scope": scope} if scope is not None else {}
++            if script and turn.stopped:
++                return turn.rejected_call(stopped=True)
++            if name == "computer_use" and capabilities.get(_ACTIVITY_SCOPE) == {"version": 1}:
++                meta = {_ACTIVITY_SCOPE: {"id": turn.id}}
++        meta = dict(meta or {})
+         if name == "computer_use" and real_keys is not None:
+             meta["computer-use-real-keys"] = real_keys
+         # A host's baseline mark (computer_use.session.element_baseline) goes as request metadata, never to the server
+@@ -380,6 +427,8 @@ class McpConnection:
+             front = arguments.pop("_front_keys")
              if name == "computer_use" and front is True:
                  meta["computer-use-front-keys"] = True
 +            elif name == "computer_use" and isinstance(front, dict) and real_keys is None:
 +                meta["computer-use-real-keys"] = front
          # So does the time its reads may go on collecting (computer_use.session.read_within).
          if isinstance(arguments, dict) and "_read_within" in arguments:
+             arguments = dict(arguments)
+@@ -393,7 +442,34 @@ class McpConnection:
+             if name == "computer_use":
+                 meta["computer-use-forget"] = forget
+         metadata = {"meta": meta} if meta else {}
+-        self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
++        # Decide under the connection lock. Other scripts may have run while
++        # the route waited for the desktop or for a prior call to finish.
++        pending = self._baseline_clear
++        negotiated = capabilities.get("computer-use-observation-history") == {"version": 1}
++        clear = script and pending is not None and negotiated
++        if clear:
++            metadata.setdefault("meta", {})["computer-use-clear-baselines"] = True
++        session = self.session
++        requests = self._requests if script or self._browser else None
++
++        async def send():
++            # A lock, startup, recovery reset or task switch can outlive the model decision.
++            if turn is not None and turn.inactive:
++                return turn.rejected_call()
++            if before_dispatch is not None and not before_dispatch():
++                return CallToolResult(
++                    isError=True,
++                    _meta={"computer-use": {"scriptDispatched": False}},
++                    content=[TextContent(type="text", text="Realtime request superseded. No tool input dispatched.")],
++                )
++            if turn is not None and meta is not None and _ACTIVITY_SCOPE in meta:
++                turn.session = session
++            # An eager task can reach the wire before create_task returns.
++            if requests is not None:
++                requests.task = asyncio.current_task()
++            return await session.call_tool(name, arguments=arguments, **metadata)
++
++        self._active = asyncio.create_task(send())
+         try:
+             result = await self._active
+             if clear and pending is self._baseline_clear and not result.isError:
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index b3f18c5..d60f254 100644
+index b8c23d8..6d78bb9 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -1112,6 +1112,6 @@ class App:
+@@ -1307,8 +1307,8 @@ class App:
+         if observe not in ("default", "none"):
              raise local_failure('observe must be "default" or "none"')
          parameters = {"key": _key(key, self._controller)}
 -        if _on_windows(self._controller) and real_keys.take(parameters["key"]):
@@ -32,17 +158,19 @@ index b3f18c5..d60f254 100644
 +            parameters.update(real_keys.take(parameters["key"]))
          action = operation(lambda: self._controller.run(UIKeyboard(self, "press_key", parameters, window)))
          return action if observe == "default" else _with_postwrite_view(observe, action)
+ 
 diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
 index ce4e520..c661df4 100644
 --- a/computer_use_engine/session/real_keys.py
 +++ b/computer_use_engine/session/real_keys.py
-@@ -13,8 +13,12 @@ call in the same way, that such keys go to the keyboard while that app's window
+@@ -12,26 +12,41 @@ call in the same way, that such keys go to the keyboard while that app's window
+ 
  from __future__ import annotations
-
+ 
 +import re
  from contextvars import ContextVar
  from typing import Any, Mapping
-
+ 
 -REVISION = 2
 +from computer_use.protocol.validation import normalize_key
 +
@@ -50,19 +178,19 @@ index ce4e520..c661df4 100644
 +REVISION = 3
  META_KEY = "computer-use-real-keys"  # the request metadata a host names the chord with
  FRONT_META_KEY = "computer-use-front-keys"  # and the one it allows front keys with: true
-@@ -22,15 +26,26 @@ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sen
-
+ FRONT_ARGUMENT = "_front_keys"  # how a host gives that to the client, which sends it as metadata, never as an argument
+ 
  # In the MCP server: the chord of the call being sent to the worker.
 -CALL_CHORD: ContextVar[str | None] = ContextVar("computer_use_real_keys", default=None)
 +CALL_CHORD: ContextVar[Permission | None] = ContextVar("computer_use_real_keys", default=None)
-
+ 
  CALL_FRONT: ContextVar[bool] = ContextVar("computer_use_front_keys", default=False)
-
+ 
 -_chord: str | None = None  # in the worker: of the call under way, until it is pressed
 +_chord: Permission | None = None  # in the worker: of the call under way, until it is pressed
  _front = False  # in the worker: whether the call under way allows front keys
-
-
+ 
+ 
 -def chord_of(metadata: Mapping[str, Any] | None) -> str | None:
 -    chord = (metadata or {}).get(META_KEY)
 -    return chord if isinstance(chord, str) else None
@@ -80,18 +208,21 @@ index ce4e520..c661df4 100644
 +
 +def chord_of(metadata: Mapping[str, object] | None) -> Permission | None:
 +    return _permission((metadata or {}).get(META_KEY))
-
-
-@@ -50,5 +65,5 @@ def message_fields() -> dict[str, Any]:
+ 
+ 
+ def front_of(metadata: Mapping[str, Any] | None) -> bool:
+@@ -49,20 +64,24 @@ def message_fields() -> dict[str, Any]:
+ 
  def run_started(chord: object, front: object = False) -> None:
      global _chord, _front
 -    _chord, _front = chord if isinstance(chord, str) else None, front is True
 +    _chord, _front = _permission(chord), front is True
-
-
-@@ -57,11 +72,15 @@ def run_ended() -> None:
-
-
+ 
+ 
+ def run_ended() -> None:
+     run_started(None)
+ 
+ 
 -def take(key: str) -> bool:
 -    """Whether this press may use the keyboard. A yes is given once."""
 +def take(key: str) -> dict[str, bool | str]:
@@ -108,25 +239,31 @@ index ce4e520..c661df4 100644
 +    if isinstance(allowed, dict):
 +        return {"realKeys": True, "approvedWindow": allowed["window"]}
 +    return {"realKeys": True}
-
-
+ 
+ 
+ def intent_fields(platform: str, intent: Any) -> dict[str, bool]:
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
 index 165a37b..d8afa8a 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeForegroundChord.cs
-@@ -2,4 +2,5 @@
-
+@@ -1,6 +1,7 @@
+ // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+ 
  using System;
 +using System.Collections.Generic;
  using System.Linq;
-
-@@ -10,4 +11,5 @@ namespace ComputerUse.Windows
+ 
+ namespace ComputerUse.Windows
+@@ -9,6 +10,7 @@ namespace ComputerUse.Windows
+     {
          // This window is in front and does nothing with the messages of a key. Windows apps such as Calculator are like that.
          bool OnlyRealKeys { get; }
 +        string WindowIdentity { get; }
          // Fails when this window may not get real keys: it is not in front, or neither a browser nor a Windows app.
          INativeGlobalKeyboardAuthority ForegroundInput(Request request);
-@@ -26,6 +28,11 @@ namespace ComputerUse.Windows
+     }
+@@ -25,8 +27,13 @@ namespace ComputerUse.Windows
+         // Such a chord never becomes a message: the browser would take ctrl+Tab for a plain Tab.
          internal static bool Asked(NativeWriteOperation op)
          {
 -            var parameters = Wire.Object(op.Intent["parameters"]);
@@ -140,7 +277,9 @@ index 165a37b..d8afa8a 100644
 +            return (string)intent["kind"] == "key" && parameters.ContainsKey("realKeys") && Wire.Bool(parameters, "realKeys") &&
                     StaysInWindow(NativeKeys.Chord(Wire.Str(parameters, "key")));
          }
-@@ -36,4 +43,7 @@ namespace ComputerUse.Windows
+ 
+@@ -35,6 +42,9 @@ namespace ComputerUse.Windows
+             NativeGlobalInput.Require(r.GlobalInputAllowed);
              var window = contract.WindowKeyboard as INativeWindowForegroundChord;
              if (window == null || op.Original["node"] != null && Asked(op)) throw new Failure("input_unavailable", Refused);
 +            var parameters = Wire.Object(op.Intent["parameters"]);
@@ -148,11 +287,13 @@ index 165a37b..d8afa8a 100644
 +                throw new Failure("input_unavailable", "the approved window changed. The shortcut was not sent.");
              return window.ForegroundInput(r);
          }
+ 
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index bc41e68..f3ad523 100644
+index 5a53bf0..caf70fd 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-@@ -148,5 +148,7 @@ namespace ComputerUse.Windows
+@@ -152,7 +152,9 @@ namespace ComputerUse.Windows
+                 Wire.Keys(p, "");
              else if (kind == "key")
              {
 -                Wire.Keys(p, "key", "realKeys,frontKeys");
@@ -161,7 +302,9 @@ index bc41e68..f3ad523 100644
 +                    throw new Failure("input_unavailable", ForegroundChord.Refused);
                  foreach (string word in new[] { "realKeys", "frontKeys" })
                      if (p.ContainsKey(word)) Wire.Bool(p, word);
-@@ -292,5 +294,12 @@ namespace ComputerUse.Windows
+                 NativeKeys.Chord(Wire.Str(p, "key"));
+@@ -296,7 +298,14 @@ namespace ComputerUse.Windows
+                               Request r, Dictionary<string, object> result, Action guard)
          {
              guard();
 -            events = DesktopKeyBatch.Owned(events, desktop.Held);
@@ -175,29 +318,35 @@ index bc41e68..f3ad523 100644
 +            else events = DesktopKeyBatch.Owned(events, desktop.Held);
              bool priorInput = operation.Dispatched, priorEffect = r.Effect, priorRequestInput = r.Dispatched;
              r.Sending();
-@@ -442,4 +451,6 @@ namespace ComputerUse.Windows
+             operation.Dispatched = true;
+@@ -446,6 +455,8 @@ namespace ComputerUse.Windows
+                     throw new Failure("invalid_request",
                                        "keyboard dispatch cannot activate a window or change its unit");
                  ValidateIntent(operation.Intent);
 +                if (global && Wire.Object(operation.Intent["parameters"]).ContainsKey("approvedWindow"))
 +                    throw new Failure("input_unavailable", ForegroundChord.Refused);
                  if (!global && NativeWindowKeyboard.Handles((string)operation.Intent["kind"]))
                  {
+                     bool restore = contract.VirtualKeyboard != null && contract.VirtualKeyboard.Restore != null;
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 9aeabe5..c912e32 100644
+index ee040b3..8b17162 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-@@ -741,4 +741,6 @@ namespace ComputerUse.Windows
+@@ -742,6 +742,8 @@ namespace ComputerUse.Windows
+ 
              bool WindowsApp { get { return Native.Class(recipient.Handle) == PointerDelivery.SystemInputClass; } }
-
+ 
 +            public string WindowIdentity { get { return root.Pid + ":" + root.Handle.ToInt64(); } }
 +
              public bool OnlyRealKeys
              {
+                 get { return !menuQueue && WindowsApp && Native.GetForegroundWindow() == root.Handle; }
 diff --git a/tests/native/windows/ForegroundChordTests.cs b/tests/native/windows/ForegroundChordTests.cs
 index 36a33de..d7b92cf 100644
 --- a/tests/native/windows/ForegroundChordTests.cs
 +++ b/tests/native/windows/ForegroundChordTests.cs
-@@ -16,4 +16,7 @@ namespace ComputerUse.Windows
+@@ -15,6 +15,9 @@ namespace ComputerUse.Windows
+         readonly List<string> sent = new List<string>();
          readonly HashSet<int> held = new HashSet<int>();
          bool browserInFront = true, allowed = true, owned = true, element, asked = true, front = true, windowsApp, menuCommand;
 +        string approvedWindow;
@@ -205,15 +354,19 @@ index 36a33de..d7b92cf 100644
 +
          int accepts = Int32.MaxValue, looksInFront = Int32.MaxValue, looks;
          NativeWriteOperation op;
-@@ -25,4 +28,5 @@ namespace ComputerUse.Windows
+ 
+@@ -24,6 +27,7 @@ namespace ComputerUse.Windows
+         {
              Check(new[] { "Chrome_WidgetWin_1", "Chrome_WidgetWin_0", "MozillaWindowClass" }.All(ForegroundChord.Browser) &&
                    !new[] { "Notepad", "MozillaDialogClass", "", "XChrome_WidgetWin_1" }.Any(ForegroundChord.Browser), "window classes");
 +            BoundShortcut();
              SentToTheWindowInFront();
              AddressedUnlessAsked();
-@@ -113,4 +117,33 @@ namespace ComputerUse.Windows
+             RefusedNeverAddressed();
+@@ -112,6 +116,35 @@ namespace ComputerUse.Windows
+             }
          }
-
+ 
 +        static void BoundShortcut()
 +        {
 +            foreach (string key in new[] { "ctrl+a", "ctrl+F8", "ctrl+F9" })
@@ -245,17 +398,21 @@ index 36a33de..d7b92cf 100644
 +
          static void NothingToAnotherWindow()
          {
-@@ -226,4 +259,5 @@ namespace ComputerUse.Windows
+             // The first look is the last check before the call. The second is at the call.
+@@ -225,6 +258,7 @@ namespace ComputerUse.Windows
+         {
              var parameters = Wire.Obj("key", key);
              if (asked) parameters["realKeys"] = true;
 +            if (approvedWindow != null) parameters["approvedWindow"] = approvedWindow;
              if (front) parameters["frontKeys"] = true;
              var intent = Wire.Obj("kind", "key", "parameters", parameters);
+             return new NativeWriteOperation(target, intent, intentEvidence: true, sameOwner: () => owned) { DispatchEvidence = true };
 diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
 index 556b7b9..f89a71a 100644
 --- a/tests/unit_tests/test_real_keys.py
 +++ b/tests/unit_tests/test_real_keys.py
-@@ -34,4 +34,7 @@ class Recording(Controller):
+@@ -33,6 +33,9 @@ class Recording(Controller):
+ 
      async def run(self, request):
          if isinstance(request, UIKeyboard):
 +            if "approvedWindow" in request.parameters:
@@ -263,8 +420,10 @@ index 556b7b9..f89a71a 100644
 +                return None
              assert set(request.parameters) <= {"key", "realKeys"}
              self.pressed.append((request.parameters["key"], request.parameters.get("realKeys", False)))
-@@ -269,2 +272,34 @@ def test_front_keys_go_with_one_call_through_the_server():
-
+             return None
+@@ -268,3 +271,35 @@ def test_front_keys_go_with_one_call_through_the_server():
+             await host.close()
+ 
      asyncio.run(run())
 +
 +

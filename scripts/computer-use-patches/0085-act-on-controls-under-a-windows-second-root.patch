@@ -6,13 +6,13 @@ What: on Linux, a click by number on a LibreOffice toolbar button (Bold, Italic)
   control outside a requested ancestor.
 Default behaviour changed: yes, on Linux, only for controls that were always refused.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit accepts such controls upstream.
 Test: tests/regression/test_linux_split_window_scope.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_target.py b/os_adapter/linux/src/computer_use_linux/control/native_target.py
-index de75b26c..6df65715 100644
+index de75b26..6df6571 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_target.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_target.py
 @@ -64,6 +64,29 @@ class NativeTarget:
@@ -69,7 +69,7 @@ index de75b26c..6df65715 100644
  
 diff --git a/tests/regression/test_linux_split_window_scope.py b/tests/regression/test_linux_split_window_scope.py
 new file mode 100644
-index 00000000..d7f1d2ec
+index 0000000..d7f1d2e
 --- /dev/null
 +++ b/tests/regression/test_linux_split_window_scope.py
 @@ -0,0 +1,108 @@

@@ -23,7 +23,7 @@ Default behaviour changed: yes, on Windows. The fallback that opened the system 
   closed it with Escape is gone (NativeForegroundRecovery.cs), because it sent keys too. Only pointer actions used it.
   In that rare state such an action can now fail where it went through before.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0001 to 0073)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0001 to 0073)
 Upstream: TODO (not yet sent to openJiuwen/computer-use).
 Remove when: the pinned driver commit brings windows forward without key events.
 Test: tests/native/windows/ForegroundActivationTests.cs (run by IntentTests).
@@ -511,7 +511,7 @@ index c8f96e7..0000000
 -    }
 -}
 diff --git a/os_adapter/windows/Sources/Control/NativePointerWin32.cs b/os_adapter/windows/Sources/Control/NativePointerWin32.cs
-index 96756c3..04740fe 100644
+index 89303cd..035e621 100644
 --- a/os_adapter/windows/Sources/Control/NativePointerWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativePointerWin32.cs
 @@ -263,17 +263,9 @@ namespace ComputerUse.Windows
@@ -553,10 +553,10 @@ index 0a4cce2..c117f73 100644
      }
  }
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 8ef2adc..94bb689 100644
+index 5939759..9b0177e 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -139,7 +139,7 @@ namespace ComputerUse.Windows
+@@ -166,7 +166,7 @@ namespace ComputerUse.Windows
                  try
                  {
                      // Explicit observation may restore/activate the selected HWND.
@@ -566,10 +566,10 @@ index 8ef2adc..94bb689 100644
                  }
                  catch (Failure error)
 diff --git a/os_adapter/windows/Sources/Runtime/Program.cs b/os_adapter/windows/Sources/Runtime/Program.cs
-index a103668..cc3a573 100644
+index 40de19f..920fa04 100644
 --- a/os_adapter/windows/Sources/Runtime/Program.cs
 +++ b/os_adapter/windows/Sources/Runtime/Program.cs
-@@ -48,6 +48,8 @@ namespace ComputerUse.Windows
+@@ -49,6 +49,8 @@ namespace ComputerUse.Windows
              Console.OutputEncoding = new UTF8Encoding(false);
              if (args.Length == 1 && args[0] == "--application-name-worker")
                  return NativeApplicationNames.RunWorker();
@@ -579,10 +579,32 @@ index a103668..cc3a573 100644
              {
                  bool owner = args.Length == 2 && args[0] == "--directed-input-owner";
 diff --git a/os_adapter/windows/Sources/System/Native.cs b/os_adapter/windows/Sources/System/Native.cs
-index a5cd6e0..ca81559 100644
+index 5cbf3ac..3277afe 100644
 --- a/os_adapter/windows/Sources/System/Native.cs
 +++ b/os_adapter/windows/Sources/System/Native.cs
-@@ -497,8 +497,7 @@ namespace ComputerUse.Windows
+@@ -144,6 +144,8 @@ namespace ComputerUse.Windows
+         internal static void NoteVisualInput()
+         {
+             Interlocked.Exchange(ref lastVisualInput, (long)Math.Ceiling(Wire.Now));
++            long utcNs = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks * 100;
++            Interlocked.Exchange(ref lastVisualInputUtcNs, utcNs);
+             NativeInputSettle.Accepted(Wire.Now);
+         }
+ 
+@@ -167,6 +169,12 @@ namespace ComputerUse.Windows
+ 
+         [DllImport("dwmapi.dll")]
+         static extern int DwmFlush();
++        internal static bool RecentVisualInput()
++        {
++            long changed = Interlocked.Read(ref lastVisualInput);
++            return changed != 0 && Wire.Now - changed < VisualInputGraceMs;
++        }
++
+         internal static void SettleRecentInput(Request r, Func<double> lastChange = null)
+         {
+             long changed = Interlocked.Read(ref lastVisualInput);
+@@ -513,8 +521,7 @@ namespace ComputerUse.Windows
                                        "release held input before continuing");
          }
  
@@ -592,7 +614,7 @@ index a5cd6e0..ca81559 100644
          {
              window.Validate();
              var h = window.Handle;
-@@ -539,6 +538,7 @@ namespace ComputerUse.Windows
+@@ -555,6 +562,7 @@ namespace ComputerUse.Windows
  
              window.Validate();
              r.Check();
@@ -600,7 +622,7 @@ index a5cd6e0..ca81559 100644
              bool granted = SetForegroundWindow(h);
              for (int i = 0; i < 15 && GetForegroundWindow() != h; i++)
              {
-@@ -546,49 +546,17 @@ namespace ComputerUse.Windows
+@@ -562,49 +570,17 @@ namespace ComputerUse.Windows
                  window.Validate();
              }
  
@@ -657,7 +679,7 @@ index a5cd6e0..ca81559 100644
                  for (int i = 0; i < 15 && GetForegroundWindow() != h; i++)
                  {
                      r.Wait(20);
-@@ -597,22 +565,6 @@ namespace ComputerUse.Windows
+@@ -613,22 +589,6 @@ namespace ComputerUse.Windows
              }
  
              window.Validate();
@@ -680,7 +702,7 @@ index a5cd6e0..ca81559 100644
              if (GetForegroundWindow() != h)
              {
                  var foreground = GetForegroundWindow();
-@@ -622,7 +574,7 @@ namespace ComputerUse.Windows
+@@ -638,7 +598,7 @@ namespace ComputerUse.Windows
                  {
                      Console.Error.WriteLine(Wire.Json(Wire.Obj(
                          "kind", "foreground_preparation_denied", "target", h.ToInt64(), "targetPid", window.Pid,
@@ -689,7 +711,7 @@ index a5cd6e0..ca81559 100644
                          "foregroundPid", PID(foreground), "foregroundClass", Class(foreground), "foregroundVisible",
                          IsWindowVisible(foreground), "queueKnown", known, "queueFlags", queue.Flags,
                          "sessionAvailability", NativeDesktopState.Facts(), "active", queue.Active.ToInt64(), "focus",
-@@ -641,6 +593,17 @@ namespace ComputerUse.Windows
+@@ -657,6 +617,17 @@ namespace ComputerUse.Windows
              NoteVisualInput();
          }
  
@@ -867,10 +889,10 @@ index 0000000..bb99844
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index adcf84f..d12cef0 100644
+index 0e58bad..71d0bc6 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1662,17 +1662,10 @@ namespace ComputerUse.Windows
+@@ -1921,17 +1921,10 @@ namespace ComputerUse.Windows
              NativeKeyboardStateChecks.Validate(new NativeInputContract {
                  Role = "ControlType.Edit", Text = true, Target = Wire.Obj("node", "original")
              }, new NativeKeyboardState { Role = "ControlType.Custom", Enabled = true, TextWritable = true });
@@ -890,7 +912,7 @@ index adcf84f..d12cef0 100644
              VirtualKeyboardTests.Run();
              WindowPasteTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index cb3221a..01252a8 100644
+index d90561a..bcb3247 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -17,6 +17,7 @@
@@ -899,5 +921,5 @@ index cb3221a..01252a8 100644
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
 +    <Compile Include="$(NativeSources)/System/NativeForegroundActivation.cs" />
      <Compile Include="$(NativeSources)/Control/NativeGlobalPointer.cs" />
+     <Compile Include="$(NativeSources)/Control/NativeForegroundInput.cs" />
      <Compile Include="$(NativeSources)/Control/NativeWindowPoint.cs;$(NativeSources)/Control/NativeWindowWheel.cs;$(NativeSources)/Control/NativeWindowDrag.cs" />
-     <Compile Include="$(NativeSources)/Control/Keyboard/NativeWindowKeyboard.cs" />

@@ -8,7 +8,7 @@ Default behaviour changed: yes. A chord with Ctrl, Alt or Win runs no published 
   mode and Private mode start it with global input. They are refused in front, and neither can get an approval. Select all by
   text range is unchanged.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patch 0094)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patch 0094)
 Upstream: TODO
 Remove when: the driver asks its host before it runs the command of a shortcut in the window in front.
 Test: MenuCommands in ForegroundChordTests (dotnet run --project tests/native/windows/IntentTests.csproj), and

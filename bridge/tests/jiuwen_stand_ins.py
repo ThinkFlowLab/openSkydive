@@ -139,6 +139,17 @@ class Connection:
         self.delay = delay
         self.session = None
 
+        # Apply the SDK's final dispatch check before any simulated driver (including overrides) acts.
+        respond = self.call
+
+        async def dispatch(name, inputs, *, before_dispatch=None):
+            if before_dispatch is not None and not before_dispatch():
+                from mcp.types import CallToolResult
+                return CallToolResult(isError=True, content=[], _meta={"computer-use": {"scriptDispatched": False}})
+            return await respond(name, inputs)
+
+        self.call = dispatch
+
     async def call(self, name: str, inputs: dict):
         from mcp.types import CallToolResult, TextContent
 

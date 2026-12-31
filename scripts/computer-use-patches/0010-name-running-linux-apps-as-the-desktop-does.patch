@@ -11,24 +11,24 @@ Default behaviour changed: Linux running apps can match these additional names i
   The driver keeps the existing process identity. It assigns no installed path or identifier based on a class.
   Applications launched through the server inherit the locale. Explicit McpConfig.env settings take precedence.
 Systems: Linux. The shared SDK checks for Linux before comparing X11 keys. Applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned driver preserves both Linux names and passes the desktop locale.
 Test: tests/unit_tests/test_linux_running_app_names.py passed 46 cases. Twelve reproduced class collisions.
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 9313b2c..4ee8536 100644
+index f85e6b8..d740c9b 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -6,6 +6,7 @@
+@@ -5,6 +5,7 @@
  import asyncio
  import logging
  import os
 +import sys
  from contextlib import AsyncExitStack, asynccontextmanager
  from contextvars import ContextVar
- from uuid import uuid4
-@@ -143,6 +144,10 @@ class McpConnection:
+ from dataclasses import dataclass
+@@ -279,6 +280,10 @@ class McpConnection:
              # Windows environment names are case-insensitive. An explicit
              # override owns this key regardless of its spelling.
              desktop_keys += ("ProgramData",)
@@ -40,18 +40,18 @@ index 9313b2c..4ee8536 100644
          # process itself, but stdio's default environment only carries OS basics,
          # so an exported knob would never reach the server. Explicit config.env
 diff --git a/computer_use_engine/native/query/directory.py b/computer_use_engine/native/query/directory.py
-index 31a80f6..1f7ff8e 100644
+index 9e8bdae..2c1f7aa 100644
 --- a/computer_use_engine/native/query/directory.py
 +++ b/computer_use_engine/native/query/directory.py
 @@ -12,6 +12,7 @@ from enum import Enum
  from computer_use.errors import ComputerUseError
  from computer_use.native.contracts import Binding
-
+ 
 +REVISION = 1
  WINDOWS_APPLICATION_LOOKUP = "nativeWindowsApplicationLookup"
-
-
-@@ -175,7 +176,17 @@ def select_application(directory, selector, *, allow_catalogue_lookup=False):
+ 
+ 
+@@ -178,7 +179,17 @@ def select_application(directory, selector, *, allow_catalogue_lookup=False):
                  "then read the intended app_id and window_ref."
              )
          _refuse("ambiguous_target" if matches else "element_not_found", detail, "application")
@@ -67,8 +67,8 @@ index 31a80f6..1f7ff8e 100644
 +        ):
 +            _refuse("ambiguous_target", "Another running application reports this X11 class.", "application")
 +    return resolved
-
-
+ 
+ 
  def applications_query(selector=None, *, installation=None, capabilities=()):
 diff --git a/os_adapter/linux/src/computer_use_linux/__main__.py b/os_adapter/linux/src/computer_use_linux/__main__.py
 index adeabbd..8ec0239 100644

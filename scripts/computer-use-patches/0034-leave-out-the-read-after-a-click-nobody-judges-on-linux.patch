@@ -37,53 +37,107 @@ Not covered: the list of a drop-down on a page, which a browser can show outside
 Systems: Linux. Applied on all three; Windows and macOS run the code they ran before.
 Depends on: patch 0013 (`settle_reported_requested`), patch 0032 (the wait for the answer to an action) and patch 0044,
   which makes that wait tell what it heard. Without 0044 nothing is told and the window is read after every click.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0026)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0026)
 Upstream: TODO
 Remove when: the pinned commit lets a caller leave out the observation after one input.
 Test: tests/unit_tests/test_click_reported_linux.py, tests/regression/test_linux_explicit_actions.py. The time saved needs a Linux desktop.
 
 diff --git a/computer_use_engine/interaction/write/progress.py b/computer_use_engine/interaction/write/progress.py
-index cf7adf6..cbfda1c 100644
+index f041ed8..0614982 100644
 --- a/computer_use_engine/interaction/write/progress.py
 +++ b/computer_use_engine/interaction/write/progress.py
-@@ -591,4 +591,6 @@ def classify_write_progress(outcome: AttemptOutcome, progress: ProgressView) ->
+@@ -583,6 +583,8 @@ def classify_write_progress(outcome: AttemptOutcome, progress: ProgressView) ->
+         receipt["observationTarget"] = step.target
      if step.observe_window_layout:
          receipt["observeWindowLayout"] = True
 +    if step.application_answered and intent.kind == "click":
 +        receipt["applicationAnswered"] = True  # Internal, like observeWindowLayout.
      if intent.kind == "launch":
          if step.application is None:
+             return WriteDecision(
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
-index 1cfc973..23c7f31 100644
+index 77b2684..53c424f 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
 +++ b/computer_use_engine/interaction/write/request/observation.py
-@@ -30,4 +30,5 @@ from computer_use.native.scopes import FixedWindowInvalidated, FixedWindowUnconf
+@@ -30,7 +30,7 @@ from computer_use.native.queries import write_result_observation
+ from computer_use.native.scopes import FixedWindowInvalidated, FixedWindowUnconfirmed, window_binding
  from computer_use.pipeline import Contract, Effect
  from computer_use.pipeline.core import Node
+-from computer_use.session.events import action_completed, input_dispatched
 +from computer_use.session.capture_options import settle_reported_requested
  from computer_use.session.interfaces import WindowIdentity
  from computer_use.session.observation_data import observation_data
-@@ -229,4 +230,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+ from computer_use.session.operations import current_operation_budget, env_milliseconds
+@@ -264,6 +264,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+             related = replace(related, menu_origin=menu_origin)
          observation_intent = receipt.pop("observationIntent", None)
          observation_target = receipt.pop("observationTarget", None)
 +        answered = receipt.pop("applicationAnswered", False)
          dispatched_family_action = related is not None and window_family_only and (receipt["status"] == "dispatched")
          closing_window = dispatched_family_action and observation_intent == "closeWindow"
-@@ -265,4 +267,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
-             session_identity,
-             related,
+         if closing_window and isinstance(observation_target, Binding) and (
+@@ -308,34 +309,14 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+                 selection_target=selection_target(request, before_tree, before_target),
+                 seek_editor=request.intent.kind == "key" and request.intent.parameters.get("key") == "Return",
+             )
+-        outcome = ObservedAction(receipt)
+-        progress = f"Action already {receipt['status']}: {receipt['detail']}"
+-        owner = current_return.get()
+-        can_defer = observations is not None and current_observations(self.controller) is observations
+-        directed = can_defer and related is not None and not request.intent.global_input
+-        defer_window = directed and not related.window_family_only
+-        if defer_window and isinstance(target, Binding) and target.root_window is not None:
+-            if owner is not None and owner.operation is not None:
+-                if owner.separate_cleanup and (owner.receipt is not receipt or not input_dispatched(receipt)):
+-                    return await self.observe(request, outcome, progress, session_identity, related)
+-                watched = await watch_foreground_return(self.controller, request.owner, related)
+-                if watched is None:
+-                    return await self.observe(request, outcome, progress, session_identity, related)
+-                related = watched
+-            edit = local_edit(request, related, receipt) if observations.pending is None else None
+-            observe = partial(self.observe, request, outcome, progress, session_identity, related, edit=edit)
+-            pending = observations.defer(request, session_identity, receipt, related, observe, edit=edit)
+-            has_owner = owner is not None and owner.operation is not None
+-            has_changes = has_owner and related.changes is not None
+-            if has_changes and related.changes.response is not None and owner.receipt is receipt:
+-                # Only a fully released input reaches this handoff. Transfer
+-                # restitution once, retaining the original record for impact.
+-                owner.deadline = self.controller.port.calls.retained_deadline()
+-                observations.protect(pending, partial(complete_return, replace(owner), published=True))
+-                owner.operation = None
+-                action_completed(receipt)
+-            return replace(outcome, observation_status="not_requested", pending=pending)
+-        return await self.observe(request, outcome, progress, session_identity, related)
++        return await self.observe(
++            request,
++            ObservedAction(receipt),
++            f"Action already {receipt['status']}: {receipt['detail']}",
++            session_identity,
++            related,
 +            answered,
-         )
++        )
  
-@@ -274,4 +277,5 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+     async def observe(
+         self,
+@@ -344,7 +325,7 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+         progress: str,
          session_identity: tuple[int, str] | None,
          related: RelatedRead | None = None,
+-        *, observed=None, edit=None,
 +        answered: bool = False,
      ) -> ObservedAction:
          """Publish a bounded related read for a completed or uncertain write.
-@@ -294,4 +298,13 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+ 
+@@ -365,12 +346,21 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+             return replace(outcome, observation_status="not_requested")
          strict_window = getattr(owner, "_strict_window", False)
          related_owner = owner if strict_window else getattr(owner, "_app", owner)
+-        view = result_view(
+-            getattr(self.controller.port, "platform", None),
+-            request.intent,
+-            strict_window=strict_window,
+-            target=request.target,
+-        )
 +        if (
 +            answered and settle_reported_requested() and request.intent.kind == "click"
 +            and getattr(self.controller.port, "platform", None) == "linux"
@@ -93,58 +147,77 @@ index 1cfc973..23c7f31 100644
 +            # read also gives the application time to act: only a click whose application has already reported a change
 +            # goes without it. After any other one (no change reported, by the mouse, failed) the window is read.
 +            return replace(outcome, observation_status="not_requested")
-         view = "tree"
-         if getattr(self.controller.port, "platform", None) == "windows" and request.intent.kind != "closeWindow":
++        view = "tree"
++        if getattr(self.controller.port, "platform", None) == "windows" and request.intent.kind != "closeWindow":
++            # A fixed window has no related-directory scan. Its inline
++            # menu is part of the original tree, even on an owned popup site.
++            inline_menu = strict_window and request.intent.kind == "openMenu"
++            view = "both" if request.intent.kind == "action" or inline_menu else "image"
+         if not self.session_usable(request, session_identity):
+             return replace(
+                 outcome,
 diff --git a/computer_use_engine/native/contracts.py b/computer_use_engine/native/contracts.py
-index 084aded..be173ec 100644
+index 3f14d90..a70342e 100644
 --- a/computer_use_engine/native/contracts.py
 +++ b/computer_use_engine/native/contracts.py
-@@ -704,4 +704,6 @@ class StepResult:
+@@ -708,6 +708,8 @@ class StepResult:
+     impact: NativeImpact | None = None
      app_change_input_baseline: Mapping[str, str] | None = None
      satisfied_intent: str | None = None
 +    # The application reported a change after the input and is quiet again (Linux, a control's own action).
 +    application_answered: bool = False
      observe_window_layout: bool = False
      observation_intent: Literal["openMenu", "closeWindow"] | None = None
+     local_activity_only: bool = False
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 20972b5..49b4e05 100644
+index e01029c..aefc114 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -259,4 +259,5 @@ def decode_step_result(value, *, platform=None):
+@@ -266,7 +266,8 @@ def decode_step_result(value, *, platform=None):
+         tuple(value["preparation"]), Confirmation(value["confirmation"]), Cleanup(value["cleanup"]),
          value["errorCode"], value["retryReason"], value["context"], value.get("application"),
          decode_click_receipt(value.get("click")), impact,
 -        value.get("appChangeInputBaseline"), value.get("satisfiedIntent"), value.get("observeWindowLayout", False),
 +        value.get("appChangeInputBaseline"), value.get("satisfiedIntent"),
 +        value.get("applicationAnswered", False), value.get("observeWindowLayout", False),
          value.get("observationIntent"), local_activity_only,
+         input_progress=None if progress is None else InputProgress(
+             progress["unit"], progress["planned"], progress["acceptedAtLeast"], progress["confirmedAtLeast"],
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index acac9ac..e9799e0 100644
+index 0d9655f..ab13373 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -822,4 +822,5 @@ _schemas = {
+@@ -894,6 +894,7 @@ _schemas = {
+             context=unknown(),
              satisfiedIntent=enum("openMenu", "windowAlreadyFront").optional(),
              observationIntent=enum("openMenu", "closeWindow").optional(),
 +            applicationAnswered=boolean().optional(),
              observeWindowLayout=boolean().optional(),
              application=_application.optional(),
+             inputProgress=input_progress.optional(),
 diff --git a/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py b/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py
 index f35d3a6..10ee3ae 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/action/passes/check_dispatch_conditions.py
-@@ -10,5 +10,5 @@ from computer_use_linux.contracts.protocol import require
+@@ -9,7 +9,7 @@ Effect and failure behavior remain the original native stage contract.
+ from computer_use_linux.contracts.protocol import require
  
  
 -def check_dispatch_conditions(contract, selected, target, within, index, ctx, target_service):
 +def check_dispatch_conditions(contract, selected, target, within, index, ctx, target_service, facts):
      # The catalogue query can run callbacks. Check the original target
      # again, then the current index immediately before its native call.
-@@ -27,4 +27,5 @@ def check_dispatch_conditions(contract, selected, target, within, index, ctx, ta
+     role_required = contract.get("roleRequired", True)
+@@ -26,6 +26,7 @@ def check_dispatch_conditions(contract, selected, target, within, index, ctx, ta
+             "The action description changed before dispatch.",
              "input_unavailable",
          )
 +    facts.check_name(obj)
      # Scope/description queries can run provider callbacks. The last native
      # identity read must still name the selected action at this exact index.
-@@ -38,8 +39,8 @@ def check_dispatch_conditions(contract, selected, target, within, index, ctx, ta
+     require(
+@@ -37,10 +38,10 @@ def check_dispatch_conditions(contract, selected, target, within, index, ctx, ta
+ 
  
  CONTRACT = {
 -    "input": ("contract", "selected", "target", "within", "index", "ctx", "target_service"),
@@ -155,43 +228,52 @@ index f35d3a6..10ee3ae 100644
 +    "borrows": ("contract", "selected", "target", "within", "index", "ctx", "target_service", "facts"),
      "writes": (),
      "failure_boundary": "propagate original native failure; never fallback or retry",
+ }
 diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
 index 188ac69..b2e0c9e 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
-@@ -25,5 +25,5 @@ class NativeActionPipeline:
+@@ -24,7 +24,7 @@ class NativeActionPipeline:
+         measure = diagnostics.stage if diagnostics is not None else lambda _: nullcontext()
          with measure("resolveActionTarget"):
              contract, selected, target, within = resolve_native_target(operation, command)
 -        dispatch, error_code = "notDispatched", None
 +        dispatch, error_code, answered = "notDispatched", None, None
          detail = "Native action was not dispatched."
          try:
-@@ -33,5 +33,5 @@ class NativeActionPipeline:
+             self.ax.begin(ctx)
+@@ -32,14 +32,14 @@ class NativeActionPipeline:
+                 index = collect_action_index(contract, selected, target, within, ctx, self.target, self.facts)
              self.ax.listen()
              with measure("checkActionBoundary"):
 -                obj = check_dispatch_conditions(contract, selected, target, within, index, ctx, self.target)
 +                obj = check_dispatch_conditions(contract, selected, target, within, index, ctx, self.target, self.facts)
              with measure("dispatchNativeAction"):
                  mark_dispatch_in_flight(operation, ctx)
-@@ -40,5 +40,5 @@ class NativeActionPipeline:
+                 dispatch, sent = "unknown", time.monotonic()
+                 send_native_unit(obj, index, self.target, click_ledger)
                  dispatch = "dispatched"
                  detail = "Native action " + selected["name"] + " accepted; read to verify its effect."
 -                self.ax.wait_for_answer(obj, sent, ctx)
 +                answered = self.ax.wait_for_answer(obj, sent, ctx)
                  ctx.check()
          except (Failure, self.ax.glib.Error) as error:
-@@ -54,4 +54,6 @@ class NativeActionPipeline:
+             detail = str(error)
+@@ -53,6 +53,8 @@ class NativeActionPipeline:
+         finally:
              self.ax.answers = None
          receipt = build_dispatch_receipt(target, dispatch, detail, error_code)
 +        if answered and error_code is None and self.ax.outside_web_page(obj, ctx):
 +            receipt["applicationAnswered"] = True
          if click_ledger is not None and dispatch == "notDispatched" and error_code in (
              "input_unavailable", "unsupported_operation", "observation_incomplete",
+         ):
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index 79114cf..7f75995 100644
+index 028fd0a..6e10de1 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-@@ -30,4 +30,7 @@ ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
+@@ -29,6 +29,9 @@ ANSWER_LIMIT, ANSWER_QUIET = 0.35, 0.03
+ # asked what is at a point. That question only reads. It is asked three times per ANSWER_QUIET, so that a further
  # change is still heard.
  CHROMIUM, NUDGE_SECONDS = "Chromium", 0.01
 +# The roles of a whole page: older WebKitGTK gives the second one. A page can choose another role for itself, but not for
@@ -199,7 +281,9 @@ index 79114cf..7f75995 100644
 +WEB_PAGES, PARENTS_SECONDS = ("document web", "document frame", "internal frame"), 0.1
  
  
-@@ -475,4 +478,22 @@ class NativeAccessibility:
+ class Space(NamedTuple):
+@@ -469,6 +472,24 @@ class NativeAccessibility:
+         rect = self.call(self.atspi.Component.get_extents, obj, self.atspi.CoordType.SCREEN)
          return (rect.x, rect.y, rect.width, rect.height) if rect.width > 0 and rect.height > 0 else None
  
 +    def outside_web_page(self, obj, ctx):
@@ -222,24 +306,29 @@ index 79114cf..7f75995 100644
 +
      def _gtk4(self, obj):
          """GTK4 answers SCREEN with x = y = 0 for every control and only WINDOW with real places."""
+         # GTK4 implements Application only on the application object; a window asked first answers None.
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-index 67f2ca2..6bb2268 100644
+index 48c841a..e5e32fb 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-@@ -69,4 +69,6 @@ MAX_COUNT = 9007199254740991
+@@ -68,6 +68,8 @@ VALUE_NUMBERS = {
+ MAX_COUNT = 9007199254740991
  STRING_LIMIT = 16384
  WIRE_BUDGET = 2 * 1024 * 1024
 +# Seconds, and how many: a name read so shortly before an action still has to be there when it is sent.
 +NAME_SECONDS, NAMES_KEPT = 2.0, 64
  _NO_RAW_RESULT = object()
  
-@@ -109,4 +111,5 @@ class NativeFacts:
+ 
+@@ -108,12 +110,41 @@ class NativeFacts:
+         self.until = 0
          self.ahead = None  # only while one window is collected
          self.wordings = {}  # see ReadAhead.learn
 +        self.names = {}  # key: (when, name) of the controls read last, since the last action
  
      def check(self):
-@@ -115,4 +118,32 @@ class NativeFacts:
+         self.ax.ctx.check()
+         if time.monotonic() >= self.until:
              raise FieldUnavailable("timeout", "Native collection budget exhausted.")
  
 +    def keep_name(self, obj, name):
@@ -272,35 +361,43 @@ index 67f2ca2..6bb2268 100644
 +
      def call(self, interface, method, obj, *args):
          self.check()
-@@ -226,4 +257,6 @@ class NativeFacts:
+         fn = getattr(getattr(self.ax.atspi, interface, None), method, None)
+@@ -225,6 +256,8 @@ class NativeFacts:
+             value = self.cached(cache, name, lambda: self.call("Accessible", ATTRIBUTES[name], obj))
              if value is not None and name != "attributes" and not isinstance(value, str):
                  raise FieldUnavailable("error", "Native string field returned a different type.", raw_result=value)
 +            if name == "name":
 +                self.keep_name(obj, value)
              invalid_name = (
                  True
+                 if (
 diff --git a/tests/regression/background/test_linux_click_continuation.py b/tests/regression/background/test_linux_click_continuation.py
 index 73f3ac7..f8aad40 100644
 --- a/tests/regression/background/test_linux_click_continuation.py
 +++ b/tests/regression/background/test_linux_click_continuation.py
-@@ -43,5 +43,5 @@ def test_action_withdrawn_before_send_retains_pointer_fallback(linux, send_start
+@@ -42,7 +42,7 @@ def test_action_withdrawn_before_send_retains_pointer_fallback(linux, send_start
+         NS(ax=ax),
          NS(pins=set()),
          None,
 -        NS(action_catalogue=Mock(side_effect=[present, present if send_started else absent])),
 +        NS(action_catalogue=Mock(side_effect=[present, present if send_started else absent]), check_name=Mock()),
      )
      action.target.read = Mock(return_value=("A", None, ["Action"], "push button", True))
+     action.target.validate_scope = Mock(return_value="A")
 diff --git a/tests/regression/test_linux_explicit_actions.py b/tests/regression/test_linux_explicit_actions.py
 index fa0a936..86c2994 100644
 --- a/tests/regression/test_linux_explicit_actions.py
 +++ b/tests/regression/test_linux_explicit_actions.py
-@@ -142,4 +142,5 @@ def scene(native_modules):
+@@ -141,6 +141,7 @@ def scene(native_modules):
+         ),
      )
      ax.live = lambda obj: native_modules.accessibility.NativeAccessibility.live(ax, obj)
 +    ax.outside_web_page = lambda *args: native_modules.accessibility.NativeAccessibility.outside_web_page(ax, *args)
      ax.begin = lambda request: setattr(ax, "ctx", request)
      window = SimpleNamespace(key="window", accessible=root, transient=None, modal=False, mapped=True)
-@@ -415,2 +416,162 @@ def test_native_action_entry_keeps_unknown_effect_and_never_replays(scene, outco
+     modal = SimpleNamespace(key="modal", transient="window", modal=True, mapped=True)
+@@ -414,3 +415,163 @@ def test_native_action_entry_keeps_unknown_effect_and_never_replays(scene, outco
+     with pytest.raises(scene.failure, match="already ended or dispatched"):
          operation.step(2, command, execute)
      assert scene.sent == [(0, "activate")]
 +
@@ -465,7 +562,7 @@ index fa0a936..86c2994 100644
 +    assert inside("panel", "frame", ends="round") is False
 diff --git a/tests/unit_tests/test_click_reported_linux.py b/tests/unit_tests/test_click_reported_linux.py
 new file mode 100644
-index 0000000..448f6aa
+index 0000000..666a4c9
 --- /dev/null
 +++ b/tests/unit_tests/test_click_reported_linux.py
 @@ -0,0 +1,103 @@
@@ -505,7 +602,7 @@ index 0000000..448f6aa
 +    node = SimpleNamespace(
 +        controller=SimpleNamespace(port=SimpleNamespace(platform=platform)), session_usable=session_usable)
 +    owner = SimpleNamespace(_instance=SimpleNamespace(directory="directory", anchor=None))
-+    request = SimpleNamespace(owner=owner, intent=SimpleNamespace(kind=kind))
++    request = SimpleNamespace(owner=owner, target=None, intent=SimpleNamespace(kind=kind))
 +
 +    async def run():
 +        with settle_reported_scope() if reported else nullcontext():
@@ -561,14 +658,14 @@ index 0000000..448f6aa
 +    async def body(*_):
 +        return receipt
 +
-+    async def observe(request, outcome, progress, session, related, heard):
-+        seen.append((dict(outcome.receipt), heard))
++    async def observe(request, outcome, progress, session, related, *, answered):
++        seen.append((dict(outcome.receipt), answered))
 +        return outcome
 +
 +    controller = SimpleNamespace(transport=SimpleNamespace(session_identity=None))
 +    node = SimpleNamespace(controller=controller, body=SimpleNamespace(arun=body), observe=observe)
 +    request = SimpleNamespace(
-+        owner=SimpleNamespace(), intent=SimpleNamespace(kind="click", global_input=False),
++        observe=True, owner=SimpleNamespace(), intent=SimpleNamespace(kind="click", global_input=False),
 +        target=SimpleNamespace(root_window="root", surface="win", instance="app"))
 +    asyncio.run(WriteWithObservation.run_observed(node, request, None))
 +    assert seen == [(SENT, answered)]

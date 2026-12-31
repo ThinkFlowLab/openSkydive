@@ -10,7 +10,7 @@ Default behaviour changed: no other click is sent. The diagnostics of a click by
   window is the right one, allowed, and not blocked by a dialog is checked as before, when the click is prepared and again
   right before it is sent. A control hidden behind another window was not refused before either when its action was ready.
 Systems: Linux only (os_adapter/linux); applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit collects the mouse route only when it can be taken.
 Test: tests/regression/test_linux_click_leaves_out_pointer.py (fails on the pinned commit, passes with the patch).
@@ -68,11 +68,17 @@ diff --git a/os_adapter/linux/src/computer_use_linux/control/input_context/pipel
 index cd5ffe2..4a48258 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
-@@ -14,2 +14,3 @@ from .passes.collect_pointer_contracts import collect_pointer_contracts
+@@ -12,6 +12,7 @@ from .passes.collect_current_receiver import collect_current_receiver
+ from .passes.collect_keyboard_contracts import collect_keyboard_contracts
+ from .passes.collect_pointer_contracts import collect_pointer_contracts
  from .passes.collect_unit_contracts import collect_unit_contracts
 +from .passes.leave_out_pointer import leave_out_pointer
  from .passes.resolve_context_selection import resolve_context_selection
-@@ -48,3 +49,6 @@ class NativeInputContextPipeline:
+ from .passes.select_context_unit import select_context_unit
+ 
+@@ -46,7 +47,10 @@ class NativeInputContextPipeline:
+                 result["actionsComplete"] = False
+                 result["unavailableReason"] = "The AT-SPI action query is unavailable. " + str(error)
              else:
 -                result = collect_pointer_contracts(scope, actions, ctx, self.units.element_pointer)
 +                if leave_out_pointer(scope.operation, actions):
@@ -80,14 +86,20 @@ index cd5ffe2..4a48258 100644
 +                else:
 +                    result = collect_pointer_contracts(scope, actions, ctx, self.units.element_pointer)
          else:
+             result = collect_unit_contracts(unit, scope, selected, ctx)
+         if unit is self.units.text and getattr(self.desktop, "can_input", False):
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py b/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py
 index 540aa59..8d33d8d 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native_operation.py
-@@ -35,2 +35,3 @@ class NativeOperation:
+@@ -33,6 +33,7 @@ class NativeOperation:
+     click_contract: str | None = None
+     click_attempt: object = None
      action_intent_offers: bool = False
 +    pointer_left_out: bool = False
  
+     def contract(self, unit, target, within, **native):
+         identifier = token("primitive")
 diff --git a/tests/regression/test_linux_click_leaves_out_pointer.py b/tests/regression/test_linux_click_leaves_out_pointer.py
 new file mode 100644
 index 0000000..abf3be0

@@ -5,7 +5,7 @@ What: on Windows the text that the driver puts on the clipboard for a paste is m
   temporary text only, and goes with it. If it cannot be set, the paste goes on.
 Default behaviour changed: no, except what the clipboard history shows.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0067)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0067)
 Upstream: TODO
 Remove when: the driver itself marks its temporary clipboard text.
 Test: on a Windows desktop, openSkydive's qa/live/browser_keys.py.

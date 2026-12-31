@@ -6,13 +6,13 @@ What: on Windows an app that is not running is found faster by its name.
   Not seen for up to 60 seconds: a second app of a name that one app already had when the list was read.
 Default behaviour changed: yes, on Windows only.
 Systems: Windows. The macOS and Linux drivers are unchanged.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0069)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0069)
 Upstream: TODO
 Remove when: the pinned commit keeps a list of the installed apps.
 Test: tests/regression/test_windows_application_directory.py; the native rules in tests/native/windows/LaunchNameTests.cs
 
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index 88114699140ad479c9c94eccc976f9d522c1c053..2c3494cba695334842c20923d0c49295417ca5f3 100644
+index 8811469..2c3494c 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 @@ -22,6 +22,7 @@ namespace ComputerUse.Windows
@@ -24,7 +24,7 @@ index 88114699140ad479c9c94eccc976f9d522c1c053..2c3494cba695334842c20923d0c49295
  
          string Retain(NativeApplicationEntry entry)
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d8ebf8af4 100644
+index 6f87d64..ab4e381 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 @@ -33,6 +33,10 @@ namespace ComputerUse.Windows
@@ -38,7 +38,7 @@ index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d
  
          internal static bool Same(string left, string right)
          {
-@@ -101,15 +105,6 @@ namespace ComputerUse.Windows
+@@ -101,40 +105,6 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -51,10 +51,35 @@ index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d
 -                   (Same(name, selector) || Same(Path.GetFileNameWithoutExtension(name), selector));
 -        }
 -
+-        static string CompactName(string value)
+-        {
+-            return value == null ? "" : value.Replace(" ", "");
+-        }
+-
+-        // Package family tokens stay stable when the Start menu name is localized.
+-        // A short selector is too common to use as a suffix match.
+-        static bool PackageToken(string id, string selector)
+-        {
+-            int bang = id.IndexOf('!');
+-            if (bang <= 0)
+-                return false;
+-            string family = id.Substring(0, bang);
+-            int under = family.IndexOf('_');
+-            if (under > 0)
+-                family = family.Substring(0, under);
+-            int dot = family.LastIndexOf('.');
+-            string token = dot >= 0 ? family.Substring(dot + 1) : family;
+-            string compact = CompactName(selector);
+-            if (compact.Length < 5)
+-                return false;
+-            return Same(token, compact) ||
+-                   token.EndsWith(compact, StringComparison.OrdinalIgnoreCase);
+-        }
+-
          static XmlDocument ReadPackageManifest(string path)
          {
              try
-@@ -135,9 +130,9 @@ namespace ComputerUse.Windows
+@@ -160,9 +130,9 @@ namespace ComputerUse.Windows
              {
                  if (!Same(app.GetAttribute("Id"), application))
                      continue;
@@ -66,7 +91,7 @@ index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d
              }
              return false;
          }
-@@ -170,6 +165,23 @@ namespace ComputerUse.Windows
+@@ -200,6 +170,23 @@ namespace ComputerUse.Windows
              return matches.Values.ToArray();
          }
  
@@ -90,7 +115,7 @@ index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d
          internal static NativeApplicationEntry[] Find(string selector, Request request)
          {
              CheckLookup(request);
-@@ -177,6 +189,9 @@ namespace ComputerUse.Windows
+@@ -207,6 +194,9 @@ namespace ComputerUse.Windows
              if (path != null)
                  return File.Exists(path) ? new[] { new NativeApplicationEntry(Path.GetFileNameWithoutExtension(path), null, path) }
                                           : new NativeApplicationEntry[0];
@@ -100,16 +125,17 @@ index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d
  
              object shell = null, folder = null, items = null;
              try
-@@ -204,7 +219,7 @@ namespace ComputerUse.Windows
+@@ -234,8 +224,7 @@ namespace ComputerUse.Windows
                          var entry = Entry(raw, name, id);
                          if (Same(id, selector))
                              return new[] { entry };
--                        if (Same(name, selector) || ExecutableName(entry.Executable, selector))
+-                        if (Same(name, selector) || ExecutableName(entry.Executable, selector) ||
+-                            PackageToken(id, selector))
 +                        if (Same(name, selector) || NativeLaunchName.Program(entry.Executable, selector))
                              matches[id] = entry;
                          else if (matches.Count == 0 && id.IndexOf('!') >= 0)
                          {
-@@ -242,13 +257,7 @@ namespace ComputerUse.Windows
+@@ -273,13 +262,7 @@ namespace ComputerUse.Windows
              CheckLookup(request);
              try
              {
@@ -125,7 +151,7 @@ index de1702d3c75fee888e39f3f5e05f4090e52d717c..f21941cab50b08a56c47edadf55df73d
              catch (COMException error)
              {
 diff --git a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
-index 5eb6f2fe2a1f2741ab9681d61af166ed893916fd..209357bdf4d5b3fa895d063ed1a050ec412af510 100644
+index 5eb6f2f..209357b 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
 @@ -4,19 +4,109 @@ using System;
@@ -357,7 +383,7 @@ index 5eb6f2fe2a1f2741ab9681d61af166ed893916fd..209357bdf4d5b3fa895d063ed1a050ec
  
          [ComImport, Guid("000214F2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 diff --git a/tests/native/windows/LaunchNameTests.cs b/tests/native/windows/LaunchNameTests.cs
-index 593f0d9882b6c2b2d1844e9a9fde65030d67193d..fc2c683fd3d85d920de194b400ad6ef9800525ce 100644
+index 593f0d9..fc2c683 100644
 --- a/tests/native/windows/LaunchNameTests.cs
 +++ b/tests/native/windows/LaunchNameTests.cs
 @@ -1,6 +1,7 @@

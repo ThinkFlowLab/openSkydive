@@ -11,13 +11,13 @@ What stays: a drag, a held button and the other mouse buttons still set the mark
  had. Nothing is sent twice.
 Default behaviour changed: yes, see What.
 Systems: Windows only (C#); applied on macOS too, where nothing builds it.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit opens a desktop icon with a double click while another window is in front.
 Test: `tests/native/windows/IntentTests.cs` (in this patch) for which windows count as a list view.
 
 diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
-index e578d7e..02ecd8c 100644
+index 1dc8a27..8a441cc 100644
 --- a/docs/windows-directed-input.md
 +++ b/docs/windows-directed-input.md
 @@ -121,6 +121,8 @@ stateDiagram-v2
@@ -30,7 +30,7 @@ index e578d7e..02ecd8c 100644
  
  前台在另一个窗口按住同一鼠标键时，只有确认该窗口持有独立的鼠标捕获，驱动才能把它与这次后台点击或拖动分开。物理按下有时先于前台取得捕获，驱动在归属不明时短暂等待捕获开始，再读取前台、捕获和按键状态。若目标需要先收到移动消息，驱动在移动前和移动后分别核对。准备中传来的前台按下位只能在原有非前台队列仍然独立、已有的局部捕获仍属原窗口时清除。
 diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
-index 76b4546..aff86a6 100644
+index 1709ab3..f6443f3 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 @@ -648,9 +648,12 @@ namespace ComputerUse.Windows
@@ -65,10 +65,10 @@ index 6403acc..2f4533b 100644
          internal bool PreferPasteMessage(bool shared)
          {
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index bcedbfd..e39faca 100644
+index a097a1f..5f46d92 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1385,6 +1385,12 @@ namespace ComputerUse.Windows
+@@ -1651,6 +1651,12 @@ namespace ComputerUse.Windows
                      !host.PreferPasteMessage(false) && editor.PreferPasteMessage(false) &&
                      !editor.PreferPasteMessage(true),
                      "A dedicated document editor supports WM_PASTE independently of its host's shortcut handling");

@@ -20,16 +20,16 @@ Default behaviour changed: only how many requests a search by name sends. What i
   limit the refusal can name another reason than before; it stays a refusal.
 Systems: Python on all three; the native change is in the Windows driver only. An older Windows driver without the
   capability gets the same requests as before.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits read several unread nodes in one request.
 Test: tests/unit_tests/test_fill_reads_in_batches.py (in this patch).
 
 diff --git a/computer_use_engine/native/queries.py b/computer_use_engine/native/queries.py
-index 0c4b7b8..79a0c7c 100644
+index c10c054..5c8d7c3 100644
 --- a/computer_use_engine/native/queries.py
 +++ b/computer_use_engine/native/queries.py
-@@ -81,6 +81,7 @@ class NativeNodeQuery:
+@@ -96,6 +96,7 @@ class NativeNodeQuery:
          action_detail: Negotiated action evidence demand for internal matching; None retains full observation.
          focused_element: Optional same-scope focus sample supplementing the ordinary native children.
          strict_window: Windows-only collection restricted to the bound native window.
@@ -37,8 +37,8 @@ index 0c4b7b8..79a0c7c 100644
          settle_result_rows_ms: Optional macOS settling deadline measured from native collection start.
      """
  
-@@ -98,3 +99,4 @@ class NativeNodeQuery:
-     focused_element: bool | None = None
+@@ -115,3 +116,4 @@ class NativeNodeQuery:
+     viewport_lookup: bool = False
      strict_window: bool = False
      settle_result_rows_ms: int | None = None
 +    also_nodes: Iterable[str] = ()
@@ -230,10 +230,10 @@ index 0000000..5f303f2
 +            return False
 +        return wanted not in ("window", "sheet", "menuBar")
 diff --git a/computer_use_engine/native/query/graph.py b/computer_use_engine/native/query/graph.py
-index 64d1026..7f95666 100644
+index d54600c..63baed4 100644
 --- a/computer_use_engine/native/query/graph.py
 +++ b/computer_use_engine/native/query/graph.py
-@@ -130,6 +130,8 @@ class NativeGraph:
+@@ -131,6 +131,8 @@ class NativeGraph:
  
      async def _node(self, token, *, depth=None):
          self.remaining()
@@ -242,7 +242,7 @@ index 64d1026..7f95666 100644
          if token not in self.nodes:
              available = min(2000, self.max_nodes - len(self.nodes))
              if available < 1:
-@@ -159,8 +161,16 @@ class NativeGraph:
+@@ -160,8 +162,16 @@ class NativeGraph:
                  raise QueryRootUnavailable(self.root, native_domain="AXError", native_code=-25202)
          return node
  
@@ -260,7 +260,18 @@ index 64d1026..7f95666 100644
          if self.follow_relations:
              options["follow_relations"] = self.follow_relations
          if relation_page is not None:
-@@ -268,11 +278,8 @@ class NativeGraph:
+@@ -226,8 +236,8 @@ class NativeGraph:
+             if cursor is not None:
+                 # A short final page must not fill spare slots from other relations.
+                 limit = min(limit, prior_page["total"] - relation_end(prior_page))
+-            batch = await self._collect_nodes(
+-                token, limit + 1, 1, relation_page={"property": relation_property, "cursor": cursor, "limit": limit}
++            batch = await self._collect_page(
++                token, limit + 1, {"property": relation_property, "cursor": cursor, "limit": limit}
+             )
+             relation = next(
+                 (r for r in batch["relations"] if r["source"] == token and r["property"] == relation_property), None
+@@ -276,11 +286,8 @@ class NativeGraph:
          if matches_can_batch:
              # A short final page must not fill spare slots from other relations.
              fact_limit = len(relation["targets"])
@@ -274,11 +285,42 @@ index 64d1026..7f95666 100644
              )
              collected = next(
                  (r for r in batch["relations"] if r["source"] == token and r["property"] == relation_property), None
+diff --git a/computer_use_engine/native/query/path.py b/computer_use_engine/native/query/path.py
+index 2b41559..fb9eef6 100644
+--- a/computer_use_engine/native/query/path.py
++++ b/computer_use_engine/native/query/path.py
+@@ -10,7 +10,8 @@ import asyncio
+ from dataclasses import replace
+ 
+ from computer_use.errors import ComputerUseError
+-from computer_use.native.query.graph import UNKNOWN, NativeGraph, UnavailableRelationSlots
++from computer_use.native.query.ahead import ReadAhead
++from computer_use.native.query.graph import UNKNOWN, UnavailableRelationSlots
+ from computer_use.native.semantics import RELATIONS, field_value, followed_relations, role_name
+ from computer_use.protocol.element_path import element_path
+ 
+@@ -64,7 +65,7 @@ def _rendered_role(description, expected):
+     return isinstance(description, str) and "".join(description.split()).casefold() == expected.casefold()
+ 
+ 
+-class TargetQuery(NativeGraph):
++class TargetQuery(ReadAhead):
+     failure_target = "element path"
+     fields: tuple[str, ...]
+     fields_for_path = (
+@@ -370,6 +371,7 @@ class TargetQuery(NativeGraph):
+             active = set()
+             menus = set()
+             stack = [(node, True) for node in reversed(candidates)]
++            self.search = stack, visited, step, condition.get("role")
+             while stack:
+                 token, entering = stack.pop()
+                 if not entering:
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 7095f13..0f1210d 100644
+index 013bde0..e01029c 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -885,6 +885,10 @@ class ConnectionPort:
+@@ -975,6 +975,10 @@ class ConnectionPort:
                      "strict window collection requires a supporting Windows driver", "unsupported_operation"
                  )
              query["strictWindow"] = True
@@ -290,10 +332,10 @@ index 7095f13..0f1210d 100644
              request.settle_result_rows_ms is not None and self.platform == "macos"
              and "nativeResultRowSettling" in self.capabilities
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index 382eef0..3c537cd 100644
+index 328bd12..0d9655f 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -540,6 +540,7 @@ _inspect_queries = {
+@@ -592,6 +592,7 @@ _inspect_queries = {
              focusedFields=array(enum("Text.CaretRange"), min=1, max=1).optional(),
              primaryFields=array(enum("Text.LineRanges"), min=1, max=1).optional(),
              strictWindow=boolean().optional(),
@@ -301,7 +343,7 @@ index 382eef0..3c537cd 100644
              poolReadMetadata=enum(True).optional(),
              poolProperties=enum(True).optional(),
              maxNodes=number(integer=True, min=1, max=2000),
-@@ -606,6 +607,8 @@ def decode_inspect_query(value):
+@@ -662,6 +663,8 @@ def decode_inspect_query(value):
          raise ValueError("protocol: primary fields must belong to the requested fields")
      if "childrenPage" in result and "relationPage" in result:
          raise ValueError("protocol: exactly one root relation page is required")
@@ -310,7 +352,7 @@ index 382eef0..3c537cd 100644
      page = result.get("relationPage", result.get("childrenPage"))
      if page is not None and (result["maxDepth"] < 1 or page["limit"] >= result["maxNodes"]):
          raise ValueError("protocol: a relation page needs depth and space for its root and targets")
-@@ -631,7 +634,7 @@ def decode_inspect_query(value):
+@@ -687,7 +690,7 @@ def decode_inspect_query(value):
          and selected["node"] in (selected["region"], selected["bar"])
      ):
          raise ValueError("protocol: a page button must be distinct from its region and bar")
@@ -320,19 +362,21 @@ index 382eef0..3c537cd 100644
              raise ValueError("protocol: duplicate native query " + key)
      return result
 diff --git a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-index 392e016..2ffb3fa 100644
+index 58c856e..62ac7a9 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeQuerySchema.cs
-@@ -65,7 +65,7 @@ namespace ComputerUse.Windows
+@@ -74,9 +74,7 @@ namespace ComputerUse.Windows
                  break;
              case "nodes":
                  Wire.Keys(query, "kind,fields,maxNodes,maxDepth",
--                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties");
+-                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,visibleOnly,poolReadMetadata,poolProperties,observationBase");
+-                if (query.ContainsKey("observationBase"))
+-                    Wire.Num(query, "observationBase", 0, 9007199254740991L, true);
 +                          "childrenPage,relationPage,advertisedFields,followRelations,focusedFields,primaryFields,strictWindow,poolReadMetadata,poolProperties,alsoNodes");
                  if (query.ContainsKey("strictWindow"))
                      Wire.Bool(query, "strictWindow");
-                 if (query.ContainsKey("poolReadMetadata"))
-@@ -90,6 +90,12 @@ namespace ComputerUse.Windows
+                 if (query.ContainsKey("visibleOnly"))
+@@ -103,6 +101,12 @@ namespace ComputerUse.Windows
                         depth = Wire.Num(query, "maxDepth", 0, 2000, true);
                  if (query.ContainsKey("childrenPage") && query.ContainsKey("relationPage"))
                      throw new Failure("invalid_request", "select one root relation page");
@@ -346,10 +390,10 @@ index 392e016..2ffb3fa 100644
                  if (query.ContainsKey(pageKey))
                  {
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index b49277a..1531d7a 100644
+index 3b4a65c..7ff4b70 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -1200,6 +1200,16 @@ namespace ComputerUse.Windows
+@@ -1326,6 +1326,16 @@ namespace ComputerUse.Windows
  
              var pending = new Queue<Tuple<string, int>>();
              pending.Enqueue(Tuple.Create(root.Id, 0));
@@ -366,7 +410,7 @@ index b49277a..1531d7a 100644
              var deferred = new List<NodeRead>();
              var ordinaryFields = fields.Where(f => !f.StartsWith("Text.", StringComparison.Ordinal)).ToArray();
              var textFields = fields.Except(ordinaryFields).ToArray();
-@@ -1366,7 +1376,7 @@ namespace ComputerUse.Windows
+@@ -1499,7 +1509,7 @@ namespace ComputerUse.Windows
                      continue;
                  }
  
@@ -376,10 +420,10 @@ index b49277a..1531d7a 100644
                      try
                      {
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index 304867b..cbf3d4e 100644
+index 32030e8..62ce7e5 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -20,6 +20,7 @@ namespace ComputerUse.Windows
+@@ -21,6 +21,7 @@ namespace ComputerUse.Windows
                                                        "nativeStrictWindowRead",
                                                        "nativeReadMetadataPoolV1",
                                                        "nativePropertyPoolV1",
@@ -787,22 +831,3 @@ index 0000000..79698bb
 +    with pytest.raises(ComputerUseError if supported else ValueError):
 +        asyncio.run(port.query_nodes("read", ROOT, ["Name"], 10, 2, 500, also_nodes=["a", "b"]))
 +    assert [query["alsoNodes"] for query in sent] == ([["a", "b"]] if supported else [])
-diff --git a/computer_use_engine/native/query/path.py b/computer_use_engine/native/query/path.py
-index 8388807..44a47a6 100644
---- a/computer_use_engine/native/query/path.py
-+++ b/computer_use_engine/native/query/path.py
-@@ -12,3 +12,4 @@ from dataclasses import replace
- from computer_use.errors import ComputerUseError
--from computer_use.native.query.graph import UNKNOWN, NativeGraph, UnavailableRelationSlots
-+from computer_use.native.query.ahead import ReadAhead
-+from computer_use.native.query.graph import UNKNOWN, UnavailableRelationSlots
- from computer_use.native.semantics import RELATIONS, field_value, followed_relations, role_name
-@@ -66,3 +67,3 @@ def _rendered_role(description, expected):
- 
--class TargetQuery(NativeGraph):
-+class TargetQuery(ReadAhead):
-     failure_target = "element path"
-@@ -355,2 +356,3 @@ class TargetQuery(NativeGraph):
-             stack = [(node, True) for node in reversed(candidates)]
-+            self.search = stack, visited, step, condition.get("role")
-             while stack:

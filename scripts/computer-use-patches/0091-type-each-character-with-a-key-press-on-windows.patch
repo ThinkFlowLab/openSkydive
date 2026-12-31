@@ -10,13 +10,13 @@ Default behaviour changed: yes. A page gets a keydown and a keyup (key "Unidenti
  Standard Windows, Windows Forms and WPF fields took the same text as before, with no extra characters.
  Ten characters take about 4 to 12 ms instead of 1 to 3 ms to send.
 Systems: Windows only (C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit sends a key press with each character.
 Test: tests/native/windows/WindowKeyboardTests.cs (CharactersComeWithAKey)
 
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index 9722a0d..2381d6b 100644
+index 11a5490..89a5b6c 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -100,6 +100,7 @@ namespace ComputerUse.Windows
@@ -137,10 +137,10 @@ index a334a7e..7cf1815 100644
      }
  }
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index c912e32..e73811b 100644
+index 8b17162..0ef9452 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-@@ -991,9 +991,20 @@ namespace ComputerUse.Windows
+@@ -1038,9 +1038,20 @@ namespace ComputerUse.Windows
                  // lifetime check last. A shared Scintilla view instead needs
                  // the current document check AFTER the two process queries.
                  if (!directEditor) validate();
@@ -163,7 +163,7 @@ index c912e32..e73811b 100644
                  if (!Native.Inside(root.Handle, recipient.Handle))
                      throw new Failure("stale_target", "the keyboard recipient left its window");
                  if (directEditor) validate();
-@@ -1006,7 +1017,8 @@ namespace ComputerUse.Windows
+@@ -1053,7 +1064,8 @@ namespace ComputerUse.Windows
                  bool up = message == 0x101 || message == 0x105;
                  if (document != null && !up) pair.CheckActivation();
                  int timeout = ready();
@@ -174,7 +174,7 @@ index c912e32..e73811b 100644
                      try
                      {
 diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
-index f9adca1..d03e885 100644
+index 11e9bfa..652f3d6 100644
 --- a/tests/native/windows/WindowKeyboardTests.cs
 +++ b/tests/native/windows/WindowKeyboardTests.cs
 @@ -116,6 +116,14 @@ namespace ComputerUse.Windows
@@ -200,7 +200,7 @@ index f9adca1..d03e885 100644
              probe.Dispatch("replace", "");
              probe.Expect(0xb1, 0x303);
              probe.fullSelection = false;
-@@ -522,6 +531,50 @@ namespace ComputerUse.Windows
+@@ -529,6 +538,50 @@ namespace ComputerUse.Windows
              probe.Expect();
          }
  
@@ -251,7 +251,7 @@ index f9adca1..d03e885 100644
          static void AssertProgress(Dictionary<string, object> result, string unit, int plan, int accepted,
                                     bool pending, string reason)
          {
-@@ -1016,6 +1069,8 @@ namespace ComputerUse.Windows
+@@ -1023,6 +1076,8 @@ namespace ComputerUse.Windows
          {
              messages.Clear();
              values.Clear();
@@ -260,7 +260,7 @@ index f9adca1..d03e885 100644
              queued.Clear();
              inspected = false;
              switched = changedOwner = false;
-@@ -1041,6 +1096,7 @@ namespace ComputerUse.Windows
+@@ -1048,6 +1103,7 @@ namespace ComputerUse.Windows
              var result = Wire.Obj();
              var contract = op.Contracts[(string)unit["id"]];
              appMessageLoopKey = contract.AppMessageLoopKey;
@@ -268,7 +268,7 @@ index f9adca1..d03e885 100644
              try { NativeWindowKeyboard.Execute(op, contract, request, result, new List<string>()); }
              catch (Failure error)
              {
-@@ -1048,15 +1104,18 @@ namespace ComputerUse.Windows
+@@ -1055,15 +1111,18 @@ namespace ComputerUse.Windows
                  Check(undelivered && refusal != null ||
                        rejectReservation && error.Code == "input_unavailable" && error.Message == "reservation failed" ||
                        cancel != null && error.Code == "cancelled" ||
@@ -288,7 +288,7 @@ index f9adca1..d03e885 100644
              if (activation == "cleanup") Check(op.Cleanup == "failed" && op.WorkerRetirementReason != null);
              if (revokeAfter >= 0) Check(op.InputTerminated);
              if (failOn != 0) Check(op.Dispatched && request.Effect);
-@@ -1128,6 +1187,22 @@ namespace ComputerUse.Windows
+@@ -1135,6 +1194,22 @@ namespace ComputerUse.Windows
              if (undelivered && message == 0x100) QueueModifiers.RequireDelivery(reserved.Modifiers, false);
              if (rejectQueue && queuedMessage) throw new DirectedNotSent("input_unavailable", "queue rejected DOWN");
              entering();

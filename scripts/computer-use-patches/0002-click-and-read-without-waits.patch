@@ -15,7 +15,7 @@ Default behaviour changed: no. Only explicit foreground preparation in a restric
 Systems: Python engine (all three) and the Windows C# helper. openSkydive passes click/read options on Windows
   (watch_click.QUICK_CLICK, watch_area.QUICK_CHECK) and App.press_key(..., observe="none") on macOS/Windows for
   its bridge-owned Instant fast path; the Authorizer refuses observe=/settle= in model and external driver code.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (scripts/computer-use.ref).
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (scripts/computer-use.ref).
 Upstream: issue/PR: TODO (to be offered upstream by the maintainer). The upstream version may also document both
   options in interface_adapter/mcp/instructions.py; that hunk is left out here, so that the model is not taught
   options openSkydive refuses from its code.
@@ -28,31 +28,66 @@ Checked on the previous driver (8f79c0b): Windows Server 2025, A100 (12-18): the
   app path, fast model: 151/min, 0 misses (47 before).
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index c641ac0..630e4f8 100644
+index 44ac552..bf61eec 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -33,10 +33,11 @@ from computer_use.interaction.agent.requests import (
-     UIPointer,
+@@ -35,11 +35,12 @@ from computer_use.interaction.agent.requests import (
  )
+ from computer_use.interaction.read.presentation.element_details import captured_state
  from computer_use.interaction.requests import ComputerInput
 +from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
  from computer_use.native.contracts import Intent
- from computer_use.protocol.captures import discard_visual_text
- from computer_use.protocol.primitives import nonempty
+ from computer_use.protocol.captures import capture_metadata, discard_visual_text
+ from computer_use.protocol.primitives import is_exact_type, nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
--from computer_use.session.capture_options import visual_text_scope
+-from computer_use.session.capture_options import visual_overflow, visual_text_scope
 +from computer_use.session.capture_options import settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
+ from computer_use.session.observation import LazyObservation, observation_document
  from computer_use.session.operations import operation
-@@ -242,14 +243,21 @@ class Computer:
+@@ -292,47 +293,21 @@ class Computer:
          return operation(lambda: self._controller.run(ObserveDesktop(view, full)))
  
      @synchronous
--    def click(self, options=None, *, at=None, target=None):
--        """Click a screen point, or on macOS and Windows expose the target window and click its point or element."""
+-    def show_window(self, *, window):
+-        """Bring this session's exact window forward on macOS or Windows without clicking its contents."""
+-        parameters.reference(window, "window reference")
+-        return self._global_input("showWindow", {"window": window})
+-
+-    @synchronous
+-    async def _frame_display(self, bounds):
+-        """Select a display without changing the active stream or reading another AX tree."""
+-        from .watch import _needs_frame_negotiation
+-
+-        transport = self._controller.transport
+-        if _needs_frame_negotiation(transport):
+-            await transport.connect()
+-        if "nativeFrameDisplayV1" not in transport.capabilities:
+-            return None
+-        params = {"action": "display"}
+-        if bounds:
+-            params["bounds"] = list(bounds)
+-        reply = await transport.request("frameStream", params, {"timeoutMs": 1000})
+-        return reply["display"]
 +    def click(self, options=None, *, at=None, target=None, observe="default"):
 +        """Click a screen point, or on macOS and Windows expose the target window and click its point or element.
-+
+ 
+-    @synchronous
+-    async def _watch_display(self, display, fps):
+-        from .watch import watch as start_watch
+-
+-        return await start_watch(self._controller, kind="desktop", display=display, fps=fps)
+-
+-    @synchronous
+-    async def watch(self, *, region=None, fps=60):
+-        """Start a desktop frame stream and return its latest-frame view."""
+-        from .watch import watch as start_watch
+-
+-        return await start_watch(self._controller, kind="desktop", region=region, fps=fps)
+-
+-    @synchronous
+-    def click(self, options=None, *, at=None, target=None):
+-        """Click a screen point, or on macOS and Windows expose the target window and click its point or element."""
 +        observe="none": no read is made after the click (by default one is: on Windows an image, captured after a
 +        rendering grace). For a caller that reads the window itself. Every check before the click is the same.
 +        """
@@ -61,15 +96,15 @@ index c641ac0..630e4f8 100644
 +        if observe not in ("default", "none"):
 +            raise local_failure('observe must be "default" or "none"')
          point = self._input_point(target if target is not None else at)
-         if isinstance(point, Target):
-             check_previewed_click(point)
 -        return self._global_input("click", parameters.click(options), (point,))
++        if isinstance(point, Target):
++            check_previewed_click(point)
 +        action = self._global_input("click", parameters.click(options), (point,))
 +        return action if observe == "default" else _with_postwrite_view(observe, action)
  
      @synchronous
      def scroll(self, direction, *, at=None, target=None, pages=1):
-@@ -312,6 +320,14 @@ class Computer:
+@@ -395,6 +370,14 @@ class Computer:
          return operation(lambda: self._controller.run(ComputerInput(Intent(intent, args, global_input=True), points)))
  
  
@@ -84,13 +119,17 @@ index c641ac0..630e4f8 100644
  class DragGesture:
      """One bounded global or window-directed left-button pair; observation remains available."""
  
-@@ -687,2 +703,3 @@ class App:
+@@ -829,6 +812,7 @@ class App:
+     @displayed_read
+     @synchronous
      async def read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
 +                   settle="default",
                     visual="never"):
-@@ -696,12 +713,18 @@ class App:
-         both-capture with or without OCR so MCP publishes a single image.
-         Image-only ``auto`` stays off-like (no tree was requested).
+         """Display and return the app or window observation, with optional visual references.
+ 
+@@ -842,12 +826,18 @@ class App:
+         Other platforms may probe the tree separately.
+         Image-only ``auto`` skips OCR because no tree was requested.
          ``visual="always"`` forces OCR.
 +        ``settle="none"`` (Windows): the capture does not first wait until 500 ms after this process's last input.
 +        For a caller that compares the picture by time with frames of its own. What is read and its checks stay.
@@ -110,7 +149,7 @@ index c641ac0..630e4f8 100644
  
      async def _read(self, *, view="tree", full=False, menu_path=None, allow_foreground=False, window=None,
                      visual="never"):
-@@ -710,6 +733,8 @@ class App:
+@@ -856,6 +846,8 @@ class App:
          parameters.view(view, full, menu_path)
          if allow_foreground is not True and allow_foreground is not False:
              raise local_failure("allow_foreground must be a boolean")
@@ -119,19 +158,30 @@ index c641ac0..630e4f8 100644
          if visual not in ("auto", "always", "never"):
              raise local_failure("visual must be auto, always, or never")
          if self._window_title is not None and menu_path is not None:
-@@ -966,5 +991,8 @@ class App:
--    def press_key(self, key, *, window=None):
+@@ -1151,16 +1143,13 @@ class App:
+ 
+     @_on_bound_app
+     @synchronous
+-    def press_key(self, key, *, window=None, at=None):
+-        """Send a key, optionally positioning inside a delivered image for a hover-sensitive canvas."""
 +    def press_key(self, key, *, window=None, observe="default"):
          _window(window)
 +        if observe not in ("default", "none"):
 +            raise local_failure('observe must be "default" or "none"')
          key = _key(key, self._controller)
+-        if at is not None:
+-            if isinstance(at, Target):
+-                return self._point_action(at, "key", {"key": key}, window=window)
+-            point = parameters.point(at)
+-            return operation(lambda: self._controller.run(UIPointer(self, "key", (point,), {"key": key}, window)))
 -        return operation(lambda: self._controller.run(UIKeyboard(self, "press_key", dict(key=key), window)))
 +        action = operation(lambda: self._controller.run(UIKeyboard(self, "press_key", dict(key=key), window)))
 +        return action if observe == "default" else _with_postwrite_view(observe, action)
  
+     @_on_bound_app
+     @on_session
 diff --git a/computer_use_engine/interaction/write/request/observation.py b/computer_use_engine/interaction/write/request/observation.py
-index 576bb54..c35754a 100644
+index a5487eb..77b2684 100644
 --- a/computer_use_engine/interaction/write/request/observation.py
 +++ b/computer_use_engine/interaction/write/request/observation.py
 @@ -5,6 +5,7 @@
@@ -141,8 +191,8 @@ index 576bb54..c35754a 100644
 +import contextvars
  import weakref
  from dataclasses import replace
- from typing import TYPE_CHECKING
-@@ -36,6 +37,11 @@ POSTWRITE_OBSERVATION_MS = env_milliseconds("COMPUTER_USE_POSTWRITE_OBSERVATION_
+ from functools import partial
+@@ -40,6 +41,11 @@ POSTWRITE_OBSERVATION_MS = env_milliseconds("COMPUTER_USE_POSTWRITE_OBSERVATION_
  WRITE_WITH_OBSERVATION_MS = 30000
  TARGET_OBSERVATION_ERRORS = frozenset({"stale_target", "observation_incomplete", "blocked_by_modal"})
  
@@ -154,7 +204,7 @@ index 576bb54..c35754a 100644
  if TYPE_CHECKING:
      from computer_use.interaction.controller import SessionController
      from computer_use.pipeline.core import Control, Step
-@@ -268,6 +274,10 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
+@@ -353,6 +359,10 @@ class WriteWithObservation(Node[ExecuteAction, ObservedAction]):
              getattr(instance, "directory", None) is None and getattr(instance, "anchor", None) is None
          ):
              return replace(outcome, observation_status="not_requested")
@@ -164,21 +214,27 @@ index 576bb54..c35754a 100644
 +            return replace(outcome, observation_status="not_requested")
          strict_window = getattr(owner, "_strict_window", False)
          related_owner = owner if strict_window else getattr(owner, "_app", owner)
-         view = "tree"
+         view = result_view(
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 620aecb..7095f13 100644
+index 5f0452f..5f0b014 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -51,4 +51,5 @@ from computer_use.native.queries import NativeNodeQuery, reading_write_result, r
+@@ -59,6 +59,7 @@ from computer_use.native.queries import (
  from computer_use.protocol.captures import capture_metadata
  from computer_use.protocol.primitives import utf16_length
  from computer_use.protocol.records import relation_end, relation_slots
 +from computer_use.session.capture_options import settle_requested
  from computer_use.session.capture_options import visual_text_requested
-@@ -1231,6 +1232,9 @@ class ConnectionPort:
+ from computer_use.session.operations import application_activity_scope, current_operation_budget
+ 
+@@ -1317,10 +1318,9 @@ class ConnectionPort:
              # OCR evidence is collected only for a read that asked for it. A
              # driver without this capability keeps its existing capture cost.
              parameters["visualText"] = True
+-            if "nativeVisualTextConfidence" in self.capabilities:
+-                parameters["visualTextConfidence"] = True
+-        elif kind == "window" and max_dimension <= 2048 and use_window_frames():
+-            parameters["windowFrame"] = new_ring_name()
 +        if not settle_requested() and "nativeCaptureSettleOptional" in self.capabilities:
 +            # Only a read that asked for it skips the wait for recent input to paint.
 +            parameters["settleInput"] = False
@@ -186,25 +242,32 @@ index 620aecb..7095f13 100644
              parameters["retainedCaptures"] = sorted(self.capture_references)
          if confirm_retained_window:
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index 20f0e7b..382eef0 100644
+index fcbe6ea..69cdc9a 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -341,6 +341,7 @@ _capture_request = obj(
+@@ -360,8 +360,7 @@ _capture_request = obj(
          maxDimension=number(integer=True, min=1, max=4096),
          retainedCaptures=array(identity).optional(),
          visualText=boolean().optional(),
+-        visualTextConfidence=boolean().optional(),
+-        pixelSource=boolean().optional(),
 +        settleInput=boolean().optional(),
          confirmRetainedWindow=boolean().optional(),
+         windowFrame=string().optional(),
      )
- )
 diff --git a/computer_use_engine/session/capture_options.py b/computer_use_engine/session/capture_options.py
-index ad36d11..b1a6291 100644
+index 63bf975..897093b 100644
 --- a/computer_use_engine/session/capture_options.py
 +++ b/computer_use_engine/session/capture_options.py
-@@ -30,3 +30,26 @@ def visual_text_scope(enabled: bool) -> Iterator[None]:
+@@ -73,6 +73,28 @@ def window_visual_text(tree):
+ 
+ 
  def visual_text_requested() -> bool:
-     """Whether the current observation asked captures to collect OCR evidence."""
-     return _visual_text.get()
+-    """Whether the current window capture asked for OCR evidence."""
+-    request = _request.get()
+-    return request is not None and request.enabled is True
++    """Whether the current observation asked captures to collect OCR evidence."""
++    return _visual_text.get()
 +
 +
 +_settle_input = ContextVar("computer_use_settle_input", default=True)
@@ -229,10 +292,10 @@ index ad36d11..b1a6291 100644
 +    """Whether the current observation's captures wait out recent input first (the default)."""
 +    return _settle_input.get()
 diff --git a/os_adapter/windows/Sources/Capture/NativeCapture.cs b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-index 5fc00ce..898b999 100644
+index 4bfb016..3d711d6 100644
 --- a/os_adapter/windows/Sources/Capture/NativeCapture.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-@@ -82,10 +82,13 @@ namespace ComputerUse.Windows
+@@ -110,10 +110,13 @@ namespace ComputerUse.Windows
              return Wire.Obj("name", NativeReadStore.Text(item.DisplayName), "selector", item.Application);
          }
  
@@ -321,15 +384,17 @@ index 01d59bb..ffe26ff 100644
  
      internal interface INativeReadEventBackend : IDisposable
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index a9a41b9..304867b 100644
+index 12ccc80..363689f 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -42,4 +42,5 @@ namespace ComputerUse.Windows
-                 return ReadCapabilities.Concat(writer == null ? new string[0] : writer.Capabilities)
-                     .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
+@@ -45,6 +45,7 @@ namespace ComputerUse.Windows
+                     .Concat(reader is INativeReadEventBackend
+                         ? new[] { "nativeReadEvents", "nativeReadChangePollV1" } : new string[0])
                      .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
 +                    .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional" })
                      .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText" })
+                     .Concat(new[] { "nativeFrameStreamV1", "nativeDesktopFrameQpcV1", "nativeFrameDisplayV1" })
+                     .Concat(launch == null ? new string[0] : new[] { "nativeLaunch", "nativeWindowsApplicationLookup",
 diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
 index c496861..d876b1c 100644
 --- a/tests/native/windows/HeldDragTests.cs

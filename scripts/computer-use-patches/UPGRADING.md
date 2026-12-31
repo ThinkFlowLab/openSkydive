@@ -52,7 +52,7 @@ Right after a release, so that the new driver has the longest time on `main` bef
 
 ## Is each patch still needed?
 
-Checked at `0f3daaae03bba12aac3d78c89679f51e3bdda9b2` (`develop`, 2026-12-28). Systems: where the change has an effect; every patch is applied on all three.
+Checked at `a3792d81441a9f7e5b05254331f6542312e37bdf` (`v0.2.0-beta.1`, 2026-12-31). Systems: where the change has an effect; every patch is applied on all three.
 Issue: the upstream issue that reports the problem.
 
 | Patch | Systems | Test that shows it | Verdict | Issue |
@@ -76,7 +76,6 @@ Issue: the upstream issue that reports the problem.
 | `0021-find-and-place-the-controls-of-gtk4-windows` | Linux | `test_linux_click_hit_geometry.py` | Keep: its tests fail without it | https://github.com/openJiuwen-ai/computer-use/issues/179 |
 | `0023-compare-the-name-again-when-a-search-ends` | all | `test_main_read_transport_compat.py` | Keep: 28 more tests fail without it | TODO |
 | `0025-open-a-folder-window-when-only-the-desktop-is-there-on-windows` | Windows | `test_compat_window_catalogue.py` | Keep: its tests fail without it | TODO |
-| `0026-handle-repeated-records-once-on-windows` | Windows | none (a speed change with the same output) | Unsure: develop did not change this file; measure again whether the time it saves still matters | TODO |
 | `0027-click-an-element-without-the-picture-after-it-on-windows` | Windows | `test_element_click_observe.py` | Keep: its tests fail without it | TODO |
 | `0030-ask-for-a-linux-window-in-one-go` | Linux | `test_linux_read_ahead.py` | Keep: its tests fail without it | TODO |
 | `0032-wait-for-the-answer-to-an-action-by-number` | Linux | `test_linux_click_continuation.py` | Keep: its tests fail without it | TODO |

@@ -10,16 +10,16 @@ What: on Linux the driver now says which apps have closed, as it does on macOS a
 Default behaviour changed: no; the driver reports closed apps only to a client that asks for them, and the bundled client
   asks at each computer.list_apps().
 Systems: Linux. The client's check of the answer (Python) is read on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit reports closed apps on Linux.
 Test: tests/unit_tests/test_linux_ended_apps.py
 
 diff --git a/computer_use_engine/protocol/directory.py b/computer_use_engine/protocol/directory.py
-index 98d3df7..b20939c 100644
+index 5c38266..e871d06 100644
 --- a/computer_use_engine/protocol/directory.py
 +++ b/computer_use_engine/protocol/directory.py
-@@ -226,12 +226,12 @@ def decode_directory(value):
+@@ -241,12 +241,12 @@ def decode_directory(value):
              raise ValueError("protocol: duplicate application lifetime")
          if "endedApplications" in result:
              ended = result["endedApplications"]
@@ -36,10 +36,10 @@ index 98d3df7..b20939c 100644
              if not valid_instances or len(set(ended)) != len(ended) or set(ended).intersection(identifiers):
                  raise ValueError("protocol: conflicting ended application lifetime")
 diff --git a/computer_use_engine/protocol/records.py b/computer_use_engine/protocol/records.py
-index 651f299..dbcedb0 100644
+index e2100e0..02a173c 100644
 --- a/computer_use_engine/protocol/records.py
 +++ b/computer_use_engine/protocol/records.py
-@@ -233,7 +233,8 @@ application hid its window, which app.reopen() shows again), "starting" (its
+@@ -235,7 +235,8 @@ application hid its window, which app.reopen() shows again), "starting" (its
  process started a moment ago and has no window yet) or "ended" (its last window
  was closed; it needs a new start). Absent when the driver cannot tell.
  endedApplications on an applications directory that asked for them: application
@@ -70,7 +70,7 @@ index bbd9165..ea27474 100644
      "effects": ("QUERY", "RESOURCE"),
      "borrows": ("ctx", "directory"),
 diff --git a/os_adapter/linux/src/computer_use_linux/read/pipeline.py b/os_adapter/linux/src/computer_use_linux/read/pipeline.py
-index bd7580c..d3ec326 100644
+index beb65ba..73d57e6 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/pipeline.py
 @@ -55,7 +55,10 @@ class NativeQueryPipeline:
@@ -86,10 +86,10 @@ index bd7580c..d3ec326 100644
                      result = collect_surfaces(scope, ctx, self.directory)
                  else:
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-index f68e6de..b5db660 100644
+index 3a20ade..179d776 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-@@ -42,6 +42,7 @@ CAPABILITIES = [
+@@ -43,6 +43,7 @@ CAPABILITIES = [
      "nativeOperations",
      "nativeDirectory",
      "nativeApplicationWindowSummary",
@@ -97,7 +97,7 @@ index f68e6de..b5db660 100644
      "nativeObservationV1",
      "nativeRelations",
      "nativeNodePages",
-@@ -110,8 +111,9 @@ def query(value):
+@@ -111,8 +112,9 @@ def query(value):
      require(isinstance(value, dict), "Invalid inspect query.")
      kind = value.get("kind")
      if kind == "applications":

@@ -5,22 +5,26 @@ Default behaviour changed: none. The desktop helper sets COMPUTER_USE_UNREAD_PAR
   identify a missing parent. The two model clients explicitly disable that detail.
   The graph, limits and unread list stay the same.
 Systems: Linux.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the driver identifies references outside the window in its partial reads.
 Test: tests/regression/test_linux_read_ahead.py checks window and element reads.
 
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
+index e5e32fb..5f0574d 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-@@ -8,4 +8,5 @@
+@@ -7,6 +7,7 @@ from __future__ import annotations
+ 
  import json
  import math
 +import os
  import time
  from collections import deque
-@@ -862,5 +863,8 @@
-         unread.difference_update(seen)
+ from typing import Any, NamedTuple
+@@ -882,7 +883,10 @@ class NativeFacts:
+         if partial_relations:
+             reasons.append(f"Partial relation data for {', '.join(sorted(partial_relations))}.")
          if unread:
 -            reasons.append("Related objects remain unread within this node/depth/time budget.")
 +            if os.environ.get("COMPUTER_USE_UNREAD_PARENT") == "1" and _only_parent_unread(root.ref, relations, unread):
@@ -29,7 +33,9 @@ diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_a
 +                reasons.append("Related objects remain unread within this node/depth/time budget.")
          if time.monotonic() >= self.until:
              reasons.append("Native collection time budget exhausted.")
-@@ -900,2 +904,15 @@
+         if len(relations) + len(properties) > 16384:
+@@ -920,3 +924,16 @@ class NativeFacts:
+             observed=stamp(start),
              relation=relation,
          )
 +
@@ -46,9 +52,11 @@ diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_a
 +                return False
 +    return True
 diff --git a/tests/regression/test_linux_read_ahead.py b/tests/regression/test_linux_read_ahead.py
+index 8fe4578..bcefae3 100644
 --- a/tests/regression/test_linux_read_ahead.py
 +++ b/tests/regression/test_linux_read_ahead.py
-@@ -798,2 +798,68 @@
+@@ -797,3 +797,69 @@ def test_an_application_that_does_not_say_whether_it_has_a_socket_is_not_waited_
+     assert [member for _, member, _ in desktop.asked] == ["GetApplicationBusAddress"]
      desktop.silent = False
      assert desktop.ask(driver)[1] and desktop.opened, "it was only busy: asked again at the next read"
 +

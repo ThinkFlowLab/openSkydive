@@ -14,17 +14,17 @@ Default behaviour changed: no, unless the host sets COMPUTER_USE_PRESTART_WORKER
   Windows). With it on, one idle Python worker stays between tasks. A driver with patch 0008 only ignores "worker".
   On Windows the value 1 now starts the Python worker only. On macOS and Linux the value 1 does what it did.
 Systems: the MCP session (interface_adapter/mcp), on all three. The bridge uses "worker" on Windows only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0009)
 Upstream: TODO (with patch 0008, whose prestart() it extends)
 Remove when: the pinned commit prestarts a worker after reset upstream without its native driver on Windows.
 Test: tests/unit_tests/test_prestart_python_worker.py; test_execution_session.py still covers patch 0008's prestart, now
   pinned to macOS and Linux behaviour.
 
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index adfe57d..33dfa86 100644
+index 1123e9a..ae6179e 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
-@@ -198,6 +198,9 @@ class ComputerUseServer:
+@@ -217,6 +217,9 @@ class ComputerUseServer:
          if os.environ.get(PRESTART_ENV) == "1":
              # The next task finds a clean worker, already connected, instead of starting one.
              self.session.prestart()
@@ -35,10 +35,10 @@ index adfe57d..33dfa86 100644
  
      async def close(self):
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 95f810f..d93ec8b 100644
+index 02d671d..6148b64 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -125,6 +125,7 @@ class ExecutionSession:
+@@ -153,6 +153,7 @@ class ExecutionSession:
          self._writer = self._reader = None
          self._closed = self._starting = False
          self._start_task = self._prestart = None
@@ -46,7 +46,7 @@ index 95f810f..d93ec8b 100644
          self._current_call = None
          self._current_scope = None
          self._activity_ends = {}
-@@ -221,6 +222,13 @@ class ExecutionSession:
+@@ -270,6 +271,13 @@ class ExecutionSession:
              return completed(execution_error("Native cleanup: pending. Code execution: not started."))
          if self._prestart is not None:
              return self._track(self._after_prestart(self._prestart, code, signal, title, on_progress, activity_scope))
@@ -58,9 +58,9 @@ index 95f810f..d93ec8b 100644
 +                resetting = self.reset("The prestarted worker no longer fits. Code execution: not started.")
 +                return self._track(self._after_reset(resetting, code, signal, title, on_progress, activity_scope))
          if self._pending is not None or self._starting:
-             return completed(execution_error("Another call is running. This call's code execution: not started."))
+             return completed(reject("Another call is running. This call's code execution: not started."))
          if signal is not None and signal.is_set():
-@@ -245,9 +253,23 @@ class ExecutionSession:
+@@ -305,9 +313,23 @@ class ExecutionSession:
          execution.add_done_callback(finished)
          return execution
  
@@ -85,7 +85,7 @@ index 95f810f..d93ec8b 100644
          The worker runs no task code. A later execution uses it exactly as it
          would use a worker it started itself; reset retires it the same way.
          """
-@@ -262,7 +284,9 @@ class ExecutionSession:
+@@ -322,7 +344,9 @@ class ExecutionSession:
              return None
          self._starting = True
          generation = self._generation
@@ -96,7 +96,7 @@ index 95f810f..d93ec8b 100644
          self._start_task = self._prestart = starting
  
          def finished(task):
-@@ -909,6 +933,7 @@ class ExecutionSession:
+@@ -1083,6 +1107,7 @@ class ExecutionSession:
              else None
          )
          self._select_preview(None)

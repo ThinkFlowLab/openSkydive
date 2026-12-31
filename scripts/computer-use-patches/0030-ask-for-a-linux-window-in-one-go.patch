@@ -30,7 +30,7 @@ Default behaviour changed: no. The same content is returned, sooner. Nothing is 
   0.5 s later than before, still within the 5 s of a read.
 Systems: Linux only (Python); applied on all three.
 Not covered: large Qt and GTK 3 applications (a small test window was measured); other versions of Qt.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit reads a Linux window without waiting for each reply.
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py b/os_adapter/linux/src/computer_use_linux/objects/accessibility_bus.py
@@ -55,7 +55,7 @@ index ccde653..0d3b9f0 100644
      """Fail before libatspi's fatal initialization on a missing/stale session bus.
  
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index 7ed4f41..5a52d0b 100644
+index c753450..f3f0e3e 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 @@ -9,11 +9,19 @@ composition and route choice are not part of this adapter.
@@ -78,7 +78,7 @@ index 7ed4f41..5a52d0b 100644
  
  class Space(NamedTuple):
      """How one window's provider places controls: its coordinate type and that type's origin on the screen."""
-@@ -37,6 +45,8 @@ class NativeAccessibility:
+@@ -39,6 +47,8 @@ class NativeAccessibility:
          self.ctx, self.dead = None, {}
          self._state, self._failure = "new", None
          self._initialized, self.listener, self._registered = False, None, []
@@ -87,7 +87,7 @@ index 7ed4f41..5a52d0b 100644
          # Toolkit containers can emit a later focus notification even when
          # their current FOCUSED state is false. Keep bounded candidates; the
          # input unit validates live state and scope instead of trusting order.
-@@ -122,6 +132,13 @@ class NativeAccessibility:
+@@ -124,6 +134,13 @@ class NativeAccessibility:
                  pass
          self._registered.clear()
          self.listener = None
@@ -101,7 +101,7 @@ index 7ed4f41..5a52d0b 100644
          if self._initialized:
              self._initialized = False
              self._a.exit()
-@@ -194,17 +211,140 @@ class NativeAccessibility:
+@@ -198,17 +215,140 @@ class NativeAccessibility:
          finally:
              self._check()
  
@@ -246,7 +246,7 @@ index 7ed4f41..5a52d0b 100644
              return states
          except self.glib.Error as error:
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-index 407b5d3..67f2ca2 100644
+index c58b958..48c841a 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 @@ -14,6 +14,7 @@ from typing import Any, NamedTuple
@@ -319,7 +319,7 @@ index 407b5d3..67f2ca2 100644
              if states is not None:
                  cache["states"] = states
          except (FieldUnavailable, Failure, self.ax.glib.Error) as error:
-@@ -709,6 +740,15 @@ class NativeFacts:
+@@ -712,6 +743,15 @@ class NativeFacts:
              )
  
      def collect(self, target, query, ctx):
@@ -335,7 +335,7 @@ index 407b5d3..67f2ca2 100644
          start = int(now())
          self.until = min(time.monotonic() + 5, ctx.deadline - 0.1)
          root = self.store.get(target["node"], target["surface"])
-@@ -744,6 +784,7 @@ class NativeFacts:
+@@ -748,6 +788,7 @@ class NativeFacts:
                      continue
                  node = self.store.get(ref, target["surface"])
                  seen.add(ref)

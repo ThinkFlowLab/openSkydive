@@ -5,14 +5,14 @@ What: on Linux, text for an element of Firefox or Thunderbird was reported as ac
   A replacement empties the field first: typed over a selection of several paragraphs, Gecko drops the first letter.
 Default behaviour changed: yes, on Linux, for text for an element of these programs.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0035-ask-about-the-mouse-only-when-it-is-needed-on-linux.patch.
 Remove when: Gecko before version 161 is no longer in use, or the pinned commit checks for it.
 Test: tests/regression/test_linux_text_for_gecko.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
-index 4a48258e..94f4202c 100644
+index 4a48258..94f4202 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/input_context/pipeline.py
 @@ -5,6 +5,7 @@
@@ -35,7 +35,7 @@ index 4a48258e..94f4202c 100644
              options = {} if selected is None else dict(selection=selected)
              result = collect_keyboard_contracts(scope, options, result, ctx, self.units.typed_text)
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py b/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py
-index 85b0684c..4d751a55 100644
+index 85b0684..4d751a5 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_text_codec.py
 @@ -9,11 +9,14 @@ boundary; optional toolkit metadata is not permission to edit an object.
@@ -70,7 +70,7 @@ index 85b0684c..4d751a55 100644
 +        return False
 +    return version is not None and int(version[0]) < FIRST_GECKO_THAT_TAKES_EDITS
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
-index 2e6cf124..54a3de5f 100644
+index 2e6cf12..54a3de5 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_typed_text.py
 @@ -17,6 +17,7 @@ from computer_use_linux.contracts.protocol import Failure, integer, require
@@ -93,7 +93,7 @@ index 2e6cf124..54a3de5f 100644
                          )
 diff --git a/tests/regression/test_linux_text_for_gecko.py b/tests/regression/test_linux_text_for_gecko.py
 new file mode 100644
-index 00000000..3400283e
+index 0000000..3400283
 --- /dev/null
 +++ b/tests/regression/test_linux_text_for_gecko.py
 @@ -0,0 +1,93 @@

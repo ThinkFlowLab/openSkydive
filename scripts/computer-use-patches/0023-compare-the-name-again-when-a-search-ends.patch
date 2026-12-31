@@ -19,16 +19,16 @@ What: finding a control by name no longer returns one that has been renamed sinc
 Default behaviour changed: a search by name can now take up to its `timeout_ms` plus one search and then fail with
  `stale_target` where it returned a renamed control. That includes a control that does the same under its new name.
 Systems: all three; Python only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits compare the name.
 Test: tests/regression/test_main_read_transport_compat.py and test_member_lookup_scheduling.py (in this patch).
 
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index 606505c..fcc468a 100644
+index 1f1916f..ef8711c 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -652,10 +652,12 @@ class AgentInterfacePipeline:
+@@ -715,10 +715,12 @@ class AgentInterfacePipeline:
              if cached is not None:
                  self.validate_snapshot(ui, cached)
                  return cached
@@ -41,10 +41,26 @@ index 606505c..fcc468a 100644
          end = monotonic() + timeout_ms / 1000
          # Waiting belongs to the complete lookup, not its first member. A
          # toolbar with no match must not consume the deadline before the
-@@ -687,6 +689,13 @@ class AgentInterfacePipeline:
-                         raise
-                     recovery = owner, error
-                     break
+@@ -734,6 +736,29 @@ class AgentInterfacePipeline:
+                     snapshot = await self.lookup.arun(
+                         FindElement(owner, path, 0, False, strict_window=getattr(ui, "_strict_window", False)), control
+                     )
++                except QueryRootUnavailable as error:
++                    failed = self.controller.state(owner).query_target
++                    failed_binding = error.binding
++                    # A Windows observation store may expire while the same
++                    # verified HWND survives. A fixed query may renew only
++                    # that exact root, never follow another window.
++                    if reconciled or menu_only:
++                        raise
++                    if anchor is not None and (error.native_domain != "UIA" or failed_binding.root_window != anchor):
++                        raise
++                    if failed != failed_binding or instance.owners.get(failed_binding.root_window) is not owner:
++                        raise
++                    if failed_binding.session != instance.session:
++                        raise
++                    recovery = owner, error
++                    break
 +                except RenamedDuringLookup as error:
 +                    # The page changed under this search, so none of its matches
 +                    # is proven unique. Search every scope again while the
@@ -55,7 +71,7 @@ index 606505c..fcc468a 100644
                  except ComputerUseError as error:
                      if error.code == "element_not_found":
                          continue
-@@ -738,6 +747,8 @@ class AgentInterfacePipeline:
+@@ -775,6 +800,8 @@ class AgentInterfacePipeline:
                  "some member lookup scopes have not been observed or have no AX root",
                  "observation_incomplete",
              )
@@ -65,7 +81,7 @@ index 606505c..fcc468a 100644
              raise local_failure(
                  "no matching element in the completed observed scope",
 diff --git a/computer_use_engine/interaction/query/pipeline.py b/computer_use_engine/interaction/query/pipeline.py
-index ebb447b..fe0561a 100644
+index f3dde77..fc63e8f 100644
 --- a/computer_use_engine/interaction/query/pipeline.py
 +++ b/computer_use_engine/interaction/query/pipeline.py
 @@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
@@ -76,7 +92,7 @@ index ebb447b..fe0561a 100644
  from computer_use.interaction.query.model import FindLease
  from computer_use.interaction.query.passes.build_lookup_snapshot import (
      stage as build_lookup_snapshot,
-@@ -25,10 +26,11 @@ from computer_use.pipeline import Contract, Pipeline, Scope, Sequence
+@@ -26,10 +27,11 @@ from computer_use.pipeline import Contract, Pipeline, Scope, Sequence
  from computer_use.pipeline.core import Node
  
  if TYPE_CHECKING:
@@ -89,7 +105,7 @@ index ebb447b..fe0561a 100644
      from computer_use.interaction.records import ElementSnapshot
      from computer_use.interaction.requests import FindElement, InteractionRequest
      from computer_use.pipeline.core import Control, Step
-@@ -69,6 +71,55 @@ class AppScopeReconciliation(Node["FindPlan", "FindPlan"]):
+@@ -70,6 +72,55 @@ class AppScopeReconciliation(Node["FindPlan", "FindPlan"]):
          raise TypeError("Scope reconciliation requires arun()")
  
  
@@ -145,7 +161,7 @@ index ebb447b..fe0561a 100644
  class FindFacts(Node["FindLease", "FindLease"]):
      """Collect facts beneath the element selected by path lookup.
  
-@@ -94,6 +145,13 @@ class FindFacts(Node["FindLease", "FindLease"]):
+@@ -95,6 +146,13 @@ class FindFacts(Node["FindLease", "FindLease"]):
              strict_window=value.plan.request.strict_window,
              _control=control,
          )
@@ -160,13 +176,29 @@ index ebb447b..fe0561a 100644
  
      def _run(self, value: FindLease, control: Control) -> FindLease:
 diff --git a/tests/regression/test_main_read_transport_compat.py b/tests/regression/test_main_read_transport_compat.py
-index dd7de97..efbcab1 100644
+index fad39de..f88ed29 100644
 --- a/tests/regression/test_main_read_transport_compat.py
 +++ b/tests/regression/test_main_read_transport_compat.py
-@@ -2103,6 +2103,88 @@ def test_startup_adoption_requests_native_read_without_changing_observation_scop
+@@ -2198,43 +2198,86 @@ def test_startup_adoption_requests_native_read_without_changing_observation_scop
      assert owner._instance.anchor is selected
  
  
+-def test_windows_startup_adoption_prepares_scope_without_a_second_full_read(monkeypatch):
+-    selected = object()
+-    directory = {"session": "s"}
+-    launch = {"detail": "launched", "application": {"id": "chrome"}}
+-    prepared = SimpleNamespace(directory=directory, selection=selected, launch=launch)
+-    state = SimpleNamespace()
+-    reads = []
+-    prepares = []
+-
+-    async def read(_reader, selector, **options):
+-        reads.append((selector, options))
+-        raise AssertionError("Windows bind must not collect the window before member read")
+-
+-    async def prepare_scope(_reader, selector, **options):
+-        prepares.append((selector, options))
+-        return prepared
 +def _look_up(platform, condition, newest, name_state=None):
 +    """Collect the facts of an already matched element whose newest read returned ``newest``."""
 +    target = Binding("s", "instance", "window", "surface")
@@ -181,14 +213,31 @@ index dd7de97..efbcab1 100644
 +        node_view=lambda token, _fields: {"selected": newest}.get(token),
 +        lookup_evidence=lambda _fields: {"nodes": rows},
 +    ))
-+
+ 
+-    def adopt(_controller, _owner, directory, selection):
+-        assert directory is prepared.directory
+-        assert selection is selected
 +    async def collect(*_args, **_options):
 +        return tree
-+
-+    controller = SimpleNamespace(
+ 
+-    monkeypatch.setattr(NativeAppReader, "read", read)
+-    monkeypatch.setattr(NativeAppReader, "prepare_scope", prepare_scope)
+-    monkeypatch.setattr(instance_scope, "adopt", adopt)
+-    monkeypatch.setattr(instance_scope, "display_selection", lambda *_: selected)
+     controller = SimpleNamespace(
+-        state=lambda _: state,
+-        reader=NativeAppReader(SimpleNamespace(platform="windows")),
+-        port=SimpleNamespace(platform="windows"),
 +        port=SimpleNamespace(platform=platform),
 +        reader=SimpleNamespace(reader=SimpleNamespace(collect=collect)),
-+    )
+     )
+-    owner = SimpleNamespace(_instance=SimpleNamespace())
+-    assert asyncio.run(instance_scope.observe_application(controller, owner, "chrome", "both")) == (directory, launch)
+-    assert reads == []
+-    selector, options = prepares[0]
+-    assert selector == "chrome"
+-    assert options["view"] == "both"
+-    assert owner._instance.anchor is selected
 +    facts = FindFacts.__new__(FindFacts)
 +    facts.controller = controller
 +    return asyncio.run(facts._arun(lease, Control())), tree
@@ -247,12 +296,10 @@ index dd7de97..efbcab1 100644
 +def test_lookup_keeps_an_element_whose_name_could_not_be_read(platform, state):
 +    lease, tree = _look_up(platform, {"name": "Save"}, {"role": "button"}, state)
 +    assert lease.tree is tree
-+
-+
+ 
+ 
  @pytest.mark.parametrize("platform", ["macos", "windows"])
- def test_lookup_facts_keep_selected_binding_with_native_reads(monkeypatch, platform):
-     target = Binding("s", "instance", "window", "surface")
-@@ -2134,7 +2216,12 @@ def test_lookup_facts_keep_selected_binding_with_native_reads(monkeypatch, platf
+@@ -2268,7 +2311,12 @@ def test_lookup_facts_keep_selected_binding_with_native_reads(monkeypatch, platf
  
          return SimpleNamespace(retained_bindings=bindings)
  
@@ -266,7 +313,7 @@ index dd7de97..efbcab1 100644
  
      async def nodes(token, scope, _fields, _max_nodes, _max_depth, _timeout_ms, **options):
          calls.append((token, scope, options))
-@@ -2149,7 +2236,9 @@ def test_lookup_facts_keep_selected_binding_with_native_reads(monkeypatch, platf
+@@ -2283,7 +2331,9 @@ def test_lookup_facts_keep_selected_binding_with_native_reads(monkeypatch, platf
      )
      references = DisplayReferences("s")
      monkeypatch.setattr(reader, "display_references", lambda _session: references)

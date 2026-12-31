@@ -13,282 +13,482 @@ What: on Windows, reading a window asks its application once for all of its elem
 Default behaviour changed: no.
 Limits: a page with several thousand elements takes longer than 800 ms and is read as before.
 Systems: Windows (native C#).
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0097)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0097)
 Upstream: TODO
 Remove when: the pinned commit reads a window's elements in one request.
 Test: tests/native/windows/TreeBudgetTests.cs for the time limits. The text of old and new reads of the same open windows
   is compared by hand; that needs a desktop.
 
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index d2948e5..86412f7 100644
+index e544ba3..eca4543 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -782,9 +782,12 @@ namespace ComputerUse.Windows
+@@ -990,7 +990,6 @@ namespace ComputerUse.Windows
+                                                      Request r)
          {
-             readonly NativeWindowRecord window;
-             readonly bool controlView;
--            internal ObservationAncestry(NativeWindowRecord value, bool controlView = false)
-+            readonly bool observed;
-+            // observed: for reading only, what the same read has already seen of the window is not asked again.
-+            internal ObservationAncestry(NativeWindowRecord value, bool controlView = false, bool observed = false)
+             r.Check();
+-            var parent = UiaClient.ParentWithHandle(source.Element);
+             // KeepRelated has just observed identity and window provenance.
+             // Consume that query result directly, without another identity
+             // roundtrip for every sibling sharing this parent.
+@@ -1012,7 +1011,7 @@ namespace ComputerUse.Windows
+             NativeObservationScope ownership;
+             try
              {
-                 window = value;
-+                this.observed = observed;
-                 this.controlView = controlView;
-             }
-             public string Identity(object element)
-@@ -793,7 +796,9 @@ namespace ComputerUse.Windows
-             }
-             public IntPtr Handle(object element)
-             {
--                return new IntPtr(((UiaElement)element).Current.NativeWindowHandle);
-+                var item = (UiaElement)element;
-+                return observed && item.InTree ? new IntPtr(item.ObservedWindowHandle())
-+                                               : new IntPtr(item.Current.NativeWindowHandle);
-             }
-             public bool Inside(IntPtr handle)
-             {
-@@ -804,7 +809,8 @@ namespace ComputerUse.Windows
-                 if (controlView)
-                     return UiaClient.Wrap(UiaClient.Call(() =>
-                         UiaClient.Current.ControlViewWalker.GetParentElement(((UiaElement)element).Native)));
--                return UiaClient.Parent((UiaElement)element);
-+                var item = (UiaElement)element;
-+                return observed && item.InTree && item.Above != null ? item.Above : UiaClient.Parent(item);
-             }
-             public bool Desktop(object element)
-             {
-@@ -1002,7 +1008,8 @@ namespace ComputerUse.Windows
-                             : Native.Inside(source.Window.Native.Handle, handle)
-                                 ? new NativeObservationScope(NativeOwnershipState.Confirmed,
-                                                              "Native HWND belongs to the selected window.")
--                                : ObserveScope(element, source.Window, r);
-+                                : NativeObservationOwnership.Read(
-+                                      element, new ObservationAncestry(source.Window, observed: true), r);
-             }
-             catch (Exception error)
-             {
-diff --git a/os_adapter/windows/Sources/Objects/NativeUiaClient.cs b/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
-index 235dad3..3db0859 100644
---- a/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
-+++ b/os_adapter/windows/Sources/Objects/NativeUiaClient.cs
-@@ -145,6 +145,8 @@ namespace ComputerUse.Windows
-         // The parent and its window handle in one provider visit.
-         internal static UiaElement ParentWithHandle(UiaElement e)
-         {
-+            if (e.InTree && e.Above != null)
-+                return e.Above;
-             var cache = Cache(new[] { AutomationElement.NativeWindowHandleProperty.Id });
-             var parent = Wrap(Call(() => Current.RawViewWalker.GetParentElementBuildCache(e.Native, cache)));
-             if (parent != null)
-@@ -268,8 +270,22 @@ namespace ComputerUse.Windows
-         }
-     }
- 
-+    // Marks the elements of one window that came in a single visit. It is live only for the read that asked for them:
-+    // input always asks the application again.
-+    internal sealed class UiaTree
-+    {
-+        internal bool Live = true;
-+    }
-+
-     internal sealed class UiaElement
-     {
-+        internal UiaTree Tree;
-+        internal UiaElement Above;
-+        internal bool Whole; // everything under it came along
-+        internal bool InTree
-+        {
-+            get { return Tree != null && Tree.Live; }
-+        }
-         internal readonly UIA.IUIAutomationElement Native;
-         internal NativeAccessibleReference Accessible;
-         internal UiaElement(UIA.IUIAutomationElement native)
+-                var handle = new IntPtr(element.ObservedWindowHandle());
++                var handle = observedHandle ?? new IntPtr(element.Current.NativeWindowHandle);
+                 r.Check();
+                 if (handle == IntPtr.Zero)
+                     ownership = NativeObservationScope.DeferredRelation;
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index d89ba91..27eab8f 100644
+index b0b5e14..197b7ad 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -100,6 +100,15 @@ namespace ComputerUse.Windows
-         readonly Dictionary<string, NativeNodeRecord> observedParents = new Dictionary<string, NativeNodeRecord>();
-         readonly NativeReadEvents events = new NativeReadEvents();
-         List<string> observationNotes;
-+        const int SlowTrees = 64;
-+        readonly Dictionary<string, string> slowTrees = new Dictionary<string, string>(); // surface: its title when its tree took too long
-+        static string Title(IntPtr window)
-+        {
-+            var text = new StringBuilder(512);
-+            Native.GetWindowText(window, text, text.Capacity);
-+            return text.ToString();
-+        }
-+        UiaTree tree;
-         readonly Action<string> trace;
-         internal NativeReadBackend(string session, Action<string> trace = null,
-                                    NativeReadStore retainedStore = null)
-@@ -1256,6 +1265,25 @@ namespace ComputerUse.Windows
-             cache = new NativeReadCache(fields.Concat(properties), Check,
-                                         message => NativeReadStore.Note(observationNotes, message),
-                                         RecordCachedFailure);
-+            if (rootPage == null && depthLimit > 1 && root.Element.Accessible == null)
-+            {
-+                double asked = Wire.Now;
-+                cache.Observing = tree = new UiaTree();
-+                string title = Title(root.Window.Native.Handle), slow;
-+                int budget = slowTrees.TryGetValue(root.Surface, out slow) && slow == title ? 0
-+                                                                                            : NativeTreeBudget.Ask(until - asked);
-+                if (budget != 0)
-+                {
-+                    if (slowTrees.Count >= SlowTrees)
-+                        slowTrees.Clear();
-+                    slowTrees[root.Surface] = title; // until it has answered
-+                    bool read = cache.ReadTree(root.Element, tree, budget, request.Check);
-+                    if (read)
-+                        slowTrees.Remove(root.Surface);
-+                    until = Math.Min(Math.Min(request.ObservationDeadline, request.Deadline),
-+                                     NativeTreeBudget.Until(until, asked, Wire.Now, read, query.ContainsKey("collectMs")));
-+                }
-+            }
-             if (rootPage != null)
-                 properties = new[] { pageProperty }.Concat(properties.Where(p => p != pageProperty)).ToArray();
-             var traversal = new NativeObservationTraversal(maximum, properties.Length);
-@@ -1826,6 +1854,20 @@ namespace ComputerUse.Windows
+@@ -304,14 +304,13 @@ namespace ComputerUse.Windows
+             return value;
          }
  
-         public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
-+        {
-+            tree = null;
-+            try
-+            {
-+                return Read(target, query, r);
-+            }
-+            finally
-+            {
-+                if (tree != null)
-+                    tree.Live = false;
-+            }
-+        }
+-        // As Get, with an absent property returned as NotSupported.
+-        object Observe(UiaElement e, int property)
+-        {
+-            Check();
+-            object value = cache == null ? e.GetCurrentPropertyValue(property, true) : cache.Observe(e, property);
+-            request.Check();
+-            return value;
+-        }
++        static readonly Dictionary<string, object> UnsupportedProperty =
++            Wire.Obj("state", "unsupported", "detail", "");
++        static readonly Dictionary<string, object> MissingPattern =
++            Wire.Obj("state", "unsupported", "detail", "UIA does not expose the required pattern");
++        const string NonWindowDetail = "native host scope is only requested for Window content boundaries";
++        static readonly Dictionary<string, object> NonWindowStatus =
++            Status(new NativeFieldUnavailable("unsupported", NonWindowDetail));
+ 
+         UiaClient.Pattern[] Patterns(UiaElement e)
+         {
+@@ -322,17 +321,6 @@ namespace ComputerUse.Windows
+         }
+         NativeReadText TextReader(NativeNodeRecord node, string field = null)
+         {
+-            NativeFieldUnavailable missing;
+-            var reader = TextReader(node, field, out missing);
+-            if (missing != null)
+-                throw missing;
+-            return reader;
+-        }
+-
+-        // The reader, or why this element has none for the field.
+-        NativeReadText TextReader(NativeNodeRecord node, string field, out NativeFieldUnavailable missing)
+-        {
+-            missing = null;
+             // Availability was captured with the node's properties. Avoid
+             // repeated cross-process GetCurrentPattern failures for every text
+             // field/relation on controls that do not expose TextPattern.
+@@ -349,12 +337,9 @@ namespace ComputerUse.Windows
+             bool nativeText = supported.Any(p => p.Id == TextPattern.Pattern.Id);
+             bool nativeTextChild = supported.Any(p => p.Id == (int)UIA.UIA_PatternIds.UIA_TextChildPatternId);
+             if (!nativeText && nativeTextChild && NativeReadTextChildSource.RequiresOwnTextPattern(field))
+-            {
+-                missing = new NativeFieldUnavailable(
++                throw new NativeFieldUnavailable(
+                     "unsupported",
+                     "TextChildPattern exposes this child's exact range, not its own TextPattern selection, visibility or position capabilities; container state was not substituted");
+-                return null;
+-            }
+             TextSourceResolution resolved;
+             if (!textReaders.TryGetValue(node.Id, out resolved))
+             {
+@@ -379,13 +364,10 @@ namespace ComputerUse.Windows
+                 textReaders[node.Id] = resolved;
+             }
+             if (resolved.Failure != null)
+-                missing = new NativeFieldUnavailable((string)resolved.Failure["state"], (string)resolved.Failure["detail"]);
++                throw new NativeFieldUnavailable((string)resolved.Failure["state"], (string)resolved.Failure["detail"]);
+             return resolved.Reader;
+         }
+ 
+-        // The value. A fact most elements lack comes back as the
+-        // NativeFieldUnavailable itself: a page has thousands of those, and
+-        // throwing each one costs far more than the read that found it.
+         object Field(NativeNodeRecord node, string name, int textLimit = NativeCapturedText.PreviewUnits + 1)
+         {
+             var e = node.Element;
+@@ -393,7 +375,7 @@ namespace ComputerUse.Windows
+             {
+                 if (new IntPtr(Convert.ToInt64(Get(e, AutomationElement.NativeWindowHandleProperty))) !=
+                     node.Window.Native.Handle)
+-                    return new NativeFieldUnavailable("absent", "not the selected native window root");
++                    throw new NativeFieldUnavailable("absent", "not the selected native window root");
+                 node.Window.Native.Validate();
+                 Native.RECT bounds;
+                 var origin = new Native.POINT();
+@@ -414,9 +396,9 @@ namespace ComputerUse.Windows
+             {
+                 // Window is a UIA role, not a top-level HWND contract. Resolve
+                 // the nearest native host without using title or process name.
+-                if (Get(e, AutomationElement.ControlTypeProperty) as ControlType != ControlType.Window)
+-                    return new NativeFieldUnavailable(
+-                        "unsupported", "native host scope is only requested for Window content boundaries");
++                object role = Get(e, AutomationElement.ControlTypeProperty);
++                if (NativeReadCache.ControlTypeId(role) != ControlType.Window.Id)
++                    throw new NativeFieldUnavailable("unsupported", NonWindowDetail);
+                 Check();
+                 node.Window.Native.Validate();
+                 IntPtr host = store.NativeHandle(e, request);
+@@ -443,35 +425,23 @@ namespace ComputerUse.Windows
+                     throw new NativeFieldUnavailable(
+                         "unsupported",
+                         "The observed object is outside the selected window; embedded-object relations are not expanded. Select its independent window to explore it.");
++                return TextReader(node, name).ObjectRanges(child => store.KeepRelated(child, node, request));
+             }
+-            NativeReadText reader = null;
+-            if (name.StartsWith("Text.", StringComparison.Ordinal) && name != "Text.CaretRange")
+-            {
+-                NativeFieldUnavailable missing;
+-                reader = TextReader(node, name, out missing);
+-                if (missing != null)
+-                    return missing;
+-            }
+-            if (name == "Text.ObjectRanges")
+-                return reader.ObjectRanges(child => store.KeepRelated(child, node, request));
+             if (name == "Text.LineRanges")
+-                return reader.LineRanges(request);
++                return TextReader(node, name).LineRanges(request);
+             if (name == "Text.CaretRange")
+             {
+                 if (!Patterns(e).Any(pattern => pattern.Id == 10024))
+-                    return new NativeFieldUnavailable("unsupported", "UIA does not expose TextPattern2");
++                    throw new NativeFieldUnavailable("unsupported", "UIA does not expose TextPattern2");
+                 return TextReader(node, name).CaretRange(focusedFields.Contains(name));
+             }
+ 
+             if (name.StartsWith("Text.", StringComparison.Ordinal))
+-                return reader.Field(name, textLimit);
+-            RequirePattern(e, name);
++                return TextReader(node, name).Field(name, textLimit);
+             if (name == "Value.Value")
+             {
+                 object password = Get(e, AutomationElement.IsPasswordProperty);
+-                if (password is bool && !(bool)password && cache != null)
+-                    password = cache.PasswordBeside(e, ValuePattern.ValueProperty);
+-                if (!(password is bool) || (bool)password)
++                if (ReferenceEquals(password, AutomationElement.NotSupported) || !(password is bool) || (bool)password)
+                     throw new NativeFieldUnavailable("unsupported",
+                                                      "protected or unknown-protection text is not captured");
+             }
+@@ -494,22 +464,9 @@ namespace ComputerUse.Windows
+             int id;
+             object value;
+             if (NativeReadSchema.Properties.TryGetValue(name, out property))
+-            {
+-                value = Observe(e, property.Id);
+-                if (ReferenceEquals(value, AutomationElement.NotSupported))
+-                    return new NativeFieldUnavailable("unsupported");
+-                // Read apart from the password state: ask once more after it.
+-                if (name == "Value.Value" && cache != null && !cache.ReadTogether(e) &&
+-                    cache.PasswordBeside(e, property) as bool? != false)
+-                    throw new NativeFieldUnavailable("unsupported",
+-                                                     "protected or unknown-protection text is not captured");
+-            }
++                value = name == "NativeWindowHandle" ? Get(e, property.Id) : Get(e, property);
+             else if (NativeReadSchema.ReadingProperties.TryGetValue(name, out id))
+-            {
+-                value = Observe(e, id);
+-                if (ReferenceEquals(value, AutomationElement.NotSupported))
+-                    return new NativeFieldUnavailable("unsupported");
+-            }
++                value = Get(e, id);
+             else
+                 throw new NativeFieldUnavailable("unsupported", "unknown UIA property");
+             if (ReferenceEquals(value, AutomationElement.NotSupported))
+@@ -1100,7 +1057,14 @@ namespace ComputerUse.Windows
+             internal NativeNodeRecord Node;
+             internal int Depth, ChargedBytes;
+             internal Dictionary<string, object> Values, Statuses, Result;
+-            internal bool EarlyRead, TextTimedOut, Primary;
++            internal bool EarlyRead, TextTimedOut;
 +
-+        object Read(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
++            internal int UpdateCharge(Func<object, string> encode)
++            {
++                int prior = ChargedBytes;
++                ChargedBytes = Encoding.UTF8.GetByteCount(encode(Result));
++                return ChargedBytes - prior;
++            }
+         }
+ 
+         internal static bool PrimaryTextCandidate(Dictionary<string, object> values, int depth)
+@@ -1154,25 +1118,17 @@ namespace ComputerUse.Windows
+                     "Foreground changed during passive UIA focus observation; no focused object was retained.");
+         }
+ 
+-        // Most fields of most nodes end in one of these: one record each.
+-        static readonly NativeRepeated PatternAbsent =
+-            new NativeRepeated("state", "unsupported", "detail", "UIA does not expose the required pattern");
+-        static readonly NativeRepeated OutsideLineHints =
+-            new NativeRepeated("state", "notProbed", "detail",
+-                               "Default line-hint scope: visible requested root, documents and focused objects.");
+-
+         void ReadFields(NodeRead row, IEnumerable<string> fields, NativeCapturedText.Budget budget)
+         {
+-            TextSourceResolution earlier;
+-            if (textReaders.TryGetValue(row.Node.Id, out earlier) && earlier.Reader != null)
+-                earlier.Reader.Recheck();
+             foreach (string field in fields)
+             {
+                 try
+                 {
+                     if (primaryFields.Contains(field) && !PrimaryTextCandidate(row.Values, row.Depth))
+                     {
+-                        row.Statuses[field] = OutsideLineHints;
++                        row.Statuses[field] = Wire.Obj(
++                            "state", "notProbed", "detail",
++                            "Default line-hint scope: visible requested root, documents and focused objects.");
+                         continue;
+                     }
+ 
+@@ -1182,14 +1138,22 @@ namespace ComputerUse.Windows
+                     if (NativeReadSchema.RequiredPatterns.TryGetValue(field, out requiredPattern) &&
+                         !Patterns(row.Node.Element).Any(pattern => pattern.Id == requiredPattern.Id))
+                     {
+-                        row.Statuses[field] = PatternAbsent;
++                        row.Statuses[field] = MissingPattern;
++                        continue;
++                    }
++                    TraceMember("field", row.Node.Id, field);
++                    // A prefetched non-window role already establishes the
++                    // exact unsupported result without throwing on every row.
++                    if (field == "Win32.WindowContentScope" && cache.KnownNonWindow(row.Node.Element))
++                    {
++                        Check();
++                        row.Statuses[field] = NonWindowStatus;
+                         continue;
+                     }
+                     object value = Field(row.Node, field, budget.RequestLimit);
+-                    var missing = value as NativeFieldUnavailable;
+-                    if (missing != null)
++                    if (ReferenceEquals(value, AutomationElement.NotSupported))
+                     {
+-                        Unread(row, field, missing);
++                        row.Statuses[field] = UnsupportedProperty;
+                         continue;
+                     }
+                     var caret = field == "Text.CaretRange" ? value as Dictionary<string, object> : null;
+@@ -1241,26 +1205,39 @@ namespace ComputerUse.Windows
+                 }
+                 catch (Exception error)
+                 {
+-                    Unread(row, field, error);
++                    var status = Status(error);
++                    TextSourceResolution resolution;
++                    if (field.StartsWith("Text.", StringComparison.Ordinal) &&
++                        textReaders.TryGetValue(row.Node.Id, out resolution) && resolution.Reader != null)
++                    {
++                        var reader = resolution.Reader;
++                        status["nativeReadSource"] = reader.Source;
++                        var references = RangeReferences(reader, field);
++                        if (references != null)
++                            status["nativeRanges"] = references;
++                    }
++
++                    row.Statuses[field] = status;
+                 }
+             }
+         }
+ 
+-        void Unread(NodeRead row, string field, Exception error)
++        void PrefetchWholeWindow(NativeReadCache cache, UiaElement root)
+         {
+-            var status = Status(error);
+-            TextSourceResolution resolution;
+-            if (field.StartsWith("Text.", StringComparison.Ordinal) &&
+-                textReaders.TryGetValue(row.Node.Id, out resolution) && resolution.Reader != null)
+-            {
+-                var reader = resolution.Reader;
+-                status["nativeReadSource"] = reader.Source;
+-                var references = RangeReferences(reader, field);
+-                if (references != null)
+-                    status["nativeRanges"] = references;
+-            }
++            double started = Wire.Now;
++            PrefetchWithinObservation(cache, root);
++            double remaining = Math.Min(request.ObservationDeadline, request.Deadline) - Wire.Now;
++            if (!cache.HasSubtree && NativeReadPrefetch.Retry(Wire.Now - started, remaining))
++                PrefetchWithinObservation(cache, root);
++        }
+ 
+-            row.Statuses[field] = status;
++        void PrefetchWithinObservation(NativeReadCache cache, UiaElement root)
++        {
++            int milliseconds = (int)(Math.Min(request.ObservationDeadline, request.Deadline) - Wire.Now);
++            if (milliseconds < UiaClient.MinimumTransactionMs)
++                return;
++            using (UiaClient.TransactionBudget(milliseconds))
++                cache.PrefetchSubtree(root);
+         }
+ 
+         object Nodes(Dictionary<string, object> target, Dictionary<string, object> query)
+@@ -1354,7 +1331,6 @@ namespace ComputerUse.Windows
+                         pending.Enqueue(Tuple.Create(id, 0));
+                     }
+             var deferred = new List<NodeRead>();
+-            int primaries = 0; // How many deferred rows are primary.
+             var ordinaryFields = fields.Where(f => !f.StartsWith("Text.", StringComparison.Ordinal)).ToArray();
+             var textFields = fields.Except(ordinaryFields).ToArray();
+             var ordinaryRelations = properties.Where(p => p != "Text.Children").ToArray();
+@@ -1368,9 +1344,12 @@ namespace ComputerUse.Windows
+             var nodes = new List<object>();
+             var edges = new List<object>();
+             var notes = observationNotes;
+-            int edgeBudget = 8000;
+-            var wire = new NativeWireMeter(8 * 1024 * 1024);
+-            Action<NodeRead, string[]> readEdges = (row, names) =>
++            int edgeBudget = 8000, wireBytes = 0;
++            Func<object, string> encode = Wire.Json;
++            if (foreground)
++                encode = new NativeObservationGraph.RowEncoder().Encode;
++            bool probeLeaves = foreground && ordinaryRelations.FirstOrDefault() == "RawViewChildren";
++            Action<NodeRead, string[], NativeRootProbe.Leaf> readEdges = (row, names, initial) =>
+             {
+                 foreach (string property in names)
+                 {
+@@ -1403,7 +1382,7 @@ namespace ComputerUse.Windows
+                     var children = edge["targets"] as string[] ?? Wire.Array(edge["targets"]).Cast<string>().ToArray();
+                     edgeBudget -= children.Length;
+                     edges.Add(edge);
+-                    wire.Add(edge);
++                    wireBytes += Encoding.UTF8.GetByteCount(encode(edge));
+                     foreach (string child in children)
+                     {
+                         bool expand = row.Depth < depthLimit &&
+@@ -1429,7 +1408,6 @@ namespace ComputerUse.Windows
+             var primaryText = textFields.Where(f => f == "Text.DocumentRange" || f == "Text.Source").ToArray();
+             Action<NodeRead, string[], bool> enrich = (row, names, relations) =>
+             {
+-                long before = wire.Before(row.Result);
+                 double saved = until;
+                 until = Math.Min(saved, Wire.Now + 350);
+                 try
+@@ -1469,28 +1447,26 @@ namespace ComputerUse.Windows
+                     until = saved;
+                 }
+ 
+-                wire.Changed(row.Result, before);
++                wireBytes += row.UpdateCharge(encode);
+             };
+             while (pending.Count > 0 && nodes.Count < maximum || deferred.Count > 0)
+             {
+-                if (wire.Full || Wire.Now >= until)
++                if (wireBytes >= 8 * 1024 * 1024 || Wire.Now >= until)
+                     break;
+                 if (pending.Count == 0 || nodes.Count >= maximum)
+                 {
+-                    var preferred = primaries == 0 ? null : deferred.FirstOrDefault(entry => entry.Primary);
++                    var preferred = deferred.FirstOrDefault(primaryCandidate);
+                     var row = preferred != null && priorityBurst < 2 ? preferred : deferred[0];
+                     deferred.Remove(row);
+-                    if (row.Primary)
+-                        primaries--;
+-                    priorityBurst = row.Primary ? priorityBurst + 1 : 0;
++                    priorityBurst = primaryCandidate(row) ? priorityBurst + 1 : 0;
+                     enrich(row, textFields, true);
+                     continue;
+                 }
+ 
+-                if (primaryText.Length != 0 && primaries != 0 && earlyTime < 600 && until - Wire.Now > 500 &&
++                if (primaryText.Length != 0 && earlyTime < 600 && until - Wire.Now > 500 &&
+                     (structureBatch >= 32 || Wire.Now - batchStarted >= 150))
+                 {
+-                    var candidate = deferred.Where(row => !row.EarlyRead && !row.TextTimedOut && row.Primary)
++                    var candidate = deferred.Where(row => !row.EarlyRead && !row.TextTimedOut && primaryCandidate(row))
+                                         .OrderBy(row => row.Values.ContainsKey("HasKeyboardFocus") &&
+                                                                 Equals(row.Values["HasKeyboardFocus"], true)
+                                                             ? 0
+@@ -1555,20 +1531,23 @@ namespace ComputerUse.Windows
+                 var values = new Dictionary<string, object>();
+                 var statuses = new Dictionary<string, object>();
+                 var rowRead = new NodeRead { Node = node, Depth = item.Item2, Values = values, Statuses = statuses };
+-                ReadFields(rowRead, ordinaryFields, textBudget);
+-                rowRead.Result = Wire.Obj("node", node.Id, "requestedFields", fields, "values", values, "fieldStatus",
+-                                          statuses, "actions", Actions(node.Element));
+-                nodes.Add(rowRead.Result);
+-                wire.Add(rowRead.Result);
+-                readEdges(rowRead, ordinaryRelations);
+-                if (textFields.Length != 0 || textRelations.Length != 0)
++                bool hasTextRange;
++                using (var initial = probeLeaves && node != root && !node.HadChildren && edgeBudget > 0
++                                         ? cache.ProbeLeaf(node.Element, rootProbe, request, until) : null)
+                 {
+-                    // Its facts are ordinary fields: read above, once.
+-                    rowRead.Primary = primaryCandidate(rowRead);
+-                    if (rowRead.Primary)
+-                        primaries++;
+-                    deferred.Add(rowRead);
++                    ReadFields(rowRead, ordinaryFields, textBudget);
++                    var actions = Actions(node.Element, out hasTextRange);
++                    rowRead.Result = Wire.Obj("node", node.Id, "requestedFields", fields, "values", values, "fieldStatus",
++                                              statuses, "actions", actions);
++                    nodes.Add(rowRead.Result);
++                    readEdges(rowRead, ordinaryRelations, initial);
+                 }
++                if (foreground && textRelations.Length == 0 &&
++                    !NativeReadPrefetch.ForegroundText(values, hasTextRange, node.HadChildren))
++                    rowRead.Result["requestedFields"] = ordinaryFields;
++                else if (textFields.Length != 0 || textRelations.Length != 0)
++                    deferred.Add(rowRead);
++                wireBytes += rowRead.UpdateCharge(encode);
+             }
+ 
+             if (nodes.Count == 0)
+@@ -1576,7 +1555,7 @@ namespace ComputerUse.Windows
+                     "observation_unavailable",
+                     "the shared preparation and collection budget expired before a root snapshot could be collected",
+                     "read the same restored target again; no content input was replayed");
+-            if (wire.Full || Wire.Now >= until)
++            if (wireBytes >= 8 * 1024 * 1024 || Wire.Now >= until)
+             {
+                 string state = Wire.Now >= until ? "timeout" : "partial";
+                 string detail =
+@@ -1584,12 +1563,11 @@ namespace ComputerUse.Windows
+                         ? "Bounded UIA collection time exhausted; remaining fields and relations are unread."
+                         : "Native collection wire budget exhausted; remaining fields and relations are unread.";
+                 NativeReadStore.Note(notes, detail);
+-                var unread = new NativeRepeated("state", state == "partial" ? "error" : state, "detail", detail);
+                 foreach (var row in deferred)
+                 {
+                     foreach (string field in textFields.Where(f => !row.Values.ContainsKey(f) &&
+                                                                    !row.Statuses.ContainsKey(f)))
+-                        row.Statuses[field] = unread;
++                        row.Statuses[field] = Wire.Obj("state", state == "partial" ? "error" : state, "detail", detail);
+                     foreach (string property in textRelations)
+                         edges.Add(Wire.Obj("source", row.Node.Id, "property", property, "targets", new string[0],
+                                            "certainty", "unknown", "state", "partial", "detail", detail));
+@@ -1883,6 +1861,9 @@ namespace ComputerUse.Windows
+                                   : owner == IntPtr.Zero ? "none"
+                                                          : "unknown",
+                                   "modal", modal, "nativeWindow", true, "accessibility", node != null);
++                if (query.ContainsKey("settleVisualInput") && Wire.Bool(query, "settleVisualInput") &&
++                    Native.DetachedDocumentFrame(entry.Native.Handle))
++                    row["detachedDocument"] = true;
+                 string role = NativeReadStore.ShellRole(entry.Native.Handle);
+                 if (role != null) row["shellRole"] = role;
+                 var menu = NativeRootProbe.MenuContent(entry.ObservedPopupRole,
+@@ -1931,7 +1912,6 @@ namespace ComputerUse.Windows
+         public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
          {
              request = r;
-             until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
-diff --git a/os_adapter/windows/Sources/Read/NativeReadCache.cs b/os_adapter/windows/Sources/Read/NativeReadCache.cs
-index c72610f..3f15edb 100644
---- a/os_adapter/windows/Sources/Read/NativeReadCache.cs
-+++ b/os_adapter/windows/Sources/Read/NativeReadCache.cs
-@@ -25,6 +25,8 @@ namespace ComputerUse.Windows
-         readonly Action<string, int, Exception> failedCachedRead;
-         readonly Dictionary<string, UiaElement> snapshots = new Dictionary<string, UiaElement>();
-         readonly HashSet<string> uncached = new HashSet<string>();
-+        internal UiaTree Observing; // the read whose elements may answer for their parents and handles
-+        readonly Dictionary<UiaElement, UiaElement> trees = new Dictionary<UiaElement, UiaElement>();
-         readonly Dictionary<string, UiaClient.Pattern[]> patterns = new Dictionary<string, UiaClient.Pattern[]>();
-         readonly NativeReadObjectKeys<UiaElement> keys;
-         string Key(UiaElement e)
-@@ -237,8 +239,79 @@ namespace ComputerUse.Windows
-             patterns[id] = result;
-             return result;
-         }
-+        // Everything under the root in one visit to its application, instead of several for each element. False when
-+        // the application does not answer in time or at all: each element is then asked as before. stopped throws only
-+        // when the whole request is over: a read that is out of time still gives what it has.
-+        internal bool ReadTree(UiaElement root, UiaTree tree, int milliseconds, Action stopped)
-+        {
-+            try
-+            {
-+                stopped();
-+                var cache = elementCache.Clone();
-+                cache.TreeScope = (UIA.TreeScope)7;
-+                UiaElement read;
-+                using (UiaClient.TransactionBudget(milliseconds))
-+                    read = root.Snapshot(cache);
-+                stopped();
-+                read.Tree = tree;
-+                read.Whole = true;
-+                read.HandleObserved = true;
-+                trees[root] = read;
-+                string id = Key(root);
-+                if (!snapshots.ContainsKey(id))
-+                    snapshots[id] = read;
-+                return true;
-+            }
-+            catch (Exception)
-+            {
-+                stopped();
-+                return false;
-+            }
-+        }
-+
-+        // An element that can hold others and shows none is asked for its first child as well.
-+        bool SurelyEmpty(UiaElement element)
-+        {
-+            object type = element.GetCachedPropertyValue(AutomationElement.ControlTypeProperty.Id, true, UnavailableArrayMember);
-+            var control = type as ControlType;
-+            return element.ObservedWindowHandle() == 0 &&
-+                   (control == ControlType.Text || control == ControlType.Button || control == ControlType.Image ||
-+                    control == ControlType.Hyperlink || control == ControlType.MenuItem || control == ControlType.Edit ||
-+                    control == ControlType.CheckBox || control == ControlType.RadioButton || control == ControlType.Separator ||
-+                    control == ControlType.ListItem || control == ControlType.TreeItem || control == ControlType.TabItem ||
-+                    control == ControlType.Thumb || control == ControlType.ScrollBar);
-+        }
-+
-+        NativeReadChildren TreeChildren(UiaElement parent)
-+        {
-+            UiaElement read;
-+            if (!trees.TryGetValue(parent, out read))
-+                read = parent;
-+            if (!read.InTree || !read.Whole)
-+                return null;
-+            try
-+            {
-+                var children = read.ReadCachedChildren(UnavailableArrayMember);
-+                check();
-+                if (children == null || children.Length == 0)
-+                    return SurelyEmpty(read) ? new NativeReadChildren(new UiaElement[0], true) : null;
-+                foreach (var child in children)
-+                    if (child != null)
-+                        child.Whole = true;
-+                return new NativeReadChildren(CachedChildren(parent, children), true);
-+            }
-+            catch (Exception)
-+            {
-+                check();
-+                return null;
-+            }
-+        }
-+
-         internal NativeReadChildren Children(UiaElement element)
-         {
-+            var known = TreeChildren(element);
-+            if (known != null)
-+                return known;
-             var route = NativeReadChildRoutes.Inspect(
-                 () =>
-                 {
-@@ -267,13 +340,13 @@ namespace ComputerUse.Windows
-                     note("UIA children cache unavailable; bounded RawViewWalker used: " + error.Message);
-                 });
-             if (route.UseSnapshot)
--                return new NativeReadChildren(CachedChildren(route.Cached), true);
-+                return new NativeReadChildren(CachedChildren(element, route.Cached), true);
-             if (route.ConflictingEmptyCache)
-                 note(
-                     "UIA cached children were empty but RawViewWalker exposed a child; the walker relation is sampled separately and cache completeness is unknown.");
-             return new NativeReadChildren(WalkChildren(route.First), false, route.ConflictingEmptyCache);
-         }
--        IEnumerable<UiaElement> CachedChildren(UiaElement[] children)
-+        IEnumerable<UiaElement> CachedChildren(UiaElement parent, UiaElement[] children)
-         {
-             for (int i = 0; i < children.Length; i++)
-             {
-@@ -285,6 +358,8 @@ namespace ComputerUse.Windows
-                 {
-                     // This request always asks for the handle as well.
-                     child.HandleObserved = true;
-+                    child.Tree = Observing;
-+                    child.Above = parent;
-                     string id = Key(child);
-                     if (!snapshots.ContainsKey(id))
-                         snapshots[id] = child;
+-            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
+             string kind = Wire.Str(query, "kind");
+             // Capture used to wait *after* the list of windows was frozen.
+             // Share that input timestamp with the directory so a late popup
+@@ -1942,7 +1922,7 @@ namespace ComputerUse.Windows
+                 Native.SettleRecentInput(r);
+                 SettleDocument(query, r);
+             }
+-            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + 2500));
++            until = Math.Min(r.ObservationDeadline, Math.Min(r.Deadline, Wire.Now + NativeQuerySchema.CollectMs(query)));
+             if (kind == "nodes" && Wire.Now >= until)
+                 throw new Failure("observation_unavailable",
+                                   "the observation budget ended before root collection",
 diff --git a/os_adapter/windows/Sources/Read/NativeTreeBudget.cs b/os_adapter/windows/Sources/Read/NativeTreeBudget.cs
 new file mode 100644
 index 0000000..113cae9
@@ -321,10 +521,10 @@ index 0000000..113cae9
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 88c62c0..14d0b1c 100644
+index 1203c2e..c256c98 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1678,6 +1678,7 @@ namespace ComputerUse.Windows
+@@ -1831,6 +1831,7 @@ namespace ComputerUse.Windows
              PreviewHandoff.Check(true);
              PreviewHandoff.Check(false, false);
              CheckEditProtocolIdentity();
@@ -333,10 +533,10 @@ index 88c62c0..14d0b1c 100644
              CheckInputSettle();
              CaptureSourceTests.Run();
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index 186ab04..ad40f33 100644
+index dfe26b8..42abdf8 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
-@@ -33,6 +33,7 @@
+@@ -34,6 +34,7 @@
      <Compile Include="$(NativeSources)/Contracts/**/*.cs" />
      <Compile Include="$(NativeSources)/Runtime/NativeWriteOperation.cs" />
      <Compile Include="$(NativeSources)/Read/NativeReadSubscription.cs" />

@@ -7,31 +7,31 @@ Default behaviour changed: yes. On Linux, a program that shows no window takes u
   9 s (3 s before, with the picture); openSkydive cuts its own opening before the model's first turn at 8 s.
 Not covered: a start-up picture that does not declare itself as one is still taken for the window.
 Systems: 1 is Linux only; 2 is in the shared part and only replaces the failure.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit waits for the window of a started program upstream.
 Test: tests/regression/test_linux_program_start.py
 
 diff --git a/computer_use_engine/interaction/read/views/pipeline.py b/computer_use_engine/interaction/read/views/pipeline.py
-index afc44e2a..28826d5b 100644
+index 59bf929..7d95d5a 100644
 --- a/computer_use_engine/interaction/read/views/pipeline.py
 +++ b/computer_use_engine/interaction/read/views/pipeline.py
-@@ -161,7 +161,12 @@ class InterfaceReadPipeline:
-             notes, terminal = await finish_window_transition(self.windows, ui, request, batch, source)
-             if terminal is not None:
-                 return terminal
--            displayed = displayed_members(batch)
-+            displayed = [
+@@ -341,7 +341,12 @@ class InterfaceReadPipeline:
+         notes, terminal = await finish_window_transition(self.windows, ui, request, batch, source)
+         if terminal is not None:
+             return terminal
+-        displayed = displayed_members(batch)
++        displayed = [
 +                (key, part) for key, part in displayed_members(batch)
 +                if controller.interfaces.windows.reference(
 +                    part.target.session, batch.scope.directory["application"], part.identity
 +                ) is not None
 +            ]
-             pixels = await window_images(controller, ui, request, batch, source, displayed)
+         pixels = await window_images(controller, ui, request, batch, source, displayed)
          document = render_members(
              controller, ui, request, batch, displayed, pixels, source.launch_receipt(first),
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_launch.py b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
-index 23718b6a..a37a73fd 100644
+index 23718b6..a37a73f 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_launch.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_launch.py
 @@ -48,6 +48,8 @@ def process_launched(pid, birth, filename):
@@ -94,10 +94,10 @@ index 23718b6a..a37a73fd 100644
              detail = str(error)
              error_code = (
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index dfac9062..bb39625b 100644
+index 93e3ccf..1abf3fa 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
-@@ -133,6 +133,21 @@ class X11:
+@@ -137,6 +137,21 @@ class X11:
              wm_class=tuple(wmclass) if isinstance(wmclass, (tuple, list)) else (),
          )
  
@@ -121,7 +121,7 @@ index dfac9062..bb39625b 100644
  
 diff --git a/tests/regression/test_linux_program_start.py b/tests/regression/test_linux_program_start.py
 new file mode 100644
-index 00000000..bf5e484c
+index 0000000..bf5e484
 --- /dev/null
 +++ b/tests/regression/test_linux_program_start.py
 @@ -0,0 +1,180 @@

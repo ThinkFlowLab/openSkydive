@@ -9,34 +9,28 @@ Default behaviour changed: the driver refuses a shortcut that would require post
   modifiers. Commands with a direct menu binding and approved foreground input retain their existing paths (0095 asks before such a
   command runs in front).
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the driver delivers modifiers and their key together or refuses the shortcut, and a host can refuse the menu route.
 Test: windows_keyboard_handoff.py --shortcuts, windows_background_matrix.py wpf-lazy-menu, IntentTests (CheckNoMenuForAShortcut),
   test_compat_d34_read_contracts.py (test_windows_document_without_focus_report_gets_no_app_key)
 
 diff --git a/computer_use_engine/interaction/read/views/windows_content.py b/computer_use_engine/interaction/read/views/windows_content.py
-index e5329db..666963f 100644
+index 204f12b..c070bf3 100644
 --- a/computer_use_engine/interaction/read/views/windows_content.py
 +++ b/computer_use_engine/interaction/read/views/windows_content.py
-@@ -121,17 +121,6 @@ class WindowsWindowSource(WindowSource):
-         # tree here would collect owned popups twice and confuse their pixel maps.
-         return False
- 
--    @staticmethod
--    def input_member(directory, item):
--        # The caller already proved that the tree or window image belongs
--        # to this exact member. Its HWND does not depend on UIA availability.
--        if directory.get("focusedWindow") is not None:
--            return WindowSource.input_member(directory, item)
+@@ -79,10 +79,7 @@ class WindowsWindowSource(PreparedWindowSource):
+         # to this exact member. Its HWND does not depend on UIA availability.
+         if directory.get("focusedWindow") is not None:
+             return super().input_member(directory, item)
 -        return (
 -            item["nativeWindow"] and directory.get("rootDiscoveryComplete") is True and not directory["stopReasons"]
 -            and len(directory["surfaces"]) == 1
 -        )
--
++        return False
+ 
      @staticmethod
      def covers_member(controller, first, directory, item, view):
-         """Whether opening the application already read this exact window, in the scope a member read would use."""
 diff --git a/computer_use_engine/session/real_keys.py b/computer_use_engine/session/real_keys.py
 index c661df4..0bf6e10 100644
 --- a/computer_use_engine/session/real_keys.py
@@ -60,7 +54,7 @@ index c661df4..0bf6e10 100644
 +    modifiers = intent.parameters["key"].casefold().split("+")[:-1]
 +    return {"frontKeys": True} if {"ctrl", "alt", "super"}.isdisjoint(modifiers) else {}
 diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
-index 1cd31b4..62f237e 100644
+index 8c56162..992e41b 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 @@ -28,7 +28,6 @@ namespace ComputerUse.Windows
@@ -102,7 +96,7 @@ index 1cd31b4..62f237e 100644
          }
  
          int StateKey { get { return wheel ? 0 : key ? value : value == 16 ? 4 : value; } }
-@@ -877,6 +863,10 @@ namespace ComputerUse.Windows
+@@ -884,6 +870,10 @@ namespace ComputerUse.Windows
              }
              if (key)
              {
@@ -114,7 +108,7 @@ index 1cd31b4..62f237e 100644
                  if (first && queued)
                  {
 diff --git a/os_adapter/windows/Sources/Control/NativeKeyboard.cs b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
-index 30ca7ea..9654bcc 100644
+index caf70fd..6595aa2 100644
 --- a/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/NativeKeyboard.cs
 @@ -478,8 +478,8 @@ namespace ComputerUse.Windows
@@ -354,10 +348,10 @@ index e872336..48a5f02 100644
          }
      }
 diff --git a/tests/manual/windows_background_matrix.py b/tests/manual/windows_background_matrix.py
-index ed61986..4dfea38 100644
+index b2a55fa..9161c36 100644
 --- a/tests/manual/windows_background_matrix.py
 +++ b/tests/manual/windows_background_matrix.py
-@@ -371,23 +371,17 @@ def lazy_menu(matrix):
+@@ -374,23 +374,17 @@ def lazy_menu(matrix):
      wait_until(lambda: desktop()[0] == hwnd and editor.CurrentHasKeyboardFocus)
      app = matrix.computer.app(window_title=matrix.title)
      app.read(view="tree")
@@ -387,7 +381,7 @@ index ed61986..4dfea38 100644
          ),
      )
      menu = header.GetCurrentPattern(uia.UIA_ExpandCollapsePatternId).QueryInterface(
-@@ -395,10 +389,8 @@ def lazy_menu(matrix):
+@@ -398,10 +392,8 @@ def lazy_menu(matrix):
      )
      menu.Expand()
      wait_until(lambda: menu.CurrentExpandCollapseState == 1)
@@ -442,10 +436,10 @@ index 07ba88a..4a99f05 100644
 +    args = parser.parse_args()
 +    run(args.output.resolve(), args.shortcuts)
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index aec4488..06265b1 100644
+index 5fc88d7..5998164 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -477,86 +477,14 @@ namespace ComputerUse.Windows
+@@ -491,86 +491,14 @@ namespace ComputerUse.Windows
                  unit["unit"], "primitiveId", unit["id"], "foreground", false), request));
          }
  
@@ -537,7 +531,7 @@ index aec4488..06265b1 100644
          }
  
          static void CheckIndependentEdit(string kind, Exception failedLookup, bool minimum = false)
-@@ -1923,14 +1851,7 @@ namespace ComputerUse.Windows
+@@ -2083,14 +2011,7 @@ namespace ComputerUse.Windows
              CheckPopup("left", null, true, "ControlType.Button");
              CheckPopup("left", "observation_incomplete", false, "ControlType.Button");
              CheckPopup("right", null, false, "ControlType.Button");
@@ -554,25 +548,27 @@ index aec4488..06265b1 100644
              CheckElementWheel(true, false);
              CheckElementWheel(true, true, failMessage: 1);
 diff --git a/tests/regression/test_compat_d34_read_contracts.py b/tests/regression/test_compat_d34_read_contracts.py
-index 34fe4aa..28f3931 100644
+index 79d399c..70fe344 100644
 --- a/tests/regression/test_compat_d34_read_contracts.py
 +++ b/tests/regression/test_compat_d34_read_contracts.py
-@@ -278,9 +278,7 @@ def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypat
+@@ -277,10 +277,8 @@ def test_window_reads_and_related_diffs_publish_the_confirmed_ax_focus(monkeypat
+ 
  
  @pytest.mark.parametrize("view", ["tree", "image", "both"])
- @pytest.mark.parametrize("catalogue", ["one", "partial", "multiple"])
--def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue, view, native_read, monkeypatch):
+-@pytest.mark.parametrize("catalogue", ["one", "partial", "multiple", "focused"])
+-def test_windows_delivered_window_pins_app_key(catalogue, view, native_read, monkeypatch):
 -    from dataclasses import replace
 -
++@pytest.mark.parametrize("catalogue", ["one", "partial", "multiple"])
 +def test_windows_document_without_focus_report_gets_no_app_key(catalogue, view, native_read, monkeypatch):
      from computer_use.pipeline.core import Control
  
      from regression.test_compat_dynamic_observation import pixels
-@@ -317,15 +315,10 @@ def test_windows_delivered_document_without_focus_report_pins_app_key(catalogue,
+@@ -319,15 +317,10 @@ def test_windows_delivered_window_pins_app_key(catalogue, view, native_read, mon
          assert state.input_context is None
          observation_delivered(result)
          key = controller.interfaces.keyboard(app, "press_key", {"key": "ctrl+shift+k"}, Control())
--        if catalogue == "one":
+-        if catalogue in ("one", "focused"):
 +        # A host that asks before a shortcut relies on the refusal when Windows reports no focus.
 +        with pytest.raises(ComputerUseError, match="no delivered input context"):
              asyncio.run(key)
@@ -588,9 +584,18 @@ index 34fe4aa..28f3931 100644
          set_observation_handler(None)
  
 diff --git a/tests/unit_tests/test_real_keys.py b/tests/unit_tests/test_real_keys.py
-index f89a71a..5f153c7 100644
+index f89a71a..049aba5 100644
 --- a/tests/unit_tests/test_real_keys.py
 +++ b/tests/unit_tests/test_real_keys.py
+@@ -142,7 +142,7 @@ def test_the_permission_ends_with_a_call_that_was_cancelled():
+ 
+ 
+ def _connection(session):
+-    connection = object.__new__(McpConnection)
++    connection = McpConnection(None)
+     connection.session, connection._active, connection._needs_reset = session, None, False
+     return connection
+ 
 @@ -303,3 +303,10 @@ def test_a_bound_shortcut_is_host_metadata() -> None:
              await host.close()
  

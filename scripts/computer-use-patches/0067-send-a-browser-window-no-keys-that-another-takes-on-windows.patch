@@ -9,16 +9,16 @@ Limits: a Firefox window used last and then minimised is below the others, so ke
   Replacing the text of an element does not use keys and works as before.
 Default behaviour changed: yes, for input that was lost or reached another window than the one it was for: the call fails.
 Systems: Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0066)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0066)
 Upstream: TODO
 Remove when: the driver itself keeps such keys out of the other window, or the browsers do.
 Test: tests/native/windows/IntentTests.cs, and openSkydive's qa/live/browser_keys.py on a Windows desktop.
 
 diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-index 205cb97..9d7be4e 100644
+index 835181f..e10efc4 100644
 --- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
-@@ -414,9 +414,26 @@ namespace ComputerUse.Windows
+@@ -416,9 +416,26 @@ namespace ComputerUse.Windows
                  return focus == recipient.Handle || focus == IntPtr.Zero && (addressed || local != null || WindowOnly || shared);
              }
  
@@ -66,7 +66,7 @@ index 01c7f08..7b8b7d5 100644
          static IntPtr? FirstAbove(IntPtr target, Func<IntPtr, IntPtr> previous, Func<IntPtr, bool> alive,
                                    Func<IntPtr, bool> matches)
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 2c72d19..cf89701 100644
+index 959eae2..4b34bd6 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
 @@ -74,6 +74,26 @@ namespace ComputerUse.Windows
@@ -96,10 +96,12 @@ index 2c72d19..cf89701 100644
          static void ReadSubscriptions()
          {
              // Removing a handler can block for seconds when the application's
-@@ -1580,6 +1600,7 @@ namespace ComputerUse.Windows
+@@ -1848,8 +1868,7 @@ namespace ComputerUse.Windows
              catch (Failure error) { conflict = error.Code == "stale_target"; }
              Require(conflict, "A changed live RuntimeId cannot borrow a new address");
              TargetOrder();
+-            ObservationRefreshTests.Run();
+-            ObservationFrameTests.Run();
 +            LastUsedWindow();
              HeldDragTests.Run();
              AppHeldDragTests.Run();

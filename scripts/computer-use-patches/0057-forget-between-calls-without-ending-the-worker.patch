@@ -12,16 +12,16 @@ What: a host can have the worker forget between calls, instead of ending it with
 Default behaviour changed: no; nothing is forgotten unless a host asks. openSkydive asks at the end of a task that ended as
   usual, and resets after a stop, a pause or a failure.
 Systems: the MCP client, session and worker (Python); used on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0056)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0056)
 Upstream: TODO
 Remove when: the pinned commit can drop a session's names without ending its worker.
 Test: tests/unit_tests/test_forget_between_calls.py
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 05c15bc..af8fca2 100644
+index 544eda1..cd8af32 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -220,6 +220,12 @@ class McpConnection:
+@@ -414,6 +414,12 @@ class McpConnection:
              agreed = arguments.pop("_agreed_paste")
              if name == "computer_use" and isinstance(agreed, str):
                  meta["computer-use-agreed-paste"] = agreed
@@ -35,10 +35,10 @@ index 05c15bc..af8fca2 100644
          self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
          try:
 diff --git a/computer_use_engine/client/execution.py b/computer_use_engine/client/execution.py
-index fe68adc..e7fee4a 100644
+index 8314dc0..75e8d0a 100644
 --- a/computer_use_engine/client/execution.py
 +++ b/computer_use_engine/client/execution.py
-@@ -220,6 +220,11 @@ class SessionExecutor:
+@@ -229,6 +229,11 @@ class SessionExecutor:
          if held is not None and held[1] == gesture_id:
              self._held_drags.pop(id(controller))
  
@@ -47,9 +47,9 @@ index fe68adc..e7fee4a 100644
 +        """Whether a script left a drag held for a later call."""
 +        return bool(self._held_drags)
 +
-     async def retire_held_drags(self):
-         """Release cancelled holds via the original bounded driver shutdown."""
-         async with self._resource_cleanup:
+     def register_foreground_return(self, queue):
+         self._foreground_returns[queue] = _cancellation.get()
+ 
 diff --git a/interface_adapter/mcp/between_calls.py b/interface_adapter/mcp/between_calls.py
 new file mode 100644
 index 0000000..a26d737
@@ -109,7 +109,7 @@ index 0000000..a26d737
 +    asked = FORGET.get()
 +    return {"forget": list(asked)} if asked else {}
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index a0de42c..c7c1ffc 100644
+index 13e621a..da138c9 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
 @@ -21,6 +21,7 @@ from collections import deque
@@ -120,17 +120,25 @@ index a0de42c..c7c1ffc 100644
  from . import leftover as _leftover
  from itertools import pairwise
  
-@@ -153,6 +154,8 @@ class Runtime:
+@@ -223,14 +224,8 @@ class Runtime:
              set_preview_handler(latest_preview_sink(preview))
          with execution_scope(self.executor):
              self.task_namespace = self.namespace()
+-        # Retain the host's original handle independently of later script assignments.
+-        self._list_windows = None
+-        if os.environ.get("COMPUTER_USE_REALTIME_WINDOW_CATALOGUE") == "1":
+-            computer = self.task_namespace["computer"]
+-            self._list_windows = computer.list_windows
+-            # The same numbers in a second Computer belong to a different namespace.
+-            # pylint: disable-next=protected-access
+-            self._catalogue_source = computer._controller
 +        self._objects_changed = False  # by a script that set an attribute: that outlives its names (between_calls.py)
 +        self._computer = self.task_namespace["computer"]  # its connection and numbers outlive a task's names (forget)
  
      @staticmethod
      def guard():
-@@ -1135,6 +1138,10 @@ class Runtime:
-             computer = Computer(app_provider=library)
+@@ -1592,6 +1587,10 @@ class Runtime:
+             computer = Computer(input_mode=self.input_mode)
          else:
              computer = self.computer_factory()
 +        return self.names(computer)
@@ -140,7 +148,7 @@ index a0de42c..c7c1ffc 100644
          namespace = dict(
              __name__="__computer_use__",
              __builtins__=self.script_builtins(),
-@@ -1145,6 +1152,29 @@ class Runtime:
+@@ -1602,6 +1601,29 @@ class Runtime:
          )
          return namespace
  
@@ -170,9 +178,9 @@ index a0de42c..c7c1ffc 100644
      async def prepare_native(self, timeout_ms=10000):
          """Connect this worker's native backend before any task code runs.
  
-@@ -1245,6 +1275,13 @@ class Runtime:
+@@ -1729,6 +1751,13 @@ class Runtime:
              result = dict(content=[dict(type="text", text="Execution runtime is closed.")], isError=True)
-             self.send(result)
+             self.send({**result, "executionId": message["executionId"]} if "executionId" in message else result)
              return result
 +        if message.get("code") is None and message.get("forget"):
 +            try:
@@ -184,7 +192,7 @@ index a0de42c..c7c1ffc 100644
          if message.get("code") is None and message.get("activityScope"):
              result = {"content": []}
              try:
-@@ -1268,6 +1305,7 @@ class Runtime:
+@@ -1751,6 +1780,7 @@ class Runtime:
              if self.task_namespace.get(name) is state:
                  self.task_namespace.pop(name)
          code, id_ = message["code"], message["executionId"]
@@ -193,18 +201,20 @@ index a0de42c..c7c1ffc 100644
              id=id_,
              active=True,
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index 6508f01..f8d8355 100644
+index b8d5c03..de28ef0 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
-@@ -27,6 +27,7 @@ from .instructions import CODE_DESCRIPTION, DESCRIPTION, EXPERIENCE_HINT, RESET_
+@@ -27,7 +27,8 @@ from .instructions import CODE_DESCRIPTION, EXPERIENCE_HINT, RESET_DESCRIPTION,
  from .preview import PreviewStream
  from .preview.resources import UI_MIME, UI_URI
  from .preview.resources import register as register_preview
+-from .session import ExecutionSession, clear_tree_baselines, unsent_script
 +from . import between_calls
- from .session import ExecutionSession
++from .session import ExecutionSession
  
  _input = obj(dict(title=string(min=1, max=200).optional(), code=string(min=1, max=65536)))
-@@ -126,6 +127,12 @@ class ComputerUseServer:
+ _empty = obj({})
+@@ -140,6 +141,12 @@ class ComputerUseServer:
                  raise ValueError("Unknown tool: " + name)
              context = self.server.request_context
              metadata = context.meta.model_dump() if context.meta is not None else {}
@@ -218,10 +228,10 @@ index 6508f01..f8d8355 100644
              scope = None
              if activity is not None:
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index bb7cf9c..0e09b72 100644
+index bdb8a61..53ffa35 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -17,6 +17,7 @@ from computer_use.native.preview import is_preview_event
+@@ -18,6 +18,7 @@ from computer_use.native.preview import is_preview_event
  from computer_use.session import agreed_paste, element_baseline
  from computer_use.session.operations import env_milliseconds
  
@@ -229,7 +239,7 @@ index bb7cf9c..0e09b72 100644
  from .diagnostics import Journal
  from .output import OutputBuffer, is_output
  from .worker_lifecycle import (
-@@ -253,6 +254,24 @@ class ExecutionSession:
+@@ -313,6 +314,24 @@ class ExecutionSession:
          execution.add_done_callback(finished)
          return execution
  
@@ -254,7 +264,7 @@ index bb7cf9c..0e09b72 100644
      def _worker_settings(self):
          """What a worker is started with (_start): its environment and the session's own choices."""
          return (
-@@ -476,6 +495,7 @@ class ExecutionSession:
+@@ -551,6 +570,7 @@ class ExecutionSession:
                          **({"activityScope": activity_scope} if activity_scope is not None else {}),
                          **element_baseline.message_fields(),
                          **agreed_paste.message_fields(),
@@ -264,7 +274,7 @@ index bb7cf9c..0e09b72 100644
                  await self._writer.drain()
 diff --git a/tests/unit_tests/test_forget_between_calls.py b/tests/unit_tests/test_forget_between_calls.py
 new file mode 100644
-index 0000000..d878f69
+index 0000000..c7db0ba
 --- /dev/null
 +++ b/tests/unit_tests/test_forget_between_calls.py
 @@ -0,0 +1,134 @@
@@ -392,7 +402,7 @@ index 0000000..d878f69
 +    host = ComputerUseServer()
 +    try:
 +        async with create_connected_server_and_client_session(host.server) as client:
-+            connection = object.__new__(McpConnection)
++            connection = McpConnection(None)
 +            connection.session = client
 +            assert not (await connection._invoke("computer_use", {"_forget": ["variables"]})).isError  # nothing ran yet
 +            await connection._invoke("computer_use", {"code": "secret = 1"})

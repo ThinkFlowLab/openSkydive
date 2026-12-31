@@ -12,17 +12,17 @@ Default behaviour changed: only the names listed for installed apps that are not
   and file name stay as aliases, so a selector that worked before still matches. Running apps are unchanged. No
   rule for any one app. Listing 105 installed apps took 14 ms instead of 6 ms (median of 7).
 Systems: macOS only (os_adapter/macos); applied on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0006)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0006)
 Upstream: TODO
 Remove when: the pinned commit lists installed apps by their localized names upstream.
 Test: os_adapter/macos/Tests/ApplicationCatalogLocalizedNameTests.swift (needs Xcode; its 7 tests also pass without it,
   compiled with a small stand-in for XCTest).
 
 diff --git a/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift b/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
-index 4cbcd07..64c665c 100644
+index fcb185d..2de8af8 100644
 --- a/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
 +++ b/os_adapter/macos/Sources/Windowing/ApplicationCatalog.swift
-@@ -28,7 +28,13 @@ enum ApplicationCatalog {
+@@ -29,7 +29,13 @@ enum ApplicationCatalog {
          let identifier: String?
          let aliases: [String]
  
@@ -37,7 +37,7 @@ index 4cbcd07..64c665c 100644
              self.id = id
              self.displayName = displayName
              self.isRunning = isRunning
-@@ -36,22 +42,17 @@ enum ApplicationCatalog {
+@@ -37,22 +43,17 @@ enum ApplicationCatalog {
              self.identifier = identifier
              // Keep the localized display name, but retain the bundle's other
              // declared names for selection. A name is not process identity.
@@ -66,7 +66,7 @@ index 4cbcd07..64c665c 100644
          }
  
          var json: [String: Any] { ["id": id, "displayName": displayName, "isRunning": isRunning] }
-@@ -64,10 +65,54 @@ enum ApplicationCatalog {
+@@ -65,10 +66,50 @@ enum ApplicationCatalog {
          }
      }
  
@@ -91,10 +91,6 @@ index 4cbcd07..64c665c 100644
 +        return nil
 +    }
 +
-+    private static func nonempty(_ values: String?...) -> String? {
-+        values.compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-+    }
-+
 +    /// Every declared name of an application bundle, the user's language first.
 +    static func names(_ bundle: Bundle, preferences: [String] = Locale.preferredLanguages) -> [String] {
 +        names(bundle, userLocalized: userLocalizedName(bundle, preferences: preferences))
@@ -113,7 +109,7 @@ index 4cbcd07..64c665c 100644
 +        }
 +    }
 +
-     private struct Candidate {
+     private struct Candidate: Sendable {
          let url: URL
          let identifier: String?
          let name: String
@@ -121,44 +117,61 @@ index 4cbcd07..64c665c 100644
          let regularUI: Bool?
      }
  
-@@ -140,7 +185,8 @@ enum ApplicationCatalog {
+@@ -152,19 +193,20 @@ enum ApplicationCatalog {
+         values.compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
      }
  
+-    private static func candidate(_ url: URL) -> Candidate? {
++    private static func candidate(_ url: URL, preferences: [String]) -> Candidate? {
+         guard let (canonical, bundle) = installedBundle(url) else { return nil }
++        let localized = userLocalizedName(bundle, preferences: preferences)
+         let name = nonempty(
+-            bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
++            localized, bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+             bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+             canonical.deletingPathExtension().lastPathComponent)!
+         return Candidate(url: canonical, identifier: nonempty(bundle.bundleIdentifier), name: name,
+-                         regularUI: declaredRegularUI(bundle))
++                         userLocalized: localized, regularUI: declaredRegularUI(bundle))
+     }
+ 
+     // Bound work between budget checks. Only independent file metadata is
+     // read by workers. Running instances and launch tickets stay on the owner.
+-    private static func installations(_ urls: [URL], continuing: () -> Bool) -> [String: Candidate] {
++    private static func installations(_ urls: [URL], preferences: [String], continuing: () -> Bool) -> [String: Candidate] {
+         let result = OSAllocatedUnfairLock(initialState: [String: Candidate]())
+         for start in stride(from: 0, to: urls.count, by: 64) {
+             guard continuing() else { break }
+@@ -173,7 +215,7 @@ enum ApplicationCatalog {
+             DispatchQueue.concurrentPerform(iterations: width) { index in
+                 var found = [Candidate]()
+                 for offset in stride(from: start + index, to: end, by: width) {
+-                    if let app = candidate(urls[offset]) { found.append(app) }
++                    if let app = candidate(urls[offset], preferences: preferences) { found.append(app) }
+                 }
+                 result.withLock { [found] items in
+                     for app in found { items[app.url.path] = app }
+@@ -185,7 +227,8 @@ enum ApplicationCatalog {
+ 
      static func list(
--        roots: [URL], running: [Running], path: URL? = nil, continuing: () -> Bool = { true }
-+        roots: [URL], running: [Running], path: URL? = nil, continuing: () -> Bool = { true },
+         roots: [URL], running: [Running], path: URL? = nil, runningHint: String? = nil,
+-        continuing: () -> Bool = { true }
++        continuing: () -> Bool = { true },
 +        preferences: [String] = Locale.preferredLanguages
      ) -> [Entry] {
          let exact = path?.standardizedFileURL.resolvingSymlinksInPath()
-         let running = running.filter { app in
-@@ -148,21 +194,21 @@ enum ApplicationCatalog {
-             return app.url?.standardizedFileURL.resolvingSymlinksInPath().path == exact.path
+         // Exact running instance/bundle IDs outrank installed entries in the SDK.
+@@ -207,7 +250,7 @@ enum ApplicationCatalog {
+         let candidates: [String: Candidate]
+         if candidatesByID.isEmpty {
+             let urls = exact.map { [$0] } ?? bundlePaths(roots: roots, continuing: continuing)
+-            candidates = installations(urls, continuing: continuing)
++            candidates = installations(urls, preferences: preferences, continuing: continuing)
+         } else {
+             candidates = [:]
          }
-         var candidates = [String: Candidate]()
--        func nonempty(_ values: String?...) -> String? {
--            values.compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
--        }
-         func add(_ url: URL) {
-             let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
-             guard canonical.pathExtension.lowercased() == "app" else { return }
-             let bundle = Bundle(url: canonical)
-             guard bundle?.executableURL != nil, candidates[canonical.path] == nil else { return }
-             let identifier = nonempty(bundle?.bundleIdentifier)
-+            let userLocalized = bundle.flatMap { userLocalizedName($0, preferences: preferences) }
-             let name = nonempty(
-+                userLocalized,
-                 bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
-                 bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String,
-                 canonical.deletingPathExtension().lastPathComponent)!
-             candidates[canonical.path] = Candidate(
--                url: canonical, identifier: identifier, name: name, regularUI: declaredRegularUI(bundle))
-+                url: canonical, identifier: identifier, name: name, userLocalized: userLocalized,
-+                regularUI: declaredRegularUI(bundle))
-         }
-         // Explicit paths may lie outside the standard enumeration roots.
-         for url in exact.map({ [$0] }) ?? installedURLs(roots: roots, continuing: continuing) {
-@@ -189,7 +235,8 @@ enum ApplicationCatalog {
-             let id = app.identifier.flatMap { pathsByIdentifier[$0]?.count == 1 ? $0 : nil } ?? app.url.path
+@@ -231,7 +274,8 @@ enum ApplicationCatalog {
+             } ?? app.url.path
              return (
                  entry: Entry(
 -                    id: id, displayName: app.name, isRunning: false, path: app.url.path, identifier: app.identifier),
@@ -168,10 +181,10 @@ index 4cbcd07..64c665c 100644
              )
          }
 diff --git a/os_adapter/macos/Sources/Windowing/ApplicationDiscovery.swift b/os_adapter/macos/Sources/Windowing/ApplicationDiscovery.swift
-index ee591b4..2a7ecea 100644
+index 7e345a4..55d1de7 100644
 --- a/os_adapter/macos/Sources/Windowing/ApplicationDiscovery.swift
 +++ b/os_adapter/macos/Sources/Windowing/ApplicationDiscovery.swift
-@@ -127,9 +127,8 @@ import AppKit
+@@ -154,9 +154,8 @@ import AppKit
          }
          for url in ApplicationCatalog.installedURLs(roots: applicationRoots) {
              guard let bundle = Bundle(url: url) else { continue }

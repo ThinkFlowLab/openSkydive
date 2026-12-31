@@ -21,14 +21,14 @@ Known limits: a queue that accepted the messages does not prove what the list di
  reported as not confirmed, as in 0045. The desktop itself was not clicked for this measurement.
 Default behaviour changed: yes, see What.
 Systems: Windows only (C#); applied on macOS too, where nothing builds it.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0048)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0048)
 Upstream: TODO
 Remove when: the pinned commit opens a covered desktop icon with Invoke.Invoke and with a double click.
 Test: tests/regression/test_windows_icon_view_open.py (Windows; both ways, with the driver's code), and
  tests/native/windows/DirectedInputTests.cs and ShellWindowTests.cs for which clicks and views do this.
 
 diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
-index a0768f9..2017e73 100644
+index 4af3138..8282a80 100644
 --- a/docs/windows-directed-input.md
 +++ b/docs/windows-directed-input.md
 @@ -123,6 +123,10 @@ stateDiagram-v2
@@ -43,7 +43,7 @@ index a0768f9..2017e73 100644
  
  鼠标消息及同步键表使用逻辑按钮。[异步按键查询](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate)使用物理按钮。定向路线在每次读取左右键的物理高位时按 `SM_SWAPBUTTON` 换算，保持同步键表、消息类型和坐标原样。SDK 不修改系统设置。中键和键盘按键无须换算。
 diff --git a/os_adapter/windows/Sources/Contracts/NativeObjectState.cs b/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
-index 03dc853..65720f4 100644
+index 818a450..1cc74d1 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeObjectState.cs
 @@ -9,7 +9,7 @@ namespace ComputerUse.Windows
@@ -56,7 +56,7 @@ index 03dc853..65720f4 100644
          internal bool NoMenuSurface;
          internal string TextValue;
 diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
-index 914d75e..32cac9a 100644
+index 69da486..ea8a176 100644
 --- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 +++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
 @@ -181,7 +181,9 @@ namespace ComputerUse.Windows
@@ -127,7 +127,7 @@ index 914d75e..32cac9a 100644
          bool SelectionOwnsPress()
          {
              if (key || value != 1) return false;
-@@ -940,6 +976,7 @@ namespace ComputerUse.Windows
+@@ -947,6 +983,7 @@ namespace ComputerUse.Windows
                  unacknowledged = !end;
              });
              pendingMouseUp = unacknowledged = false;
@@ -135,7 +135,7 @@ index 914d75e..32cac9a 100644
              if (first && PointerDelivery.ReleaseWithPress(down, held, queueBacked: QueuedButtons, prepared: localEntry || Borrowed,
                                                            foreground: front && Native.GetForegroundWindow() == root.Handle))
              {
-@@ -968,6 +1005,7 @@ namespace ComputerUse.Windows
+@@ -975,6 +1012,7 @@ namespace ComputerUse.Windows
          internal bool Released { get { return closed && releasedWithPress; } }
          internal Failure ReleaseFailure { get; private set; }
          bool releasedWithPress;
@@ -144,10 +144,10 @@ index 914d75e..32cac9a 100644
          // The window in front also gets moves at the position of the real
          // pointer, which stays where the person left it. If the thread reads
 diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
-index 81cc289..5b0becb 100644
+index 6235c5d..be84f8d 100644
 --- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
 +++ b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
-@@ -604,6 +604,8 @@ namespace ComputerUse.Windows
+@@ -651,6 +651,8 @@ namespace ComputerUse.Windows
              switch (action)
              {
              case "Invoke.Invoke":

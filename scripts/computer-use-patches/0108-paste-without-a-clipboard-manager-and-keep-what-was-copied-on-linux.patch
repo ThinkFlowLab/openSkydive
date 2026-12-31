@@ -22,13 +22,13 @@ Cost: one process of about 25 MB, and the size of the content, while the earlier
 Systems: Linux with X11.
 Needs: 0041-keep-pasted-text-until-the-control-has-it-on-linux.patch and
   0078-do-not-bring-back-the-old-clipboard-after-an-untaken-paste-on-linux.patch
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit keeps the clipboard without a manager upstream.
 Test: tests/regression/test_linux_keep_the_clipboard.py; most of it needs an X server and COMPUTER_USE_TEST_CLIPBOARD=1
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
-index e594ef85..65eb699b 100644
+index e594ef8..65eb699 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_clipboard.py
 @@ -17,6 +17,8 @@ import time
@@ -397,7 +397,7 @@ index e594ef85..65eb699b 100644
                  self.unwatch()
              except Exception as failure:
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_paste.py b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
-index efbe7c41..c9a16cf2 100644
+index efbe7c4..c9a16cf 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_paste.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_paste.py
 @@ -105,6 +105,18 @@ class NativePaste(NativeKeyboard):
@@ -435,7 +435,7 @@ index efbe7c41..c9a16cf2 100644
                  def send(clipboard_guard):
 diff --git a/os_adapter/linux/src/computer_use_linux/system/clipboard_holder.py b/os_adapter/linux/src/computer_use_linux/system/clipboard_holder.py
 new file mode 100644
-index 00000000..63d772e2
+index 0000000..63d772e
 --- /dev/null
 +++ b/os_adapter/linux/src/computer_use_linux/system/clipboard_holder.py
 @@ -0,0 +1,134 @@
@@ -575,7 +575,7 @@ index 00000000..63d772e2
 +            select.select([board.d.fileno()], [], [], IDLE_SECONDS)
 diff --git a/tests/regression/test_linux_keep_the_clipboard.py b/tests/regression/test_linux_keep_the_clipboard.py
 new file mode 100644
-index 00000000..b6855455
+index 0000000..b685545
 --- /dev/null
 +++ b/tests/regression/test_linux_keep_the_clipboard.py
 @@ -0,0 +1,763 @@
@@ -1343,7 +1343,7 @@ index 00000000..b6855455
 +    assert len(holders()) == (0 if newer else 1)
 +    assert desk.read() == ({"image/png": b"png"} if newer else {"UTF8_STRING": TEXT, "text/html": b"<b>x</b>"})
 diff --git a/tests/regression/test_linux_paste_into_a_terminal.py b/tests/regression/test_linux_paste_into_a_terminal.py
-index ffac1fa2..20e1a097 100644
+index ffac1fa..4178928 100644
 --- a/tests/regression/test_linux_paste_into_a_terminal.py
 +++ b/tests/regression/test_linux_paste_into_a_terminal.py
 @@ -69,7 +69,7 @@ def paste(linux, monkeypatch, text, *, role="terminal", focused="box", focused_r
@@ -1355,8 +1355,17 @@ index ffac1fa2..20e1a097 100644
      contract = {"unit": "clipboard_paste", "supported": True, "target": {"node": "box"}}
      intent = module.paste_intent({"kind": "paste", "parameters": {"text": text, **parameters}})
      operation = SimpleNamespace(contracts={"id": contract}, intent=intent, dispatched=False)
+@@ -222,7 +222,7 @@ def test_the_client_sends_the_text_as_request_metadata_and_never_as_an_argument(
+             sent.append((name, arguments, options))
+             return SimpleNamespace(isError=False)
+ 
+-    connection = object.__new__(McpConnection)
++    connection = McpConnection(None)
+     connection.session, connection._active, connection._needs_reset = Session(), None, False
+     call = {"title": "t", "code": "x"}
+     asyncio.run(connection._invoke("computer_use", {**call, "_agreed_paste": "a\nb"}))
 diff --git a/tests/regression/test_linux_paste_until_taken.py b/tests/regression/test_linux_paste_until_taken.py
-index 7a6108c6..c5d52da2 100644
+index 7a6108c..c5d52da 100644
 --- a/tests/regression/test_linux_paste_until_taken.py
 +++ b/tests/regression/test_linux_paste_until_taken.py
 @@ -345,7 +345,7 @@ def test_the_paste_listens_for_the_report_of_its_target(linux, monkeypatch, repo

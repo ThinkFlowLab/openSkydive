@@ -27,21 +27,57 @@ Not covered: an element found by name (matched just before), a Target passed to 
   an earlier call is compared with the latest delivered read of its number; a "judged" read that finished just before
   the host gave up waiting and cancelled the call still counts; the whole read counts, though a host may give its
   model a trimmed copy of it.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0006; also applies after 0007 and 0008
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0006; also applies after 0007 and 0008
   of claude/latency-on-main)
 Upstream: TODO
 Remove when: the pinned commit checks an element against its last delivered read upstream.
 Test: tests/unit_tests/test_element_baseline.py (fails on the pinned commit, passes with the patch).
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 1a54cfe..9313b2c 100644
+index bdee4cd..f85e6b8 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -201,7 +201,15 @@ class McpConnection:
-             if name == "computer_use" and capabilities.get("computer-use-activity-scope") == {"version": 1}:
-                 turn.session = self.session
-                 scope = {"id": turn.id}
--        metadata = {"meta": {"computer-use-activity-scope": scope}} if scope is not None else {}
+@@ -391,39 +391,20 @@ class McpConnection:
+             # Startup or the recovery reset may have outlived the host turn.
+             if turn.inactive:
+                 return turn.rejected_call()
+-            if script and turn.stopped:
+-                return turn.rejected_call(stopped=True)
+-            if name == "computer_use" and capabilities.get(_ACTIVITY_SCOPE) == {"version": 1}:
+-                meta = {_ACTIVITY_SCOPE: {"id": turn.id}}
+-        metadata = {"meta": meta} if meta is not None else {}
+-        # Decide under the connection lock. Other scripts may have run while
+-        # the route waited for the desktop or for a prior call to finish.
+-        pending = self._baseline_clear
+-        negotiated = capabilities.get("computer-use-observation-history") == {"version": 1}
+-        clear = script and pending is not None and negotiated
+-        if clear:
+-            metadata.setdefault("meta", {})["computer-use-clear-baselines"] = True
+-        session = self.session
+-        requests = self._requests if script or self._browser else None
+-
+-        async def send():
+-            # A lock, startup, recovery reset or task switch can outlive the model decision.
+-            if turn is not None and turn.inactive:
+-                return turn.rejected_call()
+-            if before_dispatch is not None and not before_dispatch():
+-                return CallToolResult(
+-                    isError=True,
+-                    _meta={"computer-use": {"scriptDispatched": False}},
+-                    content=[TextContent(type="text", text="Realtime request superseded. No tool input dispatched.")],
+-                )
+-            if turn is not None and meta is not None and _ACTIVITY_SCOPE in meta:
+-                turn.session = session
+-            # An eager task can reach the wire before create_task returns.
+-            if requests is not None:
+-                requests.task = asyncio.current_task()
+-            return await session.call_tool(name, arguments=arguments, **metadata)
+-
+-        self._active = asyncio.create_task(send())
++            capabilities = getattr(getattr(self.info, "capabilities", None), "experimental", None) or {}
++            if name == "computer_use" and capabilities.get("computer-use-activity-scope") == {"version": 1}:
++                turn.session = self.session
++                scope = {"id": turn.id}
 +        meta = {"computer-use-activity-scope": scope} if scope is not None else {}
 +        # A host's baseline mark (computer_use.session.element_baseline) goes as request metadata, never to the server
 +        # as an argument: the tool's schema takes none it does not list.
@@ -51,29 +87,46 @@ index 1a54cfe..9313b2c 100644
 +            if name == "computer_use" and mark in ("model", "judged"):
 +                meta["computer-use-baseline"] = mark
 +        metadata = {"meta": meta} if meta else {}
-         self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
++        self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
          try:
              result = await self._active
+             if clear and pending is self._baseline_clear and not result.isError:
 diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
-index 27e4853..e6cd05d 100644
+index a06c1d3..7fea647 100644
 --- a/computer_use_agent/toolkit.py
 +++ b/computer_use_agent/toolkit.py
-@@ -254,7 +254,9 @@ class ComputerUseToolkit:
+@@ -588,21 +588,11 @@ class ComputerUseToolkit:
                  },
              )
              return output
--        self.emit("tool_call", {"name": name, "arguments": inputs})
+-        output = await self._call_mcp(name, inputs, sample_gui=name == "computer_use", dispatch=dispatch)
+-        if watch and isinstance(output.data, dict):
+-            advisory = self.recovery.observe(code, execution_facts(output.data))
+-            if advisory:
+-                reason, guidance = advisory
+-                self.emit("desktop_recovery", {"reason": reason})
+-                output.data["content"] += "\n\n" + guidance
+-        return output
+-
+-    async def _call_mcp(self, name, inputs, *, sample_gui, dispatch=None):
+-        # Never send user-entered values, page contents or window images to observers in browser mode.
+-        arguments = {"kind": inputs.get("kind")} if self.config.browser else inputs
+-        self.emit("tool_call", {"name": name, "arguments": arguments})
+-        pause = self._pause if name in ("computer_use", BROWSER_TOOL) else None
+-        if pause is not None and not self.connection.turn_stopped:
 +        # A host's baseline mark is for the connection only (computer_use.session.element_baseline).
 +        shown = {key: value for key, value in inputs.items() if key != "_baseline"} if isinstance(inputs, dict) else inputs
 +        self.emit("tool_call", {"name": name, "arguments": shown})
-         pause = self._pause if name == "computer_use" else None
-         if pause is not None:
++        pause = self._pause if name == "computer_use" else None
++        if pause is not None:
              try:
+                 advisory = await pause.wait(self.emit)
+             except asyncio.CancelledError:
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 630e4f8..75fdb02 100644
+index bf61eec..f67c8e6 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -661,7 +661,10 @@ class App:
+@@ -771,7 +771,10 @@ class App:
                  if visual is not None:
                      return visual
                  raise
@@ -85,7 +138,7 @@ index 630e4f8..75fdb02 100644
  
          return resolve()
  
-@@ -1070,6 +1073,8 @@ class App:
+@@ -1228,6 +1231,8 @@ class App:
  
  
  class Element:
@@ -94,8 +147,8 @@ index 630e4f8..75fdb02 100644
      def __init__(self, controller=None, owner=None, snapshot=None, *, _internal=False):
          if not _internal:
              raise TypeError("Element requires an App element binding")
-@@ -1078,7 +1083,9 @@ class Element:
-         handle_created(self, dict(kind="Element", controller=controller, owner=owner, snapshot=snapshot, query=None))
+@@ -1252,7 +1257,9 @@ class Element:
+         return captured_state(observation_document(observation), self._snapshot["binding"])
  
      def _act(self, intent, args=None):
 -        return operation(lambda: self._controller.run(ActOnElement(self._owner, self._snapshot, intent, args or {})))
@@ -106,14 +159,14 @@ index 630e4f8..75fdb02 100644
      @property
      @on_session
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index 8bc7b8a..606505c 100644
+index 9734792..600abf0 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -905,6 +905,17 @@ class AgentInterfacePipeline:
-         return await self.write.arun(ExecuteAction(ui, intent, target), control)
+@@ -1000,7 +1000,18 @@ class AgentInterfacePipeline:
  
      async def act_element(
-+        self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
+         self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
+-        *, global_input=False, observe=True,
 +        *, global_input=False, by_number=False,
 +    ) -> ActionResult:
 +        """Act on an element; one given by number is first checked against what was last seen of it (element_baseline)."""
@@ -124,35 +177,38 @@ index 8bc7b8a..606505c 100644
 +        return await self._act_element(ui, snapshot, intent, parameters, control, global_input=global_input)
 +
 +    async def _act_element(
-         self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
-         *, global_input=False,
++        self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
++        *, global_input=False,
      ) -> ActionResult:
-@@ -1089,7 +1100,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
+         """Validate an element and dispatch direct or current-container input.
+ 
+@@ -1201,7 +1212,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
          if isinstance(request, ActOnElement):
              return await api.act_element(
                  owner, request.snapshot, request.intent, request.parameters, control,
--                global_input=request.global_input,
+-                global_input=request.global_input, observe=request.observe,
 +                global_input=request.global_input, by_number=request.by_number,
              )
          if isinstance(request, ReopenApplication):
              from computer_use.interaction.application_reopen import reopen_application
 diff --git a/computer_use_engine/interaction/agent/requests.py b/computer_use_engine/interaction/agent/requests.py
-index 57998b5..42677ef 100644
+index 8301cf9..0afa62a 100644
 --- a/computer_use_engine/interaction/agent/requests.py
 +++ b/computer_use_engine/interaction/agent/requests.py
-@@ -138,6 +138,7 @@ class ActOnElement:
+@@ -142,7 +142,7 @@ class ActOnElement:
      intent: str
      parameters: Record
      global_input: bool = False
+-    observe: bool = True
 +    by_number: bool = False  # given by its number (App.element(N)): checked against its baseline (element_baseline)
  
  
  @dataclass(frozen=True)
 diff --git a/computer_use_engine/interaction/controller.py b/computer_use_engine/interaction/controller.py
-index 2e970b7..4eadd21 100644
+index 9fc403f..b23497d 100644
 --- a/computer_use_engine/interaction/controller.py
 +++ b/computer_use_engine/interaction/controller.py
-@@ -28,6 +28,7 @@ from computer_use.native.transport import ConnectionPort
+@@ -32,6 +32,7 @@ from computer_use.native.transport import ConnectionPort
  from computer_use.pipeline import Control
  from computer_use.protocol.session import NATIVE_PROTOCOL_VERSION
  from computer_use.session.bindings import SessionBindings
@@ -160,7 +216,7 @@ index 2e970b7..4eadd21 100644
  from computer_use.session.desktop_store import DesktopImageAccess, DesktopStore
  from computer_use.session.events import observations_invalidated
  from computer_use.session.interfaces import WindowLifetime
-@@ -253,6 +254,7 @@ class SessionController:
+@@ -283,6 +284,7 @@ class SessionController:
          if include_public_pages:
              self.pages.remember(target, tree)
          self.bindings.remember(state, snapshots)
@@ -342,10 +398,10 @@ index 0000000..b12de0a
 +    role = identity.get("role") or "element"
 +    return f"{role} {identity['name']!r}" if identity.get("name") else f"{role} with no name"
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index 85d408e..ffafec0 100644
+index 4043997..cf2791c 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -1034,6 +1034,9 @@ class Runtime:
+@@ -1395,6 +1395,9 @@ class Runtime:
                  acknowledged.add(id(delivery))
          for state in run["deliveredObservations"]:
              observation_delivered(state)
@@ -355,10 +411,11 @@ index 85d408e..ffafec0 100644
          # Host-only failure metadata retains exact pending pixels for delivery feedback.
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
-@@ -1272,6 +1275,9 @@ class Runtime:
+@@ -1778,7 +1781,9 @@ class Runtime:
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
+-        self.executions[execution] = run
 +        from computer_use.session import element_baseline  # what this call's reads may set (openSkydive patch 0009)
 +
 +        element_baseline.run_started(message.get("baseline"))
@@ -366,40 +423,52 @@ index 85d408e..ffafec0 100644
              try:
                  if run["cancellation"].cancelled.is_set():
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index f191c40..9122326 100644
+index ec20a22..1123e9a 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
 @@ -16,6 +16,7 @@ from computer_use.diagnostics import SDK_VERSION
  from computer_use.native.preview import latest_preview_sink
- from computer_use.protocol.primitives import trim
+ from computer_use.protocol.primitives import is_exact_type, trim
  from computer_use.protocol.schema import obj, string
 +from computer_use.session import element_baseline
  
  from mcp import types
  from mcp.server.lowlevel import Server
-@@ -153,6 +154,7 @@ class ComputerUseServer:
-             if not trim(args["code"]):
-                 raise ValueError("code must not be blank")
-             session = self._execution_session(context)
+@@ -155,13 +156,11 @@ class ComputerUseServer:
+             arguments = dict(arguments)
+             if isinstance(arguments.get("title"), str):
+                 arguments["title"] = trim(arguments["title"])
+-            try:
+-                args = _input.parse(arguments)
+-                if not trim(args["code"]):
+-                    raise ValueError("code must not be blank")
+-                session = self._execution_session(context)
+-            except ValueError as error:
+-                return types.CallToolResult.model_validate(unsent_script(str(error)))
++            args = _input.parse(arguments)
++            if not trim(args["code"]):
++                raise ValueError("code must not be blank")
++            session = self._execution_session(context)
 +            element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
              progress_token = metadata.get("progressToken")
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index b17f648..0c36f07 100644
+index 487ba49..02d671d 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -14,6 +14,7 @@ from collections import deque
+@@ -15,7 +15,7 @@ from copy import deepcopy
  from computer_use.native import driver_exec
  from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
  from computer_use.native.preview import is_preview_event
+-from computer_use.protocol.primitives import is_exact_type
 +from computer_use.session import element_baseline
  from computer_use.session.operations import env_milliseconds
  
  from .diagnostics import Journal
-@@ -403,6 +404,7 @@ class ExecutionSession:
-                         code=code,
+@@ -525,6 +525,7 @@ class ExecutionSession:
                          executionId=id_,
+                         **({"clearBaselines": True} if clear_tree_baselines.get() else {}),
                          **({"activityScope": activity_scope} if activity_scope is not None else {}),
 +                        **element_baseline.message_fields(),
                      ),
@@ -407,7 +476,7 @@ index b17f648..0c36f07 100644
                  await self._writer.drain()
 diff --git a/tests/unit_tests/test_element_baseline.py b/tests/unit_tests/test_element_baseline.py
 new file mode 100644
-index 0000000..d39f1c1
+index 0000000..126440f
 --- /dev/null
 +++ b/tests/unit_tests/test_element_baseline.py
 @@ -0,0 +1,430 @@
@@ -737,7 +806,7 @@ index 0000000..d39f1c1
 +            sent.append((name, arguments, options))
 +            return SimpleNamespace(isError=False)
 +
-+    connection = object.__new__(Connection)
++    connection = Connection(None)
 +    connection.session, connection._active = Session(), None
 +    connection._needs_reset = False
 +    asyncio.run(connection._invoke("computer_use", {"title": "t", "code": "x", "_baseline": "model"}))

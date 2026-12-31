@@ -11,14 +11,14 @@ Needs: 0021, 0030, 0032, 0034 and 0080.
 Default behaviour changed: yes, the three commands work on Linux. The tool description still names macOS and Windows for
   close_window: another text stops the recorded demos.
 Systems: Linux; close_window on X11 only. Windows uses the same menu read and is not tried; macOS does not use the root.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit opens and reads such menus and closes a window on Linux.
 Tests: tests/regression/test_linux_explicit_actions.py, tests/regression/test_close_window.py,
   tests/regression/test_window_menu_discovery.py, tests/regression/background/test_linux_intent_contracts.py
 
 diff --git a/computer_use_engine/interaction/read/views/menus.py b/computer_use_engine/interaction/read/views/menus.py
-index 303c7c0d..5fdd268c 100644
+index 303c7c0..5fdd268 100644
 --- a/computer_use_engine/interaction/read/views/menus.py
 +++ b/computer_use_engine/interaction/read/views/menus.py
 @@ -155,7 +155,7 @@ class InterfaceMenuPipeline:
@@ -31,7 +31,7 @@ index 303c7c0d..5fdd268c 100644
                  menu = await controller.reader.menus.collect(
                      state.running.application, remaining, path=path, context=target,
 diff --git a/computer_use_engine/interaction/write/request/passes/resolve_window_close.py b/computer_use_engine/interaction/write/request/passes/resolve_window_close.py
-index 840812f4..1efc01d6 100644
+index 840812f..1efc01d 100644
 --- a/computer_use_engine/interaction/write/request/passes/resolve_window_close.py
 +++ b/computer_use_engine/interaction/write/request/passes/resolve_window_close.py
 @@ -52,7 +52,7 @@ def create(*, controller):
@@ -54,7 +54,7 @@ index 840812f4..1efc01d6 100644
              button = await close_control(native, lease.token, root, lease.remaining)
          bound = "nativeWindowCloseBinding" in native.capabilities
 diff --git a/os_adapter/linux/src/computer_use_linux/control/action/support.py b/os_adapter/linux/src/computer_use_linux/control/action/support.py
-index 990a81d3..eb26d03b 100644
+index 990a81d..eb26d03 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/action/support.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/action/support.py
 @@ -16,7 +16,7 @@ def equivalent_action(kind, role, names):
@@ -67,7 +67,7 @@ index 990a81d3..eb26d03b 100644
          order = ("click", "press", "toggle", "activate")
      elif role in buttons:
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_action.py b/os_adapter/linux/src/computer_use_linux/control/native_action.py
-index a2e68c4b..8bf4c211 100644
+index a2e68c4..8bf4c21 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_action.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_action.py
 @@ -11,6 +11,9 @@ from copy import deepcopy
@@ -133,12 +133,12 @@ index a2e68c4b..8bf4c211 100644
                  selected = dict(name=action["name"])
                  if "description" in action and "descriptionStatus" not in action:
 diff --git a/os_adapter/linux/src/computer_use_linux/runtime/native.py b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-index b5db660a..57b4cfad 100644
+index 179d776..c1f50b1 100644
 --- a/os_adapter/linux/src/computer_use_linux/runtime/native.py
 +++ b/os_adapter/linux/src/computer_use_linux/runtime/native.py
-@@ -215,7 +215,7 @@ class NativeExecution:
-             ["nativeCapture", "nativeCaptureKinds"] if getattr(backend.desktop, "can_capture", False) else []
-         )
+@@ -223,7 +223,7 @@ class NativeExecution:
+             backend.ax.read_events = ReadEvents(self.store.keys)
+             self.capabilities.append("nativeReadEvents")
          if getattr(backend.desktop, "session_type", None) == "x11":
 -            self.capabilities.append("nativeFocusIntentV1")
 +            self.capabilities += ["nativeFocusIntentV1", "nativeWindowClose"]
@@ -146,7 +146,7 @@ index b5db660a..57b4cfad 100644
              self.capabilities += [
                  "nativeGlobalInput",
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index dfac9062..b20aa1f1 100644
+index dfac906..b20aa1f 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
 @@ -331,6 +331,15 @@ class X11:
@@ -166,7 +166,7 @@ index dfac9062..b20aa1f1 100644
          self.validate(instance)
          if self.active() != instance.window.key or not self.focus_belongs(instance.window.key):
 diff --git a/tests/regression/background/test_linux_intent_contracts.py b/tests/regression/background/test_linux_intent_contracts.py
-index 85180c46..5a2708f5 100644
+index 85180c4..5a2708f 100644
 --- a/tests/regression/background/test_linux_intent_contracts.py
 +++ b/tests/regression/background/test_linux_intent_contracts.py
 @@ -53,9 +53,9 @@ def runtime(monkeypatch):
@@ -208,7 +208,7 @@ index 85180c46..5a2708f5 100644
      from computer_use_linux.contracts.protocol import Failure, Request
      from computer_use_linux.system.x11 import X11
 diff --git a/tests/regression/test_close_window.py b/tests/regression/test_close_window.py
-index d5586d01..4e19b6cb 100644
+index d5586d0..4e19b6c 100644
 --- a/tests/regression/test_close_window.py
 +++ b/tests/regression/test_close_window.py
 @@ -254,6 +254,22 @@ def test_windows_close_dispatches_once_to_exact_window_and_reports_observed_life
@@ -235,7 +235,7 @@ index d5586d01..4e19b6cb 100644
      controller, app = setup()
      scope = window_scope(controller, app, ref(app, "a"))
 diff --git a/tests/regression/test_linux_explicit_actions.py b/tests/regression/test_linux_explicit_actions.py
-index 86c29946..5c91745d 100644
+index 86c2994..5c91745 100644
 --- a/tests/regression/test_linux_explicit_actions.py
 +++ b/tests/regression/test_linux_explicit_actions.py
 @@ -166,8 +166,8 @@ def scene(native_modules):
@@ -295,7 +295,7 @@ index 86c29946..5c91745d 100644
 +def test_a_named_action_does_not_close_a_window(scene):
 +    assert scene.prepare("close window")[1] == []
 diff --git a/tests/regression/test_window_menu_discovery.py b/tests/regression/test_window_menu_discovery.py
-index 3249ab8e..9a671826 100644
+index 3249ab8..9a67182 100644
 --- a/tests/regression/test_window_menu_discovery.py
 +++ b/tests/regression/test_window_menu_discovery.py
 @@ -2,8 +2,14 @@

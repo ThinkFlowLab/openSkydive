@@ -31,7 +31,7 @@ Depends on: patch 0002 (the settle lines in NativeCapture.cs and beside them).
 Not covered: with the option, a page that never stops changing does not always take the whole 500 ms: one that changed
   every 20 ms was pictured after a median 328 ms in Edge. An application that shows its result more than 500 ms after
   the input is pictured too early, as before.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0009)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0009)
 Upstream: TODO
 Remove when: the pinned commit has such an option, or ends this wait on the application's own result.
 Test: tests/unit_tests/test_element_click_settle.py for the option, and CheckInputSettle in
@@ -39,15 +39,21 @@ Test: tests/unit_tests/test_element_click_settle.py for the option, and CheckInp
   Windows desktop.
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 75fdb02..95eb720 100644
+index 779a9a5..3fa9875 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -40,3 +40,3 @@ from computer_use.protocol.primitives import nonempty
+@@ -40,7 +40,7 @@ from computer_use.native.contracts import Intent
+ from computer_use.protocol.captures import capture_metadata, discard_visual_text
+ from computer_use.protocol.primitives import is_exact_type, nonempty
  from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
 -from computer_use.session.capture_options import settle_scope, visual_text_scope
 +from computer_use.session.capture_options import settle_reported_scope, settle_scope, visual_text_scope
  from computer_use.session.events import drag_result_completed
-@@ -330,2 +330,7 @@ async def _with_postwrite_view(view, action):
+ from computer_use.session.observation import LazyObservation, observation_document
+ from computer_use.session.operations import operation
+@@ -381,6 +381,11 @@ async def _with_postwrite_view(view, action):
+         POSTWRITE_VIEW.reset(token)
+ 
  
 +async def _with_reported_settle(action):
 +    with settle_reported_scope():
@@ -55,50 +61,105 @@ index 75fdb02..95eb720 100644
 +
 +
  class DragGesture:
-@@ -1121,4 +1126,13 @@ class Element:
+     """One bounded global or window-directed left-button pair; observation remains available."""
+ 
+@@ -1311,33 +1316,17 @@ class Element:
+         return operation(lambda: self._controller.run(ObserveText(self._owner, self._snapshot, cursor, length)))
+ 
      @synchronous
--    def click(self, options=None):
--        return self._act("click", parameters.click(options))
+-    def click(self, options=None, *, observe=True):
+-        """Click this element. Set observe=False only when verifying the outcome separately."""
+-        return self._click(parameters.click(options), observe)
 +    def click(self, options=None, *, settle="default"):
 +        """Click this element.
-+
+ 
+-    @synchronous
+-    def activate(self, *, observe=True, pointer_first=False):
+-        """Activate the original element once, without requiring a physical pointer event.
+-
+-        In macOS foreground mode a compatible driver prefers a directly offered AXPress.
+-        With pointer_first=True, prefer a mouse click and reserve AXPress for same-window
+-        coverage. Older drivers use the pointer. Verify the outcome separately for observe=False.
 +        ``settle="reported"`` (Windows): the picture after this click is taken once the window has reported a change
 +        and is quiet, not always 500 ms after the click. It can show a state on the way to the result, so it is for a
 +        caller that does not judge that picture.
-+        """
+         """
+-        from computer_use.interaction.global_input import foreground_enabled
+-
+-        if pointer_first is not True and pointer_first is not False:
+-            raise local_failure("pointer_first must be a boolean")
+-        options = parameters.click(None)
+-        capability = "nativePointerFirstActivationV1" if pointer_first else "nativeForegroundElementActivationV1"
+-        if foreground_enabled(self._controller) and capability in self._controller.transport.capabilities:
+-            options["preferPress"] = not pointer_first
+-        return self._click(options, observe)
+-
+-    def _click(self, options, observe):
+-        if observe is not True and observe is not False:
+-            raise local_failure("observe must be a boolean")
+-        request = ActOnElement(self._owner, self._snapshot, "click", options, observe=observe)
+-        return operation(lambda: self._controller.run(request))
 +        if settle not in ("default", "reported"):
 +            raise local_failure('settle must be "default" or "reported"')
 +        action = self._act("click", parameters.click(options))
 +        return action if settle == "default" else _with_reported_settle(action)
  
+     @synchronous
+     def scroll(self, direction, *, pages=1):
 diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index 7095f13..1ba59fc 100644
+index ad5c372..013bde0 100644
 --- a/computer_use_engine/native/transport.py
 +++ b/computer_use_engine/native/transport.py
-@@ -53,3 +53,3 @@ from computer_use.protocol.primitives import utf16_length
+@@ -59,7 +59,7 @@ from computer_use.native.queries import (
+ from computer_use.protocol.captures import capture_metadata
+ from computer_use.protocol.primitives import utf16_length
  from computer_use.protocol.records import relation_end, relation_slots
 -from computer_use.session.capture_options import settle_requested
 +from computer_use.session.capture_options import settle_reported_requested, settle_requested
  from computer_use.session.capture_options import visual_text_requested
-@@ -1237,2 +1237,5 @@ class ConnectionPort:
+ from computer_use.session.operations import application_activity_scope, current_operation_budget
+ 
+@@ -1328,6 +1328,9 @@ class ConnectionPort:
+         if not settle_requested() and "nativeCaptureSettleOptional" in self.capabilities:
+             # Only a read that asked for it skips the wait for recent input to paint.
              parameters["settleInput"] = False
 +        if settle_reported_requested() and "nativeCaptureSettleReported" in self.capabilities:
 +            # Only the picture after a click that asked for it may be taken before the whole wait is over.
 +            parameters["settleReported"] = True
          if "nativeCaptureRetention" in self.capabilities:
+             parameters["retainedCaptures"] = sorted(self.capture_references)
+         if confirm_retained_window:
 diff --git a/computer_use_engine/protocol/execution.py b/computer_use_engine/protocol/execution.py
-index 382eef0..0f0e92b 100644
+index d52cf81..328bd12 100644
 --- a/computer_use_engine/protocol/execution.py
 +++ b/computer_use_engine/protocol/execution.py
-@@ -344,2 +344,3 @@ _capture_request = obj(
+@@ -361,6 +361,7 @@ _capture_request = obj(
+         retainedCaptures=array(identity).optional(),
+         visualText=boolean().optional(),
          settleInput=boolean().optional(),
 +        settleReported=boolean().optional(),
          confirmRetainedWindow=boolean().optional(),
+         windowFrame=string().optional(),
+     )
 diff --git a/computer_use_engine/session/capture_options.py b/computer_use_engine/session/capture_options.py
-index b1a6291..b03ac66 100644
+index 897093b..fda0289 100644
 --- a/computer_use_engine/session/capture_options.py
 +++ b/computer_use_engine/session/capture_options.py
-@@ -55 +55,23 @@ def settle_requested() -> bool:
+@@ -73,8 +73,9 @@ def window_visual_text(tree):
+ 
+ 
+ def visual_text_requested() -> bool:
+-    """Whether the current observation asked captures to collect OCR evidence."""
+-    return _visual_text.get()
++    """Whether the current window capture asked for OCR evidence."""
++    request = _request.get()
++    return request is not None and request.enabled is True
+ 
+ 
+ _settle_input = ContextVar("computer_use_settle_input", default=True)
+@@ -98,3 +99,25 @@ def settle_scope(enabled: bool) -> Iterator[None]:
+ def settle_requested() -> bool:
+     """Whether the current observation's captures wait out recent input first (the default)."""
      return _settle_input.get()
 +
 +
@@ -123,10 +184,12 @@ index b1a6291..b03ac66 100644
 +    """Whether the current observation's captures may stop waiting on the window's own report."""
 +    return _settle_reported.get()
 diff --git a/os_adapter/windows/Sources/Capture/NativeCapture.cs b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-index 898b999..3356052 100644
+index 3d711d6..efa6dff 100644
 --- a/os_adapter/windows/Sources/Capture/NativeCapture.cs
 +++ b/os_adapter/windows/Sources/Capture/NativeCapture.cs
-@@ -84,4 +84,24 @@ namespace ComputerUse.Windows
+@@ -110,13 +110,34 @@ namespace ComputerUse.Windows
+             return Wire.Obj("name", NativeReadStore.Text(item.DisplayName), "selector", item.Application);
+         }
  
 +        // null: wait the whole grace.
 +        Func<double> WindowChanges(Dictionary<string, object> target, Request r)
@@ -152,18 +215,22 @@ index 898b999..3356052 100644
 -                              bool settle = true)
 +                              bool settle = true, bool reported = false)
          {
-@@ -89,4 +109,5 @@ namespace ComputerUse.Windows
+             Check(r);
              // settle=false: the caller asked this read not to wait for recent input to paint (settleInput: false).
 +            // reported=true: nobody judges this picture, so the wait may end on the window's own report (settleReported).
              if (settle)
 -                Native.SettleRecentInput(r);
 +                Native.SettleRecentInput(r, reported && kind == "window" ? WindowChanges(target, r) : null);
              Check(r);
+             double start = Wire.Now;
+             if (kind == "window")
 diff --git a/os_adapter/windows/Sources/Capture/Query/Model.cs b/os_adapter/windows/Sources/Capture/Query/Model.cs
 index 423c87b..606e988 100644
 --- a/os_adapter/windows/Sources/Capture/Query/Model.cs
 +++ b/os_adapter/windows/Sources/Capture/Query/Model.cs
-@@ -15,6 +15,8 @@ namespace ComputerUse.Windows
+@@ -13,10 +13,12 @@ namespace ComputerUse.Windows
+         internal readonly int Dimension;
+         internal readonly bool VisualText;
          internal readonly bool Settle;
 +        internal readonly bool Reported;
          internal NativeCaptureRequest(Dictionary<string, object> target, string kind, int dimension, bool visualText,
@@ -173,64 +240,99 @@ index 423c87b..606e988 100644
              Settle = settle;
 +            Reported = reported;
              Target = target;
+             Kind = kind;
+             Dimension = dimension;
 diff --git a/os_adapter/windows/Sources/Capture/Query/Passes/CollectPixelsPass.cs b/os_adapter/windows/Sources/Capture/Query/Passes/CollectPixelsPass.cs
 index aeef8d8..38d0806 100644
 --- a/os_adapter/windows/Sources/Capture/Query/Passes/CollectPixelsPass.cs
 +++ b/os_adapter/windows/Sources/Capture/Query/Passes/CollectPixelsPass.cs
-@@ -16,3 +16,4 @@ namespace ComputerUse.Windows
+@@ -14,7 +14,8 @@ namespace ComputerUse.Windows
+         internal const string Effects = "QUERY/RESOURCE";
+         internal static object Run(NativeCaptureRequest value, Request r, INativeCaptureBackend capture)
          {
 -            var result = capture.Capture(value.Target, value.Kind, value.Dimension, value.VisualText, r, value.Settle);
 +            var result = capture.Capture(value.Target, value.Kind, value.Dimension, value.VisualText, r, value.Settle,
 +                                         value.Reported);
              r.Check();
+             return result;
+         }
 diff --git a/os_adapter/windows/Sources/Capture/Query/Passes/ResolveCaptureScopePass.cs b/os_adapter/windows/Sources/Capture/Query/Passes/ResolveCaptureScopePass.cs
 index 7a87c0e..e2c808f 100644
 --- a/os_adapter/windows/Sources/Capture/Query/Passes/ResolveCaptureScopePass.cs
 +++ b/os_adapter/windows/Sources/Capture/Query/Passes/ResolveCaptureScopePass.cs
-@@ -16,3 +16,3 @@ namespace ComputerUse.Windows
+@@ -14,13 +14,14 @@ namespace ComputerUse.Windows
+         internal const string Effects = "PURE";
+         internal static NativeCaptureRequest Run(Dictionary<string, object> p, Func<object, Dictionary<string, object>> binding, NativeOperationView state)
          {
 -            Wire.Keys(p, "operation,target,kind,maxDimension", "visualText,settleInput");
 +            Wire.Keys(p, "operation,target,kind,maxDimension", "visualText,settleInput,settleReported");
              string id = Wire.Str(p, "operation");
-@@ -23,2 +23,3 @@ namespace ComputerUse.Windows
+             var target = binding(p["target"]);
+             string kind = Wire.Str(p, "kind");
+             int dimension = (int)Wire.Num(p, "maxDimension", 1, 4096, true);
+             bool visualText = p.ContainsKey("visualText") && Wire.Bool(p, "visualText");
              bool settle = !p.ContainsKey("settleInput") || Wire.Bool(p, "settleInput");
 +            bool reported = p.ContainsKey("settleReported") && Wire.Bool(p, "settleReported");
              if (state.Operation == null || id != state.Operation)
-@@ -31,3 +32,3 @@ namespace ComputerUse.Windows
+                 throw new Failure("stale_target", "native operation is unknown or expired");
+             if (state.Write != null || !NativeWriteOperation.Same(target, state.Original) || target["node"] != null || target["capture"] != null || !new[]
+@@ -29,7 +30,7 @@ namespace ComputerUse.Windows
+                 "desktop"
+             }.Contains(kind) || (target["surface"] != null) != (kind == "window"))
                  throw new Failure("invalid_request", "capture requires the original window or desktop read scope");
 -            return new NativeCaptureRequest(target, kind, dimension, visualText, settle);
 +            return new NativeCaptureRequest(target, kind, dimension, visualText, settle, reported);
          }
+     }
+ }
 diff --git a/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs b/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs
 index e313fbc..fa83ab6 100644
 --- a/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativeClickProgress.cs
-@@ -61,2 +61,3 @@ namespace ComputerUse.Windows
+@@ -59,6 +59,7 @@ namespace ComputerUse.Windows
+             CallReturned = false;
+             r.Effect = true;
              r.Dispatched = true;
 +            NativeInputSettle.Begin(Wire.Now);
          }
+ 
+         internal void NotSent(Request r)
 diff --git a/os_adapter/windows/Sources/Contracts/NativePorts.cs b/os_adapter/windows/Sources/Contracts/NativePorts.cs
 index ffe26ff..d9d8cb3 100644
 --- a/os_adapter/windows/Sources/Contracts/NativePorts.cs
 +++ b/os_adapter/windows/Sources/Contracts/NativePorts.cs
-@@ -32,3 +32,3 @@ namespace ComputerUse.Windows
+@@ -30,7 +30,7 @@ namespace ComputerUse.Windows
+     internal interface INativeCaptureBackend
+     {
          object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText, Request request,
 -                       bool settle = true);
 +                       bool settle = true, bool reported = false);
      }
+ 
+     internal interface INativeReadEventBackend : IDisposable
 diff --git a/os_adapter/windows/Sources/Contracts/Wire.cs b/os_adapter/windows/Sources/Contracts/Wire.cs
 index 041f9de..04f2f01 100644
 --- a/os_adapter/windows/Sources/Contracts/Wire.cs
 +++ b/os_adapter/windows/Sources/Contracts/Wire.cs
-@@ -161,2 +161,3 @@ namespace ComputerUse.Windows
+@@ -159,6 +159,7 @@ namespace ComputerUse.Windows
+             Token = token;
+             GlobalInputAllowed = globalInputAllowed;
              Deadline = Wire.Now + timeout;
 +            NativeInputSettle.Next();
          }
-@@ -183,2 +184,3 @@ namespace ComputerUse.Windows
+ 
+         internal void Check()
+@@ -181,6 +182,7 @@ namespace ComputerUse.Windows
+             Check();
+             Effect = true;
              Dispatched = true;
 +            NativeInputSettle.Begin(Wire.Now);
          }
-@@ -204,2 +206,58 @@ namespace ComputerUse.Windows
+     }
+ 
+@@ -202,4 +204,60 @@ namespace ComputerUse.Windows
+             Kind = kind;
+         }
      }
 +
 +    // When a picture may be taken after this driver's own input, before the
@@ -290,27 +392,37 @@ index 041f9de..04f2f01 100644
 +    }
  }
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 0131291..1a139f3 100644
+index 676e200..4cc6047 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
-@@ -114,2 +114,4 @@ namespace ComputerUse.Windows
+@@ -113,6 +113,8 @@ namespace ComputerUse.Windows
+         {
+             identityQuery = identity ?? Runtime;
          }
 +        // The reader's listener, for a picture that waits for the window's own change.
 +        internal NativeReadEvents Changes;
          readonly Dictionary<IntPtr, NativeWindowRecord> windows = new Dictionary<IntPtr, NativeWindowRecord>();
+         readonly Dictionary<string, NativeWindowRecord> surfaces = new Dictionary<string, NativeWindowRecord>();
+         readonly Queue<NativeWindowRecord> endedWindows = new Queue<NativeWindowRecord>();
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index b49277a..748ce91 100644
+index d251776..3b4a65c 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -109,2 +109,3 @@ namespace ComputerUse.Windows
+@@ -134,6 +134,7 @@ namespace ComputerUse.Windows
+             this.session = session;
+             this.trace = trace;
              store = retainedStore ?? new NativeReadStore();
 +            store.Changes = events;
          }
+ 
+         public object PrepareObservation(Dictionary<string, object> target, Request r)
 diff --git a/os_adapter/windows/Sources/Read/NativeReadEvents.cs b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
-index bca8254..b97174c 100644
+index bf3feeb..92cf146 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadEvents.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadEvents.cs
-@@ -24,2 +24,18 @@ namespace ComputerUse.Windows
+@@ -22,6 +22,22 @@ namespace ComputerUse.Windows
+             long sequence;
+             readonly Dictionary<string, long> changes = new Dictionary<string, long>();
              bool active = true;
 +            double lastChange, attached = Double.PositiveInfinity;
 +            internal void Attached()
@@ -329,102 +441,181 @@ index bca8254..b97174c 100644
 +            }
 +
              internal string Token
-@@ -56,2 +72,4 @@ namespace ComputerUse.Windows
+             {
+                 get
+@@ -76,6 +92,8 @@ namespace ComputerUse.Windows
+                     if (kind == "property" || kind == "text")
+                         values.Record(sequence, isValue || kind == "text" ? runtime : null);
                      changes[kind] = ++sequence;
 +                    if (kind != "focus")
 +                        lastChange = Wire.Now;
                      Monitor.PulseAll(gate);
-@@ -114,2 +132,10 @@ namespace ComputerUse.Windows
+                 }
+             }
+@@ -141,19 +159,15 @@ namespace ComputerUse.Windows
+             subscriptions = new NativeReadSubscription<Listener>(Attach, Detach);
+         }
  
+-        // Read and polled on the same serialized worker as the observation.
+-        // Desktop input and window moves can race or omit UIA notifications.
+-        uint? desktopInput;
+-        Native.RECT desktopRect;
+-
+-        internal void PrimeForeground(NativeWindowRecord selected)
 +        // 0: this window has no listener now, it came after the
 +        // newest input, or it reported nothing yet.
 +        internal double LastChange(NativeWindowRecord selected)
-+        {
+         {
+-            // Registration may overlap root discovery. It grants no token
+-            // until Observe actually sees a fully connected listener.
+-            subscriptions.Observe(selected, true);
 +            var current = subscriptions.Current(selected);
 +            return current == null ? 0 : current.LastChange;
-+        }
-+
-         internal string Observe(NativeWindowRecord selected)
-@@ -144,2 +170,3 @@ namespace ComputerUse.Windows
+         }
+ 
+-        internal string Observe(NativeWindowRecord selected, bool foreground)
++        internal string Observe(NativeWindowRecord selected)
+         {
+             selected.Native.Validate();
+             var active = subscriptions.Observe(selected, foreground);
+@@ -220,6 +234,7 @@ namespace ComputerUse.Windows
+                     selection = true;
+                 }
  
 +                listener.Attached();
                  selected.Native.Validate();
+                 return listener;
+             }
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-index 304867b..4d44c76 100644
+index 51a2ef5..32030e8 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
-@@ -44,3 +44,3 @@ namespace ComputerUse.Windows
+@@ -45,7 +45,7 @@ namespace ComputerUse.Windows
+                     .Concat(reader is INativeReadEventBackend ? new[] { "nativeReadEvents" } : new string[0])
+                     .Concat(launch == null ? new string[0] : new[] { "nativeWindowsApplicationNamePart" })
                      .Concat(reader is INativeReadPreparation ? new[] { "nativeObservationPreparation" } : new string[0])
 -                    .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional" })
 +                    .Concat(capture == null ? new string[0] : new[] { "nativeCaptureSettleOptional", "nativeCaptureSettleReported" })
                      .Concat(capture == null ? new string[0] : new[] { "nativeCapture", "nativeCaptureKinds", "nativeVisualText" })
+                     .Concat(new[] { "nativeFrameStreamV1", "nativeDesktopFrameQpcV1", "nativeFrameDisplayV1" })
+                     .Concat(launch == null ? new string[0] : new[] { "nativeLaunch", "nativeWindowsApplicationLookup",
 diff --git a/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs b/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
-index 80948cf..ac8fdfb 100644
+index 809cc0e..ccb418c 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeWriteOperation.cs
-@@ -167,2 +167,4 @@ namespace ComputerUse.Windows
+@@ -166,6 +166,8 @@ namespace ComputerUse.Windows
+             }
+ 
              set {
 +                // Window keys and messages say only here that they send.
 +                if (value) NativeInputSettle.Begin(Wire.Now);
                  legacyDispatched = value;
+             }
+         }
 diff --git a/os_adapter/windows/Sources/System/Native.cs b/os_adapter/windows/Sources/System/Native.cs
-index 2f78548..a5cd6e0 100644
+index d9ed471..5cbf3ac 100644
 --- a/os_adapter/windows/Sources/System/Native.cs
 +++ b/os_adapter/windows/Sources/System/Native.cs
-@@ -140,2 +140,3 @@ namespace ComputerUse.Windows
+@@ -144,8 +144,7 @@ namespace ComputerUse.Windows
+         internal static void NoteVisualInput()
+         {
              Interlocked.Exchange(ref lastVisualInput, (long)Math.Ceiling(Wire.Now));
+-            long utcNs = (DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).Ticks * 100;
+-            Interlocked.Exchange(ref lastVisualInputUtcNs, utcNs);
 +            NativeInputSettle.Accepted(Wire.Now);
          }
-@@ -162,3 +163,3 @@ namespace ComputerUse.Windows
+ 
+         internal static uint SendInput(uint count, INPUT[] inputs, int size, bool globalInputAllowed)
+@@ -168,13 +167,7 @@ namespace ComputerUse.Windows
+ 
+         [DllImport("dwmapi.dll")]
          static extern int DwmFlush();
+-        internal static bool RecentVisualInput()
+-        {
+-            long changed = Interlocked.Read(ref lastVisualInput);
+-            return changed != 0 && Wire.Now - changed < VisualInputGraceMs;
+-        }
+-
 -        internal static void SettleRecentInput(Request r)
 +        internal static void SettleRecentInput(Request r, Func<double> lastChange = null)
          {
-@@ -170,3 +171,6 @@ namespace ComputerUse.Windows
+             long changed = Interlocked.Read(ref lastVisualInput);
+             if (changed == 0 || Wire.Now - changed >= VisualInputGraceMs)
+@@ -182,8 +175,11 @@ namespace ComputerUse.Windows
+             // SendInput returns before the application consumes its queue and
+             // paints. Give that recent request a small, bounded rendering grace
              // before pixels, without replaying input or claiming task readiness.
--            while (Wire.Now - changed < 500)
+-            while (Wire.Now - changed < VisualInputGraceMs)
+-                r.Wait(Math.Max(1, Math.Min(10, (int)Math.Ceiling(VisualInputGraceMs - (Wire.Now - changed)))));
 +            // It ends early once the window reported a change since the input
 +            // and is quiet again. Without such a report the whole grace runs.
 +            while (Wire.Now - changed < 500 &&
 +                   (lastChange == null || !NativeInputSettle.Reported(Wire.Now, lastChange())))
-                 r.Wait(Math.Max(1, Math.Min(10, (int)Math.Ceiling(500 - (Wire.Now - changed)))));
++                r.Wait(Math.Max(1, Math.Min(10, (int)Math.Ceiling(500 - (Wire.Now - changed)))));
+             r.Check();
+             DwmFlush();
+             r.Check();
 diff --git a/tests/native/windows/HeldDragTests.cs b/tests/native/windows/HeldDragTests.cs
 index d876b1c..27e5390 100644
 --- a/tests/native/windows/HeldDragTests.cs
 +++ b/tests/native/windows/HeldDragTests.cs
-@@ -234,3 +234,3 @@ namespace ComputerUse.Windows
+@@ -232,7 +232,7 @@ namespace ComputerUse.Windows
+                     var proxy = new NativeDragProxy(bridge.Name, session);
+                     var first = new Thread(() => Execute(owner, "drag_begin", Begin(id)));
                      first.Start();
 -                    Require(input.Entered.Wait(1000), "fixture owner did not enter blocking native call");
 +                    Require(input.Entered.Wait(5000), "fixture owner did not enter blocking native call");
                      Exception failure = null;
-@@ -245,3 +245,3 @@ namespace ComputerUse.Windows
+                     var second = new Thread(() =>
+                     {
+@@ -243,7 +243,7 @@ namespace ComputerUse.Windows
+                     Thread.Sleep(70);
+                     cancellation.Cancel();
                      input.Continue.Set();
 -                    Require(first.Join(1500) && second.Join(1500), "queued cancellation did not finish");
 +                    Require(first.Join(3500) && second.Join(3500), "queued cancellation did not finish"); // the requests have 5000 ms
                      Require(failure is Failure && ((Failure)failure).Code == "cancelled", "private forwarding lost original parent cancellation");
-@@ -329,4 +329,4 @@ namespace ComputerUse.Windows
+                     Require(input.Events.Count == 2, "cancelled queued execute dispatched a late movement");
+                     owner.Stop("cancelled");
+@@ -327,8 +327,8 @@ namespace ComputerUse.Windows
+             using (var bridge = new NativeDragBridge(owner, "s", true))
+             {
                  string id = Guid.NewGuid().ToString();
 -                Execute(owner, "drag_begin", Begin(id, 5000));
 -                bridge.Grant(0, Request());
 +                Execute(owner, "drag_begin", Begin(id, 20000));
 +                bridge.Grant(0, new Request(CancellationToken.None, 20000, true));
                  input.BlockNext = true;
-@@ -341,3 +341,3 @@ namespace ComputerUse.Windows
+                 Exception movementError = null;
+                 var moving = new Thread(() =>
+@@ -339,7 +339,7 @@ namespace ComputerUse.Windows
+                 moving.Start();
+                 try
                  {
 -                    Require(input.Entered.Wait(1000), "fixture did not block the owner's active move");
 +                    Require(input.Entered.Wait(5000), "fixture did not block the owner's active move");
                      using (var connection = new System.IO.Pipes.NamedPipeClientStream(".", bridge.Name,
-@@ -352,3 +352,3 @@ namespace ComputerUse.Windows
+                         System.IO.Pipes.PipeDirection.InOut))
+                     {
+@@ -350,7 +350,7 @@ namespace ComputerUse.Windows
+                             : Wire.Obj("kind", "drag_move", "parameters", Point(id, 80),
+                                 "target", Wire.Obj("scope", "test"));
                          writer.WriteLine(Wire.Json(Wire.Obj("session", "s", "request", 0, "method", method,
 -                            "parameters", parameters, "timeoutMs", 4000)));
 +                            "parameters", parameters, "timeoutMs", 10000)));
                          // The actual bridge has parsed and queued this RPC. Close
-@@ -365,3 +365,3 @@ namespace ComputerUse.Windows
+                         // its client before the blocked owner can produce a reply.
+                         var queue = typeof(NativeDragSession).GetField("queue",
+@@ -363,17 +363,24 @@ namespace ComputerUse.Windows
+                         Require((int)count.GetValue(queue, null) != 0, "bridge did not queue the selected RPC");
+                     }
                      input.Continue.Set();
 -                    Require(moving.Join(1500) && movementError == null, "original movement did not complete");
 +                    Require(moving.Join(3500) && movementError == null, "original movement did not complete");
                      var proxy = new NativeDragProxy(bridge.Name, "s");
-@@ -371,7 +371,14 @@ namespace ComputerUse.Windows
+                     Dictionary<string, object> state = null;
+                     Exception queryError = null;
+                     var query = new Thread(() =>
                      {
 -                        try { state = Wire.Object(proxy.State(Wire.Obj("gestureId", id), Request())); }
 -                        catch (Exception error) { queryError = error; }
@@ -442,21 +633,33 @@ index d876b1c..27e5390 100644
 +                    // Below the 10000 ms of the disconnected request: the bridge does not wait for it.
 +                    Require(query.Join(3500) && queryError == null,
                          "bridge could not serve the next request; release count=" + input.Releases);
-@@ -393,3 +400,3 @@ namespace ComputerUse.Windows
+                     bool inputCommand = method == "execute";
+                     Require((string)state["state"] == (inputCommand ? "released" : "holding"),
+@@ -391,7 +398,7 @@ namespace ComputerUse.Windows
+                 finally
+                 {
                      input.Continue.Set();
 -                    Require(moving.Join(1500), "fixture move did not stop");
 +                    Require(moving.Join(3500), "fixture move did not stop");
                  }
-@@ -448,3 +455,3 @@ namespace ComputerUse.Windows
+             }
+         }
+@@ -446,7 +453,7 @@ namespace ComputerUse.Windows
+             { return Wire.Obj(); }
+             public void Release() { }
              public object Capture(Dictionary<string, object> target, string kind, int maxDimension, bool visualText, Request request,
 -                                  bool settle = true)
 +                                  bool settle = true, bool reported = false)
              { return Wire.Obj("image", "fixture"); }
+         }
+         static void RuntimeAndBridge()
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index d6f9060..5e7821e 100644
+index f90e94a..938f5b4 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1552,2 +1552,41 @@ namespace ComputerUse.Windows
+@@ -1712,6 +1712,45 @@ namespace ComputerUse.Windows
+             Require(owner.Replacement(state, "23:45", request) == null, "Unknown range attributes keep ordinary editing available");
+         }
  
 +        static void CheckInputSettle()
 +        {
@@ -498,7 +701,11 @@ index d6f9060..5e7821e 100644
 +        }
 +
          static void Main()
-@@ -1588,4 +1627,6 @@ namespace ComputerUse.Windows
+         {
+             try { RunTests(); }
+@@ -1748,8 +1787,10 @@ namespace ComputerUse.Windows
+                 (op, t, within, r) => r.Deadline == hard && r.MinimumInput && t == root);
+             Require(Equals(sent, true), "Address inspection consumes the remaining budget on the same operation");
              query.Query.Remove("minimum");
 -            var shortRequest = new Request(CancellationToken.None, 350);
 +            // A slow probe raises the reserve to 2500 ms, so that 2400 ms are a short budget and a slow machine has time.
@@ -506,10 +713,16 @@ index d6f9060..5e7821e 100644
              var next = new NativeWriteOperation(root, write.Intent) { DispatchEvidence = true };
 +            next.ObservedProbe(2000);
              var until = shortRequest.Deadline;
-@@ -1649,2 +1690,3 @@ namespace ComputerUse.Windows
+             var first = CollectInputContextPass.Run(query, shortRequest, next, (op, t, within, r) => {
+                 op.Bind(t, within);
+@@ -1811,6 +1852,7 @@ namespace ComputerUse.Windows
+             PreviewHandoff.Check(false, false);
+             CheckEditProtocolIdentity();
              CheckSegmentedRangeContract();
 +            CheckInputSettle();
              Require(!NativeCompositeEditorLayout.CanTraverse(false, false, true, false) &&
+                     !NativeCompositeEditorLayout.CanTraverse(true, true, false, true),
+                     "An independently focusable unknown wrapper or an action owner cannot lend its child editor to an outer composite");
 diff --git a/tests/unit_tests/test_element_click_settle.py b/tests/unit_tests/test_element_click_settle.py
 new file mode 100644
 index 0000000..056158a

@@ -19,13 +19,13 @@ What: on Windows an empty frame of a Store app is no window of that app when the
 Default behaviour changed: yes, on Windows and for Store apps only, as above. Other windows are told apart by their class
   name alone.
 Systems: Windows. The macOS and Linux drivers are unchanged.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0086)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0086)
 Upstream: TODO
 Remove when: the pinned commit leaves such frames out of an app's windows.
 Test: tests/native/windows/EmptyFrameTests.cs, tests/regression/test_windows_closed_apps.py
 
 diff --git a/os_adapter/windows/Sources/Objects/NativeStore.cs b/os_adapter/windows/Sources/Objects/NativeStore.cs
-index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330aa0e7cb6e 100644
+index e82efbd..e544ba3 100644
 --- a/os_adapter/windows/Sources/Objects/NativeStore.cs
 +++ b/os_adapter/windows/Sources/Objects/NativeStore.cs
 @@ -17,6 +17,8 @@ namespace ComputerUse.Windows
@@ -46,7 +46,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
          // Complete Win32 name coverage may include unretained processes.
          // A name alone cannot establish a window or rule out a launch match.
          internal Dictionary<string, object>[] NativeProcessNames;
-@@ -137,7 +139,8 @@ namespace ComputerUse.Windows
+@@ -138,7 +140,8 @@ namespace ComputerUse.Windows
                                                      "instance", w.Selector, "name", w.Name, "application",
                                                      item.Application, "modal", item.ObservedModal,
                                                      "applicationIdentifier", item.ApplicationIdentifier,
@@ -56,7 +56,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                          })
                  .ToArray();
          }
-@@ -167,6 +170,8 @@ namespace ComputerUse.Windows
+@@ -168,6 +171,8 @@ namespace ComputerUse.Windows
                      entry.ApplicationIdentifier = optional as string;
                  if (item.TryGetValue("applicationName", out optional))
                      entry.ApplicationName = optional as string;
@@ -65,7 +65,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                  try
                  {
                      if (closed) throw new NativeWindowEnded("the window closed before this worker started");
-@@ -187,7 +192,9 @@ namespace ComputerUse.Windows
+@@ -188,7 +193,9 @@ namespace ComputerUse.Windows
  
                  windows[handle] = entry;
                  surfaces[w.Scope] = entry;
@@ -76,7 +76,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                  applicationNames.Restore(entry.ApplicationIdentifier, entry.ApplicationName);
              }
          }
-@@ -250,7 +257,7 @@ namespace ComputerUse.Windows
+@@ -260,7 +267,7 @@ namespace ComputerUse.Windows
                  // original windows is still live. A cache eviction must not
                  // split a running application into two identities.
                  var live = applications.Count < 4096 ? null : windows.Values.FirstOrDefault(entry =>
@@ -85,7 +85,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                      entry.ApplicationIdentifier == identifier);
                  token = live == null ? Token("application") : live.Application;
                  RememberApplication(key, token);
-@@ -394,7 +401,7 @@ namespace ComputerUse.Windows
+@@ -408,7 +415,7 @@ namespace ComputerUse.Windows
  
              var result = new NativeWindowCatalogue();
              var processes = new Dictionary<uint, Window>();
@@ -94,7 +94,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
              var unresolved = new HashSet<string>(StringComparer.Ordinal);
              for (int i = 0; i < current.Count; i++)
              {
-@@ -406,7 +413,7 @@ namespace ComputerUse.Windows
+@@ -420,7 +427,7 @@ namespace ComputerUse.Windows
                          !captureDeadline.HasValue || Wire.Now < captureDeadline.Value - 200, processes);
                      result.Windows.Add(item);
                      if (primary)
@@ -103,7 +103,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                  }
                  catch (Failure error)
                  {
-@@ -435,6 +442,11 @@ namespace ComputerUse.Windows
+@@ -449,6 +456,11 @@ namespace ComputerUse.Windows
                  }
              }
  
@@ -115,7 +115,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
              if (primaryComplete && primaryApplications.Count + unresolved.Count <= 512)
                  result.NativeProcessNames = primaryApplications.Select(item =>
                      Wire.Obj("application", item.Key, "name", Text(item.Value)))
-@@ -443,6 +455,22 @@ namespace ComputerUse.Windows
+@@ -457,6 +469,22 @@ namespace ComputerUse.Windows
              return result;
          }
  
@@ -138,7 +138,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
          internal void CloseApplicationNames()
          {
              applicationNames.Dispose();
-@@ -506,7 +534,7 @@ namespace ComputerUse.Windows
+@@ -520,7 +548,7 @@ namespace ComputerUse.Windows
              // Enumerate without touching unrelated UIA providers. Reuse only
              // previously retained windows of this application lifetime.
              var current = Catalog(r, new List<string>(), false);
@@ -147,7 +147,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                  .Select(x => x.Native).Distinct().ToList();
              if (current.Windows.Any(x => x.Application == application && DesktopWindow(x.Native.Handle)))
              {
-@@ -531,7 +559,8 @@ namespace ComputerUse.Windows
+@@ -545,7 +573,8 @@ namespace ComputerUse.Windows
                  // Taskbar style and ownership indicate a preference for the
                  // ordinary document. A tool may itself be the working window.
                  bool other = Native.GetWindow(window.Handle, 4) != IntPtr.Zero ||
@@ -157,7 +157,7 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                  if (!Native.IsWindowVisible(window.Handle))
                  {
                      if (other) otherHidden = otherHidden ?? window;
-@@ -571,7 +600,7 @@ namespace ComputerUse.Windows
+@@ -585,7 +614,7 @@ namespace ComputerUse.Windows
          string Windowless(string application, Request r, Lazy<List<IntPtr>> elsewhere)
          {
              bool other = false;
@@ -167,10 +167,10 @@ index 1f28def0a6454aa6eb852948d2841322d6e55c2b..d2948e5e4d1b786396ffa555afb0330a
                  r.Check();
                  var window = entry.Native;
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index 331c98aa5b4664d3300834452e6affaf122a68d5..d89ba91a82f8e051bbd8cdbc643f5502da7ec784 100644
+index ba248d4..b0b5e14 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
-@@ -121,6 +121,7 @@ namespace ComputerUse.Windows
+@@ -148,6 +148,7 @@ namespace ComputerUse.Windows
                  throw new Failure("observation_unavailable",
                                    "the selected window is hidden; it was not replaced with another window",
                                    "show the intended window and read it again");
@@ -178,7 +178,7 @@ index 331c98aa5b4664d3300834452e6affaf122a68d5..d89ba91a82f8e051bbd8cdbc643f5502
              string activation = "notRequested", raise = "notRequested";
              if (Native.NoActivate(handle))
              {
-@@ -160,7 +161,8 @@ namespace ComputerUse.Windows
+@@ -187,7 +188,8 @@ namespace ComputerUse.Windows
              }
  
              double until = Math.Min(r.Deadline, Wire.Now + 1000);
@@ -188,7 +188,7 @@ index 331c98aa5b4664d3300834452e6affaf122a68d5..d89ba91a82f8e051bbd8cdbc643f5502
              {
                  r.Wait(20);
                  window.Validate();
-@@ -1580,6 +1582,7 @@ namespace ComputerUse.Windows
+@@ -1670,6 +1672,7 @@ namespace ComputerUse.Windows
                      }
                      window.Native.Validate();
                      matched.Add(window);
@@ -197,7 +197,7 @@ index 331c98aa5b4664d3300834452e6affaf122a68d5..d89ba91a82f8e051bbd8cdbc643f5502
                  catch (Failure error)
                  {
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b..094922811978375f1ed936f76bc275c56dd20150 100644
+index aecbc90..0949228 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 @@ -12,7 +12,7 @@ namespace ComputerUse.Windows
@@ -237,7 +237,7 @@ index aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b..094922811978375f1ed936f76bc275c5
                      finally
 diff --git a/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1fdbacb00b477462da71d440f889aac3723f4b10
+index 0000000..1fdbacb
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeEmptyFrame.cs
 @@ -0,0 +1,74 @@
@@ -316,13 +316,300 @@ index 0000000000000000000000000000000000000000..1fdbacb00b477462da71d440f889aac3
 +    }
 +}
 diff --git a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
-index cafc6c83d6b94fdf6ab98bdc7e1cb11dc85f2977..0a105b69776d037a843a34389fb116365e573c65 100644
+index cafc6c8..9ac4c55 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeWindowDiscovery.cs
-@@ -37,6 +37,25 @@ namespace ComputerUse.Windows
+@@ -2,11 +2,15 @@
+ 
+ using System;
+ using System.Collections.Generic;
++using System.Windows.Automation;
+ using System.Runtime.InteropServices;
+ 
+ namespace ComputerUse.Windows
+ {
+     // Discovery returns native handles, not UIA objects or input permission.
++    // Optional desktop UIA metadata has its own windowless MTA process. Its
++    // timeout must not retire the process holding a selected window's objects.
++    // Only scalars cross this boundary; their native lifetimes are rechecked.
+     internal static class NativeWindowDiscovery
+     {
+         [DllImport("user32.dll")]
+@@ -14,11 +18,38 @@ namespace ComputerUse.Windows
+         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+         static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+ 
++        internal sealed class Candidate
++        {
++            internal IntPtr Handle;
++            internal uint Pid;
++            internal long Generation;
++        }
++
++        internal sealed class Snapshot
++        {
++            internal readonly List<Candidate> Windows = new List<Candidate>();
++            internal readonly List<string> Notes = new List<string>();
++        }
++
++        static readonly object gate = new object ();
++        const int SupplementMs = 1200, RetryMs = 250, BusyRestartMs = 10000, CapturePublicationMs = 200;
++        static INativeWorkerProcess supplement;
++        static long sequence;
++        static bool unavailableForLease;
++        // A request that outlives its read stays with the worker. A cold
++        // restart for every read would pay the whole budget again while one
++        // unresponsive top-level window keeps the UIA desktop snapshot waiting.
++        static long outstanding;
++        static double outstandingSince;
++        static bool lastTimedOut;
++        internal static bool RequiresRestart { get; private set; }
++
+         internal static bool NeedsDesktopSupplement(string kind, string rootWindow, bool accessibility)
+         {
+             // A surfaces query already names its application. EnumWindows plus
+             // foreground discovery supplies HWNDs; NativeRootProbe enriches the
+-            // selected app's roots independently.
++            // selected app's roots independently. Unrelated desktop providers
++            // cannot improve those roots and must not consume their budget.
+             return kind == "applications" && accessibility && rootWindow == null;
+         }
+ 
+@@ -37,6 +68,256 @@ namespace ComputerUse.Windows
              return Native.DwmGetWindowAttribute(handle, 14, out cloaked, 4) != 0 || cloaked == 0;
          }
  
++        static Snapshot Uia()
++        {
++            var result = new Snapshot();
++            try
++            {
++                var desktop = UiaElement.RootElement;
++                var cache = UiaClient.Cache(new[] { AutomationElement.NativeWindowHandleProperty.Id, AutomationElement.ProcessIdProperty.Id }, true);
++                {
++                    var children = desktop.Snapshot(cache).CachedChildren;
++                    if (children.Length > 512)
++                        result.Notes.Add("UIA desktop directory limited to 512 entries.");
++                    for (int n = 0; n < Math.Min(children.Length, 512); n++)
++                    {
++                        try
++                        {
++                            var cached = children[n];
++                            var h = new IntPtr(Convert.ToInt64(cached.GetCachedPropertyValue(AutomationElement.NativeWindowHandleProperty)));
++                            if (h == IntPtr.Zero)
++                            {
++                                NativeReadStore.Note(result.Notes, "A UIA desktop entry has no native window handle; it cannot yet be selected as a working window.");
++                                continue;
++                            }
++
++                            if (!Visible(h))
++                                continue;
++                            // Do not map an unrelated provider to its host by a
++                            // name/rectangle heuristic. HWND + live PID agree.
++                            uint pid = Native.PID(h);
++                            var reportedPid = Convert.ToInt32(cached.GetCachedPropertyValue(AutomationElement.ProcessIdProperty));
++                            if (pid == 0 || reportedPid <= 0 || pid != (uint)reportedPid)
++                            {
++                                NativeReadStore.Note(result.Notes, "A UIA desktop entry has conflicting native process identity.");
++                                continue;
++                            }
++
++                            if (Native.GetAncestor(h, 2) != h)
++                                continue;
++                            result.Windows.Add(new Candidate { Handle = h, Pid = pid, Generation = Native.Generation(h) });
++                        }
++                        catch (Exception error)
++                        {
++                            NativeReadStore.Note(result.Notes, "UIA desktop entry unavailable: " + error.Message);
++                        }
++                    }
++                }
++            }
++            catch (Exception error)
++            {
++                NativeReadStore.Note(result.Notes, "UIA desktop enumeration unavailable: " + error.Message);
++            }
++
++            return result;
++        }
++
++        internal static long WorkerRequest(string line)
++        {
++            var frame = Wire.Object(Wire.Serializer().DeserializeObject(line));
++            Wire.Keys(frame, "id");
++            return (long)Wire.Num(frame, "id", 1, 9007199254740991, true);
++        }
++
++        internal static Snapshot WorkerReply(string line, long expected, Dictionary<IntPtr, long> before)
++        {
++            var frame = Wire.Object(Wire.Serializer().DeserializeObject(line));
++            Wire.Keys(frame, "id,windows,notes");
++            if ((long)Wire.Num(frame, "id", 1, 9007199254740991, true) != expected)
++                throw new InvalidOperationException("directory worker response identity mismatch");
++            var rows = Wire.Array(frame["windows"]);
++            var messages = Wire.Array(frame["notes"]);
++            if (rows.Length > 512 || messages.Length > 128)
++                throw new InvalidOperationException("directory worker response exceeded its metadata budget");
++            var result = new Snapshot();
++            foreach (var row in rows)
++            {
++                var item = Wire.Object(row);
++                Wire.Keys(item, "handle,pid");
++                var h = new IntPtr((long)Wire.Num(item, "handle", -9007199254740991, 9007199254740991, true));
++                if (h == IntPtr.Zero)
++                    throw new InvalidOperationException("directory worker returned no native handle");
++                uint pid = (uint)Wire.Num(item, "pid", 1, UInt32.MaxValue, true);
++                long generation;
++                before.TryGetValue(h, out generation);
++                result.Windows.Add(new Candidate { Handle = h, Pid = pid, Generation = generation });
++            }
++
++            foreach (var message in messages)
++            {
++                var text = message as string;
++                if (text == null || text.Length > 4096)
++                    throw new InvalidOperationException("directory worker returned an invalid note");
++                result.Notes.Add(text);
++            }
++
++            return result;
++        }
++
++        internal static int RunWorker()
++        {
++            // Program's MTA entry point reaches this before window/event/input
++            // initialization. This private protocol has no action command.
++            string line;
++            while ((line = Console.ReadLine()) != null)
++            {
++                long id = WorkerRequest(line);
++                var value = Uia();
++                Console.WriteLine(Wire.Json(Wire.Obj("id", id, "windows", value.Windows.ConvertAll(item => Wire.Obj("handle", item.Handle.ToInt64(), "pid", item.Pid)).ToArray(), "notes", value.Notes)));
++                Console.Out.Flush();
++            }
++
++            return 0;
++        }
++
++        static bool StopSupplement()
++        {
++            outstanding = 0;
++            lastTimedOut = false;
++            if (supplement == null)
++                return true;
++            if (!supplement.Stop())
++            {
++                RequiresRestart = true;
++                return false;
++            }
++
++            supplement.Dispose();
++            supplement = null;
++            return true;
++        }
++
++        internal static void Release()
++        {
++            lock (gate)
++            {
++                unavailableForLease = false;
++            }
++        }
++
++        internal static void Close()
++        {
++            lock (gate)
++            {
++                if (!StopSupplement())
++                    throw new Failure("observation_unavailable", "directory worker cleanup could not be confirmed");
++            }
++        }
++
++        internal static Snapshot Supplement(Request request, List<string> notes, double? captureDeadline = null,
++                                            Func<INativeWorkerProcess> createWorker = null)
++        {
++            lock (gate)
++            {
++                if (RequiresRestart || unavailableForLease)
++                {
++                    NativeReadStore.Note(notes, "UIA desktop metadata supplement is unavailable in this read lease; using native window discovery without repeating it.");
++                    return null;
++                }
++
++                try
++                {
++                    request.Check();
++                    if (outstanding != 0)
++                    {
++                        string late = supplement.Poll(0);
++                        if (late != null)
++                        {
++                            WorkerReply(late, outstanding, new Dictionary<IntPtr, long>());
++                            outstanding = 0;
++                        }
++                        else if (Wire.Now - outstandingSince < BusyRestartMs)
++                        {
++                            NativeReadStore.Note(notes, "UIA desktop metadata supplement is still answering an earlier read; using native window discovery for this read.");
++                            return null;
++                        }
++                        else if (!StopSupplement())
++                            throw new InvalidOperationException("an unresponsive directory worker could not be stopped");
++                    }
++                    double started = Wire.Now;
++                    double until = Math.Min(request.Deadline, started + (lastTimedOut ? RetryMs : SupplementMs));
++                    if (captureDeadline.HasValue)
++                    {
++                        // Leave time for confirmed helper exit, Win32 rows, and delivery of the pixels.
++                        until = Math.Min(until, captureDeadline.Value - NativeChildProcess.StopConfirmationMs - CapturePublicationMs);
++                        if (until <= Wire.Now)
++                        {
++                            NativeReadStore.Note(notes, "UIA desktop metadata supplement skipped to preserve the captured pixels and native window catalogue.");
++                            return null;
++                        }
++                    }
++
++                    // Only a request given the whole budget proves the snapshot outlasts it.
++                    // A missed short retry or a trimmed budget must not pin later reads to RetryMs.
++                    bool wholeBudget = until - started >= SupplementMs;
++                    var before = Native.GenerationSnapshot();
++                    if (supplement == null)
++                        supplement = createWorker == null ? new NativeChildProcess("--window-directory-worker") : createWorker();
++                    long id = ++sequence;
++                    supplement.Send(Wire.Obj("id", id));
++                    while (Wire.Now < until)
++                    {
++                        request.Check();
++                        int wait = (int)Math.Ceiling(Math.Max(0, Math.Min(20, until - Wire.Now)));
++                        string line = supplement.Poll(wait);
++                        if (line != null)
++                        {
++                            request.Check();
++                            lastTimedOut = false;
++                            return WorkerReply(line, id, before);
++                        }
++                    }
++
++                    outstanding = id;
++                    outstandingSince = Wire.Now;
++                    lastTimedOut = wholeBudget;
++                    request.Check();
++                    NativeReadStore.Note(notes, "UIA desktop enumeration unavailable: " + (captureDeadline.HasValue
++                        ? "UIA desktop enumeration exceeded its capture metadata budget"
++                        : "UIA desktop enumeration exceeded its isolated read budget") +
++                        "; native window identities and independent target root collection remain available.");
++                    return null;
++                }
++                catch (Exception error)
++                {
++                    unavailableForLease = true;
++                    StopSupplement();
++                    request.Check();
++                    NativeReadStore.Note(notes, "UIA desktop enumeration unavailable: " + error.Message + "; native window identities and independent target root collection remain available.");
++                    return null;
++                }
++            }
++        }
++
 +        [DllImport("user32.dll")]
 +        static extern bool EnumChildWindows(IntPtr parent, Native.EnumProc visit, IntPtr arg);
 +
@@ -347,7 +634,7 @@ index cafc6c83d6b94fdf6ab98bdc7e1cb11dc85f2977..0a105b69776d037a843a34389fb11636
          static List<IntPtr> Supplement(List<string> notes)
 diff --git a/tests/native/windows/EmptyFrameTests.cs b/tests/native/windows/EmptyFrameTests.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c213d8853cd33e3067ebb7c285352b803e24d7c4
+index 0000000..c213d88
 --- /dev/null
 +++ b/tests/native/windows/EmptyFrameTests.cs
 @@ -0,0 +1,90 @@
@@ -442,10 +729,10 @@ index 0000000000000000000000000000000000000000..c213d8853cd33e3067ebb7c285352b80
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
-index 2e516ffe75c90d4cf8572dbbdd1092f7a50ec5ee..d1194c9a00123d1cf09dd9c5c7475f3c1eb108a3 100644
+index 5998164..1caf152 100644
 --- a/tests/native/windows/IntentTests.cs
 +++ b/tests/native/windows/IntentTests.cs
-@@ -1639,6 +1639,7 @@ namespace ComputerUse.Windows
+@@ -1826,6 +1826,7 @@ namespace ComputerUse.Windows
              GeometryRecoveryTests.Run();
              WindowLifetimeTests.Run();
              ApplicationEndTests.Run();
@@ -454,7 +741,7 @@ index 2e516ffe75c90d4cf8572dbbdd1092f7a50ec5ee..d1194c9a00123d1cf09dd9c5c7475f3c
              PreviewHandoff.Check(true);
              PreviewHandoff.Check(false, false);
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index e9a6afe9799f17dcc108a6009912d045aa6aaf73..186ab04fd37e4cd479cff6bb7cdbd1ed62761087 100644
+index 22aabaf..dfe26b8 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -12,6 +12,7 @@
@@ -466,7 +753,7 @@ index e9a6afe9799f17dcc108a6009912d045aa6aaf73..186ab04fd37e4cd479cff6bb7cdbd1ed
      <Compile Include="$(NativeSources)/Windowing/NativeLaunchNames.cs;$(NativeSources)/Windowing/NativeRegisteredNames.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativePlaces.cs" />
 diff --git a/tests/regression/test_windows_closed_apps.py b/tests/regression/test_windows_closed_apps.py
-index be2d2e220d939dea26d38200b66d4c94406d5af5..d65efd54ef2aaa087ecbe76533b923b02a0b4770 100644
+index be2d2e2..d65efd5 100644
 --- a/tests/regression/test_windows_closed_apps.py
 +++ b/tests/regression/test_windows_closed_apps.py
 @@ -2,6 +2,7 @@
@@ -523,7 +810,7 @@ index be2d2e220d939dea26d38200b66d4c94406d5af5..d65efd54ef2aaa087ecbe76533b923b0
 +    assert result.read_text(encoding="utf-8") == ""
 diff --git a/tests/regression/windows_fixtures/left_frame.cs b/tests/regression/windows_fixtures/left_frame.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c39b5513594d208ea0f1e517076edae20de6dc5
+index 0000000..9c39b55
 --- /dev/null
 +++ b/tests/regression/windows_fixtures/left_frame.cs
 @@ -0,0 +1,208 @@

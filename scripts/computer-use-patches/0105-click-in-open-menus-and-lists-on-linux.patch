@@ -11,14 +11,14 @@ What: on Linux, items of an open menu, list or right-click menu could often not 
   4. A window that only takes input, such as GTK's, has no picture ("BadMatch"). It is no longer listed.
 Default behaviour changed: yes, on Linux. The picture shows the window with its open menu.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0021 and 0085.
 Remove when: the pinned commit reads and clicks such menus upstream.
 Test: tests/regression/test_linux_popup_windows.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_target.py b/os_adapter/linux/src/computer_use_linux/control/native_target.py
-index 6df65715..a32c7cb5 100644
+index 6df6571..a32c7cb 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_target.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_target.py
 @@ -87,6 +87,11 @@ class NativeTarget:
@@ -45,7 +45,7 @@ index 6df65715..a32c7cb5 100644
          return obj
  
 diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
-index f0a55547..ea1b22e9 100644
+index f0a5554..ea1b22e 100644
 --- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 +++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
 @@ -773,7 +773,7 @@ class NativeAccessibility:
@@ -67,7 +67,7 @@ index f0a55547..ea1b22e9 100644
  
      def close(self):
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index dfac9062..0fae8b79 100644
+index 201fb35..93e3ccf 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
 @@ -26,6 +26,7 @@ class X11:
@@ -129,7 +129,7 @@ index dfac9062..0fae8b79 100644
      def validate(self, instance):
 diff --git a/tests/regression/test_linux_popup_windows.py b/tests/regression/test_linux_popup_windows.py
 new file mode 100644
-index 00000000..443b18c8
+index 0000000..443b18c
 --- /dev/null
 +++ b/tests/regression/test_linux_popup_windows.py
 @@ -0,0 +1,167 @@

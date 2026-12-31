@@ -17,17 +17,17 @@ What: on Linux, a read of a window lists each closed menu of a menu bar as one e
 Default behaviour changed: yes, on Linux. An item of a closed menu has no element number in a window read; it takes a
   read of the menu, or opening it, first.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0032 and 0082.
 Remove when: the pinned commit leaves closed menus out of a window read upstream.
 Test: tests/regression/test_linux_closed_menus.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-index 0d258702..23f3644a 100644
+index dc46fa7..8f29620 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-@@ -72,6 +72,11 @@ VALUE_NUMBERS = {
+@@ -73,6 +73,11 @@ VALUE_NUMBERS = {
  MAX_COUNT = 9007199254740991
  STRING_LIMIT = 16384
  WIRE_BUDGET = 2 * 1024 * 1024
@@ -39,7 +39,7 @@ index 0d258702..23f3644a 100644
  # Seconds, and how many: a name read so shortly before an action still has to be there when it is sent.
  NAME_SECONDS, NAMES_KEPT = 2.0, 64
  _NO_RAW_RESULT = object()
-@@ -112,6 +117,7 @@ class NativeFacts:
+@@ -113,6 +118,7 @@ class NativeFacts:
      def __init__(self, ax, store, session):
          self.ax, self.store, self.session = ax, store, session
          self.until = 0
@@ -47,7 +47,16 @@ index 0d258702..23f3644a 100644
          self.ahead = None  # only while one window is collected
          self.roles = {}
          self.wordings = {}  # see ReadAhead.learn
-@@ -745,7 +751,7 @@ class NativeFacts:
+@@ -730,7 +736,7 @@ class NativeFacts:
+             failure_status(error)
+             return None
+ 
+-    def relation(self, node, relation_property, *, limit=128, cursor=None, retain=None):
++    def relation(self, node, relation_property, *, limit=128, cursor=None, retain=None, gaps=None):
+         base = dict(source=node.ref, property=relation_property, targets=[], certainty="confirmed")
+         failures = []
+         page = None
+@@ -746,7 +752,7 @@ class NativeFacts:
              if relation_property == "Table.viewportCandidates":
                  from computer_use_linux.read.native_table_viewport import TableViewport
  
@@ -56,7 +65,7 @@ index 0d258702..23f3644a 100644
                  base["detail"] = detail
              elif relation_property == "Table.cells":
                  objects, total, gap, basis = self.table_cells(node.obj, limit, offset, failures=failures)
-@@ -811,6 +817,80 @@ class NativeFacts:
+@@ -815,6 +821,80 @@ class NativeFacts:
                  **(dict(failure=status) if "rawResult" in status else {}),
              )
  
@@ -137,10 +146,10 @@ index 0d258702..23f3644a 100644
      def collect(self, target, query, ctx):
          if len(self.wordings) > 4096:
              self.wordings.clear()
-@@ -826,7 +906,10 @@ class NativeFacts:
-         self.until = min(time.monotonic() + 5, ctx.deadline - 0.1)
+@@ -831,7 +911,10 @@ class NativeFacts:
          root = self.store.get(target["node"], target["surface"])
          nodes, relations, seen, unread, reasons = [], [], set(), set(), []
+         partial_relations = set()
 -        edge_count, wire_size = 0, 0
 +        edge_count, wire_size, bar_menus, placed = 0, 0, set(), {}
 +        sheet_cells, sheet_parts, left_out = set(), {}, set()
@@ -149,7 +158,7 @@ index 0d258702..23f3644a 100644
          pending = deque([(root.ref, 0)])
          properties = list(RELATIONS) + [p for p in query.get("followRelations", []) if p not in RELATIONS]
          followed = set(("children", "labelled-by", "label-for")) | set(query.get("followRelations", []))
-@@ -862,7 +945,16 @@ class NativeFacts:
+@@ -867,7 +950,16 @@ class NativeFacts:
                  self.roles[ref] = collected.get("values", {}).get("role")
                  nodes.append(collected)
                  wire_size += len(json.dumps(collected, ensure_ascii=True))
@@ -164,13 +173,17 @@ index 0d258702..23f3644a 100644
 +                    order = [p for p in SHEET_RELATIONS if p in properties]
 +                    order += [p for p in properties if p not in order]
 +                for property_name in order:
+                     is_page = page is not None and ref == root.ref and property_name == page["property"]
                      # Global graph limits include relation-only references.
                      remaining = min(8000 - len(retained), 24000 - edge_count)
-                     if remaining <= 0:
-@@ -878,13 +970,36 @@ class NativeFacts:
-                         selected = (
-                             page if page is not None and ref == root.ref and property_name == page["property"] else {}
-                         )
+@@ -883,15 +975,40 @@ class NativeFacts:
+                         if not reasons:
+                             reasons.append(edge["detail"])
+                     else:
+-                        selected = page if is_page else {}
++                        selected = (
++                            page if page is not None and ref == root.ref and property_name == page["property"] else {}
++                        )
 +                        most = 128
 +                        if ref in sheets and property_name in SHEET_RELATIONS:
 +                            most = SHEET_CELLS
@@ -185,6 +198,7 @@ index 0d258702..23f3644a 100644
 +                            limit=min(remaining, selected.get("limit", most)),
                              cursor=selected.get("cursor"),
                              retain=retained,
+                             gaps=partial_relations,
                          )
 +                        if ref in sheets and property_name == "Selection.selectedChildren":
 +                            sheets[ref]["chosen"] = edge.get("total") or 0
@@ -205,9 +219,9 @@ index 0d258702..23f3644a 100644
                      relations.append(edge)
                      edge_count += len(edge["targets"])
                      wire_size += len(json.dumps(edge, ensure_ascii=True))
-@@ -892,6 +1007,21 @@ class NativeFacts:
-                     is_page = page is not None and ref == root.ref and property_name == page["property"]
-                     if depth < query["maxDepth"] and (property_name in followed or is_page):
+@@ -912,6 +1029,21 @@ class NativeFacts:
+                         unread.update(edge["targets"])
+                     else:
                          children = [(child, depth + 1) for child in edge["targets"] if child not in seen]
 +                        if ref in sheets and property_name in SHEET_RELATIONS:
 +                            found, children = children, []
@@ -227,11 +241,11 @@ index 0d258702..23f3644a 100644
                          if property_name in ("Selection.selectedChildren", "Table.viewportCandidates") and not is_page:
                              # Selected objects can lie far beyond the bounded
                              # children prefix; observe them before that prefix.
-@@ -901,7 +1031,15 @@ class NativeFacts:
-                 if len(nodes) % 32 == 0:
-                     self.ax.pump()
-         unread.difference_update(seen)
--        if unread:
+@@ -924,6 +1056,16 @@ class NativeFacts:
+         if partial_relations:
+             reasons.append(f"Partial relation data for {', '.join(sorted(partial_relations))}.")
+         if unread:
++            reasons.append("Related objects remain unread within this node/depth/time budget.")
 +        if sheets:
 +            chosen = max(sheet["chosen"] for sheet in sheets.values())
 +            more = " or more" if chosen >= 2**31 - 1 else ""
@@ -245,7 +259,7 @@ index 0d258702..23f3644a 100644
                  reasons.append("Only the parent of the requested node was not read.")
              else:
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py b/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py
-index 6fbf024d..a3330cdb 100644
+index 6fbf024..a3330cd 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_table_viewport.py
 @@ -59,9 +59,10 @@ class TableViewport:
@@ -347,7 +361,7 @@ index 6fbf024d..a3330cdb 100644
                  if cell is None:
 diff --git a/tests/regression/test_linux_closed_menus.py b/tests/regression/test_linux_closed_menus.py
 new file mode 100644
-index 00000000..36ad7ef7
+index 0000000..36ad7ef
 --- /dev/null
 +++ b/tests/regression/test_linux_closed_menus.py
 @@ -0,0 +1,542 @@

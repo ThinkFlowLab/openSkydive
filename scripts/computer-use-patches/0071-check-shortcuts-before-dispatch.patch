@@ -3,15 +3,18 @@ What: A host can list unapproved shortcuts in computer-use-ask-first request met
   A blocked shortcut returns Effect: none. This also covers a key computed during execution.
 Default behaviour changed: no. The host supplies the list per call.
 Systems: all.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned driver checks host restrictions at dispatch.
 Test: tests/unit_tests/test_ask_first.py
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
+index 8fedf9b..12d1808 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -219,2 +219,7 @@
+@@ -363,6 +363,11 @@ class McpConnection:
+             mark = arguments.pop("_baseline")
+             if name == "computer_use" and mark in ("model", "judged"):
                  meta["computer-use-baseline"] = mark
 +        if isinstance(arguments, dict) and "_ask_first" in arguments:
 +            arguments = dict(arguments)
@@ -19,27 +22,48 @@ diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
 +            if name == "computer_use":
 +                meta["computer-use-ask-first"] = chords
          # So does the text the person agreed to have pasted into a terminal (computer_use.session.agreed_paste).
+         if isinstance(arguments, dict) and "_agreed_paste" in arguments:
+             arguments = dict(arguments)
 diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
+index da2951a..02456e2 100644
 --- a/computer_use_agent/toolkit.py
 +++ b/computer_use_agent/toolkit.py
-@@ -259,2 +259,4 @@
+@@ -591,6 +591,8 @@ class ComputerUseToolkit:
+         # A host's marks are for the connection only (computer_use.session.element_baseline, agreed_paste and real_keys).
+         hidden = ("_baseline", "_agreed_paste", "_front_keys")
          shown = {key: value for key, value in inputs.items() if key not in hidden} if isinstance(inputs, dict) else inputs
 +        if isinstance(shown, dict):
 +            shown.pop("_ask_first", None)
          self.emit("tool_call", {"name": name, "arguments": shown})
+         pause = self._pause if name == "computer_use" else None
+         if pause is not None:
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
+index 8fd96af..8fa980a 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -39,2 +39,3 @@
+@@ -39,8 +39,9 @@ from computer_use.interaction.read.presentation.element_details import captured_
+ from computer_use.interaction.requests import ComputerInput
+ from computer_use.interaction.write.request.observation import POSTWRITE_VIEW
  from computer_use.native.contracts import Intent
+-from computer_use.protocol.captures import capture_metadata, discard_visual_text
+-from computer_use.protocol.primitives import is_exact_type, nonempty
 +from computer_use.session import ask_first
- from computer_use.protocol.captures import discard_visual_text
-@@ -144,2 +145,3 @@
-
++from computer_use.protocol.captures import discard_visual_text
++from computer_use.protocol.primitives import nonempty
+ from computer_use.protocol.validation import normalize_key, validate_paste_text, validate_text
+ from computer_use.session import events
+ from computer_use.session import real_keys
+@@ -191,6 +192,7 @@ def _text(text, paste=False, *, controller=None):
+         raise local_failure(str(error)) from error
+ 
+ 
 +@ask_first.checked
  def _key(key, controller):
+     platform = getattr(controller.transport, "platform", None)
+     try:
 diff --git a/computer_use_engine/session/ask_first.py b/computer_use_engine/session/ask_first.py
 new file mode 100644
+index 0000000..d9e59e8
 --- /dev/null
 +++ b/computer_use_engine/session/ask_first.py
 @@ -0,0 +1,63 @@
@@ -107,40 +131,72 @@ new file mode 100644
 +    *modifiers, key = chord.split("+")
 +    return frozenset(modifiers), key
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
+index 6068357..733e48f 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -59,2 +59,3 @@
- from computer_use.session.events import observation_delivered
+@@ -55,8 +55,8 @@ from computer_use.identity import Record, WeakIdentityMap
+ from computer_use.interaction.read.presentation.actions.presentation import ActionPresentation
+ from computer_use.json import utf8
+ from computer_use.native.preview import latest_preview_sink
+-from computer_use.protocol.primitives import required_item
+-from computer_use.session.events import input_dispatched, observation_delivered
++from computer_use.session.events import observation_delivered
 +from computer_use.session import ask_first
  from computer_use.session.images import presented_capture
-@@ -1335,2 +1336,3 @@
+ from computer_use.session.observation import (
+     CapturedObservationText,
+@@ -1813,6 +1813,7 @@ class Runtime:
+             deliveredObservations=[],
+             cancellation=ExecutionCancellation() if cancellation is None else cancellation,
          )
 +        ask_first.run_started(message.get("askFirst"))
          run["cancellation"].track_executor(self.executor)
+         scope = application_activity_scope.set(message.get("activityScope"))
+         token = _runs.set(run)
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
+index 0fbc784..184d146 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
-@@ -14,2 +14,3 @@
+@@ -12,6 +12,7 @@ import sys
+ from uuid import UUID
+ 
  from computer_use.compile import ExperienceLibrary
 +from computer_use.session import ask_first
  from computer_use.diagnostics import SDK_VERSION
-@@ -154,2 +155,3 @@
+ from computer_use.native.preview import latest_preview_sink
+ from computer_use.protocol.primitives import is_exact_type, trim
+@@ -166,6 +167,7 @@ class ComputerUseServer:
+             args = _input.parse(arguments)
+             if not trim(args["code"]):
                  raise ValueError("code must not be blank")
 +            ask_first.CALL_CHORDS.set(ask_first.chords_of(metadata))
              session = self._execution_session(context)
+             element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
+             agreed_paste.CALL_TEXT.set(agreed_paste.text_of(metadata))
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
+index 2090fd7..8cd5b89 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -13,2 +13,3 @@
-
+@@ -12,6 +12,7 @@ import sys
+ from contextvars import ContextVar
+ from copy import deepcopy
+ 
 +from computer_use.session import ask_first
  from computer_use.native import driver_exec
-@@ -494,2 +495,3 @@
+ from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
+ from computer_use.native.preview import is_preview_event
+@@ -566,7 +567,7 @@ class ExecutionSession:
+                     dict(
+                         code=code,
                          executionId=id_,
+-                        **({"clearBaselines": True} if clear_tree_baselines.get() else {}),
 +                        **ask_first.message_fields(),
                          **({"activityScope": activity_scope} if activity_scope is not None else {}),
+                         **element_baseline.message_fields(),
+                         **agreed_paste.message_fields(),
 diff --git a/tests/unit_tests/test_ask_first.py b/tests/unit_tests/test_ask_first.py
 new file mode 100644
+index 0000000..721a70a
 --- /dev/null
 +++ b/tests/unit_tests/test_ask_first.py
 @@ -0,0 +1,161 @@
@@ -287,7 +343,7 @@ new file mode 100644
 +            sent.append((name, arguments, options))
 +            return SimpleNamespace(isError=False)
 +
-+    connection = object.__new__(McpConnection)
++    connection = McpConnection(None)
 +    connection.session, connection._active, connection._needs_reset = Session(), None, False
 +    call = {"title": "t", "code": "x"}
 +    asyncio.run(connection._invoke("computer_use", {**call, "_ask_first": HELD}))

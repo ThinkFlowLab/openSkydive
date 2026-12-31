@@ -16,13 +16,13 @@ Default behaviour changed: yes, on Linux, for clicks by number: one more pointer
   outside the window, and one more aim instead of a refusal when the control moved. Clicks at a point, drags and
   scrolls are as before.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commit clicks such a control upstream.
 Tests: tests/regression/background/test_linux_click_hit_geometry.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py b/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py
-index 28ed02e4..cfdafd4a 100644
+index 28ed02e..cfdafd4 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/click/passes/dispatch_pointer_click.py
 @@ -3,7 +3,7 @@
@@ -70,7 +70,7 @@ index 28ed02e4..cfdafd4a 100644
 +    "failure_boundary": "one more aim before the first press, no replay; the sequencer releases owned input even after target loss",
  }
 diff --git a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
-index 32cd416a..c4918c00 100644
+index 585e817..1fd8f19 100644
 --- a/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
 +++ b/os_adapter/linux/src/computer_use_linux/control/native_element_pointer.py
 @@ -16,6 +16,7 @@ from typing import Any, NamedTuple
@@ -103,7 +103,7 @@ index 32cd416a..c4918c00 100644
              return (fixed_point,)
          mid_x, mid_y = (min_x + max_x + 1) // 2, (min_y + max_y + 1) // 2
          points = ((mid_x, mid_y),)
-@@ -727,12 +725,14 @@ class NativeElementPointer(NativePointer):
+@@ -732,12 +730,14 @@ class NativeElementPointer(NativePointer):
                  )
              )
          )
@@ -118,7 +118,7 @@ index 32cd416a..c4918c00 100644
              supported=supported,
              elementPointer=True,
              revealTarget=reveal,
-@@ -778,6 +778,15 @@ class NativeElementPointer(NativePointer):
+@@ -783,6 +783,15 @@ class NativeElementPointer(NativePointer):
      def guard(self, operation, contract, ctx, *, during_drag=False):
          require(not during_drag, "Element pointer input does not support dragging.", "invalid_request")
          points, frame, selected, native, _ = self._sample(operation, contract, ctx)
@@ -134,7 +134,7 @@ index 32cd416a..c4918c00 100644
          self.desktop.require_hit(selected, points[0])
          if operation.intent["kind"] == "click":
              # The event train already owns this absolute pixel after its motion.
-@@ -793,6 +802,9 @@ class NativeElementPointer(NativePointer):
+@@ -798,6 +807,9 @@ class NativeElementPointer(NativePointer):
              )
          return points, selected, native
  
@@ -145,7 +145,7 @@ index 32cd416a..c4918c00 100644
          points, _, selected, native, exact = self._sample(operation, contract, ctx, preparing=True)
          return PointerRouteState(points, selected, native, exact and self._route(selected, points[0]))
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11.py b/os_adapter/linux/src/computer_use_linux/system/x11.py
-index 8a616a3a..dfac9062 100644
+index 8a616a3..dfac906 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11.py
 @@ -349,6 +349,20 @@ class X11:
@@ -181,7 +181,7 @@ index 8a616a3a..dfac9062 100644
              if kind == "drag":
                  validate()
 diff --git a/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py b/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py
-index 39ec14be..e32f3726 100644
+index 39ec14b..e32f372 100644
 --- a/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py
 +++ b/os_adapter/linux/src/computer_use_linux/system/x11_pointer.py
 @@ -16,6 +16,11 @@ class PointerPlacementChanged(Failure):
@@ -202,7 +202,7 @@ index 39ec14be..e32f3726 100644
      freeze_points: Callable[[], tuple[tuple[float, float], ...]] | None = None
 +    approach: Callable[[tuple[float, float]], tuple[tuple[float, float], ...]] | None = None
 diff --git a/tests/regression/background/test_linux_click_hit_geometry.py b/tests/regression/background/test_linux_click_hit_geometry.py
-index 9cfea3d1..a799f188 100644
+index eb4c3e7..9b29ba2 100644
 --- a/tests/regression/background/test_linux_click_hit_geometry.py
 +++ b/tests/regression/background/test_linux_click_hit_geometry.py
 @@ -20,6 +20,7 @@ def click(monkeypatch):
@@ -507,7 +507,7 @@ index 9cfea3d1..a799f188 100644
      state, run = click
      state.accessible_at = lambda p: "B"
 diff --git a/tests/regression/test_linux_write_preparation.py b/tests/regression/test_linux_write_preparation.py
-index 7581e16b..0542d286 100644
+index 7581e16..0542d28 100644
 --- a/tests/regression/test_linux_write_preparation.py
 +++ b/tests/regression/test_linux_write_preparation.py
 @@ -31,7 +31,11 @@ def scene(native_pointer_module):

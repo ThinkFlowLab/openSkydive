@@ -13,16 +13,16 @@ A control that is a terminal but does not say so still gets Ctrl+V, as before.
 Default behaviour changed: on Linux only. A paste into a terminal of one line arrives; of several lines it is refused
 unless the host gave the agreed text; so are control characters.
 Systems: Linux. The client, server and worker only pass the text on; other systems ignore it.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Remove when: the pinned commits paste into terminals and refuse lines that nobody agreed to.
 Test: tests/regression/test_linux_paste_into_a_terminal.py (fails without the patch, passes with it).
 
 diff --git a/computer_use_agent/connection.py b/computer_use_agent/connection.py
-index 9313b2c..726ef39 100644
+index d740c9b..544eda1 100644
 --- a/computer_use_agent/connection.py
 +++ b/computer_use_agent/connection.py
-@@ -209,6 +209,12 @@ class McpConnection:
+@@ -408,6 +408,12 @@ class McpConnection:
              mark = arguments.pop("_baseline")
              if name == "computer_use" and mark in ("model", "judged"):
                  meta["computer-use-baseline"] = mark
@@ -36,10 +36,10 @@ index 9313b2c..726ef39 100644
          self._active = asyncio.create_task(self.session.call_tool(name, arguments=arguments, **metadata))
          try:
 diff --git a/computer_use_agent/toolkit.py b/computer_use_agent/toolkit.py
-index e6cd05d..7783ae0 100644
+index 7fea647..ca4a0a7 100644
 --- a/computer_use_agent/toolkit.py
 +++ b/computer_use_agent/toolkit.py
-@@ -254,8 +254,9 @@ class ComputerUseToolkit:
+@@ -588,8 +588,9 @@ class ComputerUseToolkit:
                  },
              )
              return output
@@ -51,6 +51,26 @@ index e6cd05d..7783ae0 100644
          self.emit("tool_call", {"name": name, "arguments": shown})
          pause = self._pause if name == "computer_use" else None
          if pause is not None:
+diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
+index aefc114..476f772 100644
+--- a/computer_use_engine/native/transport.py
++++ b/computer_use_engine/native/transport.py
+@@ -59,6 +59,7 @@ from computer_use.native.queries import (
+ from computer_use.protocol.captures import capture_metadata
+ from computer_use.protocol.primitives import utf16_length
+ from computer_use.protocol.records import relation_end, relation_slots
++from computer_use.session import agreed_paste
+ from computer_use.session.capture_options import settle_reported_requested, settle_requested
+ from computer_use.session.capture_options import visual_text_requested
+ from computer_use.session.operations import application_activity_scope, current_operation_budget
+@@ -441,6 +442,7 @@ class ConnectionPort:
+ 
+     def _intent_payload(self, intent, target=None):
+         value = dict(kind=intent.kind, parameters=dict(intent.parameters))
++        value["parameters"].update(agreed_paste.intent_fields(self.platform, intent))
+         if self.platform == "macos" or isinstance(target, GlobalTarget):
+             value["globalInput"] = intent.global_input
+         activate = intent.kind == "launch" and intent.activate_on_launch
 diff --git a/computer_use_engine/session/agreed_paste.py b/computer_use_engine/session/agreed_paste.py
 new file mode 100644
 index 0000000..270bcfb
@@ -116,10 +136,10 @@ index 0000000..270bcfb
 +        _taken_by = intent
 +    return {"agreed": True} if _taken_by is intent else {}
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
-index df8f3e1..da383b5 100644
+index 54c4580..13e621a 100644
 --- a/interface_adapter/mcp/runtime.py
 +++ b/interface_adapter/mcp/runtime.py
-@@ -990,9 +990,10 @@ class Runtime:
+@@ -1399,9 +1399,10 @@ class Runtime:
                  acknowledged.add(id(delivery))
          for state in run["deliveredObservations"]:
              observation_delivered(state)
@@ -131,7 +151,7 @@ index df8f3e1..da383b5 100644
          # Host-only failure metadata retains exact pending pixels for delivery feedback.
          # pylint: disable-next=protected-access
          pending_point = error._pending_point_image if isinstance(error, ComputerUseError) else None
-@@ -1223,9 +1224,10 @@ class Runtime:
+@@ -1785,9 +1786,10 @@ class Runtime:
          run["cancellation"].track_executor(self.executor)
          scope = application_activity_scope.set(message.get("activityScope"))
          token = _runs.set(run)
@@ -144,19 +164,19 @@ index df8f3e1..da383b5 100644
              try:
                  if run["cancellation"].cancelled.is_set():
 diff --git a/interface_adapter/mcp/server.py b/interface_adapter/mcp/server.py
-index 4de73e4..0cd5b79 100644
+index ae6179e..b8d5c03 100644
 --- a/interface_adapter/mcp/server.py
 +++ b/interface_adapter/mcp/server.py
 @@ -16,7 +16,7 @@ from computer_use.diagnostics import SDK_VERSION
  from computer_use.native.preview import latest_preview_sink
- from computer_use.protocol.primitives import trim
+ from computer_use.protocol.primitives import is_exact_type, trim
  from computer_use.protocol.schema import obj, string
 -from computer_use.session import element_baseline
 +from computer_use.session import agreed_paste, element_baseline
  
  from mcp import types
  from mcp.server.lowlevel import Server
-@@ -149,6 +149,7 @@ class ComputerUseServer:
+@@ -161,6 +161,7 @@ class ComputerUseServer:
                  raise ValueError("code must not be blank")
              session = self._execution_session(context)
              element_baseline.CALL_MARK.set(element_baseline.mark_of(metadata))
@@ -165,10 +185,10 @@ index 4de73e4..0cd5b79 100644
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index c59f1b0..84b3ad3 100644
+index 6148b64..bdb8a61 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
-@@ -14,7 +14,7 @@ from collections import deque
+@@ -15,7 +15,7 @@ from copy import deepcopy
  from computer_use.native import driver_exec
  from computer_use.native.helper_broker import BROKER_ENV, HelperBroker
  from computer_use.native.preview import is_preview_event
@@ -177,8 +197,8 @@ index c59f1b0..84b3ad3 100644
  from computer_use.session.operations import env_milliseconds
  
  from .diagnostics import Journal
-@@ -454,6 +454,7 @@ class ExecutionSession:
-                         executionId=id_,
+@@ -550,6 +550,7 @@ class ExecutionSession:
+                         **({"clearBaselines": True} if clear_tree_baselines.get() else {}),
                          **({"activityScope": activity_scope} if activity_scope is not None else {}),
                          **element_baseline.message_fields(),
 +                        **agreed_paste.message_fields(),
@@ -507,7 +527,7 @@ index 0000000..ffac1fa
 +        ("other", call, {}),
 +    ]
 diff --git a/tests/regression/test_linux_paste_until_taken.py b/tests/regression/test_linux_paste_until_taken.py
-index 92e5081..34b487f 100644
+index d1a0d5f..7a6108c 100644
 --- a/tests/regression/test_linux_paste_until_taken.py
 +++ b/tests/regression/test_linux_paste_until_taken.py
 @@ -328,6 +328,7 @@ def test_the_paste_listens_for_the_report_of_its_target(linux, monkeypatch, repo
@@ -518,19 +538,3 @@ index 92e5081..34b487f 100644
      unit.desktop = SimpleNamespace(
          can_input=True, keys=set(), buttons=set(), require_idle_input=Mock(), clipboard_consumer=lambda _: lambda _: True
      )
-diff --git a/computer_use_engine/native/transport.py b/computer_use_engine/native/transport.py
-index c1a2362..360d14f 100644
---- a/computer_use_engine/native/transport.py
-+++ b/computer_use_engine/native/transport.py
-@@ -50,4 +50,5 @@ from computer_use.protocol.captures import capture_metadata
- from computer_use.protocol.primitives import utf16_length
- from computer_use.protocol.records import relation_end, relation_slots
-+from computer_use.session import agreed_paste
- from computer_use.session.capture_options import settle_reported_requested, settle_requested
- from computer_use.session.capture_options import visual_text_requested
-@@ -322,4 +323,5 @@ class ConnectionPort:
-     def _intent_payload(self, intent, target=None):
-         value = dict(kind=intent.kind, parameters=dict(intent.parameters))
-+        value["parameters"].update(agreed_paste.intent_fields(self.platform, intent))
-         if self.platform == "macos" or isinstance(target, GlobalTarget):
-             value["globalInput"] = intent.global_input

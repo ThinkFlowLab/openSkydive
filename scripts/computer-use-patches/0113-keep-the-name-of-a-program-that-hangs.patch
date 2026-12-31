@@ -6,14 +6,14 @@ Not covered: while a program hangs, opening another takes 3 to 15 s instead of 1
   refused until `window=` is given. A program that never answered leaves the list partial. The names are lost when
   openSkydive restarts the driver, for example after a stop or a pause.
 Systems: Linux only.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
 Upstream: TODO
 Needs: 0010.
 Remove when: the pinned commit keeps the names of such programs upstream.
 Test: tests/regression/test_linux_hung_program.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
-index 7ddbd556..a7804055 100644
+index 7ddbd55..a780405 100644
 --- a/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 +++ b/os_adapter/linux/src/computer_use_linux/windowing/native_directory.py
 @@ -42,6 +42,7 @@ class NativeDirectory:
@@ -77,7 +77,7 @@ index 7ddbd556..a7804055 100644
 +        self.names.clear()
 diff --git a/tests/regression/test_linux_hung_program.py b/tests/regression/test_linux_hung_program.py
 new file mode 100644
-index 00000000..fe9df1d4
+index 0000000..fe9df1d
 --- /dev/null
 +++ b/tests/regression/test_linux_hung_program.py
 @@ -0,0 +1,136 @@
@@ -218,7 +218,7 @@ index 00000000..fe9df1d4
 +    desk.directory.clear()
 +    assert not desk.directory.names
 diff --git a/tests/unit_tests/test_linux_running_app_names.py b/tests/unit_tests/test_linux_running_app_names.py
-index fa154472..d8cf235a 100644
+index fa15447..d8cf235 100644
 --- a/tests/unit_tests/test_linux_running_app_names.py
 +++ b/tests/unit_tests/test_linux_running_app_names.py
 @@ -202,6 +202,7 @@ def accessible_directory(monkeypatch, programs, windows):

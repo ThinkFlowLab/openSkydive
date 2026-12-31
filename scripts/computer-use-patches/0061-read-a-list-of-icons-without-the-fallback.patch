@@ -10,38 +10,36 @@ What: a list of items that hold nothing but their name, set out in rows and colu
 Default behaviour changed: yes, for the lists above and for a layout that was refused because of a pattern: they show the
   items one below the other instead of the raw facts. No item, number or action is left out. Other layouts are as before.
 Systems: the shared Rust reader, on all three; seen on Windows.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0058)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0058)
 Upstream: TODO
 Remove when: the pinned commit reads such a list without the fallback.
 Test: src/geometric/patterns/tests.rs in the read engine (icons_without_cells_stay_a_plain_list,
   an_invalid_grid_is_undone_with_its_pattern, an_invalid_child_beside_a_grid_is_undone_with_the_pattern_that_names_it)
 
 diff --git a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs
-index 9ba7e23fa1e95ec52cd25300d8cdda0b209b7c86..19b07c2fbcd32009fc4510e97e4a6b702e2c3bcb 100644
+index e04bd20..13c9071 100644
 --- a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs
 +++ b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/grid.rs
-@@ -6,6 +6,7 @@ use super::super::{
-     alignment::{analyze, LayoutItem},
+@@ -7,6 +7,7 @@ use super::super::{
      block_key,
      columns::project_columns,
+     source_partition,
 +    rows::inline_unit_refs,
      Block, BlockId, GeometricContext, GeometricPlan, Result,
  };
  use super::{source, PatternPlan, PatternRow};
-@@ -29,7 +30,10 @@ pub(super) fn select(
+@@ -30,7 +31,8 @@ pub(super) fn select(
      let mut current = Vec::new();
      for &key in &block.children {
          if let (Some(chain), Some(bounds)) = (
--            source::inline_chain(plan, context, key),
-+            // The finished layout is checked with the same rule. A native row
-+            // without cells is a record, which a grid row cannot hold.
-+            source::inline_chain(plan, context, key)
-+                .filter(|chain| chain.len() > 1 || inline_unit_refs(key, plan).is_some()),
-             source::item_box(plan, context, key),
-         ) {
-             chains.insert(key, chain);
+-            source::inline_chain(plan, context, key).filter(|_| {
++            source::inline_chain(plan, context, key).filter(|chain| {
++                if chain.len() == 1 && inline_unit_refs(key, plan).is_none() { return false; }
+                 // The eventual visual row requires a common source partition.
+                 // An unresolved item breaks this run, not the whole collection.
+                 plan.block(key).and_then(|block| block.primary_ref)
 diff --git a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs
-index 53667fdcbe6b74ef5bfe8e6bf0c56d1ebb24781e..e9b0ee130f1b082a9f14c2b540e9531df8ff77c6 100644
+index ed4f987..fbebbb9 100644
 --- a/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs
 +++ b/computer_use_engine/interaction/read/accessibility/src/geometric/patterns/tests.rs
 @@ -71,6 +71,67 @@ fn measured_grid_keeps_positions_with_a_conflicting_reading_order() {
@@ -113,10 +111,10 @@ index 53667fdcbe6b74ef5bfe8e6bf0c56d1ebb24781e..e9b0ee130f1b082a9f14c2b540e9531d
  fn flat_logical_cells_keep_sparse_rows_and_leave_conflicting_extents_local() {
      let projection = projection(r#"{"ref":"0","role":"table","children":[
 diff --git a/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs b/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs
-index 7a20a1def5af854d60932aaa659096d19f2cf721..d33cf7efa756822199e4eae70e95d37dff8f13c8 100644
+index 37b3386..dd5d075 100644
 --- a/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs
 +++ b/computer_use_engine/interaction/read/accessibility/src/geometric/validation.rs
-@@ -291,12 +291,37 @@ fn recover(plan: &mut GeometricPlan, context: &GeometricContext<'_>, issues: &[(
+@@ -291,6 +291,31 @@ fn recover(plan: &mut GeometricPlan, context: &GeometricContext<'_>, issues: &[(
          .flat_map(|id| plan.block(id).unwrap().children.iter().map(move |&child| (child, id)))
          .collect();
      let subtrees = subtrees(plan);
@@ -146,12 +144,14 @@ index 7a20a1def5af854d60932aaa659096d19f2cf721..d33cf7efa756822199e4eae70e95d37d
 +        key = parent;
 +    };
      let mut selected = Vec::<(BlockId, Vec<&str>, Vec<NodeId>)>::new();
-     for &(mut key, reason) in issues {
-         loop {
+     let grid_owners: HashSet<_> = plan.geometric_patterns.iter()
+         .filter(|pattern| pattern.kind == "grid").map(|pattern| pattern.owner).collect();
+@@ -312,7 +337,7 @@ fn recover(plan: &mut GeometricPlan, context: &GeometricContext<'_>, issues: &[(
+             }
              let primary = plan.block(key).ok_or(GeometryError::MissingBlock(key))?.primary_ref;
              if let Some(roots) = source_forest(plan, context, &subtrees[&key].refs)?
 -                .filter(|roots| primary.is_none_or(|primary| roots == &[primary]))
 +                .filter(|roots| !patterned(key) && primary.is_none_or(|primary| roots == &[primary]))
              {
-                 if let Some((_, reasons, _)) = selected.iter_mut().find(|(id, _, _)| *id == key) {
-                     reasons.push(reason);
+                 selected.push((key, vec![reason], roots));
+                 break;

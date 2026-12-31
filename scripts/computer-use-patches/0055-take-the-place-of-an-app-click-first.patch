@@ -8,31 +8,33 @@ What: `App.click` takes the place of the click by position, as `app.click(p)` an
   `Computer.click` stays as it was: its place is `at` or `target`, which do different things, so it must be named.
 Default behaviour changed: only for calls that failed before. Every call that worked sends the same request.
 Systems: Python only, on all three.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0052)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0052)
 Upstream: TODO
 Remove when: the pinned commits take the place by position.
 Test: tests/unit_tests/test_app_click_place.py (in this patch).
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 99f2258..f129c9e 100644
+index 9ef8382..1b04e65 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
-@@ -1079,9 +1079,13 @@ class App:
+@@ -1228,13 +1228,13 @@ class App:
  
      @_on_bound_app
      @synchronous
--    def click(self, options=None, *, at, window=None, force_pointer=False):
--        """Click an image location or retained element; force_pointer requires an image location."""
+-    def click(self, options=None, *, at, window=None, force_pointer=False, observe=True):
+-        """Click an image location or retained element. force_pointer requires an image location.
 +    def click(self, *given, at=None, options=None, window=None, force_pointer=False):
 +        """Click an image location or retained element; force_pointer requires an image location.
-+
+ 
+-        Set observe=False to verify the effect separately. A successful click then
+-        reports observation_status="not_requested". Failure observations are unchanged.
 +        The place and the ClickOption may each be given by position, in either order, or by name.
-+        """
+         """
          _window(window)
 +        at, options = parameters.click_place(given, at, options)
          if force_pointer is not True and force_pointer is not False:
              raise local_failure("force_pointer must be a boolean")
-         click = parameters.click(options)
+         if observe is not True and observe is not False:
 diff --git a/computer_use_engine/client/parameters.py b/computer_use_engine/client/parameters.py
 index 521a149..c32538a 100644
 --- a/computer_use_engine/client/parameters.py
@@ -61,10 +63,10 @@ index 521a149..c32538a 100644
      if options is None:
          options = ClickOption()
 diff --git a/tests/regression/background/test_background_interface_parity.py b/tests/regression/background/test_background_interface_parity.py
-index 840f80c..459cfb1 100644
+index d5e47f8..d90b9df 100644
 --- a/tests/regression/background/test_background_interface_parity.py
 +++ b/tests/regression/background/test_background_interface_parity.py
-@@ -43,6 +43,10 @@ def test_public_sdk_declarations_and_exports(stub):
+@@ -44,14 +44,19 @@ def test_public_sdk_declarations_and_exports(stub):
              assert getattr(sdk, name) == eval(ast.unparse(item.value), scope), name
  
  
@@ -75,7 +77,17 @@ index 840f80c..459cfb1 100644
  @pytest.mark.parametrize("name", ("Computer", "App", "Element", "Target", "Observation", "TouchGesture"))
  def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
      cls = getattr(sdk, name)
-@@ -68,14 +72,26 @@ def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
+     declaration = next(item for item in stub.body if isinstance(item, ast.ClassDef) and item.name == name)
+     methods = [item for item in declaration.body if isinstance(item, ast.FunctionDef)]
+     names = {item.name for item in methods}
++    embedding = {"App": {"observe", "supports_read_events"}, "Element": {"belongs_to", "matches_binding"}}
+     declared_fields = {item.target.id for item in declaration.body if isinstance(item, ast.AnnAssign)}
+-    assert {key for key in vars(cls) if not key.startswith("_") or key in names} == names | declared_fields
++    assert {key for key in vars(cls) if not key.startswith("_") or key in names} == names | declared_fields | embedding.get(name, set())
+     for item in methods:
+         member = inspect.getattr_static(cls, item.name)
+         is_property = any(
+@@ -69,14 +74,26 @@ def test_sync_handle_methods_and_defaults_match_declarations(stub, name):
          # Computer.app implements its public overloads with a single dispatch signature.
          if name == "Computer" and item.name == "app":
              expected = "(self, selector=None, *, window_title=None, app_class=None)"
@@ -95,7 +107,7 @@ index 840f80c..459cfb1 100644
 +        arguments = [
 +            parameter.replace(annotation=inspect.Parameter.empty)
 +            for parameter in sig.parameters.values()
-+            if parameter.name not in HOST_OPTIONS
++            if parameter.name not in HOST_OPTIONS or parameter.name in {p.arg for p in args.kwonlyargs}
 +        ]
 +        if not (name, item.name) in {("Computer", "app"), ("App", "click")}:
 +            # The order of keyword-only parameters means nothing to a caller.
@@ -103,19 +115,54 @@ index 840f80c..459cfb1 100644
          assert str(sig.replace(parameters=arguments, return_annotation=inspect.Signature.empty)) == expected, (
              name,
              item.name,
+@@ -116,10 +133,13 @@ def test_runtime_return_fields_and_literals_match_public_types(stub):
+             for item in chain.from_iterable(definition.body for definition in definitions)
+             if isinstance(item, ast.AnnAssign)
+         }
++        for item in declarations[name].body:
++            if isinstance(item, ast.FunctionDef) and any(isinstance(d, ast.Name) and d.id == "property" for d in item.decorator_list):
++                expected[item.name] = eval(ast.unparse(item.returns), scope)
+         fields = typing.get_type_hints(actual_type)
+         for field, member in vars(actual_type).items():
+             if isinstance(member, property):
+-                fields[field] = typing.get_type_hints(member.fget)["return"]
++                fields[field] = typing.get_type_hints(member.fget, localns=scope)["return"]
+         assert fields == expected, name
+ 
+     assert (sdk.ClickOption().button, sdk.ClickOption().count) == ("left", 1)
+@@ -169,7 +189,7 @@ def test_tool_reference_preserves_class_documentation_and_matches_sdk(stub):
+     pointer = {"click", "scroll", "drag", "gesture"}
+     keyboard = {"type_text", "press_key", "paste"}
+     methods_by_handle = {
+-        "Computer": {"document", "list_apps", "list_windows", "show_window", "app", "read", "point", "begin_drag", "watch"}
++        "Computer": {"document", "list_apps", "list_windows", "wait_for_window", "show_window", "app", "read", "point", "begin_drag", "watch"}
+         | pointer
+         | keyboard,
+         "App": {"from_app", "element", "close_window", "reopen", "read", "point", "begin_drag", "watch"} | pointer | keyboard,
+@@ -178,8 +198,8 @@ def test_tool_reference_preserves_class_documentation_and_matches_sdk(stub):
+             "focus", "open_menu", "perform_action",
+         }
+         | keyboard,
+-        "Observation": {"read_details"},
+-        "Frame": {"screen_point", "render"},
++        "Observation": {"read_details", "screenshot_metadata"},
++        "Frame": {"screen_point", "render", "metadata"},
+         "FrameStream": {"checkpoint", "latest", "wait_changed", "close", "__enter__", "__exit__"},
+         "TouchGesture": {"finger", "down", "move_to", "hold", "up", "perform"},
+         "DragGesture": {"move_to", "move_and_observe", "status", "release"},
 diff --git a/tests/regression/desktop/test_background_public_contract.py b/tests/regression/desktop/test_background_public_contract.py
-index 74c4dfc..05f21d3 100644
+index b1d3cde..7434ce6 100644
 --- a/tests/regression/desktop/test_background_public_contract.py
 +++ b/tests/regression/desktop/test_background_public_contract.py
 @@ -1674,8 +1674,9 @@ def test_background_gate_verifies_the_attachment_and_preserves_the_existing_canv
  def test_background_selection_has_no_agent_arguments():
      expected = {
-         Computer: "(*, allow_global_input=True, app_provider=None)",
+         Computer: "(*, allow_global_input=True, input_mode='default', app_provider=None)",
 -        App.read: "(self, *, view='tree', full=False, menu_path=None, allow_foreground=False, window=None, visual='never')",
--        App.click: "(self, options=None, *, at, window=None, force_pointer=False)",
+-        App.click: "(self, options=None, *, at, window=None, force_pointer=False, observe=True)",
 +        App.read: "(self, *, view='tree', full=False, menu_path=None, allow_foreground=False, window=None, "
 +        "settle='default', until_text=None, timeout_ms=5000, visual='never')",
-+        App.click: "(self, *given, at=None, options=None, window=None, force_pointer=False)",
++        App.click: "(self, *given, at=None, options=None, window=None, force_pointer=False, observe=True)",
          App.paste: "(self, text, *, window=None)",
          Element.paste: "(self, text)",
          Computer.paste: "(self, text)",

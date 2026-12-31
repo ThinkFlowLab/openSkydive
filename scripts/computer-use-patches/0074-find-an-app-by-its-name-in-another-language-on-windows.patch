@@ -15,13 +15,13 @@ What: on Windows an app is found by the name it has in another language, when it
   Not seen for up to 60 seconds: an app installed under exactly such a name since the list was read.
 Default behaviour changed: yes, on Windows only: a name that found nothing before can now find an app.
 Systems: Windows. The macOS and Linux drivers are unchanged.
-Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0073)
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf (after patches 0002-0073)
 Upstream: TODO
 Remove when: the pinned commit finds an app by its name in another language.
 Test: tests/unit_tests/test_closed_apps_by_name.py; the native rules in tests/native/windows/LaunchNameTests.cs
 
 diff --git a/computer_use_engine/native/query/closed_apps.py b/computer_use_engine/native/query/closed_apps.py
-index 84d75335887cebbb9eb1479d23ffe2fff89830ba..ed7c3b807acdc06cfd5ddd7b89344c90bb26445a 100644
+index 84d7533..ed7c3b8 100644
 --- a/computer_use_engine/native/query/closed_apps.py
 +++ b/computer_use_engine/native/query/closed_apps.py
 @@ -30,10 +30,12 @@ if TYPE_CHECKING:
@@ -41,7 +41,7 @@ index 84d75335887cebbb9eb1479d23ffe2fff89830ba..ed7c3b807acdc06cfd5ddd7b89344c90
  LOOKUP_TIMEOUT_MS = 1500
  MAX_NAME = 128
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
-index e6411a9096db467a68423626c718571fd3477d52..aecbc90eeaeb7c36de0dc2c35fc00c75186cf90b 100644
+index e6411a9..aecbc90 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationLaunch.cs
 @@ -127,16 +127,23 @@ namespace ComputerUse.Windows
@@ -74,7 +74,7 @@ index e6411a9096db467a68423626c718571fd3477d52..aecbc90eeaeb7c36de0dc2c35fc00c75
          {
              request.Check();
 diff --git a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
-index cd0745c31b3d6e692ccf09a31618023894dc531e..4531a45c453ff248f32cd63fad5ca86b8414cce4 100644
+index 0f09486..2c6ef21 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeApplicationShell.cs
 @@ -12,11 +12,12 @@ namespace ComputerUse.Windows
@@ -105,7 +105,48 @@ index cd0745c31b3d6e692ccf09a31618023894dc531e..4531a45c453ff248f32cd63fad5ca86b
  
          internal static void Prepare() { Names.Prepare(); }
  
-@@ -173,17 +177,19 @@ namespace ComputerUse.Windows
+@@ -111,6 +115,40 @@ namespace ComputerUse.Windows
+             }
+         }
+ 
++        static bool ExecutableName(string executable, string selector)
++        {
++            if (String.IsNullOrEmpty(executable))
++                return false;
++            string name = Path.GetFileName(executable);
++            return Same(Path.GetExtension(name), ".exe") &&
++                   (Same(name, selector) || Same(Path.GetFileNameWithoutExtension(name), selector));
++        }
++
++        static string CompactName(string value)
++        {
++            return value == null ? "" : value.Replace(" ", "");
++        }
++
++        // Package family tokens stay stable when the Start menu name is localized.
++        // A short selector is too common to use as a suffix match.
++        static bool PackageToken(string id, string selector)
++        {
++            int bang = id.IndexOf('!');
++            if (bang <= 0)
++                return false;
++            string family = id.Substring(0, bang);
++            int under = family.IndexOf('_');
++            if (under > 0)
++                family = family.Substring(0, under);
++            int dot = family.LastIndexOf('.');
++            string token = dot >= 0 ? family.Substring(dot + 1) : family;
++            string compact = CompactName(selector);
++            if (compact.Length < 5)
++                return false;
++            return Same(token, compact) ||
++                   token.EndsWith(compact, StringComparison.OrdinalIgnoreCase);
++        }
++
+         static XmlDocument ReadPackageManifest(string path)
+         {
+             try
+@@ -178,17 +216,19 @@ namespace ComputerUse.Windows
  
          static NativeApplicationEntry[] Entries(IEnumerable<NativeLaunchName> names)
          {
@@ -129,7 +170,17 @@ index cd0745c31b3d6e692ccf09a31618023894dc531e..4531a45c453ff248f32cd63fad5ca86b
              }
              catch (COMException) { return new NativeApplicationEntry[0]; }
          }
-@@ -259,14 +265,14 @@ namespace ComputerUse.Windows
+@@ -233,7 +273,8 @@ namespace ComputerUse.Windows
+                         var entry = Entry(raw, name, id);
+                         if (Same(id, selector))
+                             return new[] { entry };
+-                        if (Same(name, selector) || NativeLaunchName.Program(entry.Executable, selector))
++                        if (Same(name, selector) || ExecutableName(entry.Executable, selector) ||
++                            PackageToken(id, selector))
+                             matches[id] = entry;
+                         else if (matches.Count == 0 && id.IndexOf('!') >= 0)
+                         {
+@@ -264,14 +305,14 @@ namespace ComputerUse.Windows
              }
          }
  
@@ -147,7 +198,7 @@ index cd0745c31b3d6e692ccf09a31618023894dc531e..4531a45c453ff248f32cd63fad5ca86b
              catch (COMException error)
              {
 diff --git a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
-index 209357bdf4d5b3fa895d063ed1a050ec412af510..e2564fd4b1bf0eb985eb34dab32e32f910347638 100644
+index 209357b..e2564fd 100644
 --- a/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
 +++ b/os_adapter/windows/Sources/Windowing/NativeLaunchNames.cs
 @@ -10,8 +10,15 @@ namespace ComputerUse.Windows
@@ -281,7 +332,7 @@ index 209357bdf4d5b3fa895d063ed1a050ec412af510..e2564fd4b1bf0eb985eb34dab32e32f9
              if (result < 0)
 diff --git a/os_adapter/windows/Sources/Windowing/NativeRegisteredNames.cs b/os_adapter/windows/Sources/Windowing/NativeRegisteredNames.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2e17d23e2d1624acc6876df1268ed6c0191f3dc3
+index 0000000..2e17d23
 --- /dev/null
 +++ b/os_adapter/windows/Sources/Windowing/NativeRegisteredNames.cs
 @@ -0,0 +1,170 @@
@@ -456,7 +507,7 @@ index 0000000000000000000000000000000000000000..2e17d23e2d1624acc6876df1268ed6c0
 +    }
 +}
 diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
-index cb3221ad71b8c485fe0de798361ddbd068421a10..6dbc9a228bdbce9f59356e34f9ff7d3331c409c5 100644
+index a2fe846..d90561a 100644
 --- a/tests/native/windows/IntentTests.csproj
 +++ b/tests/native/windows/IntentTests.csproj
 @@ -13,7 +13,7 @@
@@ -469,7 +520,7 @@ index cb3221ad71b8c485fe0de798361ddbd068421a10..6dbc9a228bdbce9f59356e34f9ff7d33
      <Compile Include="$(NativeSources)/Windowing/NativeShellOpening.cs" />
      <Compile Include="$(NativeSources)/Windowing/NativeWindowWalk.cs" />
 diff --git a/tests/native/windows/LaunchNameTests.cs b/tests/native/windows/LaunchNameTests.cs
-index fc2c683fd3d85d920de194b400ad6ef9800525ce..8cf007b08cbd4062435ddaf4ef5517273d9f8708 100644
+index fc2c683..8cf007b 100644
 --- a/tests/native/windows/LaunchNameTests.cs
 +++ b/tests/native/windows/LaunchNameTests.cs
 @@ -3,6 +3,7 @@
@@ -555,7 +606,7 @@ index fc2c683fd3d85d920de194b400ad6ef9800525ce..8cf007b08cbd4062435ddaf4ef551727
  
          static void Require(bool condition, string message)
 diff --git a/tests/unit_tests/test_closed_apps_by_name.py b/tests/unit_tests/test_closed_apps_by_name.py
-index d2c8e5ae841a37126d099ff89ea1fa143e75d9a0..806a74a1c11cfd8df96e29d5563fcf61cd102bfc 100644
+index d2c8e5a..806a74a 100644
 --- a/tests/unit_tests/test_closed_apps_by_name.py
 +++ b/tests/unit_tests/test_closed_apps_by_name.py
 @@ -152,6 +152,18 @@ class DesktopWindows:
