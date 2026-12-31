@@ -277,6 +277,21 @@ def test_one_session_is_given_watch_and_click_and_hands_it_on_with_the_name_and_
     assert given["parameters"]["properties"]["app"]["type"] == "integer" and "0-1000" in str(given["parameters"])
 
 
+def test_delete_item_is_given_and_handed_on_as_it_is_and_runs_on_its_own():
+    from openskydive_bridge.delete_item import TOOL_SCHEMA
+
+    b = gemini([[{**act(1, "delete_item"), "args": {"name": "a.txt", "for_good": False}}, act(2, "key", app=1, key="Return", title="Confirm")],
+                [act(3, "finish", answer="It is in the Recycle Bin")]])
+    tools = [{"type": "function", "function": {"name": "computer_use", "parameters": {}}},
+             {"type": "function", "function": {"name": "delete_item", "description": "Delete one item.", "parameters": TOOL_SCHEMA}}]
+    history = [SYSTEM, {"role": "user", "content": preamble_act() + "Delete a.txt"}]
+    [call] = asyncio.run(b.ask(history, tools)).calls
+    assert (call["name"], call["args"]) == ("delete_item", {"name": "a.txt", "for_good": False}) and "c2" in b._unrun
+    assert next(t for t in FakeWire.opened[-1].tools if t["name"] == "delete_item")["parameters"] == TOOL_SCHEMA
+    history += result(call["id"], "Done: it is in the Recycle Bin now, checked.")
+    assert asyncio.run(b.ask(history, tools)).text == "It is in the Recycle Bin"
+
+
 def test_press_finds_a_name_that_only_the_latest_change_lists():
     b = gemini([[act(1, "press", app=1, names=["Select Winter routes", "Archive"])], [act(2, "finish", answer="Done")]])
     asyncio.run(b._keep_tree(1, INBOX))

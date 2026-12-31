@@ -87,6 +87,9 @@ def windows_files() -> dict[str, str]:
         "win32com/test/testall.py": "",
         "win32com/include/PythonCOM.h": "",
         "win32comext/shell/__init__.py": "",
+        "win32comext/shell/shell.pyd": "",
+        "win32comext/shell/shellcon.py": "",
+        "win32comext/mapi/__init__.py": "",
         "adodbapi/__init__.py": "",
         "isapi/__init__.py": "",
         "PyWin32.chm": "",
@@ -284,7 +287,7 @@ class SystemPartsWindows(FakeRuntime):
     def test_unused_pywin32_parts_go_and_the_imported_modules_stay(self) -> None:
         self.run_prune()
         self.assert_gone(*(f"{SP_WINDOWS}/{rel}" for rel in (
-            "pythonwin", "win32comext", "adodbapi", "isapi", "PyWin32.chm", "win32/Demos",
+            "pythonwin", "win32comext/mapi", "adodbapi", "isapi", "PyWin32.chm", "win32/Demos",
             "win32/test", "win32/scripts", "win32/include", "win32/libs",
         )))
         self.assert_kept(*(f"{SP_WINDOWS}/{rel}" for rel in (
@@ -292,14 +295,15 @@ class SystemPartsWindows(FakeRuntime):
             "win32/lib/pywintypes.py", "win32/lib/win32con.py", "pywin32_system32/pywintypes312.dll",
         )))
 
-    def test_win32com_stays_without_its_demos_tests_headers_and_libs_and_win32comext_goes(self) -> None:
+    def test_win32com_stays_without_its_demos_tests_headers_and_libs_and_of_win32comext_the_shell_part(self) -> None:
         self.run_prune()
         self.assert_kept(*(f"{SP_WINDOWS}/{rel}" for rel in (
             "pythoncom.py", "win32com/__init__.py", "win32com/client/__init__.py", "win32com/client/dynamic.py",
-            "win32com/server/policy.py",
+            "win32com/server/policy.py", "win32comext/shell/__init__.py", "win32comext/shell/shell.pyd",
+            "win32comext/shell/shellcon.py",
         )))
         self.assert_gone(*(f"{SP_WINDOWS}/{rel}" for rel in (
-            "win32comext", "win32com/demos", "win32com/libs", "win32com/test", "win32com/include",
+            "win32comext/mapi", "win32com/demos", "win32com/libs", "win32com/test", "win32com/include",
         )))
 
 

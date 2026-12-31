@@ -129,6 +129,11 @@ def without_passwords(words: str, earlier: Sequence[str] = ()) -> str:
     return _hide(words, {text for text in known if len(text) > 3 and not (text.isalpha() and risky_words(text))})
 
 
+def has_password(name: str, said: Sequence[str]) -> bool:
+    """Whether something that may be a password in what the user said is part of this name too."""
+    return any(len(text) > 3 and text in name for each in said for one in _said(each) for text in one.texts)
+
+
 def _cut(words: str, found: Iterable[_Said], instead: str) -> str:
     """The words with each of these, which may overlap, replaced."""
     end = len(words)

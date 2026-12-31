@@ -5624,9 +5624,39 @@ data-chip: Collapse · K1
 - E1 (in E1; what would run is not shown here)
 + E1 — E1
 
-## ask.typesPassword, panel
+## ask.deletesToBin, panel
 (as before, but)
 - E1 — E1
++ Move E1 to the Recycle Bin? It is in E1.
+
+## ask.deletesForGood, panel
+(as before, but)
+- Move E1 to the Recycle Bin? It is in E1.
++ Delete E1 for good? It is in E1 and cannot be restored.
+
+## ask.deletesNoBin, panel
+(as before, but)
+- Delete E1 for good? It is in E1 and cannot be restored.
++ Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
+
+## ask.deletedFile, panel
+(as before, but)
+- Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
++ the file “E1”
+
+## ask.deletedFolder, panel
+(as before, but)
+- the file “E1”
++ the folder “E1” with everything in it
+
+## ask.deletedLink, panel
+(as before, but)
+- the folder “E1” with everything in it
++ the link “E1”, not what it points to
+
+## ask.typesPassword, panel
+(as before, but)
+- the link “E1”, not what it points to
 + Type a password into the field E1 in E1
 
 ## ask.overwrite, panel
@@ -6086,10 +6116,52 @@ data-chip: Expand · K1
 + title: E1 — E1
 + E1 — E1
 
-## ask.typesPassword, pill
+## ask.deletesToBin, pill
 (as before, but)
 - title: E1 — E1
 - E1 — E1
++ title: Move E1 to the Recycle Bin? It is in E1.
++ Move E1 to the Recycle Bin? It is in E1.
+
+## ask.deletesForGood, pill
+(as before, but)
+- title: Move E1 to the Recycle Bin? It is in E1.
+- Move E1 to the Recycle Bin? It is in E1.
++ title: Delete E1 for good? It is in E1 and cannot be restored.
++ Delete E1 for good? It is in E1 and cannot be restored.
+
+## ask.deletesNoBin, pill
+(as before, but)
+- title: Delete E1 for good? It is in E1 and cannot be restored.
+- Delete E1 for good? It is in E1 and cannot be restored.
++ title: Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
++ Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
+
+## ask.deletedFile, pill
+(as before, but)
+- title: Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
+- Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
++ title: the file “E1”
++ the file “E1”
+
+## ask.deletedFolder, pill
+(as before, but)
+- title: the file “E1”
+- the file “E1”
++ title: the folder “E1” with everything in it
++ the folder “E1” with everything in it
+
+## ask.deletedLink, pill
+(as before, but)
+- title: the folder “E1” with everything in it
+- the folder “E1” with everything in it
++ title: the link “E1”, not what it points to
++ the link “E1”, not what it points to
+
+## ask.typesPassword, pill
+(as before, but)
+- title: the link “E1”, not what it points to
+- the link “E1”, not what it points to
 + title: Type a password into the field E1 in E1
 + Type a password into the field E1 in E1
 
@@ -7378,10 +7450,24 @@ data-chip: Expand · K1
 + title: Create “E1” on the Desktop and move these files into it: E1
 + Create “E1” on the Desktop and move these files into it: E1
 
-## step.renameSelected
+## step.deletesToBin
 (as before, but)
 - title: Create “E1” on the Desktop and move these files into it: E1
 - Create “E1” on the Desktop and move these files into it: E1
++ title: Move “E1” to the Recycle Bin
++ Move “E1” to the Recycle Bin
+
+## step.deletesForGood
+(as before, but)
+- title: Move “E1” to the Recycle Bin
+- Move “E1” to the Recycle Bin
++ title: Delete “E1” for good
++ Delete “E1” for good
+
+## step.renameSelected
+(as before, but)
+- title: Delete “E1” for good
+- Delete “E1” for good
 + title: Rename the selected download to “E1”
 + Rename the selected download to “E1”
 

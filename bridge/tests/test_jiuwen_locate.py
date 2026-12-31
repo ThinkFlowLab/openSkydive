@@ -2,6 +2,7 @@
 
 import base64
 import json
+import sys
 from io import BytesIO
 
 import pytest
@@ -19,7 +20,10 @@ from openskydive_bridge.plan_steps import PROMPT_SECTION as PLAN_SECTION  # noqa
 from .desk_fakes import StillDesk  # noqa: E402
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply  # noqa: E402
 
-FAST_PATH_TOOLS = ["computer_use", "computer_use_reset", "run_plan"]
+
+def fast_path_tools() -> list[str]:
+    """Made in the test, as some set another platform."""
+    return ["computer_use", "computer_use_reset", "run_plan", *(["delete_item"] if sys.platform == "win32" else [])]
 
 
 class Model:
@@ -76,7 +80,7 @@ def _system(request: dict) -> str:
 async def test_without_a_local_model_the_tools_and_prompt_are_the_fast_paths(monkeypatch):
     off = await _first_request({})  # the stand-in env turns locate off
     unavailable = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Unavailable("no backend"), monkeypatch)
-    assert [t["function"]["name"] for t in off["tools"]] == FAST_PATH_TOOLS
+    assert [t["function"]["name"] for t in off["tools"]] == fast_path_tools()
     assert "## locate" not in _system(off) and PLAN_SECTION.strip() in _system(off)
     assert json.dumps(unavailable["tools"]) == json.dumps(off["tools"])
     assert _system(unavailable) == _system(off)
@@ -85,7 +89,7 @@ async def test_without_a_local_model_the_tools_and_prompt_are_the_fast_paths(mon
 async def test_with_a_local_model_locate_is_offered_with_its_prompt(monkeypatch):
     monkeypatch.setattr(jiuwen_local_tools, "desktop_idle", lambda: None)  # where input cannot be read
     request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
-    assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate"]
+    assert [t["function"]["name"] for t in request["tools"]] == [*fast_path_tools(), "locate"]
     system = _system(request)
     assert LOCATE_SECTION.strip() in system and system.index("## locate") > system.index("## run_plan")
     assert "## watch_and_click" not in system
@@ -101,7 +105,7 @@ async def test_where_input_can_be_read_watch_and_click_is_offered_too(monkeypatc
     monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
     monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
     request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
-    assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate", "watch_and_click"]
+    assert [t["function"]["name"] for t in request["tools"]] == [*fast_path_tools(), "locate", "watch_and_click"]
     system = _system(request)
     assert WATCH_SECTION.strip() in system and system.index("## watch_and_click") > system.index("## locate")
     assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
@@ -117,7 +121,7 @@ async def test_on_linux_with_text_recognition_of_its_own_watch_and_click_and_its
     monkeypatch.setattr(foreground, "front_reader", lambda: lambda: 5)
     monkeypatch.setattr(jiuwen_local_tools, "desk_input", lambda system=None: StillDesk())
     request = await _first_request({"OPENSKYDIVE_LOCATE": ""}, Model(), monkeypatch)
-    assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate", "watch_and_click"]
+    assert [t["function"]["name"] for t in request["tools"]] == [*fast_path_tools(), "locate", "watch_and_click"]
     assert "region" in request["tools"][-1]["function"]["parameters"]["properties"]
 
 
@@ -178,7 +182,7 @@ async def test_without_text_recognition_or_on_the_cpu_watch_and_click_is_not_off
     monkeypatch.setattr(jiuwen_local_tools.sys, "platform", platform)
     monkeypatch.setattr(screen_text, "recognizer", lambda system=None: None)  # Linux without RapidOCR
     request = await _first_request({"OPENSKYDIVE_LOCATE": "", **env}, Model(), monkeypatch)
-    assert [t["function"]["name"] for t in request["tools"]] == [*FAST_PATH_TOOLS, "locate"]
+    assert [t["function"]["name"] for t in request["tools"]] == [*fast_path_tools(), "locate"]
     assert "## watch_and_click" not in _system(request)
 
 

@@ -31,7 +31,7 @@ from .code_loop import loop_refusal, repeat_refusal, tree_clicks_repeatedly, tre
 
 # Tools of their own that a model wrote as methods inside computer_use code (desktop 12-18:
 # computer.app("Google Chrome").watch_and_click(...) failed in the driver in 5 ms and cost a model call).
-OWN_TOOLS = ("watch_and_click", "locate", "run_plan")
+OWN_TOOLS = ("watch_and_click", "locate", "run_plan", "delete_item")
 
 # What computer_use code may import, and from each module the members it may use (review 12-18: with only the
 # imports checked, a module's own imports were a way out, as ``re.enum.bltns.exec``). A member that is itself a

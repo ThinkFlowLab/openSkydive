@@ -75,6 +75,30 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
   command unless the agent says it is harmless, before a step that takes over the real mouse and keyboard, and each time
   repeated clicking starts.
 
+#### Deleting in File Explorer
+
+On Windows, openSkydive deletes a file or folder of a folder that is open in File Explorer as one action. The agent only says
+which one, and whether for good. openSkydive finds the item on disk, compares it with your words, deletes it without the
+keyboard or the mouse, and checks that it is gone.
+
+- In **Normal mode**, "delete report.docx" moves it to the Recycle Bin without a question. It asks first when the Recycle Bin
+  may not take the item, or when your words name no item. "Delete it" moves the only item selected to the Recycle Bin without
+  a question if you selected it yourself.
+- **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
+  disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
+  stays, until you say something new, such as that the Recycle Bin is fine.
+- In **Safe mode** it also asks once before it moves an item to the Recycle Bin.
+- In both modes nothing is deleted when several items fit the name, when none has the name you said (the agent asks which one),
+  or when the item changed after it was checked. The same goes when your words name the item but do not ask to delete it: the
+  configured model tells that. Without its answer, as in Private mode, with no such model or when it is too slow, an item that your
+  words name and the agent wants to delete goes to the Recycle Bin in Normal mode without a question. A link is deleted
+  itself, not what it points to.
+- It never deletes past a file in use, a missing permission or, for good, a file or folder marked read-only: the agent tells you
+  what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
+  deleted for good stays deleted.
+
+It takes one item at a time, on Windows only.
+
 **Passwords.** In both modes, openSkydive types a password only into a field that it recognizes as one to sign in with.
 Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a
 payment password, a new password, a password in a window of the system that openSkydive knows, and one in a window that

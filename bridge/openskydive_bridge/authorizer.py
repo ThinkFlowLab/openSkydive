@@ -5,9 +5,11 @@ import asyncio
 import concurrent.futures
 import functools
 import logging
+import ntpath
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 from dataclasses import KW_ONLY, dataclass, field, replace
@@ -51,6 +53,7 @@ from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker, recovery_dialog
 from .textedit_save import TextEditSave
 from .app_question import LEFT, AppQuestion
+from . import delete_item, delete_worker
 from .ask_first import AskFirst, Step, described
 from .plan_steps import WINDOW_GONE, app_handle, read_code
 from .read_ahead import ahead
@@ -747,6 +750,11 @@ class Authorizer:
         self._driver_blocks = None if driver_patches.driver_python() else driver_patches.offers_ask_first()
         self._shortcut: tuple[str, tuple[int, int], dict[str, str]] | None = None
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
+        self._sent_input = False  # whether a step of this task went that clicks or types: what is selected may be its doing
+        self._not_to_delete: dict[str, list[str]] = {}  # items the user said no to deleting, by path, with the words said until then
+        self._not_there: list[str] = []  # names it was asked to delete that no open folder has
+        self.offers_delete = False  # whether the agent has the tool that deletes in File Explorer (``delete_item``)
+        self.delete_worker: Callable[[], delete_worker.DeleteWorker] = delete_worker.DeleteWorker
 
     async def __call__(
         self,
@@ -883,6 +891,8 @@ class Authorizer:
                 return NOT_RUN[self._gate.mode]
         if self._password.unconfirmed and self.counts_as_input(code) and not self._secrets.only_fields(reading, numbers):
             return NOT_CONFIRMED
+        if not (as_said or bridge_owned) and await self._deletes_by_key(code, apps):
+            return delete_item.USE_THE_TOOL
         shortcut = await self._foreground_shortcut(code, bridge_owned)
         if isinstance(shortcut, str):
             return shortcut
@@ -1078,6 +1088,7 @@ class Authorizer:
         self._kept.allow(StoredStep(code, self._labels.of(code), self.outcome))
         self._on_allowed(title, code)
         sends = self.counts_as_input(code)
+        self._sent_input = self._sent_input or sends
         self._typed_secrets.went(sends)
         if secret is Typed.SECRET:
             self._password.typing(code)
@@ -2194,6 +2205,120 @@ class Authorizer:
             "or computer.click(target=...), which brings its target forward."
         )
 
+    async def _deletes_by_key(self, code: str, apps: set[str] | None) -> bool:
+        """Whether this step would delete one item in File Explorer by a key, which ``delete_item`` does whole. Several
+        selected items are left to the keys, and so is a key with nothing selected: it edits a field."""
+        if not self.offers_delete or not delete_item.presses_delete(code):
+            return False
+        front = self._name(self._front()) if keys_to_front(code) else None
+        if not {plain(app) for app in (*(apps or ()), *([front] if front else ()))} & delete_item.EXPLORER:
+            return False
+        try:
+            selected = (await asyncio.to_thread(self._in_worker, {"do": "selected"}))["selected"]
+        except delete_worker.Lost:
+            return True  # the tool then says what is wrong
+        return selected == 1 or selected == 0 and (points_at_screen(code) or ".click(" in code)
+
+    def _in_worker(self, request: dict) -> dict:
+        worker = self.delete_worker()
+        try:
+            return worker.ask(request)
+        finally:
+            worker.close()
+
+    async def delete_item(self, name: str, for_good: bool) -> tuple[bool, str]:
+        """Deletes one item of a folder open in File Explorer, start to finish, for the model that names it (delete_item.py).
+        Whether it was done, and what the model is told.
+
+        It sends no input, so it needs no window in front and does not wait for the user's hands. Everything else holds as
+        for a step: the mode, Private mode's app, a pause, a stop and a new instruction. Those also hold back the files of a
+        folder that are not deleted yet."""
+        if reason := self.desktop_blocker():
+            return False, reason
+        self.under_way = False
+        withdrawn = self._confirmations.withdrawals
+        await self._noted()
+        await self._arbiter.admit()
+        if self._confirmations.withdrawals != withdrawn:
+            return False, STEERED_NOTE
+        self._admission = self.holds, withdrawn
+        title = delete_item.step(ntpath.basename(name.strip()), for_good)
+        shared = next((app for app in delete_item.EXPLORER_NAMES if self._in_scope(app)), delete_item.EXPLORER_NAMES[0])
+        code = f'computer.app({shared!r}).press_key("Delete")'  # what the gate knows such a step by; it is never run
+        match self._gate.check(title, code):
+            case OutOfScope(note=note):
+                return False, note
+            case Decision.REFUSE:
+                self._on_refused(title, code)
+                return False, NOT_RUN[self._gate.mode]
+        worker = await asyncio.to_thread(self.delete_worker)
+        try:
+            return await self._deleted(worker, delete_item.whole(name.strip()), for_good, withdrawn)
+        except delete_worker.Lost:
+            return False, delete_item.NOT_LOOKED
+        except TimeoutError:  # paused or stopped while it was looked up
+            return False, self.before_dispatch(cancelled=True)
+        finally:
+            # Not waited for: a stop is told at once and must not be held up by a file under way.
+            threading.Thread(target=worker.close, daemon=True).start()
+
+    async def _deleted(self, worker: delete_worker.DeleteWorker, name: str, for_good: bool, withdrawn: int) -> tuple[bool, str]:
+        words = self.given or [self.asked_for]  # words another device sent only name an item: what they ask for is asked about
+        found = await self._unless_held(asyncio.to_thread(
+            worker.ask, {"do": "find", "name": name, "words": "\n".join(words), "missed": self._not_there}))
+        if not found["fit"]:
+            self._not_there.append(ntpath.basename(name))
+        target = delete_item.target(found, name, words)
+        if isinstance(target, str):
+            return False, target
+        sent = delete_item.to_send(target, self.given) if self.given and self.ask_first is not None else None
+        answers = await self._unless_held(self.ask_first.about_delete(delete_item.questions(target, sent))) if sent else None
+        plan = delete_item.plan(target, answers, for_good, self._gate.safe_mode or not self.given, self._sent_input)
+        if isinstance(plan, str):
+            return False, plan
+        if self._not_to_delete.get(plan.item["path"]) == words:
+            return False, delete_item.DECLINED  # they have said nothing new since
+        item, about = plan.item, {"path": plan.item["path"], "id": plan.item["id"]}
+
+        async def allowed(for_good: bool, no_bin: bool) -> str | None:
+            if not await self._answer(delete_item.ask(item, for_good, no_bin), PLAIN_ALLOW):
+                if self._confirmations.withdrawals != withdrawn:
+                    return STEERED_NOTE
+                self._not_to_delete[item["path"]] = list(words)
+                return delete_item.DECLINED
+            await self._arbiter.admit()
+            return None
+
+        def word() -> str:
+            return "stop" if self._confirmations.withdrawals != withdrawn else "go" if self._arbiter.free else "hold"
+
+        async def deleted(for_good: bool) -> dict | str:
+            if note := self.before_dispatch():
+                return note  # paused, stopped or steered since it was looked up
+            self._run.waits(delete_item.step(item["name"], for_good))
+            self._run.heard("acted", {})
+            try:
+                return await delete_worker.carried_out(worker, {"do": "delete", **about, "for_good": for_good}, word)
+            except delete_worker.Lost:
+                return delete_item.NO_ANSWER
+
+        to_delete = plan.for_good
+        if plan.asks:  # the question says whether it can be restored
+            no_bin = not to_delete and (await self._unless_held(asyncio.to_thread(worker.ask, {"do": "has_bin", **about})))["bin"] is False
+            if note := await allowed(to_delete, no_bin):
+                return False, note
+            to_delete = to_delete or no_bin
+        result = await deleted(to_delete)
+        if not plan.asks and not isinstance(result, str) and delete_item.had_no_bin(result):  # Windows told so right before, and nothing is deleted
+            if note := await allowed(False, True):
+                return False, note
+            result = await deleted(True)
+        if isinstance(result, str):
+            return False, result
+        if self.ask_first is not None:
+            self.ask_first.went((), None)  # what the windows showed before is old now
+        return delete_item.is_done(result), delete_item.told(result, item)
+
     async def _hands_off_first(self) -> None:
         """If you are using the mouse or keyboard, wait for Resume before the agent takes them."""
         if self._hands_off is None or not self._hands_off.user_active():
@@ -2217,9 +2342,11 @@ class Authorizer:
             title = self._command_question(title, command, shown)
             shown = {**(shown or {}), "whole": True}
         title = close.question(title, closing, self.scrub)
+        return await self._answer(*self._key_question(title, taking_over, keys, pressed, shortcut), shown)
+
+    async def _answer(self, question: str, allow: str, shown: dict | None = None) -> bool:
         request_id, answer = self._confirmations.open()
         outcome, withdrawn = self.outcome, self._confirmations.withdrawals
-        question, allow = self._key_question(title, taking_over, keys, pressed, shortcut)
         self._run.say("confirm", id=request_id, question=question, allow=allow, **(shown or {}))
         try:
             yes = await answer

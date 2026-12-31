@@ -59,6 +59,7 @@ from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .closed_last import _GONE
 from .confirmation import STEERED_NOTE
+from .delete_item import TOOL as DELETE
 from .element_labels import _HEADER_START, _HOSTED_MENU, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
 from .gate import needs_confirmation
@@ -95,6 +96,7 @@ STEERING = "[STEERING] "
 STEPS, PRESS = "steps", "press"
 STEPS_MOST = 40
 WATCH = "watch_and_click"
+HANDED_ON = (WATCH, DELETE)  # the agent's own tools that this brain's model may call, each run on its own
 STEP_ACTIONS = ("click", "type", "key", "drag", "scroll")
 NEW_STEPS_KEEP, OLD_STEPS_KEEP = 6000, 9000
 STEP_KEEP, OLD_STEP_KEEP, OLD_STEP_LEAST = 300, 90, 50
@@ -1651,6 +1653,7 @@ def _closed(error: BaseException) -> bool:
 NO_SUCH = ("Not run: {count} controls in the list have exactly the name \"{name}\". Give the element numbers in one steps call, "
            "or use the control that picks them all, such as Select all.")
 NO_REGION = "Not run: region takes [x0, y0, x1, y1], each from 0 to 1000, in the latest picture of the app."
+DELETE_FIRST = "Not run: delete_item runs on its own. Read its result, then decide."
 WATCH_FIRST = "Not run: watch_and_click runs on its own. Look at the app once it has ended, then decide."
 
 
@@ -1927,7 +1930,7 @@ class LiveBrain:
             raise RuntimeError("the brain needs the agent's computer_use tool")
         rest = self._rest = _task_messages(messages)
         self._request = _all_said(messages)
-        self._watches = tuple(_watch_tool(fn) for fn in declared(tools) if fn["name"] == WATCH)
+        self._watches = tuple(_watch_tool(fn) if fn["name"] == WATCH else fn for fn in declared(tools) if fn["name"] in HANDED_ON)
         request = next((m for m in rest if m.get("role") == "user" and not _picture_message(m)), None)
         if request is not None:
             asked = text_of(parts_of(request.get("content")))
@@ -2481,9 +2484,9 @@ class LiveBrain:
                     await self._wire.output(c["id"], "Not run.")
                 self._pending[finish[0]["id"]] = FINISH
                 return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
-            if acting and acting[0]["name"] == WATCH:
+            if acting and acting[0]["name"] in HANDED_ON:
                 try:
-                    return Reply(calls=[self._watch(acting[0], [*acting[1:], *twice, *finish])], usd=reply.usd)
+                    return Reply(calls=[(self._watch if acting[0]["name"] == WATCH else self._delete)(acting[0], [*acting[1:], *twice, *finish])], usd=reply.usd)
                 except Refused as why:
                     reply = await self._sent_back(reply, acting[0], str(why))
                     continue
@@ -2492,7 +2495,7 @@ class LiveBrain:
             group: list[dict] = []
             held: dict | None = None
             for c in acting:
-                asks = self._asks(c) or c["name"] == WATCH or await self._asks_as_aimed(c)
+                asks = self._asks(c) or c["name"] in HANDED_ON or await self._asks_as_aimed(c)
                 if group and asks:
                     held = c
                     break
@@ -2618,7 +2621,7 @@ class LiveBrain:
             call_id = str(m.get("tool_call_id"))
             if m.get("role") == "user" and not _picture_message(m):
                 return
-            if m.get("role") == "tool" and (call_id in self._fused or self._names.get(call_id) in ACTIONS | {"open", WATCH}):
+            if m.get("role") == "tool" and (call_id in self._fused or self._names.get(call_id) in ACTIONS | {"open", *HANDED_ON}):
                 yield call_id, text_of(parts_of(m.get("content")))
 
     def _last_did_nothing(self) -> bool:
@@ -2758,6 +2761,15 @@ class LiveBrain:
         self._args[call["id"]], self._acting[call["id"]], self._app_now = call["args"], app, app
         self._queue, self._handed = [], call["id"]
         return {"id": call["id"], "name": WATCH, "args": args}
+
+    def _delete(self, call: dict, others: list[dict]) -> dict:
+        """The agent's own delete_item: it names no app."""
+        for other in others:
+            self._hold(other, DELETE_FIRST)
+        self._pending[call["id"]] = self._names[call["id"]] = DELETE
+        self._args[call["id"]] = call["args"]
+        self._queue, self._handed = [], call["id"]
+        return {"id": call["id"], "name": DELETE, "args": call["args"]}
 
     def _hold(self, call: dict, why: str) -> None:
         """A call of the model's that is not run: it is told why when it is next asked."""
@@ -3179,7 +3191,7 @@ class LiveBrain:
             self._failed[_action_key({"name": self._names.get(failed), "args": self._args[failed]})] = \
                 text[_ERROR_LINE.search(text).start():].splitlines()[0][:160]
         name = self._names.get(call_id)
-        if name not in ("look", "apps", "wait", "open", WATCH):
+        if name not in ("look", "apps", "wait", "open", *HANDED_ON):
             self._acted = went_through(text) or closed_after(text)
         self._acted = self._acted or _paste_unsure(text)
         if any(gone.search(text) for gone in (_APP_CLOSED, _WINDOW_GONE, _HAS_CLOSED, _GONE)):

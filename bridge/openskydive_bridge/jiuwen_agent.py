@@ -69,7 +69,7 @@ Check the context of ambiguous matches. For omitted content, follow the driver's
 # with the part: between runs it is real_agent's ``_refuse``, and tests use stand-in functions that carry some.
 AUTHORIZER_PARTS = ("revoke", "revoke_all", "user_moved", "hands_busy", "hands_free", "holds", "saw", "saw_element",
                     "may_look", "asks", "admitted", "before_dispatch", "pressed_unasked",
-                    "not_in_front", "closed_last", "close_told")
+                    "not_in_front", "closed_last", "close_told", "delete_item")
 
 
 POINTER = "COMPUTER_USE_POINTER"  # the driver's switch for its agent cursor (SHOW-02), read once when it starts
@@ -191,6 +191,8 @@ class JiuwenAgent(RealAgent):
             # A plan that ended the last task is not this one's: its state is reset before the first look is asked
             # about, as it is again when the turn starts (jiuwen_tools.PlanRail.before_invoke).
             self._plans.halted = self._plans.finished = None
+            if authorize is not None:
+                authorize.offers_delete = sys.platform == "win32"  # its delete keys in File Explorer lead to delete_item
             answer = await super().run(query, conversation_id, on_event, authorize)
             # Instructions that came after the last model call: the next turn of the same run.
             self._following = True
@@ -325,7 +327,7 @@ class JiuwenAgent(RealAgent):
         card = AgentCard(name=NAME, description=DESCRIPTION)
         deep = DeepAgent(card)
         from .jiuwen_local_tools import local_tools
-        from .jiuwen_tools import RunPlanTool
+        from .jiuwen_tools import DeleteItemTool, RunPlanTool
 
         desktop = self._toolkit_desktop(toolkit, plain_call)
         call = lambda name, arguments: toolkit.connection.call(name, arguments)  # noqa: E731
@@ -351,6 +353,7 @@ class JiuwenAgent(RealAgent):
             "tools": [*toolkit.tools,
                       RunPlanTool(lambda: desktop, self._plans, self._record_plan, lambda: self, lambda: frames,
                                   lambda: self._part("not_in_front", lambda: None)()),
+                      *([DeleteItemTool(self._delete_item)] if sys.platform == "win32" else []),
                       *local],
             "system_prompt": toolkit.system_prompt + tree_guidance + PROMPT_SECTION + local_prompt,
             "rails": self._rails(toolkit, settings is not None and settings.client_provider != ANTHROPIC_CLIENT),
@@ -448,6 +451,19 @@ class JiuwenAgent(RealAgent):
         if note is not None and (told := self._part("close_told", lambda: None)()):
             self._mark("close_not_run", outcome="declined" if _no_or_none(note) else "sent_back", **told)
         return self._superseded(note)
+
+    async def _delete_item(self, name: str, for_good: bool) -> tuple[bool, str]:
+        """delete_item's way to the run's Authorizer, which looks, asks and deletes."""
+        if (blocked := self._plans.blocked()) is not None:
+            return False, blocked
+        if self.steered():
+            return False, STEERED_NOTE
+        delete = self._part("delete_item", None)
+        if delete is None:
+            return False, "Not run: no task is going."
+        done, text = await delete(name, for_good)
+        self._mark("delete_item", done=done)
+        return done, text
 
     def _superseded(self, note: str | None) -> str | None:
         """An instruction that came while the call was asked about is read before the call runs. A question it withdrew

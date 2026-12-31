@@ -1,0 +1,341 @@
+"""What finds and deletes an item on disk (explorer_items.py). The Windows part runs on real files in a folder of the test's own."""
+
+import json
+import ntpath
+import os
+import subprocess
+import sys
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from openskydive_bridge import explorer_items as disk
+from openskydive_bridge.delete_worker import DeleteWorker, Lost, carried_out
+
+windows = pytest.mark.skipif(sys.platform != "win32", reason="Deletes with Windows' own calls")
+
+
+def item(name, folder=False):
+    return {"name": name, "path": "C:\\Docs\\" + name, "dir": folder}
+
+
+def found(wanted, *items):
+    return [each["name"] for each in disk.called(items, wanted)]
+
+
+def test_an_item_is_found_by_its_name_with_or_without_its_ending():
+    items = item("Report.docx"), item("notes.txt"), item("my.folder", folder=True)
+    assert found("report", *items) == found("REPORT.DOCX", *items) == ["Report.docx"]
+    assert found("my", *items) == []  # a folder has no ending
+    assert found("rep", *items) == found("", *items) == found("...", *items) == []
+
+
+def test_all_items_that_a_name_fits_are_found():
+    assert found("report", item("report.docx"), item("report.pdf"), item("report", folder=True)) == ["report.docx", "report.pdf", "report"]
+
+
+def test_capitals_spaces_and_quotation_marks_do_not_count_and_nothing_else():
+    items = item("Report 1.txt"), item("report1.txt"), item("report-1.txt")
+    assert found("“report 1”", *items) == found("REPORT1.TXT", *items) == ["Report 1.txt", "report1.txt"]  # two: the user is asked
+    assert found("report 1", items[2]) == []
+
+
+def test_names_close_to_one_that_fits_none_are_told():
+    items = [item(name) for name in ("report-1.txt", "report-2.txt", "notes.txt", "Reports", "a.txt")]
+    assert set(disk.close_to(items, ["report 1"])) == {"report-1.txt", "report-2.txt", "Reports"}
+    assert disk.close_to([item("季度报告终稿.docx"), item("合同.pdf")], ["季度报告"]) == ["季度报告终稿.docx"]
+
+
+def named(words, *names):
+    return {ntpath.basename(path) for path in disk.said_names([item(name) for name in names], words)}
+
+
+def test_a_name_counts_only_as_a_whole():
+    for name, said in (("a.txt", "Delete A.TXT."), ("报告.docx", "把报告永久删掉"), ("a.txt", "删除a.txt吧"), ("Old files", "trash the “old  files” folder"),
+                       ("report1.txt", "Delete report 1")):
+        assert named(said, name) == {name}
+    for name, said in (("port.txt", "Delete report.txt"), ("a.txt", "Delete a.txt.bak"), ("report.pdf", "Delete report.txt"),
+                       ("Old files", "Delete Old"), ("Old files", "Open old\nfiles"), ("a.txt", "Delete it")):
+        assert named(said, name) == set()
+
+
+def test_a_name_inside_a_longer_one_is_not_said():
+    assert named("delete old a.txt", "a.txt", "old a.txt") == {"old a.txt"}
+    assert named("delete a.txt and old a.txt", "a.txt", "old a.txt") == {"a.txt", "old a.txt"}
+    for missed in ("年度报告", "年度报告.docx"):
+        assert not disk.said_names([item("报告.docx")], "永久删除年度报告", [missed])
+    assert not disk.said_names([item("report.txt")], "delete old report.txt", ["old report"])
+    assert disk.said_names([item("report.txt")], "delete old report.txt. No, report.txt", ["old report.txt"])
+    assert named("delete a.txt", "a.txt", "a.pdf") == {"a.txt"} and named("delete a", "a.txt", "a.pdf") == {"a.txt", "a.pdf"}
+
+
+# ---- on real files -----------------------------------------------------------------------------------------------
+
+def go():
+    pass
+
+
+def make(path: Path, text="x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def number(path) -> list[int]:
+    with disk._opened(str(path), disk._READ_ATTRIBUTES, disk._SHARE_ALL) as handle:
+        return disk._identity(handle)
+
+
+def for_good(path, ready=go, identity=None):
+    return disk._for_good(str(path), identity or number(path), ready)
+
+
+@contextmanager
+def in_use(path):
+    import win32file
+    handle = win32file.CreateFile(str(path), 0x80000000, 1, None, 3, 0, None)
+    try:
+        yield
+    finally:
+        handle.Close()
+
+
+def junction(link: Path, target: Path) -> Path:
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+    return link
+
+
+@pytest.fixture
+def folder(tmp_path):
+    return Path(os.path.realpath(tmp_path))
+
+
+@windows
+def test_a_file_and_a_folder_are_deleted_for_good(folder):
+    one, many = make(folder / "a.txt"), make(folder / "b" / "c" / "d.txt").parents[1]
+    assert for_good(one) == for_good(many) == {"done": disk.FOR_GOOD}
+    assert not list(folder.iterdir())
+
+
+@windows
+def test_an_item_goes_to_the_recycle_bin_and_is_the_same_one_there(folder, monkeypatch):
+    path, sinks, recycle = make(folder / "a.txt", "mine"), [], disk._recycle
+    monkeypatch.setattr(disk, "_recycle", lambda *args, **options: sinks.append(recycle(*args, **options)) or sinks[-1])
+    identity = number(path)
+    assert disk.has_bin(str(path), identity) is True and path.exists()  # asking leaves it where it is
+    assert disk._to_bin(str(path), identity, go) == {"done": disk.BIN}
+    kept = Path(sinks[-1].now_at)
+    assert not path.exists() and kept.read_text(encoding="utf-8") == "mine"
+    kept.unlink()  # the test leaves nothing in the user's Recycle Bin
+    kept.with_name("$I" + kept.name[2:]).unlink()
+
+
+@windows
+@pytest.mark.parametrize("settings", [{"NukeOnDelete": 1, "MaxCapacity": 100}, {"NukeOnDelete": 0, "MaxCapacity": 0}])
+def test_a_bin_that_is_off_or_too_small_is_no_bin(folder, monkeypatch, settings):
+    path = make(folder / "a.txt")
+
+    @contextmanager
+    def key(*_):
+        yield None
+    monkeypatch.setattr(disk, "winreg", SimpleNamespace(HKEY_CURRENT_USER=0, OpenKey=key, QueryValueEx=lambda _, name: (settings[name], 4)))
+    assert disk.has_bin(str(path), number(path)) is False
+    assert disk._to_bin(str(path), number(path), go)["why"] == disk.NO_BIN and path.exists()
+
+
+@windows
+def test_a_bin_whose_settings_cannot_be_read_is_not_relied_on(folder, monkeypatch):
+    path = make(folder / "a.txt")
+    monkeypatch.setattr(disk, "_BIN_SETTINGS", "Software\\openSkydive-none\\")
+    assert disk.has_bin(str(path), number(path)) is False
+    assert disk._to_bin(str(path), number(path), go)["why"] == disk.NO_BIN and path.exists()
+
+
+@windows
+def test_what_windows_would_not_put_in_the_bin_stays(folder, monkeypatch):
+    path, sink = make(folder / "a.txt"), disk._Sink(go, probe=False)
+    from win32com.server.exception import COMException
+    with pytest.raises(COMException):
+        sink.PreDeleteItem(0, None)
+    assert sink.why == disk.NO_BIN and path.exists()
+
+
+@windows
+@pytest.mark.parametrize("way", [disk._to_bin, disk._for_good])
+def test_another_file_under_the_same_name_is_left(folder, way):
+    path = make(folder / "a.txt")
+    identity = number(path)
+    make(folder / "new.txt", "another").replace(path)
+    assert way(str(path), identity, go)["why"] == disk.CHANGED and path.read_text(encoding="utf-8") == "another"
+
+
+@windows
+@pytest.mark.parametrize("way", [disk._to_bin, disk._for_good])
+def test_a_file_that_was_written_to_or_is_gone_is_not_deleted(folder, way):
+    path = make(folder / "a.txt")
+    identity = number(path)
+    make(path, "longer than before")
+    assert way(str(path), identity, go)["why"] == disk.CHANGED and path.exists()
+    path.unlink()
+    assert way(str(path), identity, go)["why"] == disk.CHANGED
+
+
+@windows
+@pytest.mark.parametrize("way", [disk._to_bin, disk._for_good])
+def test_a_folder_with_a_file_in_use_is_left_whole(folder, way):
+    many = make(folder / "b" / "open.txt").parent
+    make(many / "a.txt")
+    with in_use(many / "open.txt"):
+        result = way(str(many), number(many), go)
+    assert (result["done"], result["why"]) == (disk.NOT_DONE, disk.IN_USE)
+    assert sorted(path.name for path in many.iterdir()) == ["a.txt", "open.txt"]
+
+
+@windows
+def test_what_is_read_only_is_not_deleted_for_good(folder):
+    many = make(folder / "b" / "a.txt").parent
+    make(many / "z.txt").chmod(0o444)
+    assert for_good(many) == {"done": disk.NOT_DONE, "why": disk.READ_ONLY, "at": "z.txt", "part": 0}
+    assert len(list(many.iterdir())) == 2
+    (many / "z.txt").chmod(0o666)
+
+
+@windows
+def test_a_link_is_deleted_and_not_what_it_points_to(folder):
+    target = make(folder / "target" / "keep.txt").parent
+    link, holds = junction(folder / "link", target), folder / "holds"
+    holds.mkdir()
+    junction(holds / "inner", target)
+    assert disk._is_link(str(link)) and not disk._is_link(str(target))
+    assert for_good(link) == for_good(holds) == {"done": disk.FOR_GOOD}
+    assert [path.name for path in folder.iterdir()] == ["target"] and (target / "keep.txt").exists()
+
+
+@windows
+def test_a_stop_leaves_the_rest_and_says_how_much_is_gone(folder):
+    many = folder / "many"
+    for n in range(6):
+        make(many / str(n))
+    left = iter(range(10))
+
+    def ready():
+        if next(left, None) is None:
+            raise disk.Blocked(disk.STOPPED)
+    result = for_good(many, ready)
+    assert result["why"] == disk.STOPPED and 0 < result["part"] == 6 - len(list(many.iterdir())) < 6
+
+
+class Views:
+    """Shell.Application with a File Explorer window for each folder."""
+
+    def __init__(self, *shown):
+        self._shown = shown
+
+    def Windows(self):  # noqa: N802
+        return [SimpleNamespace(FullName=program, Document=SimpleNamespace(
+            Folder=SimpleNamespace(Self=SimpleNamespace(Path=str(path))),
+            SelectedItems=lambda chosen=chosen: SimpleNamespace(Count=len(chosen), Item=lambda n: SimpleNamespace(Path=str(chosen[n])))))
+            for program, path, *chosen in self._shown]
+
+
+EXPLORER = "C:\\Windows\\explorer.exe"
+
+
+@windows
+def test_only_what_is_in_a_folder_open_in_file_explorer_is_found(folder):
+    make(folder / "open" / "a.txt")
+    make(folder / "open" / "inside" / "b.txt")
+    make(folder / "shut" / "c.txt")
+    make(folder / "browser" / "d.txt")
+    app = Views((EXPLORER, folder / "open", folder / "open" / "a.txt"), (EXPLORER, "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"),
+                ("C:\\x\\iexplore.exe", folder / "browser"))
+    one = disk.find(app, "a", "delete a.txt")
+    assert [(each["name"], each["selected"], each["id"]) for each in one["items"]] == [("a.txt", True, number(folder / "open" / "a.txt"))]
+    assert one["folders"] == 1 and one["named"] and one["rivals"] == one["others"] == []
+    for wanted in ("b.txt", "c.txt", "d.txt", str(folder / "shut" / "c.txt"), str(folder / "open" / ".." / "shut" / "c.txt")):
+        assert disk.find(app, wanted, "")["fit"] == []
+
+
+@windows
+def test_a_name_in_two_open_folders_and_a_longer_name_that_was_said_are_told(folder):
+    for name in ("x/a.txt", "y/a.txt", "x/old a.txt"):
+        make(folder / name)
+    app = Views((EXPLORER, folder / "x"), (EXPLORER, folder / "y"), (EXPLORER, folder / "x"))
+    assert len(disk.find(app, "a.txt", "")["fit"]) == 2
+    one = str(folder / "x" / "a.txt")
+    assert disk.find(app, one, "delete a.txt")["rivals"] == [str(folder / "y" / "a.txt")]
+    longer = disk.find(app, one, "delete old a.txt")
+    assert not longer["named"] and longer["others"] == ["old a.txt"]
+
+
+@windows
+def test_an_item_that_cannot_be_looked_at_still_counts_as_one_of_the_name(folder, monkeypatch):
+    make(folder / "x" / "a.txt")
+    make(folder / "y" / "a.txt")
+    told = disk._told
+    monkeypatch.setattr(disk, "_told", lambda each, selected: None if each["folder"].endswith("x") else told(each, selected))
+    result = disk.find(Views((EXPLORER, folder / "x"), (EXPLORER, folder / "y")), "a.txt", "")
+    assert len(result["items"]) == 1 and len(result["fit"]) == 2
+
+
+# ---- the process -------------------------------------------------------------------------------------------------
+
+@windows
+def test_the_process_deletes_and_ends_when_it_is_closed(folder):
+    path = make(folder / "a.txt")
+    worker = DeleteWorker()
+    try:
+        assert worker.ask({"do": "delete", "path": str(path), "id": number(path), "for_good": True}) == {"done": disk.FOR_GOOD}
+    finally:
+        worker.close()
+    assert worker._process.returncode == 0 and not path.exists()
+    with pytest.raises(Lost):
+        worker.ask({"do": "selected"})
+
+
+@windows
+def test_nothing_is_deleted_after_a_stop(folder):
+    path = make(folder / "a.txt")
+    worker = DeleteWorker()
+    try:
+        worker.tell("stop")
+        result = worker.ask({"do": "delete", "path": str(path), "id": number(path), "for_good": True})
+    finally:
+        worker.close()
+    assert result["why"] == disk.STOPPED and path.exists()
+
+
+async def test_a_pause_and_a_stop_reach_the_process_while_it_deletes():
+    said, ended = [], threading.Event()
+
+    def tell(line):
+        said.append(line)
+        if line == "stop":
+            ended.set()
+    worker = SimpleNamespace(ask=lambda request, limit: ended.wait(5) and {"done": "none"}, tell=tell)
+    words = iter(["go", "hold", "hold", "go", "stop"])
+    assert await carried_out(worker, {}, lambda: next(words, "stop")) == {"done": "none"}
+    assert said == ["hold", "go", "stop"]
+
+
+def test_a_pause_holds_and_a_stop_ends_it():
+    word, went = disk.Word(), []
+    word.said("hold")
+    waiting = threading.Thread(target=lambda: (word.ready(), went.append(1)))
+    waiting.start()
+    waiting.join(0.05)
+    assert waiting.is_alive() and not went
+    word.said("go")
+    waiting.join(5)
+    assert went == [1]
+    word.said("stop")
+    word.said("go")
+    with pytest.raises(disk.Blocked, match=disk.STOPPED):
+        word.ready()
+
+
+def test_a_request_is_one_line_whatever_a_name_holds():
+    assert "\n" not in json.dumps({"name": "a\nb"})

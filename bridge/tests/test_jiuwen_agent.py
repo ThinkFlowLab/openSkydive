@@ -227,7 +227,8 @@ async def test_the_system_prompt_and_tools_are_computer_uses(needs_computer_use,
     request = model.requests[0]
     system = "\n".join(m["content"] for m in request["messages"] if m["role"] == "system")
     assert system.startswith(system_prompt(routing=False)[:200])
-    assert [t["function"]["name"] for t in request["tools"]] == ["computer_use", "computer_use_reset", "run_plan"]
+    assert [t["function"]["name"] for t in request["tools"]] == [
+        "computer_use", "computer_use_reset", "run_plan", *(["delete_item"] if platform == "win32" else [])]
     assert "## run_plan" in system
     if platform != "win32":
         assert "Do not print a prefix of obs.text" not in system
