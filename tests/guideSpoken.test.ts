@@ -91,6 +91,18 @@ it("a request that waited for the guide leaves its pointers, stays the next one,
   expect([started(), bar.current.draft]).toEqual([[["follow_up", NEXT]], ""]);
 });
 
+it("a request that waited for a guide which ended while paused leaves its pointers and waits for Done", () => {
+  deliver({ type: "voice_queue", text: NEXT, count: 1 });
+  deliver({ ...MARK, n: 1, title: "Click Export" });
+  deliver({ ...MARK, n: 2, title: "Choose PDF" });
+  deliver({ type: "paused", task: "t1", reason: "Paused", resumable: true });
+  deliver({ type: "done", task: "t1", summary: "That's how you export", steps: 2 });
+  says();
+  expect([started(), waits(), bar.current.phase, bar.current.guide?.title]).toEqual([[], [true], "guiding", "Click Export"]);
+  clicksThrough();
+  expect([waits(), bar.current.phase]).toEqual([[true, false], "done"]);
+});
+
 it.each<[string, () => void, string]>([
   ["Done", clicksThrough, "done"],
   ["Stop", () => bar.handle({ type: "stop" }), "stopped"],
