@@ -1197,8 +1197,10 @@ def _ax_control(words: str) -> str:
     return words
 
 
+def _item(words: str) -> str:
+    return identity(words.replace(" (0-based): ", ": ").replace(", Index: ", ", Index "))
+
+
 def same_element(before: list[str], now: list[str]) -> bool:
     """Whether two reads show the same element: a role and name in common."""
-    if {identity(w) for w in before} & {identity(w) for w in now}:
-        return True
-    return bool({_ax_control(w) for w in before} & {_ax_control(w) for w in now})
+    return any({part(w) for w in before} & {part(w) for w in now} for part in (identity, _ax_control, _item))

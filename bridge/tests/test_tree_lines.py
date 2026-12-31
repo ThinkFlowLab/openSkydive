@@ -186,6 +186,15 @@ def test_a_cell_is_the_same_element_only_with_its_column_s_role_and_its_name(now
     assert same_element(tree_labels(HEAD + VISUAL)[10], [now]) is same
 
 
+@pytest.mark.parametrize(("tree", "alone"), [
+    ("menu item (selectable) North, Index: 2", "menu item (selectable) North, Index (0-based): 2, Secondary Actions: <unavailable>"),
+    ("row (focusable) Red, Index: 2", "row (reports focus) Red, Index (0-based): 2"),
+])
+def test_an_index_is_the_same_however_the_driver_writes_it(tree: str, alone: str) -> None:
+    assert same_element([tree], [alone])
+    assert not same_element([tree], [alone.replace(": 2", ": 3")])
+
+
 def test_members_written_without_their_shared_role_take_it():
     """inline.rs write_grid: the numbers and the role, then the grid's cells at the same indent."""
     shown = HEAD + "\tElements 5–6, 10 [container (clickable)]\n\t5 Open | 6 Keep\n\t10 Delete account | 7 text Delete\n"
