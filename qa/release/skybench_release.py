@@ -110,7 +110,8 @@ def attempt(unit: str, app: str, key: str, home: Path) -> Result:
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         problem = type(error).__name__
         if isinstance(error, RuntimeError):
-            print(f"{unit} ended early: {str(error)!a}")  # escaped: a line of its own could be a workflow command
+            said = ascii(str(error)).replace("##[", "## [")  # GitHub runs "::" at a line's start and "##[" anywhere
+            print(f"{unit} ended early: {said}")
     else:
         problem = ""
     finally:

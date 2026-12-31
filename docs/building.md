@@ -189,7 +189,7 @@ These nine attempts make additional paid calls through the Nullius relay. The si
 
 Read each job summary or download its `skybench-*` artifact within 14 days. Each completed row gives the outcome,
 correct field count, time, model calls and reported cost. A pass requires all 15 fields. An ungraded row indicates
-an execution error. An absent row means the runner did not report that attempt. SkyBench results are advisory.
+an execution error or a question from the app. An absent row means the runner did not report that attempt. SkyBench results are advisory.
 The folder `skybench-runs` in the artifact has the app's run log of each attempt that started a task. It shows when the model and the steps ran
 and what paused the task.
 A form ends with the outcome `AskedUser` as soon as the app asks the user something, because nobody is there to answer.

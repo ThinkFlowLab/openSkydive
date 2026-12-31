@@ -51,7 +51,7 @@ class SkyBenchConnection(unittest.IsolatedAsyncioTestCase):
             urlopen(url + "state", timeout=3).close()
             yield
 
-        for event, outcome in (({"kind": "confirm", "question": "Click \u201cPay\u201d?\n::error::"}, "AskedUser"),
+        for event, outcome in (({"kind": "confirm", "question": "Click \u201cPay\u201d?\n::error::##[error]"}, "AskedUser"),
                                ({"kind": "failed", "reason": "Too many \u201csteps\u201d\n::error::"}, "RuntimeError")):
             console = io.StringIO()
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as folder, redirect_stdout(console):
@@ -68,7 +68,7 @@ class SkyBenchConnection(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((result.outcome, result.correct), (outcome, None))
                     self.assertIn("stop", [message["type"] for message in app.received])
             said = event.get("question") or event["reason"]
-            self.assertEqual(console.getvalue(), f"job-application-2 ended early: {ascii(said)}\n")
+            self.assertEqual(console.getvalue(), f"job-application-2 ended early: {ascii(said).replace('##[', '## [')}\n")
 
 
 class Release(unittest.TestCase):
