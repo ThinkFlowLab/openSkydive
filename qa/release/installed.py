@@ -22,7 +22,7 @@ from openskydive_bridge.remote_control import RemoteControl
 
 START_LIMIT = 60
 STOP_LIMIT = 1.5
-LATE_INPUT_MS = 200  # escape_pair() takes its time just before the second Escape, and a key already sent still arrives
+LATE_INPUT_MS = 200  # escape_pair() reads the clock just before the second Escape, and a key already sent still arrives
 QUIET = 3
 
 

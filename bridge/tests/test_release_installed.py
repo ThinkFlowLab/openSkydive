@@ -90,6 +90,14 @@ async def test_only_inputs_later_than_200_ms_after_the_second_escape_fail(
             assert f"last form input {offset:+d} ms after it" in capsys.readouterr().out
 
 
+async def test_a_task_that_starts_again_after_the_stop_fails() -> None:
+    remote = AsyncMock()
+    remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "working"}]
+    with patch.object(installed, "escape_pair", side_effect=milliseconds), patch.object(installed, "QUIET", 0), \
+         pytest.raises(RuntimeError, match="task working"):
+        await installed.stop(remote, Mock(ops=[{}], heartbeat=2**52, last_input=1))
+
+
 async def test_an_input_during_the_last_status_call_does_not_count() -> None:
     page = Mock(ops=[{}], heartbeat=2**52, last_input=1)
     phases = ["working", "stopped", "stopped"]
