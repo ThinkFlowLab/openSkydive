@@ -256,10 +256,10 @@ index 9b0177e..ba248d4 100644
                          edges.Add(Wire.Obj("source", row.Node.Id, "property", property, "targets", new string[0],
                                             "certainty", "unknown", "state", "partial", "detail", detail));
 diff --git a/os_adapter/windows/Sources/Read/NativeWireMeter.cs b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
-index fc5f3f1..931d951 100644
+index fc5f3f1..40cf1ce 100644
 --- a/os_adapter/windows/Sources/Read/NativeWireMeter.cs
 +++ b/os_adapter/windows/Sources/Read/NativeWireMeter.cs
-@@ -1,124 +1,36 @@
+@@ -1,124 +1,40 @@
  // Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
  
 -using System;
@@ -293,22 +293,26 @@ index fc5f3f1..931d951 100644
 -        internal bool Full { get { return exact && bytes >= limit; } }
 +        internal bool Full { get { return bytes >= limit; } }
  
-         internal void Add(object item)
-         {
+-        internal void Add(object item)
+-        {
 -            items.Add(item);
 -            if (exact)
 -                bytes += Size(item);
 -            else
 -                Allow(item);
-+            bytes += NativeJson.Size(item);
+-        }
++        internal System.Func<object, string> Encode;
+ 
+-        // Around a change to an item that was already added.
+-        internal long? Before(object item)
++        internal long Add(object item)
+         {
+-            return exact ? Size(item) : (long?)null;
++            long size = Before(item);
++            bytes += size;
++            return size;
          }
  
-         // Around a change to an item that was already added.
--        internal long? Before(object item)
--        {
--            return exact ? Size(item) : (long?)null;
--        }
--
 -        internal void Changed(object item, long? before)
 -        {
 -            if (!exact)
@@ -342,6 +346,7 @@ index fc5f3f1..931d951 100644
 -        // A plain ASCII character is one byte. Any other may be escaped, at
 -        // worst as \u0000, or take up to three bytes: six covers both.
 -        static long TextBound(string text)
++        // Around a change to an item that was already added.
 +        internal long Before(object item)
          {
 -            long bytes = text.Length;
@@ -349,7 +354,7 @@ index fc5f3f1..931d951 100644
 -                if (c < ' ' || c > '~' || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' || c == '\'')
 -                    bytes += 5;
 -            return bytes;
-+            return NativeJson.Size(item);
++            return Encode == null ? NativeJson.Size(item) : System.Text.Encoding.UTF8.GetByteCount(Encode(item));
          }
  
 -        internal static long Bound(object value, int depth)
@@ -389,7 +394,7 @@ index fc5f3f1..931d951 100644
 -                total += part + 1;
 -            }
 -            return total;
-+            bytes += NativeJson.Size(item) - before;
++            bytes += Before(item) - before;
          }
      }
  }

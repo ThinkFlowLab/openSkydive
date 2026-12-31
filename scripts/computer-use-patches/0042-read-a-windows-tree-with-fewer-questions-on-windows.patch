@@ -260,15 +260,16 @@ index ba38a07..6f41b36 100644
                  if (handle == IntPtr.Zero)
                      ownership = NativeObservationScope.DeferredRelation;
 diff --git a/os_adapter/windows/Sources/Preview/AgentPointer.cs b/os_adapter/windows/Sources/Preview/AgentPointer.cs
-index 4fb8af8..59adc54 100644
+index 4fb8af8..c2e6517 100644
 --- a/os_adapter/windows/Sources/Preview/AgentPointer.cs
 +++ b/os_adapter/windows/Sources/Preview/AgentPointer.cs
-@@ -102,7 +102,7 @@ namespace ComputerUse.Windows
+@@ -102,7 +102,8 @@ namespace ComputerUse.Windows
          {
              if (!enabled || stopping)
                  return;
 -            var result = Wire.Object(raw);
-+            var result = raw is NativeHeldResult held ? held.Parse() : Wire.Object(raw);
++            var held = raw as NativeHeldResult;
++            var result = held == null ? Wire.Object(raw) : held.Parse();
              if (method == "inspect" && Equals(result["kind"], "observation"))
              {
                  var details = Wire.Array(Wire.Object(result["read"])["details"]).Select(Wire.Array);

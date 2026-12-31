@@ -41,7 +41,7 @@ index e544ba3..eca4543 100644
                  if (handle == IntPtr.Zero)
                      ownership = NativeObservationScope.DeferredRelation;
 diff --git a/os_adapter/windows/Sources/Read/NativeRead.cs b/os_adapter/windows/Sources/Read/NativeRead.cs
-index b0b5e14..197b7ad 100644
+index b0b5e14..9df865e 100644
 --- a/os_adapter/windows/Sources/Read/NativeRead.cs
 +++ b/os_adapter/windows/Sources/Read/NativeRead.cs
 @@ -304,14 +304,13 @@ namespace ComputerUse.Windows
@@ -57,9 +57,9 @@ index b0b5e14..197b7ad 100644
 -            return value;
 -        }
 +        static readonly Dictionary<string, object> UnsupportedProperty =
-+            Wire.Obj("state", "unsupported", "detail", "");
++            new NativeRepeated("state", "unsupported", "detail", "");
 +        static readonly Dictionary<string, object> MissingPattern =
-+            Wire.Obj("state", "unsupported", "detail", "UIA does not expose the required pattern");
++            new NativeRepeated("state", "unsupported", "detail", "UIA does not expose the required pattern");
 +        const string NonWindowDetail = "native host scope is only requested for Window content boundaries";
 +        static readonly Dictionary<string, object> NonWindowStatus =
 +            Status(new NativeFieldUnavailable("unsupported", NonWindowDetail));
@@ -201,23 +201,22 @@ index b0b5e14..197b7ad 100644
              else
                  throw new NativeFieldUnavailable("unsupported", "unknown UIA property");
              if (ReferenceEquals(value, AutomationElement.NotSupported))
-@@ -1100,7 +1057,14 @@ namespace ComputerUse.Windows
+@@ -1098,9 +1055,12 @@ namespace ComputerUse.Windows
+         sealed class NodeRead
+         {
              internal NativeNodeRecord Node;
-             internal int Depth, ChargedBytes;
+-            internal int Depth, ChargedBytes;
++            internal int Depth;
++            internal long ChargedBytes;
              internal Dictionary<string, object> Values, Statuses, Result;
 -            internal bool EarlyRead, TextTimedOut, Primary;
 +            internal bool EarlyRead, TextTimedOut;
 +
-+            internal int UpdateCharge(Func<object, string> encode)
-+            {
-+                int prior = ChargedBytes;
-+                ChargedBytes = Encoding.UTF8.GetByteCount(encode(Result));
-+                return ChargedBytes - prior;
-+            }
++
          }
  
          internal static bool PrimaryTextCandidate(Dictionary<string, object> values, int depth)
-@@ -1154,25 +1118,17 @@ namespace ComputerUse.Windows
+@@ -1154,25 +1114,17 @@ namespace ComputerUse.Windows
                      "Foreground changed during passive UIA focus observation; no focused object was retained.");
          }
  
@@ -246,7 +245,7 @@ index b0b5e14..197b7ad 100644
                          continue;
                      }
  
-@@ -1182,14 +1138,22 @@ namespace ComputerUse.Windows
+@@ -1182,14 +1134,22 @@ namespace ComputerUse.Windows
                      if (NativeReadSchema.RequiredPatterns.TryGetValue(field, out requiredPattern) &&
                          !Patterns(row.Node.Element).Any(pattern => pattern.Id == requiredPattern.Id))
                      {
@@ -273,7 +272,7 @@ index b0b5e14..197b7ad 100644
                          continue;
                      }
                      var caret = field == "Text.CaretRange" ? value as Dictionary<string, object> : null;
-@@ -1241,26 +1205,39 @@ namespace ComputerUse.Windows
+@@ -1241,26 +1201,39 @@ namespace ComputerUse.Windows
                  }
                  catch (Exception error)
                  {
@@ -319,7 +318,7 @@ index b0b5e14..197b7ad 100644
 -            row.Statuses[field] = status;
 +        void PrefetchWithinObservation(NativeReadCache cache, UiaElement root)
 +        {
-+            int milliseconds = (int)(Math.Min(request.ObservationDeadline, request.Deadline) - Wire.Now);
++            int milliseconds = NativeTreeBudget.Ask(until - Wire.Now);
 +            if (milliseconds < UiaClient.MinimumTransactionMs)
 +                return;
 +            using (UiaClient.TransactionBudget(milliseconds))
@@ -327,7 +326,25 @@ index b0b5e14..197b7ad 100644
          }
  
          object Nodes(Dictionary<string, object> target, Dictionary<string, object> query)
-@@ -1354,7 +1331,6 @@ namespace ComputerUse.Windows
+@@ -1325,13 +1298,11 @@ namespace ComputerUse.Windows
+                                         RecordCachedFailure, foreground);
+             if (subtreePrefetch)
+             {
++                double asked = Wire.Now;
+                 PrefetchWholeWindow(cache, root.Element);
+-                if (cache.HasSubtree)
+-                    // Prefetch already paid the provider walk. Keep the
+-                    // remaining node collection inside the observation
+-                    // deadline instead of the leftover of the old 2500 ms slice.
+-                    until = Math.Min(request.ObservationDeadline, Math.Min(request.Deadline, Wire.Now + 2500));
+-                else if (cache.PrefetchFailure != null)
++                until = Math.Min(request.ObservationDeadline, Math.Min(request.Deadline,
++                    NativeTreeBudget.Until(until, asked, Wire.Now, cache.HasSubtree, query.ContainsKey("collectMs"))));
++                if (!cache.HasSubtree && cache.PrefetchFailure != null)
+                     NativeReadStore.Note(
+                         observationNotes,
+                         "UIA subtree cache unavailable; per-node collection used: " + cache.PrefetchFailure);
+@@ -1354,7 +1325,6 @@ namespace ComputerUse.Windows
                          pending.Enqueue(Tuple.Create(id, 0));
                      }
              var deferred = new List<NodeRead>();
@@ -335,32 +352,19 @@ index b0b5e14..197b7ad 100644
              var ordinaryFields = fields.Where(f => !f.StartsWith("Text.", StringComparison.Ordinal)).ToArray();
              var textFields = fields.Except(ordinaryFields).ToArray();
              var ordinaryRelations = properties.Where(p => p != "Text.Children").ToArray();
-@@ -1368,9 +1344,12 @@ namespace ComputerUse.Windows
-             var nodes = new List<object>();
-             var edges = new List<object>();
+@@ -1370,7 +1340,10 @@ namespace ComputerUse.Windows
              var notes = observationNotes;
--            int edgeBudget = 8000;
--            var wire = new NativeWireMeter(8 * 1024 * 1024);
+             int edgeBudget = 8000;
+             var wire = new NativeWireMeter(8 * 1024 * 1024);
 -            Action<NodeRead, string[]> readEdges = (row, names) =>
-+            int edgeBudget = 8000, wireBytes = 0;
-+            Func<object, string> encode = Wire.Json;
 +            if (foreground)
-+                encode = new NativeObservationGraph.RowEncoder().Encode;
++                wire.Encode = new NativeObservationGraph.RowEncoder().Encode;
 +            bool probeLeaves = foreground && ordinaryRelations.FirstOrDefault() == "RawViewChildren";
 +            Action<NodeRead, string[], NativeRootProbe.Leaf> readEdges = (row, names, initial) =>
              {
                  foreach (string property in names)
                  {
-@@ -1403,7 +1382,7 @@ namespace ComputerUse.Windows
-                     var children = edge["targets"] as string[] ?? Wire.Array(edge["targets"]).Cast<string>().ToArray();
-                     edgeBudget -= children.Length;
-                     edges.Add(edge);
--                    wire.Add(edge);
-+                    wireBytes += Encoding.UTF8.GetByteCount(encode(edge));
-                     foreach (string child in children)
-                     {
-                         bool expand = row.Depth < depthLimit &&
-@@ -1429,7 +1408,6 @@ namespace ComputerUse.Windows
+@@ -1429,7 +1402,6 @@ namespace ComputerUse.Windows
              var primaryText = textFields.Where(f => f == "Text.DocumentRange" || f == "Text.Source").ToArray();
              Action<NodeRead, string[], bool> enrich = (row, names, relations) =>
              {
@@ -368,17 +372,16 @@ index b0b5e14..197b7ad 100644
                  double saved = until;
                  until = Math.Min(saved, Wire.Now + 350);
                  try
-@@ -1469,28 +1447,26 @@ namespace ComputerUse.Windows
+@@ -1469,7 +1441,7 @@ namespace ComputerUse.Windows
                      until = saved;
                  }
  
 -                wire.Changed(row.Result, before);
-+                wireBytes += row.UpdateCharge(encode);
++                wire.Changed(row.Result, row.ChargedBytes);
              };
              while (pending.Count > 0 && nodes.Count < maximum || deferred.Count > 0)
              {
--                if (wire.Full || Wire.Now >= until)
-+                if (wireBytes >= 8 * 1024 * 1024 || Wire.Now >= until)
+@@ -1477,20 +1449,18 @@ namespace ComputerUse.Windows
                      break;
                  if (pending.Count == 0 || nodes.Count >= maximum)
                  {
@@ -403,7 +406,7 @@ index b0b5e14..197b7ad 100644
                                          .OrderBy(row => row.Values.ContainsKey("HasKeyboardFocus") &&
                                                                  Equals(row.Values["HasKeyboardFocus"], true)
                                                              ? 0
-@@ -1555,20 +1531,23 @@ namespace ComputerUse.Windows
+@@ -1555,20 +1525,23 @@ namespace ComputerUse.Windows
                  var values = new Dictionary<string, object>();
                  var statuses = new Dictionary<string, object>();
                  var rowRead = new NodeRead { Node = node, Depth = item.Item2, Values = values, Statuses = statuses };
@@ -435,20 +438,11 @@ index b0b5e14..197b7ad 100644
 +                    rowRead.Result["requestedFields"] = ordinaryFields;
 +                else if (textFields.Length != 0 || textRelations.Length != 0)
 +                    deferred.Add(rowRead);
-+                wireBytes += rowRead.UpdateCharge(encode);
++                rowRead.ChargedBytes = wire.Add(rowRead.Result);
              }
  
              if (nodes.Count == 0)
-@@ -1576,7 +1555,7 @@ namespace ComputerUse.Windows
-                     "observation_unavailable",
-                     "the shared preparation and collection budget expired before a root snapshot could be collected",
-                     "read the same restored target again; no content input was replayed");
--            if (wire.Full || Wire.Now >= until)
-+            if (wireBytes >= 8 * 1024 * 1024 || Wire.Now >= until)
-             {
-                 string state = Wire.Now >= until ? "timeout" : "partial";
-                 string detail =
-@@ -1584,12 +1563,11 @@ namespace ComputerUse.Windows
+@@ -1584,12 +1557,11 @@ namespace ComputerUse.Windows
                          ? "Bounded UIA collection time exhausted; remaining fields and relations are unread."
                          : "Native collection wire budget exhausted; remaining fields and relations are unread.";
                  NativeReadStore.Note(notes, detail);
@@ -462,7 +456,7 @@ index b0b5e14..197b7ad 100644
                      foreach (string property in textRelations)
                          edges.Add(Wire.Obj("source", row.Node.Id, "property", property, "targets", new string[0],
                                             "certainty", "unknown", "state", "partial", "detail", detail));
-@@ -1883,6 +1861,9 @@ namespace ComputerUse.Windows
+@@ -1883,6 +1855,9 @@ namespace ComputerUse.Windows
                                    : owner == IntPtr.Zero ? "none"
                                                           : "unknown",
                                    "modal", modal, "nativeWindow", true, "accessibility", node != null);
@@ -472,7 +466,7 @@ index b0b5e14..197b7ad 100644
                  string role = NativeReadStore.ShellRole(entry.Native.Handle);
                  if (role != null) row["shellRole"] = role;
                  var menu = NativeRootProbe.MenuContent(entry.ObservedPopupRole,
-@@ -1931,7 +1912,6 @@ namespace ComputerUse.Windows
+@@ -1931,7 +1906,6 @@ namespace ComputerUse.Windows
          public object Inspect(Dictionary<string, object> target, Dictionary<string, object> query, Request r)
          {
              request = r;
@@ -480,7 +474,7 @@ index b0b5e14..197b7ad 100644
              string kind = Wire.Str(query, "kind");
              // Capture used to wait *after* the list of windows was frozen.
              // Share that input timestamp with the directory so a late popup
-@@ -1942,7 +1922,7 @@ namespace ComputerUse.Windows
+@@ -1942,7 +1916,7 @@ namespace ComputerUse.Windows
                  Native.SettleRecentInput(r);
                  SettleDocument(query, r);
              }
