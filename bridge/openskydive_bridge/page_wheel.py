@@ -64,6 +64,11 @@ def page_moved(before: str, after: str, continuous: bool) -> bool | None:
     change = compare(first, second, area)
     if not change.comparable:
         return None
+    # Windows may recolour the one-pixel focus border on the first wheel turn.
+    # Check the page inside that frame before deciding against a second location.
+    if change.bbox == area and width > 2 and height > area[1] + 1:
+        area = (1, area[1], width - 1, height - 1)
+        change = compare(first, second, area)
     if change.bbox is not None and change.bbox[3] - change.bbox[1] > height * _FAR_ENOUGH:
         return True
     # Short turns on a pale page may shift most pixels by only two shades.

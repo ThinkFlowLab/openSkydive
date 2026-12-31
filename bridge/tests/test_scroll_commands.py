@@ -602,3 +602,9 @@ async def test_sideways_requires_a_whole_scroll_request(monkeypatch, words):
     await said.say(words)
     assert not browser.scrolled and not browser.pressed and len(said.planner.queries) == 1
     await said.session.close()
+
+
+def test_a_windows_focus_border_is_not_a_scroll():
+    border = ((0, 0, 1000, 1), (0, 599, 1000, 600), (0, 1, 1, 599), (999, 1, 1000, 599))
+    assert page_moved(window_with(LINE), window_with(LINE, *border), False) is False
+    assert page_moved(window_with(LINE), window_with((100, 200, 400, 212), *border), False) is True
