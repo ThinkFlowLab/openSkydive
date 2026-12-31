@@ -1420,7 +1420,7 @@ index 92cf146..59130c3 100644
                  client = null;
                  structure = properties = text = selection = false;
 diff --git a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
-index 312063c..8c5ef6b 100644
+index 312063c..f9e4aff 100644
 --- a/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
 +++ b/os_adapter/windows/Sources/Read/NativeReadSubscription.cs
 @@ -1,6 +1,7 @@
@@ -1431,10 +1431,10 @@ index 312063c..8c5ef6b 100644
  using System.Threading;
  
  namespace ComputerUse.Windows
-@@ -22,6 +23,50 @@ namespace ComputerUse.Windows
-         internal string Since(long version, long sequence)
-         {
-             return version >= start && version < last && last <= sequence ? current : null;
+@@ -25,6 +26,53 @@ namespace ComputerUse.Windows
+         }
+     }
+ 
 +    // Windows refuses to remove the listener of a window that has closed. Such a
 +    // window reports nothing more and its listener is stopped, so the worker
 +    // stays: a new one would drop every element reference read so far.
@@ -1479,9 +1479,12 @@ index 312063c..8c5ef6b 100644
 +            {
 +                return true;
 +            }
-         }
-     }
- 
++        }
++    }
++
+     // UIA requires serial registration/removal on one MTA. Removing an event
+     // handler can outlive the entire tree read, even with a transaction timeout.
+     // Keep only the newest request. A cold or switching listener has no token,
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 index 398fac4..d1c1b1c 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
