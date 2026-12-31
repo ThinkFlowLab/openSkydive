@@ -127,6 +127,9 @@ class Depends(unittest.TestCase):
         self.assertIn('depends="$(python3 scripts/linux_driver_pythons.py depends)"', build)
         self.assertIn('linux_driver_pythons.py" stage', (SCRIPTS / "bundle-runtime.sh").read_text(encoding="utf-8"))
 
+    def test_the_driver_is_staged_for_the_python_of_fedora_45(self):
+        self.assertIn((3, 15), ldp.VERSIONS)
+
     def test_versions_are_consecutive_and_start_where_computer_use_does(self):
         self.assertEqual(ldp.VERSIONS[0], (3, 11))
         self.assertEqual(list(ldp.VERSIONS), [(3, minor) for minor in range(11, 11 + len(ldp.VERSIONS))])

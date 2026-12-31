@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds openSkydive for Linux: a .deb package that includes the agent's runtime
-# (scripts/bundle-runtime.sh), so the app runs without a checkout.
+# (scripts/bundle-runtime.sh), so the app runs without a checkout, and an archive of the same files for distributions
+# without apt.
 # Usage: scripts/build-linux.sh [--install]
 #   --install  also installs the .deb with apt (asks for your password)
 # Needs uv, Rust, Node.js, a desktop session for the final check, and the packages in scripts/linux-packages.txt.
@@ -58,13 +59,19 @@ python3 scripts/repack_deb.py "$deb" build/runtime
 unpacked="$(mktemp -d)"
 trap 'rm -rf "$unpacked"' EXIT
 dpkg-deb -x "$deb" "$unpacked/deb"
-for bridge in "$unpacked"/deb/usr/lib/*/bridge; do
+# The app looks for its agent in ../lib beside its own program, so the files work in any folder.
+mv "$unpacked/deb/usr" "$unpacked/openSkydive"
+archive="$out/archive/$(basename "$deb" .deb).tar.xz"
+mkdir -p "$out/archive"
+XZ_OPT=-T0 tar -C "$unpacked" --owner=0 --group=0 -cJf "$archive" openSkydive
+for bridge in "$unpacked"/openSkydive/lib/*/bridge; do
   PYTHONPATH="$bridge" OPENSKYDIVE_CHECK_SCREEN_STREAM=1 \
     "$bridge/runtime/bin/python3" -B -s "$ROOT/scripts/check_runtime.py" ||
     { echo "The packaged copy of the agent runtime in $bridge is incomplete." >&2; exit 1; }
 done
 echo
 echo "Package:  $ROOT/$deb"
+echo "Archive:  $ROOT/$archive"
 
 if [ "$install" = 1 ]; then
   sudo apt install -y "$ROOT/$deb"

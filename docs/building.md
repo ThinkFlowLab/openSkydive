@@ -49,14 +49,15 @@ scripts/build-linux.sh
 
 This builds the agent (`scripts/bundle-runtime.sh`) and a `.deb` package in
 `src-tauri/target/release/bundle/deb/` that includes it. `scripts/repack_deb.py` then rewrites the package with
-xz and turns the runtime's links, which Tauri copies as files, back into links. Add `--install` to install the `.deb` with apt. The script
+xz and turns the runtime's links, which Tauri copies as files, back into links. The same files go into an archive for
+[other distributions](linux.md#other-distributions), in `src-tauri/target/release/bundle/archive/`. Add `--install` to install the `.deb` with apt. The script
 then checks the agent inside the package. That check needs a desktop session. On a server, run the script
 under `xvfb-run -a`.
 
 The agent's AT-SPI driver runs on the system Python, because it uses the system's `python3-gi`. The build prepares
-the driver for the system `python3` versions 3.11 to 3.14 (`scripts/linux_driver_pythons.py`; only Pillow's
+the driver for the system `python3` versions 3.11 to 3.15 (`scripts/linux_driver_pythons.py`; only Pillow's
 compiled modules differ between them, about 5.6 MB each), whatever Python the build machine has. The `.deb`
-depends on `python3 (>= 3.11)`, `python3 (<< 3.15)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
+depends on `python3 (>= 3.11)`, `python3 (<< 3.16)` and on `python3-gi`, `gir1.2-atspi-2.0`, `at-spi2-core`,
 `libx11-6`, `libxext6`, `libxi6`, `libxss1` and `libxkbcommon0`. apt installs them with it. `libxss1` lets the agent see that
 the mouse or keyboard was used on X11 and pause; without it, the agent does not pause for the user. `libxi6` tells
 your keys, wheel and other buttons apart by kind for the area mode of `watch_and_click`, and, with `libxext6`, your
@@ -77,16 +78,18 @@ main `7c8f066` in an Ubuntu 24.04.5 virtual machine (Apple silicon host; about 6
 there under `xvfb-run -a -s "-screen 0 1920x1080x24"`. Nothing was left in `/usr` after the removal.
 The `linux-deb-pythons` job installs the same `.deb` in Debian 12 and 13 and Ubuntu 26.04 containers and loads the
 driver on their python3 (`scripts/linux_driver_pythons.py check`), and checks that apt refuses it on Ubuntu 22.04.
+The `linux-archive-install` job unpacks the archive in Fedora, Arch and openSUSE containers, with only the packages that
+[docs/linux.md](linux.md#other-distributions) lists, and makes the same checks (`scripts/check-linux-archive.sh`).
 
 `.github/workflows/build.yml` builds the installers for all three systems on GitHub
 every night from `main`, and on demand with `gh workflow run build.yml --ref <branch>`. It attaches them to the
 run as artifacts. Pushing a `v*` tag also creates a draft GitHub Release with them, named
-`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe` and `openSkydive-Linux.deb`, and a `SHA256SUMS`
+`openSkydive-macOS.dmg`, `openSkydive-Windows-setup.exe`, `openSkydive-Linux.deb` and `openSkydive-Linux.tar.xz`, and a `SHA256SUMS`
 file. The download buttons in the [README](../README.md#download) link to these names. A maintainer
 publishes the draft from the Releases page after checking it. Until then the download buttons and the app's
 update check still get the previous release, because both read the latest published release. A second run
 of the release job for the same tag stops until the earlier draft is deleted. The released Linux package needs
-a system python3 3.11 to 3.14; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.
+a system python3 3.11 to 3.15; the build machine, Ubuntu 22.04, has python3 3.10, which it does not need.
 
 Each of these builds is also installed over the last release (`qa/update/`), on all three systems. These jobs fail when:
 

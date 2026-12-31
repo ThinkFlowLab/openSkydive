@@ -1262,6 +1262,7 @@ Check · hm
 + Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
 + Check · Run scripts/start.sh once to set up the agent.
 + Check · Reinstall openSkydive from the latest release.
++ Check · Install the packages that docs/local-model.md lists for your distribution, then start openSkydive again.
 + Check · Model reply: not tried; Demo runs no model
 + Check · Model reply: not tried, the agent runtime did not start
 + Check · Model reply: not tried until the model and its key are set
@@ -1328,6 +1329,7 @@ Check · hm
 - Check · Run scripts/setup-agent.ps1 in PowerShell to set up the agent.
 - Check · Run scripts/start.sh once to set up the agent.
 - Check · Reinstall openSkydive from the latest release.
+- Check · Install the packages that docs/local-model.md lists for your distribution, then start openSkydive again.
 - Check · Model reply: not tried; Demo runs no model
 - Check · Model reply: not tried, the agent runtime did not start
 - Check · Model reply: not tried until the model and its key are set
@@ -1466,6 +1468,7 @@ Check · hm
 + Check · Couldn't reach E1: E1
 + Check · E1 did not send a chat answer: E1
 + Check · The agent's native helper is not usable: E1
++ Check · openSkydive cannot pause when you use the mouse or keyboard: E1 not found
 + Check · E1 is set, but there is no speech model at its path.
 + Check · Python packages are not installed: E1. See docs/live-voice.md.
 + Check · What GitHub sent is not the expected file, so it was not kept. Try again.

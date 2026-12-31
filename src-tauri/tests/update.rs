@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::mpsc::{self, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -26,7 +27,12 @@ fn release(tag: &str, assets: &[&str]) -> Release {
     }
 }
 
-const ALL: [&str; 3] = ["openSkydive-macOS.dmg", "openSkydive-Windows-setup.exe", "openSkydive-Linux.deb"];
+const ALL: [&str; 4] = [
+    "openSkydive-macOS.dmg",
+    "openSkydive-Windows-setup.exe",
+    "openSkydive-Linux.deb",
+    "openSkydive-Linux.tar.xz",
+];
 
 struct Answer(Result<(u16, String), CheckError>);
 
@@ -67,6 +73,20 @@ fn each_system_gets_its_own_installer() {
     assert!(link(Os::MacOs).ends_with("/v0.2.0/openSkydive-macOS.dmg"));
     assert!(link(Os::Windows).ends_with("/v0.2.0/openSkydive-Windows-setup.exe"));
     assert!(link(Os::Linux).ends_with("/v0.2.0/openSkydive-Linux.deb"));
+    assert!(link(Os::LinuxArchive).ends_with("/v0.2.0/openSkydive-Linux.tar.xz"));
+}
+
+#[test]
+fn on_linux_only_a_program_the_package_installed_is_offered_the_package() {
+    for (program, os) in [
+        ("/usr/bin/openskydive", Os::Linux),
+        ("/home/kai/openSkydive/bin/openskydive", Os::LinuxArchive),
+        ("/home/kai/usr/bin/openskydive", Os::LinuxArchive),
+        ("/usr/local/bin/openskydive", Os::LinuxArchive),
+        ("/opt/openSkydive/bin/openskydive", Os::LinuxArchive),
+    ] {
+        assert_eq!(Os::on_linux(Path::new(program)), os, "{program}");
+    }
 }
 
 #[test]

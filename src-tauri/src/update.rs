@@ -1,5 +1,6 @@
 //! Whether a newer release exists, and where this system downloads it. `install.rs` installs it.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
 use std::time::{Duration, SystemTime};
@@ -49,7 +50,10 @@ impl Version {
 pub enum Os {
     MacOs,
     Windows,
+    /// Installed from the .deb.
     Linux,
+    /// Unpacked from the archive for other distributions.
+    LinuxArchive,
 }
 
 impl Os {
@@ -57,7 +61,16 @@ impl Os {
         match std::env::consts::OS {
             "macos" => Os::MacOs,
             "windows" => Os::Windows,
-            _ => Os::Linux,
+            _ => std::env::current_exe().map_or(Os::Linux, |program| Os::on_linux(&program)),
+        }
+    }
+
+    /// Which download `program` came from. The .deb installs it in /usr/bin.
+    pub fn on_linux(program: &Path) -> Os {
+        if program.parent() == Some(Path::new("/usr/bin")) {
+            Os::Linux
+        } else {
+            Os::LinuxArchive
         }
     }
 
@@ -67,6 +80,7 @@ impl Os {
             Os::MacOs => "openSkydive-macOS.dmg",
             Os::Windows => "openSkydive-Windows-setup.exe",
             Os::Linux => "openSkydive-Linux.deb",
+            Os::LinuxArchive => "openSkydive-Linux.tar.xz",
         }
     }
 }

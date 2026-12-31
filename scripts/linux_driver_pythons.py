@@ -1,6 +1,6 @@
 """The Linux agent's AT-SPI driver runs on the system python3 (it needs the system's python3-gi). computer-use stages
 the driver for one Python version, the one on the build machine. This script widens it to every version in VERSIONS,
-so one .deb installs on Debian and Ubuntu releases with python3 3.11 to 3.14.
+so one build runs on every distribution with python3 3.11 to 3.15.
 
 Only Pillow's compiled modules differ between versions, and their file names carry the version
 (_imaging.cpython-313-aarch64-linux-gnu.so), so the versions share one folder: everything else must be identical.
@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSIONS = ((3, 11), (3, 12), (3, 13), (3, 14))
+VERSIONS = ((3, 11), (3, 12), (3, 13), (3, 14), (3, 15))
 # Inside the bundled runtime's site-packages (computer_use.paths.LINUX_RUNTIME under the wheel's _resources).
 DRIVER = Path("computer_use/_resources/os_adapter/linux/.build/runtime")
 GUARD = "openskydive_python"

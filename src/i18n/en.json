@@ -996,6 +996,9 @@
         "fixCheckout": "Run scripts/start.sh once to set up the agent.",
         "fixInstalled": "Reinstall openSkydive from the latest release."
       },
+      "packages": {
+        "fix": "Install the packages that {guide} lists for your distribution, then start openSkydive again."
+      },
       "reply": {
         "demo": "Model reply: not tried; Demo runs no model",
         "noRuntime": "Model reply: not tried, the agent runtime did not start",

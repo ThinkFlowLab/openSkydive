@@ -41,7 +41,8 @@ agents: `{"healthy":false,"checks":[{"name":"model_key","status":"missing","text
 has a stable `name` to match on, a `status` (`ok`, `missing` or `warn`), its `text`, and a `fix` (or `null` when
 there is nothing to do). The names are `accessibility_permission` and `screen_recording_permission` on macOS
 (or `permissions` when they cannot be checked), `desktop_session` on Linux, and `model`, `model_key`,
-`agent_runtime`, `local_model` and, with `--ping`, `model_reply`. The exit code is the same as the text report's, and key values
+`agent_runtime`, `local_model`, `linux_packages` when Linux lacks something the agent needs of it, and, with `--ping`,
+`model_reply`. The exit code is the same as the text report's, and key values
 are never printed. `--json` and `--ping` combine: `--doctor --ping --json`.
 
 | Installed from | Command |
@@ -49,6 +50,7 @@ are never printed. `--json` and `--ping` combine: `--doctor --ping --json`.
 | macOS disk image | `/Applications/openSkydive.app/Contents/MacOS/openskydive --doctor` |
 | Windows setup `.exe` | `& "$env:LOCALAPPDATA\openSkydive\openskydive.exe" --doctor \| Out-Host` in PowerShell |
 | Linux `.deb` | `/usr/bin/openskydive --doctor` |
+| Linux archive | `<folder>/openSkydive/bin/openskydive --doctor` |
 | A checkout (`scripts/start.sh`) | `cargo run --manifest-path src-tauri/Cargo.toml --quiet -- --doctor` |
 
 On Windows the app has no console window of its own. The `| Out-Host` pipe makes PowerShell wait for the

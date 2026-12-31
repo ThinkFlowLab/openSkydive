@@ -676,6 +676,7 @@
     "unreached": "Couldn't reach {address}: {why}",
     "noChatAnswer": "{address} did not send a chat answer: {answer}",
     "helperUnusable": "The agent's native helper is not usable: {why}",
+    "cannotPause": "openSkydive cannot pause when you use the mouse or keyboard: {names} not found",
     "noVoiceModel": "{variable} is set, but there is no speech model at its path.",
     "noVoicePackages": "Python packages are not installed: {names}. See docs/live-voice.md.",
     "notTheFile": "What GitHub sent is not the expected file, so it was not kept. Try again.",

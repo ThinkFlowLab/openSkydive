@@ -121,7 +121,7 @@ pub fn can_install(os: Os, exe: &Path, key: &str) -> bool {
                 && !path.contains("/AppTranslocation/")
         }
         Os::Windows => exe.with_file_name("uninstall.exe").is_file(),
-        Os::Linux => false,
+        Os::Linux | Os::LinuxArchive => false,
     };
     installed && !key.trim().is_empty()
 }

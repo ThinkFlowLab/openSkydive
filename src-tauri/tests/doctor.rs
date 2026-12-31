@@ -35,6 +35,7 @@ fn clean() -> Probe {
         model: None,
         ping: None,
         local_model: Some(on()),
+        packages: None,
     }
 }
 
@@ -351,6 +352,24 @@ fn a_missing_runtime_points_a_checkout_at_start_sh_and_an_installed_app_at_a_rei
     assert!(fixes(&checkout)[0].contains("scripts/start.sh"));
     let windows = Facts { desktop: Desktop::Windows, ..checkout };
     assert!(fixes(&windows)[0].contains("scripts/setup-agent.ps1"));
+}
+
+#[test]
+fn a_linux_without_a_package_the_agent_needs_is_not_ready_and_the_fix_says_where_they_are_listed() {
+    let cannot = Facts {
+        desktop: Desktop::Linux(LinuxSession::X11),
+        probe: Ok(Probe {
+            packages: Some("cannot pause: libXss.so.1 not found".into()),
+            ..clean()
+        }),
+        ..facts()
+    };
+    let found = lines(&cannot);
+    let packages = found.iter().find(|line| line.name == "linux_packages").unwrap();
+    assert_eq!((packages.status, packages.text.to_string().as_str()), (Status::Missing, "cannot pause: libXss.so.1 not found"));
+    assert!(packages.fix.as_ref().unwrap().to_string().contains("docs/linux.md#other-distributions"));
+    assert!(!report(&found, false).1);
+    assert!(lines(&facts()).iter().all(|line| line.name != "linux_packages"));
 }
 
 #[test]

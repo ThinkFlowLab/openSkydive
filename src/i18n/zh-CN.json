@@ -1622,6 +1622,7 @@
       "unreached": "无法连接 {address}：{why}",
       "noChatAnswer": "{address} 没有返回对话回复：{answer}",
       "helperUnusable": "助手的本机程序无法使用：{why}",
+      "cannotPause": "您使用鼠标或键盘时，openSkydive 无法暂停：找不到 {names}",
       "noVoiceModel": "已设置 {variable}，但该路径下没有语音模型。",
       "noVoicePackages": "未安装 Python 包：{names}。请参阅 docs/live-voice.md。",
       "notTheFile": "GitHub 返回的文件与预期不符，因此未保留。请重试。",
@@ -1712,6 +1713,9 @@
         "fixWindows": "请在 PowerShell 中运行 scripts/setup-agent.ps1 来配置助手。",
         "fixCheckout": "请运行一次 scripts/start.sh 来配置助手。",
         "fixInstalled": "请用最新版本重新安装 openSkydive。"
+      },
+      "packages": {
+        "fix": "请安装 {guide} 中为您的发行版列出的软件包，然后重新启动 openSkydive。"
       },
       "reply": {
         "demo": "模型回复：未测试，演示模式不运行模型",

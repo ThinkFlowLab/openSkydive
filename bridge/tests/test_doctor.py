@@ -1,3 +1,4 @@
+import ctypes
 import importlib
 import io
 import json
@@ -5,7 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from email.message import Message
 from importlib.machinery import ModuleSpec
 from pathlib import Path
@@ -406,8 +407,74 @@ def test_the_probe_prints_one_json_line_without_the_key(capsys: pytest.CaptureFi
     _, send = answers(ANSWER)
     doctor.report(probe(True, OPENROUTER, READY, send), Redactor.from_env(OPENROUTER))
     line = capsys.readouterr().out
-    assert json.loads(line) == {"runtime": None, "model": None, "ping": {"ok": True, "reason": ""}, "local_model": None}
+    assert json.loads(line) == {"runtime": None, "model": None, "ping": {"ok": True, "reason": ""}, "local_model": None,
+                                "packages": None}
     assert "sk-secret" not in line
+
+
+def libraries(*absent: str) -> Callable[[str], object]:
+    def load(name: str) -> object:
+        if name in absent:
+            raise OSError(f"{name}: cannot open shared object file: No such file or directory")
+        return object()
+
+    return load
+
+
+def runs() -> str | None:
+    return None
+
+
+@pytest.mark.parametrize("absent", [("libXss.so.1",), ("libXi.so.6",), ("libXext.so.6",), ("libXss.so.1", "libXi.so.6")])
+def test_on_linux_each_library_that_pausing_for_you_needs_is_named_when_it_is_missing(absent: tuple[str, ...]) -> None:
+    problem = doctor.packages_problem("linux", libraries(*absent), runs)
+    assert problem == f"openSkydive cannot pause when you use the mouse or keyboard: {', '.join(absent)} not found"
+
+
+def test_a_system_python_that_cannot_run_the_driver_is_named() -> None:
+    problem = doctor.packages_problem("linux", libraries("libXss.so.1"), lambda: "No module named 'gi'")
+    assert problem == "The agent's native helper is not usable: No module named 'gi'"
+
+
+def test_with_every_package_or_on_another_system_there_is_no_packages_problem() -> None:
+    assert doctor.packages_problem("linux", libraries(), runs) is None
+    assert doctor.packages_problem("darwin", libraries("libXss.so.1", "libXi.so.6", "libXext.so.6"), lambda: "no") is None
+
+
+@pytest.mark.parametrize("guard, check, refusal", [
+    ("", "", None),
+    ("raise SystemExit('the driver runs on python3 3.11 to 3.15')", "", "the driver runs on python3 3.11 to 3.15"),
+    ("", "raise ModuleNotFoundError(\"No module named 'gi'\")", "ModuleNotFoundError: No module named 'gi'"),
+    ("", "raise SystemExit(3)", "exit code 3"),
+])
+def test_the_driver_is_asked_on_the_system_python_whether_it_can_run(
+        tmp_path: Path, guard: str, check: str, refusal: str | None) -> None:
+    runtime = tmp_path / "computer_use_linux" / "runtime"
+    runtime.mkdir(parents=True)
+    (tmp_path / "openskydive_python.py").write_text(guard, encoding="utf-8")
+    (runtime / "resources.py").write_text(
+        f"def check_installation(version, *, installed):\n    assert (version, installed) == (6, True)\n    {check or 'pass'}\n",
+        encoding="utf-8")
+    assert doctor.driver_refusal(sys.executable, tmp_path) == refusal
+
+
+@pytest.mark.parametrize("guard, refusal", [("raise SystemExit('needs python3 3.11')", "needs python3 3.11"), (None, None)])
+def test_the_installed_drivers_folder_is_asked_and_a_checkouts_is_not(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guard: str | None, refusal: str | None) -> None:
+    paths = ModuleType("computer_use.paths")
+    paths.__file__ = str(tmp_path / "paths.py")
+    setattr(paths, "LINUX_RUNTIME", Path("linux/runtime"))
+    setattr(paths, "linux_python", lambda: sys.executable)
+    monkeypatch.setitem(sys.modules, "computer_use.paths", paths)
+    driver = tmp_path / "_resources" / "linux" / "runtime"
+    driver.mkdir(parents=True)
+    if guard is not None:
+        (driver / "openskydive_python.py").write_text(guard, encoding="utf-8")
+    assert doctor.installed_driver_refusal() == refusal
+
+
+def test_a_system_without_that_python_says_so(tmp_path: Path) -> None:
+    assert "nowhere" in (doctor.driver_refusal(str(tmp_path / "nowhere"), tmp_path) or "")
 
 
 def run_module(model: dict[str, str], *arguments: str) -> subprocess.CompletedProcess[str]:

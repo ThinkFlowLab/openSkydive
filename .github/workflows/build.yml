@@ -1,5 +1,5 @@
-# Builds the installers: a DMG on macOS, a setup .exe on Windows, and a .deb on Linux.
-# Download them from the run's artifacts. A v* tag also attaches all three, with a SHA256SUMS file, to a draft
+# Builds the installers: a DMG on macOS, a setup .exe on Windows, and a .deb and an archive on Linux.
+# Download them from the run's artifacts. A v* tag also attaches them all, with a SHA256SUMS file, to a draft
 # GitHub Release, under the names the README's download buttons use. A maintainer publishes it from the Releases page.
 name: Build installers
 
@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
         run: scripts/build-exe.ps1
       # The runtime check needs a display to find a desktop session.
-      - name: Build the .deb
+      - name: Build the .deb and the archive
         if: runner.os == 'Linux'
         run: xvfb-run -a scripts/build-linux.sh
       # The largest packages and folders of the agent runtime the installer bundles, in the run's summary.
@@ -85,6 +85,13 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: ${{ matrix.path }}
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: linux-archive
+          path: src-tauri/target/release/bundle/archive/*.tar.xz
           if-no-files-found: error
           retention-days: 7
 
@@ -144,6 +151,33 @@ jobs:
           fi
           cat apt.log
           grep -F 'Depends: python3 (>= 3.11)' apt.log
+
+  # The archive on distributions without apt, with the packages docs/linux.md lists (scripts/check-linux-archive.sh).
+  linux-archive-install:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: "fedora:45"
+            manager: dnf
+          - image: "archlinux:latest"
+            manager: pacman
+          - image: "opensuse/tumbleweed"
+            manager: zypper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-archive
+          path: archive
+      - name: Install the packages, unpack the archive and check it
+        run: docker run --rm -v "$PWD:/repo" -w /repo ${{ matrix.image }} scripts/check-linux-archive.sh ${{ matrix.manager }} archive/*.tar.xz
 
   # What a person keeps when the last release is updated to this build (qa/update/). A release does not wait for these.
   # On a Mac: the permissions and saved keys, with a certificate made for the test.
@@ -380,10 +414,11 @@ jobs:
           cp "$mac"/*.dmg openSkydive-macOS.dmg
           cp artifacts/windows-exe/*-setup.exe openSkydive-Windows-setup.exe
           cp artifacts/linux-deb/*.deb openSkydive-Linux.deb
-          sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb > SHA256SUMS
+          cp artifacts/linux-archive/*.tar.xz openSkydive-Linux.tar.xz
+          sha256sum openSkydive-macOS.dmg openSkydive-Windows-setup.exe openSkydive-Linux.deb openSkydive-Linux.tar.xz > SHA256SUMS
           gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
           printf '\nUsers on 0.3.1 or earlier must install this signed build manually. On Apple silicon Macs, reauthorize Jiuwen CUA once. Future signed updates on Apple silicon and Windows x64 appear under Settings → Updates.\n' >> notes.md
           printf '\nFound this release useful? [Star openSkydive on GitHub](https://github.com/ThinkFlowLab/openSkydive).\n' >> notes.md
           gh release create "$GITHUB_REF_NAME" openSkydive-macOS.dmg openSkydive-Windows-setup.exe \
-            openSkydive-Linux.deb SHA256SUMS "${updates[@]}" \
+            openSkydive-Linux.deb openSkydive-Linux.tar.xz SHA256SUMS "${updates[@]}" \
             --repo "$GITHUB_REPOSITORY" --title "openSkydive $GITHUB_REF_NAME" --notes-file notes.md --draft

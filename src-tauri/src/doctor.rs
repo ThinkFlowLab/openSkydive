@@ -25,6 +25,7 @@ const JSON: &str = "--json";
 /// With `--ping` it waits up to 20 s for the model.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(90);
 const HELPER_APP: &str = "Jiuwen CUA";
+const LINUX_PACKAGES: &str = "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/linux.md#other-distributions";
 /// Where docs/local-model.md says how to add the local model, for an installed app and for a checkout.
 const LOCAL_MODEL_INSTALLED: &str =
     "https://github.com/ThinkFlowLab/openSkydive/blob/main/docs/local-model.md#with-the-installed-app";
@@ -120,6 +121,9 @@ pub struct Probe {
     /// None from a bridge that does not report it, or when its code did not load.
     #[serde(default)]
     pub local_model: Option<LocalModel>,
+    /// What this Linux lacks of the packages that apt installs with the .deb.
+    #[serde(default)]
+    pub packages: Option<Said>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +296,12 @@ fn runtime_line(probe: &Result<Probe, Said>, checkout: bool, desktop: &Desktop) 
     line("agent_runtime", Status::Missing, said!("core.setup.runtime.problem", problem = problem), Some(fix))
 }
 
+/// Shown only when something is missing, as it can be where no package manager installed openSkydive.
+fn packages_line(probe: &Result<Probe, Said>) -> Option<Line> {
+    let problem = probe.as_ref().ok()?.packages.clone()?;
+    Some(line("linux_packages", Status::Missing, problem, Some(said!("core.setup.packages.fix", guide = LINUX_PACKAGES))))
+}
+
 fn ping_line(model: &ModelRef, probe: &Result<Probe, Said>) -> Line {
     if model.is_demo() {
         return untested("model_reply", Status::Ok, said!("core.setup.reply.demo"), None);
@@ -343,6 +353,7 @@ pub fn lines(facts: &Facts) -> Vec<Line> {
     lines.push(model_line(&facts.model, &facts.probe));
     lines.push(facts.plan.as_ref().map_or_else(|| key_line(&facts.model.provider, facts.key), plan_line));
     lines.push(runtime_line(&facts.probe, facts.checkout, &facts.desktop));
+    lines.extend(packages_line(&facts.probe));
     lines.push(local_model_line(&facts.probe, facts.checkout));
     if facts.ping_asked {
         lines.push(ping_line(&facts.model, &facts.probe));

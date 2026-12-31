@@ -70,7 +70,7 @@ for a task, the setup window opens instead.
 
 You see **Install and restart** on an Apple silicon Mac and on Windows x64, when the release has signed update files.
 A Mac app that you opened from the disk image shows only **Download**: move it to Applications first. On Linux,
-install the new `.deb` as you did the first one. When the download or its check fails, the page says why and your
+install the new `.deb` as you did the first one, or [replace the unpacked folder](linux.md#other-distributions). When the download or its check fails, the page says why and your
 version stays. On Windows, openSkydive closes before the installer replaces its files: if the installer then reports a
 problem, download the new version and install it by hand. A Mac asks for an administrator's password when your account
 cannot change the app's folder.

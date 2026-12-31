@@ -1,4 +1,4 @@
-"""Each release carries SHA256SUMS for the three installers, and the README links it."""
+"""Each release has SHA256SUMS for its installers and the Linux archive, and the README links it."""
 
 import re
 import unittest
@@ -7,7 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / ".github" / "workflows" / "build.yml"
 README = ROOT / "README.md"
-INSTALLERS = ("openSkydive-macOS.dmg", "openSkydive-Windows-setup.exe", "openSkydive-Linux.deb")
+DOWNLOADS = ("openSkydive-macOS.dmg", "openSkydive-Windows-setup.exe", "openSkydive-Linux.deb",
+             "openSkydive-Linux.tar.xz")
 
 
 def release_job() -> str:
@@ -16,16 +17,17 @@ def release_job() -> str:
 
 
 class ReleaseChecksums(unittest.TestCase):
-    def test_the_release_job_writes_sha256sums_for_the_three_installers(self):
+    def test_the_release_job_writes_sha256sums_for_every_download(self):
         job = release_job()
         match = re.search(r"sha256sum ([^\n]+) > SHA256SUMS", job)
         self.assertIsNotNone(match, "release job does not write SHA256SUMS with sha256sum")
-        self.assertEqual(match.group(1).split(), list(INSTALLERS))
+        self.assertEqual(match.group(1).split(), list(DOWNLOADS))
 
-    def test_sha256sums_is_attached_to_the_release(self):
+    def test_every_download_and_sha256sums_are_attached_to_the_release(self):
         job = release_job()
-        create = job[job.index("gh release create"):]
-        self.assertIn("SHA256SUMS", create)
+        create = job[job.index("gh release create \"$GITHUB_REF_NAME\""):]
+        for name in (*DOWNLOADS, "SHA256SUMS"):
+            self.assertIn(name, create)
 
     def test_the_readme_download_section_links_sha256sums(self):
         text = README.read_text(encoding="utf-8")
