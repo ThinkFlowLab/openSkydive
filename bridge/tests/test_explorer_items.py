@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,6 +258,10 @@ def test_only_what_is_in_a_folder_open_in_file_explorer_is_found(folder):
     assert one["folders"] == 1 and one["named"] and one["rivals"] == one["others"] == []
     for wanted in ("b.txt", "c.txt", "d.txt", str(folder / "shut" / "c.txt"), str(folder / "open" / ".." / "shut" / "c.txt")):
         assert disk.find(app, wanted, "")["fit"] == []
+    for wanted in ("open\\a.txt", "OPEN/a", str(Path(folder.name) / "open" / "a.txt")):  # it may come with its folder
+        assert disk.find(app, wanted, "delete a.txt")["fit"] == [str(folder / "open" / "a.txt")]
+    for wanted in ("shut\\a.txt", f"{folder.name}\\a.txt", "inside\\a.txt"):
+        assert disk.find(app, wanted, "delete a.txt")["fit"] == []
 
 
 @windows
@@ -267,8 +272,46 @@ def test_a_name_in_two_open_folders_and_a_longer_name_that_was_said_are_told(fol
     assert len(disk.find(app, "a.txt", "")["fit"]) == 2
     one = str(folder / "x" / "a.txt")
     assert disk.find(app, one, "delete a.txt")["rivals"] == [str(folder / "y" / "a.txt")]
+    for wanted in ("a.txt", one):
+        each = disk.find(app, wanted, "delete a.txt")["each"]
+        assert sorted(path for path, *_ in each) == [one, str(folder / "y" / "a.txt")]
+        assert all(is_dir is False and within[0][-1] == Path(path).parent.name for path, is_dir, within in each)
+    assert disk.find(app, "old a.txt", "delete old a.txt")["each"] == []
     longer = disk.find(app, one, "delete old a.txt")
     assert not longer["named"] and longer["others"] == ["old a.txt"]
+
+
+@windows
+def test_the_other_names_of_the_folders_that_an_item_is_in_are_told(folder, monkeypatch):
+    make(folder / "Mine" / "x" / "a.txt")
+    paths = {disk.shell.FOLDERID_Downloads: str(folder / "Mine")}  # moved there by the user
+    monkeypatch.setattr(disk, "shell", SimpleNamespace(
+        FOLDERID_Downloads=disk.shell.FOLDERID_Downloads, SHGetKnownFolderPath=paths.__getitem__,
+        SHGetFileInfo=lambda path, *_: (1, (0, 0, 0, "Data (D:)" if len(path) == 3 else f"shown {Path(path).name}", ""))))
+    within = disk.find(Views((EXPLORER, folder / "Mine" / "x")), "a.txt", "")["within"]
+    assert within[:2] == [["shown x"], ["Downloads", "shown Mine"]] and within[-1] == ["Data"]
+    assert disk.find(Views((EXPLORER, folder / "Mine" / "x")), "b.txt", "")["within"] == []
+
+
+@windows
+def test_only_the_one_folder_is_looked_into_for_an_item_of_the_name(folder, monkeypatch):
+    path = make(folder / "in" / "a.txt")
+    make(folder / "below" / "a.txt")
+    look = {"do": "above", "folder": str(folder), "path": str(path), "words": "delete a", "missed": []}
+    assert disk.answer(None, look, None) == {"rivals": []}
+    make(folder / "a.pdf")
+    assert disk.answer(None, look, None) == {"rivals": [str(folder / "a.pdf")]}
+    assert disk.answer(None, {**look, "words": "delete a.txt"}, None) == {"rivals": []}
+    assert disk.answer(None, {**look, "folder": str(folder / "gone")}, None) == {"rivals": None}
+    monkeypatch.setattr(disk, "ABOVE_S", 0.05)
+    monkeypatch.setattr(disk, "_listed", lambda _: time.sleep(0.5))
+    assert disk.answer(None, look, None) == {"rivals": None}
+
+
+@windows
+def test_windows_tells_the_names_of_the_users_own_folders():
+    path = disk.shell.SHGetKnownFolderPath(disk.shell.FOLDERID_Desktop)
+    assert "Desktop" in disk._within(path)[0]
 
 
 @windows

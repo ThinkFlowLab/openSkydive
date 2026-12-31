@@ -19,7 +19,8 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from itertools import zip_longest
 
 if sys.platform == "win32":
     import winreg
@@ -43,7 +44,10 @@ _RECYCLE_ON_DELETE = 0x00080000  # FOFX_RECYCLEONDELETE, which pywin32 does not 
 _BIN_SETTINGS = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\"
 _DISPOSITION = 4  # FileDispositionInfo
 GONE_S = 2.0  # how long a deleted item may still show
+OWN = ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos")
+ABOVE_S = 1.0  # how long the folder that the user said may take to be read, when the item is further down in it
 MOST = 20  # items told of one name
+FEW = 5  # items of one name that the folder which the user says may tell apart
 CLOSE = 5  # names told that are close to one that fits none
 
 BIN, FOR_GOOD, NOT_DONE, UNSURE = "bin", "for_good", "none", "unsure"
@@ -138,18 +142,41 @@ def _views(app) -> Iterator[tuple[str, list[str]]]:
             continue
 
 
+def _listed(folder: str) -> list[dict]:
+    with os.scandir(folder) as entries:
+        return [{"name": entry.name, "path": entry.path, "folder": folder, "dir": entry.is_dir(follow_symlinks=False)}
+                for entry in entries if entry.stat(follow_symlinks=False).st_file_attributes & NOT_SHOWN != NOT_SHOWN]
+
+
 def _items(folder: str) -> list[dict]:
     try:
-        with os.scandir(folder) as entries:
-            return [{"name": entry.name, "path": entry.path, "folder": folder, "dir": entry.is_dir(follow_symlinks=False)}
-                    for entry in entries if entry.stat(follow_symlinks=False).st_file_attributes & NOT_SHOWN != NOT_SHOWN]
+        return _listed(folder)
     except OSError:
         return []
 
 
+def above(folder: str, path: str, words: str, missed: Iterable[str]) -> list[str] | None:
+    """The items right in this folder that the words mean by the same name as the one at ``path``, which is further down.
+    None when the folder cannot be read, or not in time."""
+    read: list[list[dict]] = []
+
+    def look() -> None:
+        with suppress(OSError):
+            read.append(_listed(folder))
+    looking = threading.Thread(target=look, daemon=True)
+    looking.start()
+    looking.join(ABOVE_S)
+    return same_named({"name": ntpath.basename(path), "path": path, "dir": os.path.isdir(path)}, read[0], words, missed) if read else None
+
+
+def same_named(item: dict, others: list[dict], words: str, missed: Iterable[str] = ()) -> list[str]:
+    return in_words([item, *others], [item], words, missed)["rivals"]
+
+
 def find(app, name: str, words: str, missed: Iterable[str] = ()) -> dict:
     """The items open now that have this name or path. When it is one: whether the user's ``words`` have its name, the other
-    items they mean by the same name, and if they do not have it, the other items that they name."""
+    items they mean by the same name, and if they do not have it, the other items that they name. ``each``: of a few that fit, what
+    their folders are called."""
     views = list(_views(app))
     folders = {ntpath.normcase(folder): folder for folder, _ in views}
     items = [item for folder in folders.values() for item in _items(folder)]
@@ -157,11 +184,46 @@ def find(app, name: str, words: str, missed: Iterable[str] = ()) -> dict:
     if ntpath.isabs(name):
         path = ntpath.normcase(ntpath.normpath(name))
         found = [item for item in items if ntpath.normcase(item["path"]) == path]
-    else:
-        found = called(items, name)
+    else:  # it may come with the folder: "Invoices\\a.txt"
+        *inside, last = [part for part in re.split(r"[\\/]+", name) if part.strip()] or [name]
+        found = [item for item in called(items, last) if _ends_with(item["folder"], inside)]
+    asked_for = in_words(items, found, words, missed)
+    several = {item["path"] for item in found} | set(asked_for["rivals"])
     return {"folders": len(folders), "fit": [item["path"] for item in found][:MOST],
+            "each": [[item["path"], item["dir"], _within(item["folder"])] for item in items if item["path"] in several] if 1 < len(several) <= FEW else [],
             "items": [told for item in found[:MOST] if (told := _told(item, selected))],
-            "close": close_to(items, [ntpath.basename(name)]), **in_words(items, found, words, missed)}
+            "within": _within(found[0]["folder"]) if len(found) == 1 else [],
+            "close": close_to(items, [ntpath.basename(name)]), **asked_for}
+
+
+def _ends_with(folder: str, inside: list[str]) -> bool:
+    """Whether the folder is the last of these, each right in the one before it."""
+    if not inside:
+        return True
+    parts = [part for part in re.split(r"[\\/]+", folder) if part][::-1]
+    names = [[part, *more] for part, more in zip_longest(parts, _within(folder)[:len(parts)], fillvalue=[])]
+    return len(inside) <= len(names) and all(loose(said) in map(loose, own) for said, own in zip(reversed(inside), names, strict=False))
+
+
+def _within(folder: str) -> list[list[str]]:
+    """What else this folder and then each that it is in are called: a name that Windows shows in its own language, a drive's label, and
+    the English name of the user's own folders, wherever they were moved to."""
+    levels, own = [], {}
+    for name in OWN:
+        try:
+            own[ntpath.normcase(shell.SHGetKnownFolderPath(getattr(shell, f"FOLDERID_{name}")))] = name
+        except (pywintypes.com_error, AttributeError):  # there is none
+            continue
+    while True:
+        names = [own.get(ntpath.normcase(folder), "")]
+        try:
+            names.append(re.sub(r"\s*\([A-Z]:\)$", "", shell.SHGetFileInfo(folder, 0, shellcon.SHGFI_DISPLAYNAME)[1][3]))
+        except pywintypes.error:
+            pass
+        levels.append([name for name in names if name])
+        if (above := ntpath.dirname(folder)) == folder:
+            return levels
+        folder = above
 
 
 def in_words(items: list[dict], found: list[dict], words: str, missed: Iterable[str] = ()) -> dict:
@@ -458,6 +520,8 @@ def answer(app, request: dict, ready: Callable[[], None]) -> dict:
     match request:
         case {"do": "find", "name": str(name), "words": str(words), "missed": list(missed)}:
             return find(app, name, words, missed)
+        case {"do": "above", "folder": str(folder), "path": str(path), "words": str(words), "missed": list(missed)}:
+            return {"rivals": above(folder, path, words, missed)}
         case {"do": "selected"}:
             return {"selected": selected_most(app)}
         case {"do": "has_bin", "path": str(path), "id": list(identity)}:

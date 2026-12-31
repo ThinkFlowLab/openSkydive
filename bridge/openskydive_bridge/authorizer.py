@@ -752,6 +752,7 @@ class Authorizer:
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
         self._sent_input = False  # whether a step of this task went that clicks or types: what is selected may be its doing
         self._not_to_delete: dict[str, list[str]] = {}  # items the user said no to deleting, by path, with the words said until then
+        self._not_where_said: dict[str, list[str]] = {}  # items in another folder than the user said, by path, with the words said until then
         self._not_there: list[str] = []  # names it was asked to delete that no open folder has
         self.offers_delete = False  # whether the agent has the tool that deletes in File Explorer (``delete_item``)
         self.delete_worker: Callable[[], delete_worker.DeleteWorker] = delete_worker.DeleteWorker
@@ -2268,16 +2269,40 @@ class Authorizer:
             worker.ask, {"do": "find", "name": name, "words": "\n".join(words), "missed": self._not_there}))
         if not found["fit"]:
             self._not_there.append(ntpath.basename(name))
-        target = delete_item.target(found, name, words)
+        several, told_apart = {*found["fit"], *found["rivals"]}, None
+        if not ntpath.isabs(name) and (one := delete_item.only_one(found, words)):
+            found = await self._unless_held(asyncio.to_thread(
+                worker.ask, {"do": "find", "name": one, "words": "\n".join(words), "missed": self._not_there}))
+            told_apart = one
+        target = delete_item.target(found, told_apart or name, words)
+        if told_apart and (isinstance(target, str) or not target.alone or not delete_item.said_with_folder(target, words)):
+            return False, delete_item.which(several)
         if isinstance(target, str):
             return False, target
         sent = delete_item.to_send(target, self.given) if self.given and self.ask_first is not None else None
-        answers = await self._unless_held(self.ask_first.about_delete(delete_item.questions(target, sent))) if sent else None
-        plan = delete_item.plan(target, answers, for_good, self._gate.safe_mode or not self.given, self._sent_input)
+        asks = delete_item.questions(target, sent) if sent else ()
+        answers = await self._unless_held(self.ask_first.about_delete(
+            (*asks, *delete_item.place_questions(target, sent)))) if sent else None
+        there, above = delete_item.said_folder(target, answers and answers[len(asks):], sent or words)
+        path = target.item["path"]
+        if told_apart and (not answers or there is not True):
+            return False, delete_item.which(several)
+        if answers and target.by_folder:
+            target = replace(target, sure=target.alone)
+        if there is False and self._not_where_said.setdefault(path, list(words)) != words:
+            there = None  # they were told, and have said something new since: it may be this one after all
+        plan = delete_item.plan(target, answers and answers[:len(asks)], for_good, self._gate.safe_mode or not self.given, self._sent_input, there)
         if isinstance(plan, str):
             return False, plan
         if self._not_to_delete.get(plan.item["path"]) == words:
             return False, delete_item.DECLINED  # they have said nothing new since
+        for folder in above if target.named else ():  # said too, and further up: it may have one of this name itself
+            rivals = (await self._unless_held(asyncio.to_thread(
+                worker.ask, {"do": "above", "folder": folder, "path": path, "words": "\n".join(words), "missed": self._not_there})))["rivals"]
+            if rivals and not ntpath.isabs(name):
+                return False, delete_item.which({path, *rivals})
+            if rivals is None or rivals:
+                plan = replace(plan, asks=True)
         item, about = plan.item, {"path": plan.item["path"], "id": plan.item["id"]}
 
         async def allowed(for_good: bool, no_bin: bool) -> str | None:

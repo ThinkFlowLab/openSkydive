@@ -102,8 +102,10 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   field holds is left out, and so is that password where the window shows it. A text that the window itself shows,
   such as a message or your account name, is among them. In Private mode none of this is sent, and you type the
   password. Before it deletes an item in File Explorer on Windows, it asks the same provider whether you asked to
-  delete it, with your words for the task, without the passwords it recognizes in them, and, only when your words have it, the
-  item's name. The task's own model is told the paths of the items when several fit, without the name of your user folder; up to five names
+  delete it and in which folder you say it is, with your words for the task, without the passwords it recognizes in them, and, only when
+  your words have it, the item's name. In those words it marks each name of a folder that the item is in, and whether a drive
+  letter is the item's own. The task's own model is told the paths of the items when several fit, without the name of your
+  user folder; up to five names
   close to one that no open folder has; and the name of the item it chose when your words call it by another.
   The steps of a task that another agent drives through MCP are sent in the same way, without what that
   agent said of the task, and only in Act and Background: in Private mode none is, and turning it on during such a

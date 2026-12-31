@@ -84,15 +84,23 @@ keyboard or the mouse, and checks that it is gone.
 - In **Normal mode**, "delete report.docx" moves it to the Recycle Bin without a question. It asks first when the Recycle Bin
   may not take the item, or when your words name no item. "Delete it" moves the only item selected to the Recycle Bin without
   a question if you selected it yourself.
+- **The folder you say counts.** "Delete report.docx in Invoices" deletes it only from that folder or one inside it. An item of the same
+  name in another folder stays: the agent is told so, and opens the folder you said or asks you. When the folder you said has an item of
+  the name and so has the open one inside it, the agent asks which one. When openSkydive cannot tell whether you mean the folder it
+  is in, it asks once and names that folder. So it does when you name two folders apart, as in "delete a.txt in Work, keep the one in
+  Invoices". With an item of the name in each of two open folders, "the one in Invoices on drive D" is deleted without a question when it is
+  the only one there.
 - **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
   disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
   stays, until you say something new, such as that the Recycle Bin is fine.
 - In **Safe mode** it also asks once before it moves an item to the Recycle Bin.
-- In both modes nothing is deleted when several items fit the name, when none has the name you said (the agent asks which one),
+- In both modes nothing is deleted when several items fit the name and your words do not tell which, when none has the name you said (the agent asks which one),
   or when the item changed after it was checked. The same goes when your words name the item but do not ask to delete it: the
-  configured model tells that. Without its answer, as in Private mode, with no such model or when it is too slow, an item that your
-  words name and the agent wants to delete goes to the Recycle Bin in Normal mode without a question. A link is deleted
-  itself, not what it points to.
+  configured model tells that, and which folder you say. Without its answer, as in Private mode, with no such model or when it is too
+  slow, an item that your words name and the agent wants to delete goes to the Recycle Bin in Normal mode without a question. If you
+  said another folder, that may be the wrong item: you can restore it from the Recycle Bin. Only a drive letter or
+  a full path in your words, such as `drive D` or `D:\Work\report.docx`, is still compared then: when it is not that of the item or
+  its folder, or when you name two folders apart, openSkydive asks once. A link is deleted itself, not what it points to.
 - It never deletes past a file in use, a missing permission or, for good, a file or folder marked read-only: the agent tells you
   what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
   deleted for good stays deleted.
