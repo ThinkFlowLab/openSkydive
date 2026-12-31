@@ -187,7 +187,7 @@ async def test_the_library_shows_that_its_server_ended(servers):
     try:
         assert not driver_connection._ended(connection)
         await connection.start()
-        streams = connection.session._write_stream.statistics()
+        streams = connection.session._write_stream.stream.statistics()
         assert (streams.open_send_streams, streams.open_receive_streams) == (1, 1)
         assert not driver_connection._ended(connection)
         await _server_ends(servers)

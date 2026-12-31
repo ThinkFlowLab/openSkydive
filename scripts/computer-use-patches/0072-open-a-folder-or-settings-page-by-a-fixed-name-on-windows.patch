@@ -1071,7 +1071,7 @@ index 184d146..a08b49e 100644
              progress = 0
  
 diff --git a/interface_adapter/mcp/session.py b/interface_adapter/mcp/session.py
-index 8cd5b89..8e2b655 100644
+index 8cd5b89..5cc2f4d 100644
 --- a/interface_adapter/mcp/session.py
 +++ b/interface_adapter/mcp/session.py
 @@ -16,12 +16,14 @@ from computer_use.session import ask_first
@@ -1090,16 +1090,18 @@ index 8cd5b89..8e2b655 100644
  from .worker_lifecycle import (
      EXIT_SETTLE_SECONDS,
      PREPARE_NATIVE_ENV,
-@@ -270,7 +272,7 @@ class ExecutionSession:
+@@ -270,16 +272,16 @@ class ExecutionSession:
                  code, signal, title, on_progress, activity_scope, request_id,
              ))
          if self._retiring is not None:
 -            return completed(execution_error("Native cleanup: pending. Code execution: not started."))
 +            return completed(reject("Native cleanup: pending. Code execution: not started."))
          if self._prestart is not None:
-             return self._track(self._after_prestart(self._prestart, code, signal, title, on_progress, activity_scope))
+-            return self._track(self._after_prestart(self._prestart, code, signal, title, on_progress, activity_scope))
++            return self._track(self._after_prestart(self._prestart, code, signal, title, on_progress, activity_scope, request_id))
          if self._idle_settings is not None and not (signal is not None and signal.is_set()):
-@@ -279,7 +281,7 @@ class ExecutionSession:
+             settings, self._idle_settings = self._idle_settings, None
+             exited = self._child is None or self._child.returncode is not None
              if exited or (self._worker is not None and self._worker.failed) or settings != self._worker_settings():
                  # Nothing was sent to it. A worker with the current settings serves this call.
                  resetting = self.reset("The prestarted worker no longer fits. Code execution: not started.")
@@ -1108,9 +1110,15 @@ index 8cd5b89..8e2b655 100644
          if self._pending is not None or self._starting:
              return completed(reject("Another call is running. This call's code execution: not started."))
          if signal is not None and signal.is_set():
-@@ -387,7 +389,7 @@ class ExecutionSession:
+@@ -383,11 +385,11 @@ class ExecutionSession:
+         starting.add_done_callback(finished)
+         return starting
+ 
+-    async def _after_prestart(self, prestart, code, signal, title, on_progress, activity_scope):
++    async def _after_prestart(self, prestart, code, signal, title, on_progress, activity_scope, request_id):
          await asyncio.gather(asyncio.shield(prestart), return_exceptions=True)
-         return await self.execute(code, signal, title, on_progress, activity_scope=activity_scope)
+-        return await self.execute(code, signal, title, on_progress, activity_scope=activity_scope)
++        return await self.execute(code, signal, title, on_progress, activity_scope=activity_scope, request_id=request_id)
  
 -    async def _after_reset(self, resetting, code, signal, title, on_progress, activity_scope):
 +    async def _after_reset(self, resetting, previous, code, signal, title, on_progress, activity_scope, request_id):

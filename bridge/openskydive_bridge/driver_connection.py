@@ -54,7 +54,9 @@ def _ended(connection: Any) -> bool:
     if task.done():
         return True
     try:
-        streams = connection.session._write_stream.statistics()
+        writer = connection.session._write_stream
+        # CUA beta wraps the AnyIO stream to track request IDs.
+        streams = getattr(writer, "stream", writer).statistics()
         return streams.open_send_streams == 0 or streams.open_receive_streams == 0
     except AttributeError:  # still starting, or a library that changed (test_driver_reconnect.py says so)
         return False

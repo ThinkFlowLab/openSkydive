@@ -112,7 +112,7 @@ def apps_of(code: str) -> set:
 
 # The methods of an app or an element whose answer can end with a window's tree.
 _GIVE_TREE = frozenset({"read", "reopen", "click", "scroll", "drag", "gesture", "begin_drag", "type_text", "paste", "press_key",
-                        "focus", "open_menu", "perform_action", "close_window", "read_details",
+                        "focus", "activate", "show_window", "select_text", "open_menu", "perform_action", "close_window", "read_details",
                         "perform", "move_to", "move_and_observe", "release"})
 
 

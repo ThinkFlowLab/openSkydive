@@ -1,0 +1,45 @@
+What: supply the X11 frame ring and its layout to the isolated Linux interpreter at build time.
+Default behaviour changed: no. The desktop driver can negotiate its existing capabilities without the agent SDK.
+Systems: Linux
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
+Upstream: TODO
+Remove when: both the editable driver and the Linux wheel can open the X11 frame ring in isolation.
+
+diff --git a/scripts/native.py b/scripts/native.py
+index a7d183b..5a452b6 100644
+--- a/scripts/native.py
++++ b/scripts/native.py
+@@ -141,6 +141,14 @@ def _protocol_version(version):
+     return version
+ 
+ 
++def _stage_linux_frames(root, destination):
++    # The isolated desktop interpreter only needs the two stdlib-only ring modules.
++    frames = destination / "computer_use" / "frames"
++    frames.mkdir(parents=True, exist_ok=True)
++    for name in ("layout.py", "ring.py"):
++        shutil.copyfile(root / "computer_use_engine" / "frames" / name, frames / name)
++
++
+ def stage_linux_runtime(root, destination):
+     """Package the driver and its Python dependencies for the host's desktop Python."""
+     native = root / "os_adapter/linux"
+@@ -182,6 +190,7 @@ def stage_linux_runtime(root, destination):
+         native / "src/computer_use_linux", destination / "computer_use_linux",
+         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+     )
++    _stage_linux_frames(root, destination)
+     (destination / "__main__.py").write_text(
+         "import sys\nimport sysconfig\n\n"
+         "if (\n"
+@@ -284,6 +293,10 @@ def build_linux(root=None, *, protocol_version=NATIVE_PROTOCOL_VERSION):
+         binary = ["--only-binary=:all:"] if bundled else []
+         run(executable, ["-m", "pip", "install", *binary, "-r", "requirements.lock"], native)
+         stamp.write_text(requirements, encoding="utf-8")
++    purelib = subprocess.check_output(
++        [executable, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True
++    ).strip()
++    _stage_linux_frames(root, Path(purelib))
+     package = [str(wheel)] if bundled else ["--editable", "."]
+     run(executable, ["-m", "pip", "install", "--no-deps", *package], native)
+     run(

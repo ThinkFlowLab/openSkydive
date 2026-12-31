@@ -293,6 +293,8 @@ Each patch's note says what it does in full. In short:
 - `0118-fail-a-call-whose-shortcut-was-not-sent.patch`: a refused or uncertain shortcut fails the call, also when its code
   caught the error and whatever it did afterwards. The error names what was sent and what was not. On Windows a shortcut that
   Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
+- `0119-stage-linux-frame-ring.patch`: include the two frame ring modules in the Linux driver environment.
+
 
 ## Adding a patch
 

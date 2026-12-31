@@ -477,10 +477,18 @@ index 1c0123a..fa0a936 100644
          dead={},
          refresh=refresh,
 diff --git a/tests/regression/test_linux_keyboard_hint_events.py b/tests/regression/test_linux_keyboard_hint_events.py
-index f5c5e87..b8eb731 100644
+index f5c5e87..74e2e94 100644
 --- a/tests/regression/test_linux_keyboard_hint_events.py
 +++ b/tests/regression/test_linux_keyboard_hint_events.py
-@@ -68,6 +68,7 @@ def scene(native_modules):
+@@ -57,6 +57,7 @@ def scene(native_modules):
+     )
+     flags = ("FOCUSED", "EDITABLE", "READ_ONLY", "MANAGES_DESCENDANTS", "SHOWING", "VISIBLE")
+     ax = SimpleNamespace(
++        read_events=None,
+         native_key=lambda obj: obj.key,
+         call=Mock(side_effect=lambda method, *args: method(*args)),
+         live=Mock(),
+@@ -68,6 +69,7 @@ def scene(native_modules):
          _state="ready",
          _clear_cache=Mock(),
          focus_events=OrderedDict(),

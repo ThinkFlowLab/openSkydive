@@ -14,10 +14,33 @@ Remove when: the pinned commit reads the window of the program that was named up
 Test: tests/regression/test_linux_window_of_a_name.py
 
 diff --git a/computer_use_engine/interaction/agent/pipeline.py b/computer_use_engine/interaction/agent/pipeline.py
-index deee731..507c13f 100644
+index deee731..34d738d 100644
 --- a/computer_use_engine/interaction/agent/pipeline.py
 +++ b/computer_use_engine/interaction/agent/pipeline.py
-@@ -981,11 +981,12 @@ class AgentInterfacePipeline:
+@@ -738,22 +738,6 @@ class AgentInterfacePipeline:
+                     snapshot = await self.lookup.arun(
+                         FindElement(owner, path, 0, False, strict_window=getattr(ui, "_strict_window", False)), control
+                     )
+-                except QueryRootUnavailable as error:
+-                    failed = self.controller.state(owner).query_target
+-                    failed_binding = error.binding
+-                    # A Windows observation store may expire while the same
+-                    # verified HWND survives. A fixed query may renew only
+-                    # that exact root, never follow another window.
+-                    if reconciled or menu_only:
+-                        raise
+-                    if anchor is not None and (error.native_domain != "UIA" or failed_binding.root_window != anchor):
+-                        raise
+-                    if failed != failed_binding or instance.owners.get(failed_binding.root_window) is not owner:
+-                        raise
+-                    if failed_binding.session != instance.session:
+-                        raise
+-                    recovery = owner, error
+-                    break
+                 except RenamedDuringLookup as error:
+                     # The page changed under this search, so none of its matches
+                     # is proven unique. Search every scope again while the
+@@ -981,11 +965,12 @@ class AgentInterfacePipeline:
      async def keyboard(
          self, ui: UIHandle, method: str, parameters: Record, control: Control, *, global_input=False, target=None
      ) -> ActionResult:
@@ -31,7 +54,7 @@ index deee731..507c13f 100644
          intent = Intent({"type_text": "insert", "press_key": "key"}.get(method, method), parameters, global_input)
          implicit = target is None and not global_input
          select_key_context = implicit and method == "press_key"
-@@ -1029,18 +1030,18 @@ class AgentInterfacePipeline:
+@@ -1029,18 +1014,18 @@ class AgentInterfacePipeline:
  
      async def act_element(
          self, ui: UIHandle, snapshot: ElementSnapshot, intent: str, parameters: Record, control: Control,
@@ -53,7 +76,7 @@ index deee731..507c13f 100644
      ) -> ActionResult:
          """Validate an element and dispatch direct or current-container input.
  
-@@ -1241,7 +1242,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
+@@ -1241,7 +1226,7 @@ class AgentDispatch(Node["InterfaceRequest", "AgentResult"]):
          if isinstance(request, ActOnElement):
              return await api.act_element(
                  owner, request.snapshot, request.intent, request.parameters, control,

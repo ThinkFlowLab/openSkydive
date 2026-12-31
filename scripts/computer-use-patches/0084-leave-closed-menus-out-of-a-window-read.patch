@@ -24,7 +24,7 @@ Remove when: the pinned commit leaves closed menus out of a window read upstream
 Test: tests/regression/test_linux_closed_menus.py
 
 diff --git a/os_adapter/linux/src/computer_use_linux/read/native_facts.py b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
-index dc46fa7..8f29620 100644
+index dc46fa7..a2f8041 100644
 --- a/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 +++ b/os_adapter/linux/src/computer_use_linux/read/native_facts.py
 @@ -73,6 +73,11 @@ VALUE_NUMBERS = {
@@ -176,7 +176,7 @@ index dc46fa7..8f29620 100644
                      is_page = page is not None and ref == root.ref and property_name == page["property"]
                      # Global graph limits include relation-only references.
                      remaining = min(8000 - len(retained), 24000 - edge_count)
-@@ -883,15 +975,40 @@ class NativeFacts:
+@@ -883,20 +975,45 @@ class NativeFacts:
                          if not reasons:
                              reasons.append(edge["detail"])
                      else:
@@ -219,9 +219,21 @@ index dc46fa7..8f29620 100644
                      relations.append(edge)
                      edge_count += len(edge["targets"])
                      wire_size += len(json.dumps(edge, ensure_ascii=True))
-@@ -912,6 +1029,21 @@ class NativeFacts:
-                         unread.update(edge["targets"])
-                     else:
+-                    # The wire encoder still declares every target. A parent or table
+-                    # link outside the requested traversal is not a missed descendant.
++                    # Keep off-scope references for the parent-only warning below.
++                    unread.update(edge["targets"])
+                     if property_name not in followed and not is_page:
+                         continue
+                     if edge["state"] == "error":
+@@ -908,10 +1025,23 @@ class NativeFacts:
+                         available = edge["total"] - edge.get("offset", 0)
+                         if not is_page or len(edge["targets"]) < min(page["limit"], available):
+                             partial_relations.add(property_name)
+-                    if depth >= query["maxDepth"]:
+-                        unread.update(edge["targets"])
+-                    else:
++                    if depth < query["maxDepth"]:
                          children = [(child, depth + 1) for child in edge["targets"] if child not in seen]
 +                        if ref in sheets and property_name in SHEET_RELATIONS:
 +                            found, children = children, []
@@ -241,11 +253,11 @@ index dc46fa7..8f29620 100644
                          if property_name in ("Selection.selectedChildren", "Table.viewportCandidates") and not is_page:
                              # Selected objects can lie far beyond the bounded
                              # children prefix; observe them before that prefix.
-@@ -924,6 +1056,16 @@ class NativeFacts:
+@@ -923,7 +1053,15 @@ class NativeFacts:
+         unread.difference_update(seen)
          if partial_relations:
              reasons.append(f"Partial relation data for {', '.join(sorted(partial_relations))}.")
-         if unread:
-+            reasons.append("Related objects remain unread within this node/depth/time budget.")
+-        if unread:
 +        if sheets:
 +            chosen = max(sheet["chosen"] for sheet in sheets.values())
 +            more = " or more" if chosen >= 2**31 - 1 else ""
