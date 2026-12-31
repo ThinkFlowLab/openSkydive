@@ -461,6 +461,7 @@ def test_the_driver_is_asked_on_the_system_python_whether_it_can_run(
         f"def check_installation(version, *, installed):\n    assert (version, installed) == (6, True)\n    {check or 'pass'}\n",
         encoding="utf-8")
     assert doctor.driver_refusal(sys.executable, tmp_path) == refusal
+    assert not list(tmp_path.rglob("*.pyc"))  # an unpacked app's folder belongs to the person
 
 
 @pytest.mark.parametrize("guard, refusal", [("raise SystemExit('needs python3 3.11')", "needs python3 3.11"), (None, None)])

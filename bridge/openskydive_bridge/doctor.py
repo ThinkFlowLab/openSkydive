@@ -117,7 +117,7 @@ class Probe:
 def driver_refusal(python: str, driver: Path) -> str | None:
     """Why ``python`` cannot run the Linux driver in ``driver``, or None. Connects to no desktop."""
     try:
-        done = subprocess.run([python, "-I", "-c", CHECK_DRIVER, str(driver)], stdin=subprocess.DEVNULL,
+        done = subprocess.run([python, "-I", "-B", "-c", CHECK_DRIVER, str(driver)], stdin=subprocess.DEVNULL,
                               capture_output=True, encoding="utf-8", errors="replace", timeout=CHECK_DRIVER_TIMEOUT)
     except subprocess.TimeoutExpired:
         return f"{python} did not answer within {CHECK_DRIVER_TIMEOUT:g} s"
