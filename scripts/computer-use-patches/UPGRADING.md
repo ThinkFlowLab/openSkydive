@@ -171,4 +171,4 @@ Issue: the upstream issue that reports the problem.
 | `0119-stage-linux-frame-ring` | Linux | demo-replay, linux-remote-start | Keep: X11 handshake fails without the frame ring | TODO |
 | `0120-scan-each-character-count-once` | all | `bridge/tests/test_context_full.py`, `test_task_state.py` | Keep: repeated scans stall long reads | TODO |
 | `0121-keep-mac-drag-progress-on-main-actor` | macOS | instant-browser release build | Keep: Swift rejects the mutable local captured by the drag callbacks | TODO |
-| `0122-wait-for-covered-window-read-cleanup` | macOS | `PasteVisibilityTests`, background-mode covered | Keep: a slow confirmed stop retires the window session | TODO |
+| `0122-own-covered-read-stream-in-the-driver` | macOS | `PasteVisibilityTests`, background-mode covered | Keep: capture service loss retires a covered window read | TODO |

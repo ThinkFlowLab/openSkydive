@@ -299,7 +299,7 @@ Each patch's note says what it does in full. In short:
 
 - `0121-keep-mac-drag-progress-on-main-actor.patch`: share drag progress between main-actor callbacks on macOS.
 
-- `0122-wait-for-covered-window-read-cleanup.patch`: allow a delayed capture stop to confirm a covered window read on macOS.
+- `0122-own-covered-read-stream-in-the-driver.patch`: keep the temporary visibility stream for a covered read with the macOS driver.
 
 
 ## Adding a patch
