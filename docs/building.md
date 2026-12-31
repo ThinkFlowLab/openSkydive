@@ -179,7 +179,8 @@ artifacts are available. The tag must still point to the built commit on `main`.
 
 Each GitHub runner installs its package and asks the app through MCP to calculate 12 × 7. The check reads 84 from
 Calculator. It then sends two Escape presses after the first input on a local form. The app must report a stop within
-1.5 seconds and the form must record no more edits or clicks for three seconds. These tasks use the release-check key.
+1.5 seconds. A key or click already on its way may reach the form up to 200 ms after the second Escape. The check then
+watches the form for three more seconds, and any later input fails it. These tasks use the release-check key.
 
 After those checks pass, each runner tests the pinned Nullius driver and SkyBench grader offline. If the tests pass,
 the installed app attempts Job Application seeds 2, 4 and 5 in order. The three systems run in parallel. macOS uses
