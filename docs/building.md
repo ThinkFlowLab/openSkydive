@@ -192,6 +192,8 @@ correct field count, time, model calls and reported cost. A pass requires all 15
 an execution error. An absent row means the runner did not report that attempt. SkyBench results are advisory.
 The folder `skybench-runs` in the artifact has the app's run log of each attempt that started a task. It shows when the model and the steps ran
 and what paused the task.
+A form ends with the outcome `AskedUser` as soon as the app asks the user something, because nobody is there to answer.
+The job log then has the question. For `RuntimeError` it has the reason that the app or the test gave.
 
 ## Sign Mac releases as one app
 

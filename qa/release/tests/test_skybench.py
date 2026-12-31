@@ -45,6 +45,31 @@ class SkyBenchConnection(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(trial.grade(result)["passed"])
                 self.assertFalse(app.busy)
 
+    async def test_a_question_or_failure_ends_the_form_and_is_named(self) -> None:
+        @contextmanager
+        def browser(url: str) -> Iterator[None]:
+            urlopen(url + "state", timeout=3).close()
+            yield
+
+        for event, outcome in (({"kind": "confirm", "question": "Click \u201cPay\u201d?\n::error::"}, "AskedUser"),
+                               ({"kind": "failed", "reason": "Too many \u201csteps\u201d\n::error::"}, "RuntimeError")):
+            console = io.StringIO()
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as folder, redirect_stdout(console):
+                async with FakeApp() as app:
+                    link = Path(folder) / "mcp.json"
+                    link.write_text(json.dumps({"port": app.port, "token": TOKEN}))
+                    with patch.object(sky, "process"), patch.object(sky.native, "endpoint", return_value=link), \
+                            patch.object(sky.native, "safari", browser), patch.object(sky, "chromium", browser):
+                        trying = asyncio.create_task(asyncio.to_thread(
+                            sky.attempt, "job-application-2", "app", "stand-in", Path(folder)))
+                        await until(lambda: app.busy)
+                        await app.emit(**event)
+                        result = await asyncio.wait_for(trying, 10)
+                    self.assertEqual((result.outcome, result.correct), (outcome, None))
+                    self.assertIn("stop", [message["type"] for message in app.received])
+            said = event.get("question") or event["reason"]
+            self.assertEqual(console.getvalue(), f"job-application-2 ended early: {ascii(said)}\n")
+
 
 class Release(unittest.TestCase):
     def setUp(self) -> None:

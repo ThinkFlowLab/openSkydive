@@ -8,14 +8,16 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Self
+from typing import Any, Self  # Any: the values of a task status, as RemoteControl declares it
 
 import installed
 
 sys.path.insert(0, str(installed.QA.parent / "build/nullius/app"))
 from nullius.catalogue.benchmarks.skybench import driver, native
 from nullius.standard.calls import relay
+from openskydive_bridge import remote_control
 from openskydive_bridge.model_config import DEFAULT_MODEL
+from openskydive_bridge.remote_state import WAITING
 from pydantic import BaseModel
 
 demo_platform = installed.demo_platform
@@ -46,6 +48,23 @@ def chromium(url: str) -> Iterator[None]:
                    "--no-first-run", "--no-default-browser-check", *demo_platform.browser_flags()]
         with process(command, demo_platform.browser_env()):
             yield
+
+
+class AskedUser(RuntimeError):
+    pass
+
+
+class Unattended(remote_control.RemoteControl):
+    """Ends the form when the app asks the user, since nobody is there to answer."""
+
+    async def task_status(self) -> dict[str, Any]:
+        status = await super().task_status()
+        if status["phase"] == WAITING:
+            raise AskedUser(status.get("waiting_for"))
+        return status
+
+
+remote_control.RemoteControl = Unattended  # native.play looks the class up by this name
 
 
 class Result(BaseModel):
@@ -90,6 +109,8 @@ def attempt(unit: str, app: str, key: str, home: Path) -> Result:
         record = play(trial, app, home, proxy.url(unit))
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         problem = type(error).__name__
+        if isinstance(error, RuntimeError):
+            print(f"{unit} ended early: {str(error)!a}")  # escaped: a line of its own could be a workflow command
     else:
         problem = ""
     finally:
