@@ -742,11 +742,14 @@ async def test_text_on_the_screen_cannot_give_a_terminals_id_another_name(names_
     assert steps.questions
 
 
-async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open(monkeypatch):
+@pytest.mark.parametrize("numbered", [False, True])
+async def test_an_open_app_the_system_lists_under_another_name_is_not_asked_about_while_no_terminal_is_open(monkeypatch, numbered):
     steps = in_terminal()
     code = 'app = computer.app("Google Chrome for Testing")\napp.element(7).type_text("milk")'
     assert await steps.step("Fill it in", code) == NOT_OPEN  # may be a closed terminal that this opens
-    steps.authorize.saw(window("Google Chrome for Testing", "application:0123456789abcdef0123456789abcdef"))
+    selector = "application:0123456789abcdef0123456789abcdef"
+    header = window("Google Chrome for Testing", selector)
+    steps.authorize.saw(header.replace(repr(selector), "1") if numbered else header)
     assert isinstance(await steps.step("Fill it in", code), Call) and steps.questions == []
     steps.apps = TERMINAL_OPEN  # now it may be that terminal, also after that closed again
     await steps.step("Fill it in", code)

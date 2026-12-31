@@ -56,7 +56,7 @@ _WHOLE = re.compile(r"(?m)^Tree: full$")
 _PARTLY = re.compile(r"\b(?:partial|incomplete|unavailable)\b")
 _WINDOW_SCOPE = re.compile(
     r"""^Window ([0-9]+)(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*" \(window scope\); """
-    r"""computer\.app\('application:[^'\s]+'\)\.read\(window=\1\)\.$"""
+    r"""computer\.app\((?:'application:[^'\s]+'|[0-9]+)\)\.read\(window=\1\)\.$"""
 )
 _TOKEN = re.compile(r"[^\s()\[\]|/,:;·—–-]+")
 _NO_SPACES = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")

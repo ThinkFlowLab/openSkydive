@@ -117,7 +117,7 @@ _PASTES = frozenset({frozenset({"super", "v"}), frozenset({"ctrl", "v"}), frozen
 # The driver's line above a window it read: the app's name as a JSON text, then the driver's own id for the open app,
 # which code may bind it by ("instance:…", "application:…"). A title is a JSON text too, so it cannot start a line.
 _WINDOW = re.compile(r'''^Window (\d+)(?:: ("(?:[^"\\]|\\.)*"))?, App: ("(?:[^"\\]|\\.)*")(?: \(window scope\))?; '''
-                     r'''computer\.app\((['"])((?:instance|application):[^'"\s]+)\4\)\.read\(window=\d+\)\.$''', re.M)
+                     r'''computer\.app\((?:(['"])((?:instance|application):[^'"\s]+)\4|[0-9]+)\)\.read\(window=\1\)\.$''', re.M)
 # Shortcuts that open no place for a command: they work on the text where it is, or name a new folder or a file. Any
 # other may open something: a pane, a palette, an address bar.
 _NAMES_A_FILE = frozenset({chord("ctrl+shift+n"), chord("f2")})
@@ -203,7 +203,8 @@ class CommandInput:
         titles: dict[str, set[str]] = {}
         for number, title, name, _, selector in _WINDOW.findall(text):
             title, name = _unquoted(title), _unquoted(name)
-            self.names.saw(selector, name)
+            if selector:  # Numeric handles are session-local and resolved from the app list.
+                self.names.saw(selector, name)
             for called in {name, asked} - {None, ""}:
                 titles.setdefault(plain(called), set()).update(names([title or ""]))
                 self._windows[plain(called), int(number)] = plain(title or "")

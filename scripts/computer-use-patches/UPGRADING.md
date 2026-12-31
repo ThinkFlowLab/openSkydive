@@ -52,7 +52,15 @@ Right after a release, so that the new driver has the longest time on `main` bef
 
 ## Is each patch still needed?
 
-Checked at `a3792d81441a9f7e5b05254331f6542312e37bdf` (`v0.2.0-beta.1`, 2026-12-31). Systems: where the change has an effect; every patch is applied on all three.
+Checked at `a3792d81441a9f7e5b05254331f6542312e37bdf` ([v0.2.0-beta.1](https://github.com/openJiuwen-ai/computer-use/releases/tag/v0.2.0-beta.1), 2026-12-31).
+
+Windows patch 0026 was retired. The tagged driver's `NativeObservationGraph.EvidencePool` shares repeated evidence.
+The driver also prefetches UIA subtrees. Patches 0076 and 0098 keep the byte accounting and time limits around that path.
+References to `develop` in the verdicts below describe the previous comparison. The tag is the installation target.
+Check the Linux demo recordings separately. The driver now prints numbered app handles and groups some labels with
+their controls, so earlier request fingerprints may differ.
+
+Systems: where the change has an effect. Every patch is applied on all three.
 Issue: the upstream issue that reports the problem.
 
 | Patch | Systems | Test that shows it | Verdict | Issue |
@@ -140,7 +148,7 @@ Issue: the upstream issue that reports the problem.
 | `0095-ask-before-a-published-command-in-front-on-windows` | Windows | `ForegroundChordTests.cs` (`MenuCommands`), `bridge/tests/live_menu_command.py` | Keep: develop still runs a published command in front without asking. Its menu route uses the same check, and 0088 switches it off | TODO |
 | `0096-report-closed-apps-on-linux` | Linux | `test_linux_ended_apps.py` | Keep: develop reports closed apps on macOS only, and 0059 adds Windows | TODO |
 | `0097-open-and-read-menus-and-close-a-window-on-linux` | Linux; the menu read also on Windows | `test_linux_explicit_actions.py` | Keep: its tests fail without it | TODO |
-| `0098-read-a-window-in-one-visit-on-windows` | Windows | `TreeBudgetTests.cs` for its time limits; compare the text of reads by hand | Keep: develop asks each element for its children, parent and handle | TODO |
+| `0098-read-a-window-in-one-visit-on-windows` | Windows | `TreeBudgetTests.cs` for its time limits; compare the text of reads by hand | Keep: bound the beta subtree request and reserve time for per-node fallback | TODO |
 | `0100-start-the-picture-helper-ahead-on-windows` | Windows | `CaptureWorkerTests.cs` | Keep: develop starts the helper with the first picture | TODO |
 | `0101-keep-the-driver-at-full-speed-on-windows` | Windows | `FullSpeedTests.cs` | Keep: develop leaves the choice to Windows | TODO |
 | `0102-keep-the-line-breaks-of-typed-text-on-windows` | Windows | `WindowKeyboardTests.cs` (`RichEditorLineBreaks`) | Keep: develop sends a break to Notepad in a message that Notepad drops | TODO |
