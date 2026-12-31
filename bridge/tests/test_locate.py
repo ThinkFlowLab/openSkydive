@@ -466,7 +466,7 @@ RULER = (0, 0, 0)
 
 
 class TokenGrid:
-    """A stand-in with the model's resolution, in Pillow only (the bridge's CI has no numpy): it finds the red
+    """A stand-in with the model's resolution, in Pillow only: it finds the red
     pixels in the picture as the model sees it (longest side at most 448, uniform resize) and answers the centre
     of the 28 px image token holding their centre, mapped back to the picture. In a large picture one token
     covers many pixels, so it misses small targets; in a crop seen at its own pixels it does not."""

@@ -46,7 +46,9 @@ on Windows.
    - leave **How tasks run** on **Cloud model** (**Your model** for a local or custom server).
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
-   the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
+   the card open. You need not wait until the question has been read out, and a short “yes” counts too. In a shared
+   space, turn voice approvals off to require a click. Voice cannot identify speakers: a “yes” from someone near you, or
+   from a video or a meeting that is playing, can count as yours.
 5. Open the panel (⌥Space, or Alt+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. In **Settings → Voice**, check that the ear is picked (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Under
    **Pictures** are two optional boxes, both off by default:
@@ -636,13 +638,21 @@ desktop agent still uses its own model and sharing settings.
   table above and cuts the answer. With no reply the task stays paused, and the bar says so. A sound this
   short that the ear takes for a change or a new request may still be a hum or a stop: nothing is sent, the task pauses,
   and the bar asks you to say it again. A real short change ("rot", "蓝色") must be repeated too, best as a longer
-  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound never allows a
-  step, never ends a pause that was there before it, and never completes a request that waits for its rest. If you
-  press Resume before the ear has answered, only a pause or a stop pauses the task again. While the app
-  asks which one you mean over a running task, the question goes on, the task is paused, and the next sentence that is
-  no hum answers it. The same goes for a sound this short while a number read back waits: nothing is sent, and the question
-  stays with its buttons. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
-  once, and the ear decides what it was.
+  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound allows a
+  step only as a clear yes to the question on screen ("同意", "Yes"): the ear and this computer each heard a yes and nothing
+  else, it is none of the words just read out, and it does not sound like what the app was playing at that moment. This
+  computer compares the two sounds, because an echo can be misheard ("统一" as "同意"); for that the last seconds of the
+  app's voice stay in memory, never on disk. If they are too alike, say it again or press the button. The app cannot tell who is
+  speaking: a short yes from someone nearby, or from a video or a call, can count too, also for a payment or a deletion.
+  Turn off voice approvals in shared spaces. A hum, "好" or "OK" is
+  none. A yes or a no at a question that did not count, whatever the ear took it for, is told on the bar, and the question
+  stays open; only a sound in which neither the ear nor this computer heard a yes or a no is passed over.
+  It never ends a pause that was there
+  before it, and never completes a request that waits for its rest. If you press Resume before the ear has answered,
+  only a pause or a stop pauses the task again. While the app asks which one you mean over a running task, the question
+  goes on, the task is paused, and the next sentence that is no hum answers it. The same goes for a sound this short
+  while a number read back waits: nothing is sent, and the question stays with its buttons. With nothing running or
+  waiting, the sound stays on this machine. Longer speech cuts the answer at once, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app

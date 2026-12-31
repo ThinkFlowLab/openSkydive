@@ -667,7 +667,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. A sound under 0.6 s that you make over the app's voice, such as a hum, a
     cough or "no", also goes while a task runs or a request waits, without a picture. It stays on your computer when
-    nothing runs or waits. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    nothing runs or waits. A yes this short to a question is compared with what the app was playing,
+    to tell your voice from its echo. That is done on your computer; the last seconds of the app's voice are kept in memory for it and never saved or
+    sent. Voice cannot tell who speaks: a short "yes" from someone near you, or from a video or a meeting that is
+    playing, can allow the step, also a payment or a deletion. Short status lines (a task is
+    running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task, or nothing runs, starts or waits and you

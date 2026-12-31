@@ -10,7 +10,7 @@ click is held to what the user saw when asked (the swatch and size from the firs
   median within ``COLOUR`` of it: a dimming overlay changes it), of the **same size** (each side
   within ``SIZE`` of the agreed one, at least ``SIZE_PX``), and **without a text line** in it.
 
-Pixels are read through Pillow only (CI has no numpy), and the growing is bounded, so a block costs
+Pixels are read through Pillow only, and the growing is bounded, so a block costs
 a few thousand pixel reads.
 """
 

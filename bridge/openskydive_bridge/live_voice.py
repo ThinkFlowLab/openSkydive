@@ -605,6 +605,7 @@ class _Turn:
     slow: bool = False  # the bar was told the line is slow
     overlapped: bool = False  # still check the final words if playback had to stop before recognition
     short_over_reply: bool = False  # under ``ACK_UNDER_S`` over the app's voice: a hum or a "stop" in any language
+    like_app: bool = False  # such a sound, and it sounds like what the app was playing: it allows nothing
     withheld: bool = False  # no more of it leaves the computer: no local command model, a slow line, too long, or a gap in it
     cut_in: bool = False  # it may have begun before this microphone was open, or it is the rest of one that did
     broken_off: bool = False  # it was ended here, in the middle of speech
@@ -638,6 +639,7 @@ class _Turn:
     corrections: int = 0  # it corrects a request read back: how many sentences now do, all asked about together
     denied: bool = False  # it said no to a request read back, and to nothing else
     asks_nothing: bool = False  # it answered a number read back, or was talk beside it: nothing in it can be lost
+    unanswered: str = ""  # the question on screen as it was said, when no reply came to it
     loss_told: bool = False  # the user was told that this sentence did not get through
     say_again: str = ""  # its request was refused: what the bar says unless the user is told otherwise
     failed: bool = False  # it got no answer, for a reason the user was told: none is waited for
@@ -2157,6 +2159,7 @@ class LiveVoice:
                 turn.short_over_reply = (turn.overlapped and turn.local and not self._answers_check(turn)
                                          and possible_ack(said, turn.audio_s, final=True))
                 if turn.short_over_reply:
+                    turn.like_app = self._sounds_like_app(turn)
                     if await self._stays_here(turn):
                         return
                 elif self._overlap.checking:
@@ -2179,6 +2182,14 @@ class LiveVoice:
             self._waiting = asyncio.create_task(self._finish_after_open(turn, self._connecting))
             return
         await self._finish_speech(turn)
+
+    def _sounds_like_app(self, turn: _Turn) -> bool:
+        """Whether a yes this short may be the app's own voice, misheard as one. Only a yes at a question is compared."""
+        if not turn.question or not is_yes(turn.local_words) or not turn.buffer:
+            return True
+        before = max(0, len(turn.buffer[0]) - 2 * BLOCK_BYTES)  # the first piece ends with the blocks that began the speech
+        heard = b"".join(turn.buffer)[before:before + int(turn.audio_s * 16000) * 2]
+        return self._overlap.sounds_like_app(heard, turn.began)
 
     async def _stays_here(self, turn: _Turn) -> bool:
         """A short sound over a reply goes to the model without a picture. With nothing to stop it ends here, and the reply
@@ -2360,7 +2371,7 @@ class LiveVoice:
             turn.keep_hold = True  # no reply is a failure, not a decision: it never sets the hands going again
             turn.no_reply = self._got_nothing(turn)
             owed = self._owed_with(turn)
-            turn.question = ""  # the partial transcript cannot answer the open card on timeout
+            turn.question, turn.unanswered = "", turn.question  # the partial transcript cannot answer the open card on timeout
             if turn in self._pending:
                 # A reply that never came would leave the queue one off for good: every later reply taken as the
                 # one before it. The connection goes, and with it the queue; the next sentence opens a new one.
@@ -3997,6 +4008,23 @@ class LiveVoice:
             turn.loss_told = True
         self._doubt(turn, heard)
 
+    def _tell_not_taken(self, turn: _Turn) -> None:
+        """A yes or a no to the question still on screen, in either hearing, that the ear took for a noise, a hum, small talk
+        or nothing at all: the user thinks that they answered, so the bar says that it did not count."""
+        asked = self._hands.question()
+        if (asked is None or asked[0] != (turn.question or turn.unanswered) or turn.loss_told
+                or {ANSWER, PAUSE, STOP} & set(turn.intents)):
+            return
+        for words in (" ".join(turn.heard).strip(), turn.local_words.strip()):
+            if only_agrees(words) or is_own_yes(words) or is_no(words):
+                zh = self._in_chinese(words)
+                if turn.short_over_reply:
+                    self._alert(ANSWER_OVER_VOICE_ZH if zh else ANSWER_OVER_VOICE_EN)
+                else:
+                    self._alert(ANSWER_AGAIN)
+                turn.loss_told = True
+                return
+
     async def _not_an_answer(self, turn: _Turn, event: LiveEvent) -> None:
         note = ANSWER_ONLY_ZH if self._in_chinese(" ".join(turn.heard)) else ANSWER_ONLY_EN
         self._alert(note)
@@ -4159,10 +4187,17 @@ class LiveVoice:
                                              self._writes_kanji()),
                         quiet=self._grants_nothing(turn))
 
-    @staticmethod
-    def _grants_nothing(turn: _Turn) -> bool:
+    @classmethod
+    def _grants_nothing(cls, turn: _Turn) -> bool:
         """Too faint, or too short over the app's voice, to allow a step or go on."""
-        return turn.short_over_reply or turn.clear_frames is not None and turn.clear_frames < 2
+        return (turn.short_over_reply and not cls._short_yes(turn)) or turn.clear_frames is not None and turn.clear_frames < 2
+
+    @staticmethod
+    def _short_yes(turn: _Turn) -> bool:
+        """A yes to the question on screen that needs no length: the ear and this computer each heard a clear yes and nothing
+        else, in a sound that is not the app's. "好" and "OK" are none: people say them while they listen."""
+        return (bool(turn.question) and not turn.like_app and (turn.intent or {}).get("kind") == ANSWER
+                and is_yes(" ".join(turn.heard)) and is_yes(turn.local_words))
 
     async def _left_out(self, turn: _Turn, name: str) -> None:
         """One sentence asked for two things ("好的，改成发给李四" as an ack and a change). A pause is still made. A change or
@@ -4403,6 +4438,7 @@ class LiveVoice:
                 self._hands.release_soft_hold()
         self._keep_owed()
         self._tell_doubted(turn, " ".join(turn.heard).strip())
+        self._tell_not_taken(turn)
         self._tell_refused(turn)
         if not turn.loss_told:  # else the bar would lose what it says of the newer sentence
             self._drop_owed()

@@ -493,16 +493,17 @@ async def test_turning_voice_off_ends_the_hold(over):
 
 
 # --- the app asks something -------------------------------------------------------------------------------
-@pytest.mark.parametrize("kind, answer", [("answer", {"answer": "allow"}), ("ack", {}), ("unclear", {})])
-async def test_a_short_sound_over_a_question_allows_nothing(over, kind, answer):
+@pytest.mark.parametrize("words, kind, answer", [
+    ("угу", "answer", {"answer": "allow"}), ("OK", "answer", {"answer": "allow"}), ("да", "ack", {}), ("да", "unclear", {})])
+async def test_a_short_sound_over_a_question_allows_nothing(over, words, kind, answer):
     app = await asking()
     app.live._spotter, app.live._detector = FakeSpotter(), SpeechDetector()
     try:
         for block in [QUIET] * 100:
             await app.live.listen(block)
         app.live._play_audio(REPLY.data)
-        await short_speech(app, app.live._spotter, "да")
-        await app.backend.says(LiveEvent("heard", text="да"), ear(kind, "да", **answer), DONE)
+        await short_speech(app, app.live._spotter, words)
+        await app.backend.says(LiveEvent("heard", text=words), ear(kind, words, **answer), DONE)
         assert not [e for e in app.of("voice_answer") if e.fields["allow"]]
         assert app.session._open_question() is not None
     finally:
