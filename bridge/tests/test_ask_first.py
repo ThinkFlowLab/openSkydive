@@ -133,6 +133,39 @@ async def test_a_model_that_loads_for_long_before_the_first_step_still_judges_th
     assert run.questions == [] and judge.steps == []
 
 
+async def test_the_time_limit_counts_from_the_step_that_waits(monkeypatch):
+    monkeypatch.setattr(ask_first, "TASK_S", 0.2)
+    loaded = asyncio.Event()
+
+    async def judge(_question):
+        await loaded.wait()
+        return "never"
+
+    one = AskFirst(judge, "Open the folder")
+    one.begin()
+    await asyncio.sleep(0.3)  # longer than the limit, and no answer yet
+    step = asyncio.ensure_future(one.might())
+    await asyncio.sleep(0.02)
+    loaded.set()
+    assert not await step
+
+
+async def test_a_step_that_waits_while_the_user_changes_the_task_gets_the_new_answer():
+    asked = []
+
+    async def judge(question):
+        asked.append(question)
+        if len(asked) == 1:
+            await asyncio.sleep(60)
+        return "never"
+
+    one = AskFirst(judge, "Open the folder")
+    step = asyncio.ensure_future(one.might())
+    await asyncio.sleep(0.02)
+    one.heard("Only read it")
+    assert not await step and "Only read it" in asked[1]
+
+
 async def test_only_the_first_step_waits_for_a_task_that_is_not_judged(monkeypatch):
     monkeypatch.setattr(ask_first, "TASK_S", 0.05)
     given_up = []
