@@ -171,8 +171,8 @@ it("comes in once, and does not come in again as it opens", () => {
 
 it("writes how a task in the history ended, unless it was done", async () => {
   const item = (outcome: string): HistoryItem => ({ atMs: Date.now(), request: outcome, mode: "act", outcome, summary: "", steps: 1, durationMs: 1 }) as HistoryItem;
-  const drawer = new HistoryDrawer(async () => ["done", "failed", "stopped"].map(item), () => {});
+  const drawer = new HistoryDrawer(async () => ["done", "failed", "stopped", "answered"].map(item), () => {});
   drawer.update(true, false, "en");
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect([...drawer.node.querySelectorAll(".past-head")].map((each) => each.querySelector(".past-outcome")?.textContent)).toEqual([undefined, "Failed", "Stopped"]);
+  expect([...drawer.node.querySelectorAll(".past-head")].map((each) => each.querySelector(".past-outcome")?.textContent)).toEqual([undefined, "Failed", "Stopped", "Answered"]);
 });

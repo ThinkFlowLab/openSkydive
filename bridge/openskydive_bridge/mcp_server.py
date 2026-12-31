@@ -153,8 +153,9 @@ def _add_handoff_tools(server: FastMCP, remote: RemoteControl) -> None:
         questions are answered by the user in the overlay, not by you, so a run
         may wait on them. Spotting risky steps is best effort. Only one task runs at a time.
 
-        wait=True returns when the task is done, failed or stopped, with its
-        outcome, summary and the titles of the steps taken; after 10 minutes it
+        wait=True returns when the task ends, with its outcome, summary and the titles of
+        the steps taken. outcome is "done", "answered" (no step was taken: the summary is
+        an answer or a question), "failed" or "stopped"; after 10 minutes it
         returns the status so far with outcome "still_running". The task is ended
         when you disconnect while you wait. If this call is cancelled or times out on your
         side, call task_status within 30 seconds, or the task is ended. wait=False returns
@@ -186,7 +187,7 @@ def build_server(remote: RemoteControl, tool_set: frozenset[str]) -> FastMCP:
         """Report the task openSkydive is running, or the last one it ran.
 
         Gives the task id, the mode it runs in, its phase (working, waiting_for_user, paused, done,
-        failed, stopped, lost, or idle when nothing has run), the titles of the
+        answered, failed, stopped, lost, or idle when nothing has run), the titles of the
         steps so far, and the summary or failure. "waiting_for_user" means the user
         has a question to answer in the overlay; "waiting_for" says which. Of a task
         the user started in openSkydive, only its id and phase are given.

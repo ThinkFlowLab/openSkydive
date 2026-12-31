@@ -197,6 +197,7 @@
       "paused": "已暂停",
       "confirm": "等待确认",
       "done": "已完成",
+      "answered": "已回答",
       "failed": "失败",
       "stopped": "已停止"
     },
@@ -482,6 +483,7 @@
     },
     "outcomes": {
       "done": "已完成",
+      "answered": "已回答",
       "failed": "失败",
       "stopped": "已停止"
     },

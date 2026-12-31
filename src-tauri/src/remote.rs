@@ -183,7 +183,7 @@ fn remote_fields(kind: &str, own: bool) -> Option<&'static [&'static str]> {
         ("confirm", true) => &["dir", "type", "task", "id", "question"],
         ("paused", true) => &["dir", "type", "task", "reason", "resumable"],
         ("paused", false) => &["dir", "type", "task", "resumable"],
-        ("done", true) => &["dir", "type", "task", "summary", "steps"],
+        ("done", true) => &["dir", "type", "task", "summary", "steps", "result"],
         ("failed", true) => &["dir", "type", "task", "reason", "detail"],
         _ => return None,
     })
@@ -740,6 +740,10 @@ mod tests {
                 serde_json::json!({"dir":"event","type":"done","task":"t1","summary":"Saved it","steps":3}),
             ),
             (
+                r#"{"dir":"event","type":"done","task":"t1","summary":"Which report?","steps":0,"result":"answered"}"#,
+                serde_json::json!({"dir":"event","type":"done","task":"t1","summary":"Which report?","steps":0,"result":"answered"}),
+            ),
+            (
                 r#"{"dir":"event","type":"failed","task":"t1","reason":"No Export","detail":"nothing changed"}"#,
                 serde_json::json!({"dir":"event","type":"failed","task":"t1","reason":"No Export","detail":"nothing changed"}),
             ),
@@ -766,6 +770,10 @@ mod tests {
             (r#"{"dir":"event","type":"resumed","task":"t9"}"#, Some(serde_json::json!({"dir":"event","type":"resumed","task":"t9"}))),
             (
                 r#"{"dir":"event","type":"done","task":"t9","summary":"Sent the reply to Mara","steps":4}"#,
+                Some(serde_json::json!({"dir":"event","type":"done","task":"t9"})),
+            ),
+            (
+                r#"{"dir":"event","type":"done","task":"t9","summary":"Which report?","steps":0,"result":"answered"}"#,
                 Some(serde_json::json!({"dir":"event","type":"done","task":"t9"})),
             ),
             (

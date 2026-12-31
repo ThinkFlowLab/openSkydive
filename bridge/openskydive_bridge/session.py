@@ -2365,7 +2365,7 @@ class Session:
                     run.incomplete(Message(verdict))
                     return
                 summary = Message(verdict)
-            run.done(summary)
+            run.done(summary, acts=authorize.acts_on_apps)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = run.asked_for  # ended by itself, with its answer
                 finished, result = True, run.hidden(run.noted(summary))

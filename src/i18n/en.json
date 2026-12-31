@@ -197,6 +197,7 @@
       "paused": "Paused",
       "confirm": "Waiting for you",
       "done": "Done",
+      "answered": "Answered",
       "failed": "Failed",
       "stopped": "Stopped"
     },
@@ -484,6 +485,7 @@
     },
     "outcomes": {
       "done": "Done",
+      "answered": "Answered",
       "failed": "Failed",
       "stopped": "Stopped"
     },

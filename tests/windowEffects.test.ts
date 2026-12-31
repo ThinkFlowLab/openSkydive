@@ -71,6 +71,11 @@ describe("windowEffects", () => {
     });
   });
 
+  it("records a task that only answered as that", () => {
+    const ended = after(working, [{ type: "done", task: "t1", summary: "Which report?", steps: 0, result: "answered" }]);
+    expect(windowEffects(working, ended)).toContainEqual({ type: "record", entry: expect.objectContaining({ outcome: "answered", summary: "Which report?" }) });
+  });
+
   it("records another agent's task in the mode it ran in", () => {
     const theirs = after(prompt, [
       { type: "ui/setMode", mode: "dry" },

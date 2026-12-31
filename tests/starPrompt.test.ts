@@ -50,6 +50,24 @@ it("counts real completions across launches and waits for an expanded result", (
   expect(button(star)).toBeUndefined();
 });
 
+it("neither counts a task that only answered nor asks after it", () => {
+  const show = bar();
+  const ended = panel(reduce(real, { type: "done", task: "t", summary: "Which report?", steps: 0, result: "answered" }));
+  for (let n = 0; n < 4; n++) {
+    show(real);
+    show(ended);
+  }
+  expect(button(star)).toBeUndefined();
+  finish(show, real);
+  finish(show, real);
+  expect(button(star)).toBeUndefined();
+  finish(show, real);
+  expect(button(star)).toBeDefined();
+  show(real);
+  show(ended);
+  expect(button(star)).toBeUndefined();
+});
+
 it.each([star, "Already starred", "Hide"])("%s retires the request after a reload", async (label) => {
   const show = bar();
   for (let n = 0; n < 3; n++) finish(show, real);

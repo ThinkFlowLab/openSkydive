@@ -286,6 +286,10 @@ const BAR: [string, Screen][] = [
     const why = sample(sentencesOf(`core.device.${how}`)[0]!) as Exclude<Said, string>;
     return [`the audio device stopped voice, ${how}`, bar({ inputs: [open, { ...link("qwen", false, `Cloud voice stopped: ${why.text}`, false), say: { reason: { code: "voiceOff.deviceFailed", values: { why: why.say } } } } as OverlayInput] })];
   }),
+  ["history, answered", bar({
+    inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }],
+    past: [{ ...HISTORY[0]!, outcome: "answered" }],
+  })],
   ["history, empty", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], past: [] })],
   ["the recognizer missed a change", bar({ inputs: [...working, ...cloud, paused("Paused"), alert({ code: "voiceSaid.undeliveredWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
   ["the recognizer missed a request", bar({ inputs: [...working, ...cloud, alert({ code: "voiceSaid.sayAgainWords", values: { words: "改成蓝色" } })], more: { view: "pill" } })],
@@ -324,6 +328,7 @@ const BAR: [string, Screen][] = [
   ["done, folded", bar({ inputs: [...working, { type: "ui/close" }, done, { type: "ui/settle" }] })],
   ...pillAndPanel("stopped", { inputs: [...working, { type: "ui/stop" }] }),
   ["stopped with cloud voice", bar({ inputs: [...sent, ...cloud, { type: "ui/stop" }] })],
+  ["answered, folded", bar({ inputs: [...sent, { type: "ui/close" }, { ...done, steps: 0, result: "answered" } as OverlayInput, { type: "ui/settle" }] })],
   ["stopped, folded", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/settle" }] })],
   ["a request that was changed", bar({ inputs: [...working, steer, steered("read"), { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],
   ["follow up", bar({ inputs: [...working, { type: "ui/stop" }, { type: "ui/open", followUp: true }] })],

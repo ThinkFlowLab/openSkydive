@@ -229,6 +229,7 @@ class RealAgent:
                     self._carried = (conversation_id, self._clock(), open_first.carried(self._opened_only))
                     self._look = None
                 else:
+                    on_event("model_asked", {})
                     result = await agent.invoke({"query": query, "conversation_id": conversation_id})
                 await self._verify_outcome()
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it

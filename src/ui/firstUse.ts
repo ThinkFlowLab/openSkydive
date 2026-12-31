@@ -1,4 +1,4 @@
-import { isDemoActive, type OverlayState } from "../core/overlayState";
+import { endingOf, isDemoActive, type OverlayState } from "../core/overlayState";
 
 const KEY = "openskydive.taskDone";
 
@@ -15,7 +15,7 @@ export class FirstUse {
   }
 
   update(state: OverlayState): void {
-    if (this.over || state.phase !== "done" || state.fromAgent || isDemoActive(state)) return;
+    if (this.over || endingOf(state) !== "done" || state.fromAgent || isDemoActive(state)) return;
     this.over = true;
     try {
       this.storage.setItem(KEY, "true");

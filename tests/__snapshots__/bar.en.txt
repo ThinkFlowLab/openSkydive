@@ -1089,10 +1089,21 @@ data-chip: Collapse · K1
 - Cloud voice stopped: The speaker did not start: HTTP 401 (0x80040154). Check audio devices, then turn Cloud voice on again.
 + Cloud voice stopped: The audio device stopped (it may have been unplugged or taken by another app). Check audio devices, then turn Cloud voice on again.
 
-## history, empty
+## history, answered
 (as before, but)
 - Cloud voice stopped: The audio device stopped (it may have been unplugged or taken by another app). Check audio devices, then turn Cloud voice on again.
 + aria-label: History
++ sort the invoices
++ Answered
++ ·
++ Yesterday
+
+## history, empty
+(as before, but)
+- sort the invoices
+- Answered
+- ·
+- Yesterday
 + No finished tasks yet.
 
 ## the recognizer missed a change
@@ -2231,12 +2242,19 @@ title: Expand: Opens the bar: the steps, the result, and a box for what you ask 
 aria-label: Expand
 data-chip: Expand · K1
 
-## stopped, folded
-title: Stopped
-Stopped
+## answered, folded
+title: saved
+Answered
 title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
 aria-label: Expand
 data-chip: Expand · K1
+
+## stopped, folded
+(as before, but)
+- title: saved
+- Answered
++ title: Stopped
++ Stopped
 
 ## a request that was changed
 Stopped

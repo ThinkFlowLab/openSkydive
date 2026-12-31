@@ -27,6 +27,7 @@ import {
   resumable,
   PICK_APP,
   PICTURE_MAX_SIDE,
+  endingOf,
   takesDictation,
   talksThrough,
   voiceActive,
@@ -36,6 +37,7 @@ import {
   voiceLink,
   type LiveVoice,
   type VoiceLink,
+  type Ending,
   type OverlayState,
   type Phase,
 } from "../core/overlayState";
@@ -241,7 +243,7 @@ function recoveryForFailure(state: OverlayState, t: OnboardingText): FailureReco
   return null;
 }
 
-const TONES: Record<Phase, Tone> = {
+const TONES: Record<Phase | Ending, Tone> = {
   idle: "blue",
   prompt: "blue",
   thinking: "blue",
@@ -250,6 +252,7 @@ const TONES: Record<Phase, Tone> = {
   paused: "amber",
   confirm: "amber",
   done: "green",
+  answered: "grey",
   failed: "red",
   stopped: "grey",
 };
@@ -1093,7 +1096,7 @@ const showsInFull = (state: OverlayState): boolean =>
 const folded = (state: OverlayState): boolean =>
   !state.fresh && (state.phase === "done" || state.phase === "stopped") && state.voiceAlert === "" && !asksNumber(state) && state.handsNotice === "" && dictated(state) === "";
 
-function statusText(state: OverlayState, phase: Phase): string {
+function statusText(state: OverlayState, phase: Phase | Ending): string {
   switch (phase) {
     case "idle":
     case "prompt": // the box says it all
@@ -1104,7 +1107,7 @@ function statusText(state: OverlayState, phase: Phase): string {
 }
 
 function foldedLine(state: OverlayState): PillLine {
-  return { title: statusText(state, state.phase), hover: messageWords(state), meta: "", tag: "", buttons: [own(state, "expand")] };
+  return { title: statusText(state, endingOf(state) ?? state.phase), hover: messageWords(state), meta: "", tag: "", buttons: [own(state, "expand")] };
 }
 
 type PillSize = "chip" | "short" | "wide";
@@ -1138,13 +1141,11 @@ function resumeStopped(state: OverlayState): ButtonSpec[] {
 const stoppedButtons = (state: OverlayState): ButtonSpec[] =>
   resumable(state) === undefined ? [own(state, "dismiss")] : [...resumeStopped(state), own(state, "dismiss"), own(state, "expand")];
 
-const ENDED: readonly Phase[] = ["done", "failed", "stopped"];
-
 /** How the task ended, on the node that shows it, and whether it just did: the stylesheet colours it from these. */
 function markOutcome(node: Element, state: OverlayState): void {
-  const ended = ENDED.includes(state.phase);
-  setAttr(node, "data-outcome", ended ? state.phase : null);
-  setAttr(node, "data-fresh", ended && state.fresh ? "true" : null);
+  const ending = endingOf(state);
+  setAttr(node, "data-outcome", ending);
+  setAttr(node, "data-fresh", ending !== null && state.fresh ? "true" : null);
 }
 
 function resultButtons(state: OverlayState): ButtonSpec[] {
@@ -1271,7 +1272,7 @@ class Pill {
     setAttr(this.node, "data-size", size);
     // Words change several times a second: a screen reader hears the badge, not every word back.
     setAttr(this.node, "aria-live", saying === "" ? null : "off");
-    setAttr(this.dot, "data-tone", TONES[state.phase]);
+    setAttr(this.dot, "data-tone", TONES[endingOf(state) ?? state.phase]);
     markOutcome(this.node, state);
     setAttr(this.node, "data-full", showsInFull(state) ? "true" : null);
     setText(this.title, line.title);
@@ -1831,7 +1832,7 @@ class Panel {
   }
 
   update(state: OverlayState, labels: KeyLabels): void {
-    const as = state.earlier === null ? state.phase : state.earlier.as; // the line is about the task that ended
+    const as = state.earlier === null ? endingOf(state) ?? state.phase : state.earlier.as; // the line is about the task that ended
     setAttr(this.dot, "data-tone", TONES[as]);
     setText(this.status, statusText(state, as));
     // Before a task the box says it all.
@@ -2414,7 +2415,7 @@ class Panel {
   }
 
   private updateResult(state: OverlayState, labels: KeyLabels): void {
-    const finished = ENDED.includes(state.phase);
+    const finished = endingOf(state) !== null;
     setShown(this.result, finished);
     markOutcome(this.result, state);
     setText(this.answer, finished ? messageWords(state) : "");

@@ -338,7 +338,8 @@ The bar has two sizes:
 - **The pill**, while a task runs: one line that keeps its width while the task works or is paused. A question or a
   failure is wider and takes as many lines as it needs, with its buttons under it. Nothing the agent sends makes it
   larger than that. A few seconds after a task is done or stopped, the pill folds to a small **Done** or **Stopped**; its
-  arrow opens the bar.
+  arrow opens the bar. **Answered** in its place means that the agent took no step: it only answered or
+  asked you something.
 - **The panel**, once you open it: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
   task ends, open the bar and click the mic to say the follow-up. **Settings → Voice → Keep listening** (off by default) does that
   with dictation after each task of yours, until you turn the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
