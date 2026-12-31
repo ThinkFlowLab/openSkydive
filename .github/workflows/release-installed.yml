@@ -104,7 +104,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ThinkFlowLab/nullius
-          ref: e2de8959261b356efb67d591011d7a4e829c5d75
+          ref: 76b5c68defafb56989f31d0e0e30fab779ea0942
           path: build/nullius
           persist-credentials: false
       - name: Fetch the SkyBench challenges and grader
