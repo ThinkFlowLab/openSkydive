@@ -7,6 +7,7 @@ What: a shortcut that never reached a window could look like a success, in two w
      word of it: "Completed (no output)". Now such a call always fails with that error, whatever its code did afterwards,
      also when it then sent the same shortcut. The call keeps its output, and what it read is compared before the next
      action by number (0009), as for any call that ran to its end.
+     An uncertain shortcut also fails the call if its error was caught. Do not retry it blindly.
      The error names the presses that were not sent, the shortcuts that the call sent, and those that may have been sent,
      each with its app and the window number that the code gave, and says not to press the sent ones again. An error that
      ended the code, or another refusal, gets the same lists. An app is named by its name, at most 40 characters of it, or
@@ -17,7 +18,7 @@ What: a shortcut that never reached a window could look like a success, in two w
      that line and not by this error (_came_to_its_end in instant_agent.py), so a tab that did open is told as opened.
      Not covered: a plain key, such as an Escape that the code can do without; a shortcut written without a plus; a shortcut
      given as a list or as bytes, or under a wrong name (keys="ctrl+s"); a key for an element that was found by its visible
-     text only, which takes none; a caught error that leaves open whether the shortcut was sent, when no other was refused;
+     text only, which takes none;
      a cancelled call, whose answer the host writes.
 Default behaviour changed: yes, as above. No key is sent that was not sent before.
 Systems: 1 on Windows, 2 on all three.
@@ -28,7 +29,7 @@ Remove when: the pinned commit reports both itself.
 Test: tests/native/windows/WindowKeyboardTests.cs (ShortcutsInADocument), tests/unit_tests/test_unsent_keys.py
 
 diff --git a/computer_use_engine/client/computer.py b/computer_use_engine/client/computer.py
-index 72badc4..62728d2 100644
+index a99622e..83d597c 100644
 --- a/computer_use_engine/client/computer.py
 +++ b/computer_use_engine/client/computer.py
 @@ -12,6 +12,7 @@ import sys
@@ -102,10 +103,10 @@ index 72badc4..62728d2 100644
  
 diff --git a/computer_use_engine/session/unsent_keys.py b/computer_use_engine/session/unsent_keys.py
 new file mode 100644
-index 0000000..f688cef
+index 0000000..68ececf
 --- /dev/null
 +++ b/computer_use_engine/session/unsent_keys.py
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,101 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""The shortcuts that the call under way pressed. Its code can catch the error of one that was not sent, and the call then looks like one that did it all."""
@@ -130,6 +131,7 @@ index 0000000..f688cef
 +    handle: Any  # an App, an Element or the Computer
 +    window: str  # in words
 +    sent: bool = False
++    uncertain: ComputerUseError | None = None
 +    refusal: Exception | None = None  # the error that says that nothing was sent
 +
 +
@@ -163,6 +165,8 @@ index 0000000..f688cef
 +        except Exception as error:
 +            if not started or isinstance(error, ComputerUseError) and error.effect == "none":
 +                noting.refusal = error
++            elif isinstance(error, ComputerUseError) and error.effect == "possible":
++                noting.uncertain = error
 +            raise
 +        noting.sent = True
 +        return result
@@ -180,11 +184,12 @@ index 0000000..f688cef
 +
 +
 +def report(went_on: bool, key_of: Callable[[str, Any], str], app_of: Callable[[Any], str]) -> tuple[Exception, str] | None:
-+    """For a call with a shortcut that was not sent: the first such error, and what was sent and what was not. ``went_on``: its code ran to
++    """Report the first refusal or, without a refusal, the first uncertain shortcut. ``went_on``: its code ran to
 +    its end. ``key_of`` and ``app_of`` say a key and the app of a handle in words."""
 +    presses = _presses or []
 +    refusal = next((each.refusal for each in presses if each.refusal is not None), None)
-+    if refusal is None:
++    uncertain = next((each.uncertain for each in presses if each.uncertain is not None), None)
++    if refusal is None and uncertain is None:
 +        return None
 +
 +    def named(some: list[_Pressed]) -> str:
@@ -193,14 +198,16 @@ index 0000000..f688cef
 +        more = [f"and {len(words) - _MOST_NAMED} more"] if len(words) > _MOST_NAMED else []
 +        return "; ".join([*words[:_MOST_NAMED], *more])
 +
-+    said = [f"Presses that were not sent: {named([each for each in presses if each.refusal is not None])}."]
-+    if went_on:
-+        said[0] += " The code went on after this error: what it did before and after it stands."
++    said = []
++    if refusal is not None:
++        said.append(f"Presses that were not sent: {named([each for each in presses if each.refusal is not None])}.")
++        if went_on:
++            said[0] += " The code went on after this error: what it did before and after it stands."
 +    for what, some in (("sent", [each for each in presses if each.sent]),
 +                       ("may have sent", [each for each in presses if not each.sent and each.refusal is None])):
 +        if some:
 +            said.append(f"Shortcuts that this call {what}: {named(some)}. Do not press them again because of this error.")
-+    return refusal, "\n".join(said)
++    return refusal or uncertain, "\n".join(said)
 diff --git a/interface_adapter/mcp/runtime.py b/interface_adapter/mcp/runtime.py
 index 127deff..d975bc6 100644
 --- a/interface_adapter/mcp/runtime.py
@@ -264,7 +271,7 @@ index 127deff..d975bc6 100644
              application_activity_scope.reset(scope)
              self.executions.discard(execution)
 diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
-index e2ccaae..228c645 100644
+index 10d0917..1160944 100644
 --- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 +++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
 @@ -338,7 +338,7 @@ namespace ComputerUse.Windows
@@ -291,10 +298,10 @@ index e2ccaae..228c645 100644
          // possibly delivered DOWN always owes an UP on the original HWND,
          // including when the user takes over before the next character.
 diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
-index ffab5bc..3a459bf 100644
+index 1756247..8aa51f0 100644
 --- a/tests/native/windows/WindowKeyboardTests.cs
 +++ b/tests/native/windows/WindowKeyboardTests.cs
-@@ -130,6 +130,26 @@ namespace ComputerUse.Windows
+@@ -145,6 +145,26 @@ namespace ComputerUse.Windows
              foreach (string said in new[] { DocumentBody.NoCaret, DocumentBody.NoReplacement, DocumentBody.NotTaken })
                  Check(said.Contains("click") && said.Contains("type_text"));
          }
@@ -321,7 +328,7 @@ index ffab5bc..3a459bf 100644
          // What a document's failure has to say, and whether it did.
          string lost;
          bool wasLost;
-@@ -560,6 +580,7 @@ namespace ComputerUse.Windows
+@@ -575,6 +595,7 @@ namespace ComputerUse.Windows
              Check(probe.values.SequenceEqual(new[] { 0x7532, 13, 0x4e59, 0xd83d, 0xde00 }));
              QueuedCharacters();
              TextInADocument();
@@ -331,10 +338,10 @@ index ffab5bc..3a459bf 100644
              SecretTextTaken();
 diff --git a/tests/unit_tests/test_unsent_keys.py b/tests/unit_tests/test_unsent_keys.py
 new file mode 100644
-index 0000000..eefe87b
+index 0000000..9361231
 --- /dev/null
 +++ b/tests/unit_tests/test_unsent_keys.py
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,408 @@
 +# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 +
 +"""A refused shortcut makes its call fail, whatever the call's code does after it, and the answer names what was sent."""
@@ -733,3 +740,13 @@ index 0000000..eefe87b
 +    desk = Desk(n5=("button", "Beta", ""))
 +    runs(code, refusals={"ctrl+End": 1, "ctrl+s": 1}, reads=lambda: desk.read(e5="n5"), mark="model")
 +    assert element_baseline.baseline_of(desk.snapshot("5", "n5")) is None
++
++
++def test_a_caught_uncertain_shortcut_alone_never_reports_success():
++    lost = local_failure("the window did not answer", "execution_unknown")
++    lost.effect = "possible"
++    pressed, [result, clean] = runs(CAUGHT, "pass", refusals={"ctrl+End": 1}, lost={"ctrl+End": lost})
++    assert not pressed and result.get("isError") is True
++    assert result["_meta"]["computer-use"]["failure"]["effect"] == "possible"
++    assert listed(result, MAY) == "ctrl+End to Word, window 3." + AGAIN
++    assert listed(result, NOT_SENT) is None and said(clean) == "Completed (no output)."

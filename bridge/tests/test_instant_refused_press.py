@@ -156,3 +156,15 @@ async def test_a_script_that_failed_after_its_press_is_not_done(platform):
         pytest.skip("its script lists no windows")
     end, asked, _ = await ended(PatchedDesktop(Browser([NOT_READY], NEWS, 1)), platform, "next tab", None)
     assert end.type == "failed" and asked == []
+
+
+@pytest.mark.parametrize("reply", [
+    f"{MARKER_SENT}\nRuntimeError: verification failed",
+    f"{MARKER_VERIFIED}\nRuntimeError: verification failed",
+    f"{MARKER_SENT}_FAILED\n{NOT_READY}\n{WENT_ON}",
+    f"{MARKER_SENT}\n{NOT_READY}\n{WENT_ON}\nRuntimeError: another error",
+    f"{MARKER_SENT}\n{NOT_READY}\n{WENT_ON}\nShortcuts that this call may have sent: cmd+t.",
+])
+async def test_a_marker_does_not_clear_an_unrelated_or_uncertain_error(platform, reply):
+    end, asked, _ = await ended(Answers(f"{MARKER_PRESSED}\n{reply}", True), platform, "new tab", None)
+    assert end.type == "failed" and asked == []

@@ -63,9 +63,17 @@ def _parse_outcome(content: tuple[Mapping[str, Any], ...]) -> tuple[str, str]:
 
 
 def _came_to_its_end(content: tuple[Mapping[str, Any], ...]) -> bool:
-    """Whether the script's own last line says how it ended: only the driver's error for a press that it tried again comes after that."""
-    said = [line for line in map(str.strip, _joined_text(content).splitlines()) if line.startswith(MARKERS)]
-    return bool(said) and said[-1].startswith((ABORT_PREFIX, MARKER_VERIFIED, MARKER_SENT))
+    """Only discount the driver's report of a caught refusal after the script finished."""
+    lines = [line.strip() for line in _joined_text(content).splitlines() if line.strip()]
+    markers = [line for line in lines if line.startswith(MARKERS)]
+    if not markers or not (markers[-1] in (MARKER_VERIFIED, MARKER_SENT) or markers[-1].startswith(ABORT_PREFIX)):
+        return False
+    if lines[-1].startswith("Shortcuts that this call sent: "):
+        lines.pop()
+    return (lines[-1].startswith("Presses that were not sent: ")
+            and lines[-1].endswith("The code went on after this error: what it did before and after it stands.")
+            and NOTHING_SENT in lines and any(line.startswith("ComputerUseError: ") for line in lines))
+
 
 
 def _parse_binding(content: tuple[Mapping[str, Any], ...]) -> tuple[int, int] | None:
@@ -528,7 +536,8 @@ class InstantAgent:
             failed=step.failed_summary,
         )
         # A step that needs a picture needs the whole answer.
-        if execution.is_error and step.turn is None and step.seen is None and _came_to_its_end(execution.content):
+        if (execution.is_error and step.turn is None and step.seen is None and NOTHING_SENT in step.code
+                and _came_to_its_end(execution.content)):
             log_words("The driver refused a press of an instant command that came to its end", _joined_text(execution.content))
             execution = replace(execution, is_error=False)
         kind, code = _parse_outcome(execution.content)

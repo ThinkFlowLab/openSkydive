@@ -289,10 +289,10 @@ Each patch's note says what it does in full. In short:
 - `0116-keep-a-page-of-the-wheel-within-the-window-on-linux.patch`: on Linux a page of scrolling fits into
   the window, so that fewer lines are passed over unseen.
 - `0117-type-into-a-word-document-through-its-queue-on-windows.patch`: on Windows text typed into a Word document goes
-  through the window's message queue, the only way Word takes it. The driver compares the text before the caret, and an action
-  whose text did not show fails and says what to do. A line break is the Enter key, also in a list. A paste into the document
+  through the window's message queue. The driver checks each span of up to 64 UTF-16 units before the caret and
+  stops on incomplete or unreadable text. A line break is the Enter key, also in a list. A paste into the document
   is refused and names type_text. Needs 0033, 0091, 0092 and 0102.
-- `0118-fail-a-call-whose-shortcut-was-not-sent.patch`: a call with a shortcut that was not sent fails, also when its code
+- `0118-fail-a-call-whose-shortcut-was-not-sent.patch`: a refused or uncertain shortcut fails the call, also when its code
   caught the error and whatever it did afterwards. The error names what was sent and what was not. On Windows a shortcut that
   Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
 
