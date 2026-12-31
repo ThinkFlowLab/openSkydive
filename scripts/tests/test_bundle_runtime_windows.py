@@ -21,10 +21,10 @@ class WindowsRuntime(unittest.TestCase):
         for extra in ("mcp", "live", "local-words"):
             self.assertIn(f"--extra {extra}", install.group())
 
-    def test_websockets_is_not_uninstalled_on_windows(self) -> None:
-        # left-out-unless-mlx.txt lists websockets for the Linux and Intel Mac runtimes, which bundle no Cloud voice.
-        self.assertIn("websockets", listed("left-out-unless-mlx.txt"))
-        self.assertRegex(PS1, r"Bundled\s*=\s*@\(\s*\"websockets\"")
+    def test_cua_runtime_dependencies_are_kept(self) -> None:
+        removed = listed("left-out-packages.txt") | listed("left-out-unless-mlx.txt")
+        for name in ("websockets", "keyring", "pywin32_ctypes", "jeepney", "secretstorage"):
+            self.assertNotIn(name, removed)
 
     def test_the_build_checks_that_they_load_where_they_are_bundled(self) -> None:
         self.assertRegex(CHECK, r"VOICE_MODULES\s*=\s*\(\"websockets\", \"python_socks\", \"sherpa_onnx\", \"numpy\", \"certifi\", \"opencc\"\)")

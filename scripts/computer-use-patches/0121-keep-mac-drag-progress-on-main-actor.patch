@@ -1,0 +1,50 @@
+What: keep the flag shared by the drag check and the event callback on the main actor.
+Default behaviour changed: no. A posted mouse down still switches subsequent document checks to continuation mode.
+Systems: macOS
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
+Upstream: TODO
+Remove when: the release compiler accepts the native drag callbacks without a shared mutable local.
+
+diff --git a/os_adapter/macos/Sources/Control/NativeAppDragUnit.swift b/os_adapter/macos/Sources/Control/NativeAppDragUnit.swift
+index 29e86fc..35b28a9 100644
+--- a/os_adapter/macos/Sources/Control/NativeAppDragUnit.swift
++++ b/os_adapter/macos/Sources/Control/NativeAppDragUnit.swift
+@@ -7,6 +7,10 @@ import ApplicationServices
+ /// The recipient is selected once at press; later images may refresh coordinates
+ /// within that window but can never switch transport or adopt another window.
+ @MainActor enum NativeAppDragUnit {
++    @MainActor private final class DragProgress {
++        var continuing = false
++    }
++
+     private struct Endpoint {
+         let point: CGPoint
+         let pointer: NativePointerUnit
+@@ -192,7 +196,8 @@ import ApplicationServices
+             var parameters = operation.request.parameters
+             parameters["x"] = Double(endpoint.point.x)
+             parameters["y"] = Double(endpoint.point.y)
+-            var continuing = kind == "drag_move"
++            let progress = DragProgress()
++            progress.continuing = kind == "drag_move"
+             @MainActor func stepCheck() -> @MainActor () throws -> Void {
+                 let boundary = access.scopes.heldDragBoundary(scope)
+                 let pointer = endpoint.pointer
+@@ -202,7 +207,7 @@ import ApplicationServices
+                 return {
+                     try boundary?()
+                     try destination?()
+-                    try pointer.validateDragDocument(continuing: continuing)
++                    try pointer.validateDragDocument(continuing: progress.continuing)
+                     try check()
+                 }
+             }
+@@ -311,7 +316,7 @@ import ApplicationServices
+                     } else {
+                         BackgroundEvents.post(event, window: currentEventWindow, point: event.location,
+                                               presenterPID: window.pid, presenterWindow: window.id)
+-                        if event.type == .leftMouseDown { continuing = true }
++                        if event.type == .leftMouseDown { progress.continuing = true }
+                     }
+                 }, postRelease: { event in _ = postRelease(event, {}) },
+                 onPosted: receipt.recordAccepted, scope: scope, validateOwner: validate,

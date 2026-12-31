@@ -16,7 +16,6 @@ tomlkit
 # mlx-vlm's server; mcp's HTTP transport uses them too. The app runs MCP over stdin and stdout.
 uvicorn
 python_multipart
-websockets
 
 # Command-line frameworks transformers requires. pygments stays: rich's logging handler, which mcp's FastMCP
 # installs, imports it when it logs an exception.

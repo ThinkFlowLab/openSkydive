@@ -379,7 +379,7 @@ index ae906d1..9bb3e7f 100644
          }
  
 diff --git a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
-index b9454d0..2792d0e 100644
+index b9454d0..c1bfb12 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
 +++ b/os_adapter/windows/Sources/Runtime/NativeIsolatedRuntime.cs
 @@ -56,6 +56,7 @@ namespace ComputerUse.Windows
@@ -429,6 +429,15 @@ index b9454d0..2792d0e 100644
                  lock (windowGate)
                  {
                      windows[id] = item;
+@@ -573,7 +588,7 @@ namespace ComputerUse.Windows
+             Dictionary<string, object> response;
+             // The one reply that is long, and that only the caller reads.
+             object asked, kind = null;
+-            bool hold = method == "inspect" && !writeRequest && parameters.TryGetValue("query", out asked) &&
++            bool hold = !workerBase.HasValue && method == "inspect" && !writeRequest && parameters.TryGetValue("query", out asked) &&
+                         asked is Dictionary<string, object> &&
+                         ((Dictionary<string, object>)asked).TryGetValue("kind", out kind) && Equals(kind, "nodes");
+             int cleanupGraceMs = 750;
 diff --git a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs b/os_adapter/windows/Sources/Runtime/NativeRuntime.cs
 index 62ce7e5..398fac4 100644
 --- a/os_adapter/windows/Sources/Runtime/NativeRuntime.cs

@@ -59,14 +59,7 @@ uv pip install -q --python "$Runtime\python.exe" --break-system-packages `
   -r "$Root\bridge\pyproject.toml" --extra mcp --extra live --extra local-words "$wheel[agent]" `
   opentelemetry-exporter-otlp-proto-common
 Run "Installing computer-use into the runtime"
-# Windows never bundles the local model's MLX backend, so the packages only it needs go too, except those the extras
-# above bundle (left-out-unless-mlx.txt also serves the Linux and Intel Mac runtimes, which have no Cloud voice).
-$Bundled = @("websockets")
-$unlessMlx = Join-Path $Build "left-out-unless-mlx.txt"
-Get-Content "$PSScriptRoot\left-out-unless-mlx.txt" |
-  Where-Object { $Bundled -notcontains ($_ -replace "#.*", "").Trim().ToLower() } |
-  Set-Content -Encoding ascii $unlessMlx
-$leftOut = "$PSScriptRoot\left-out-packages.txt", $unlessMlx
+$leftOut = "$PSScriptRoot\left-out-packages.txt", "$PSScriptRoot\left-out-unless-mlx.txt"
 uv pip uninstall --python "$Runtime\python.exe" --break-system-packages -r $leftOut[0] -r $leftOut[1]
 Run "Leaving out the packages the app never imports"
 # Deletes what nothing the app runs reads: test suites, pip, headers, Tcl/Tk and more (see the script).

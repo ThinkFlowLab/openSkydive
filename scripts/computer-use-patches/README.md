@@ -297,6 +297,8 @@ Each patch's note says what it does in full. In short:
 
 - `0120-scan-each-character-count-once.patch`: scan each run of digits once when looking for a character count.
 
+- `0121-keep-mac-drag-progress-on-main-actor.patch`: share drag progress between main-actor callbacks on macOS.
+
 
 ## Adding a patch
 

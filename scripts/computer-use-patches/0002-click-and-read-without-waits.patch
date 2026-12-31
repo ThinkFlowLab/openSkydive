@@ -582,3 +582,17 @@ index 0000000..611bdca
 +
 +def test_the_default_is_the_platform_read():
 +    assert POSTWRITE_VIEW.get() is None
+diff --git a/tests/native/windows/PortablePorts.cs b/tests/native/windows/PortablePorts.cs
+index 3feafc3..0dba812 100644
+--- a/tests/native/windows/PortablePorts.cs
++++ b/tests/native/windows/PortablePorts.cs
+@@ -67,7 +67,8 @@ namespace ComputerUse.Windows
+     {
+         internal abstract void Attach(FrameStreamHost host);
+         public abstract object Capture(System.Collections.Generic.Dictionary<string, object> target,
+-            string kind, int maxDimension, bool visualText, Request request);
++            string kind, int maxDimension, bool visualText, Request request,
++            bool settle = true, bool reported = false);
+     }
+ 
+     internal sealed class FrameStreamHost

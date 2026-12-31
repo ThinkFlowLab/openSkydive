@@ -15,7 +15,7 @@ kiwisolver
 pyparsing
 
 # FastMCP, openJiuwen's MCP framework, with its server, auth, CLI and key-value stores. The bridge's MCP server
-# uses the mcp package. keyring's secret backends are jeepney and secretstorage on Linux, pywin32-ctypes on Windows.
+# uses the mcp package. The CUA agent requires keyring and its platform backends.
 fastmcp
 fastmcp_slim
 authlib
@@ -28,18 +28,9 @@ py_key_value_aio
 beartype
 aiofile
 caio
-keyring
-jaraco.classes
-jaraco_context
-jaraco_functools
-more_itertools
-pywin32_ctypes
-jeepney
-secretstorage
 uncalled_for
 jsonref
 exceptiongroup
-platformdirs
 pyperclip
 watchfiles
 email_validator
