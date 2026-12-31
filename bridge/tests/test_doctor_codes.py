@@ -25,14 +25,17 @@ def printed(result: doctor.Probe, capsys: pytest.CaptureFixture[str], secret: st
 def test_each_sentence_of_the_bridge_is_printed_as_before_with_its_code_beside_it(capsys: pytest.CaptureFixture[str]) -> None:
     refused = Message("failed.keyRefused")
     result = doctor.Probe(runtime="ImportError: x", model=Message("failed.setKey", variable="V", provider="P"), ping=Ping(ok=False, reason=refused),
-                          local_model={"agent": True, "reason": Message("failed.localNoModel", variable="V"), "stream": None})
+                          local_model={"agent": True, "reason": Message("failed.localNoModel", variable="V"), "stream": None},
+                          packages=Message("setup.mayNotPause", names="libXss.so.1"))
     line = printed(result, capsys)
     assert line == {
         "runtime": "ImportError: x", "model": "Set V to use the P provider.",
         "ping": {"ok": False, "reason": str(refused), "say": {"reason": {"code": "failed.keyRefused", "values": {}}}},
         "local_model": {"agent": True, "reason": str(result.local_model["reason"]), "stream": None,
                         "say": {"reason": {"code": "failed.localNoModel", "values": {"variable": "V"}}}},
-        "say": {"model": {"code": "failed.setKey", "values": {"variable": "V", "provider": "P"}}},
+        "packages": "openSkydive may not pause when you use the mouse or keyboard: libXss.so.1 not found",
+        "say": {"model": {"code": "failed.setKey", "values": {"variable": "V", "provider": "P"}},
+                "packages": {"code": "setup.mayNotPause", "values": {"names": "libXss.so.1"}}},
     }
 
 
