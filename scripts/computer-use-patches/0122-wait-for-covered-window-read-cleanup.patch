@@ -1,0 +1,84 @@
+What: wait for a covered window read to confirm the temporary stream stopped before retiring its session.
+Default behaviour changed: only a delayed read cleanup waits longer. Input, cancellation and unconfirmed cleanup keep their safeguards.
+Systems: macOS
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
+Upstream: TODO
+Remove when: the driver keeps covered window references valid across delayed, confirmed read cleanup.
+
+diff --git a/os_adapter/macos/Sources/Capture/PasteVisibilityStream.swift b/os_adapter/macos/Sources/Capture/PasteVisibilityStream.swift
+index a9c58dc..6173b4c 100644
+--- a/os_adapter/macos/Sources/Capture/PasteVisibilityStream.swift
++++ b/os_adapter/macos/Sources/Capture/PasteVisibilityStream.swift
+@@ -209,12 +209,12 @@ final class PasteVisibilityFrames: NSObject, SCStreamOutput, SCStreamDelegate, @
+         stateChanged()
+     }
+ 
+-    @discardableResult func stop() async -> Bool {
++    @discardableResult func stop(grace: Duration = .milliseconds(120)) async -> Bool {
+         // A missed frame hands an installed, pending start to its owner.
+         // Only the final cleanup waits for that start and its stop together.
+         let handedOff = released && pending && source != nil
+         release()
+-        var deadline = ContinuousClock.now.advanced(by: .milliseconds(120))
++        var deadline = ContinuousClock.now.advanced(by: grace)
+         if handedOff, let cutoff = RequestDiagnostics.deadline, cutoff.isFinite {
+             let remaining = max(0, cutoff - ProcessInfo.processInfo.systemUptime)
+             deadline = min(deadline, .now.advanced(by: .seconds(remaining)))
+diff --git a/os_adapter/macos/Sources/Runtime/NativeOperation.swift b/os_adapter/macos/Sources/Runtime/NativeOperation.swift
+index 372a8de..b174040 100644
+--- a/os_adapter/macos/Sources/Runtime/NativeOperation.swift
++++ b/os_adapter/macos/Sources/Runtime/NativeOperation.swift
+@@ -546,7 +546,9 @@ import Foundation
+             busy = false
+             if state == .stopping { close() }
+         }
+-        return await visibility.stop()
++        // A covered window's capture service can take longer to confirm a stop.
++        // Leave room for the reply within the SDK's one-second finish request.
++        return await visibility.stop(grace: .milliseconds(750))
+     }
+ 
+     func finish() -> String {
+diff --git a/os_adapter/macos/Tests/PasteVisibilityTests.swift b/os_adapter/macos/Tests/PasteVisibilityTests.swift
+index dd2ecad..7a93898 100644
+--- a/os_adapter/macos/Tests/PasteVisibilityTests.swift
++++ b/os_adapter/macos/Tests/PasteVisibilityTests.swift
+@@ -11,6 +11,7 @@ private struct FailedStop: Error {}
+ @MainActor private final class PasteTestStream: WindowSharingStream {
+     var entrance: CheckedContinuation<Void, Never>?
+     var delayed = false
++    var stopDelay: Duration = .zero
+     var failsStop = false
+     var startError: Error?
+     var stopError: Error?
+@@ -25,6 +26,7 @@ private struct FailedStop: Error {}
+ 
+     func stopCapture() async throws {
+         stops += 1
++        if stopDelay > .zero { try await Task.sleep(for: stopDelay) }
+         if let stopError { throw stopError }
+         if failsStop { throw FailedStop() }
+     }
+@@ -607,6 +609,22 @@ final class PasteVisibilityTests: XCTestCase {
+         }
+     }
+ 
++    @MainActor func testCoveredWindowReadWaitsForDelayedStopConfirmation() async throws {
++        let stream = PasteTestStream()
++        stream.stopDelay = .milliseconds(200)
++        let visibility = PasteVisibilityLease { _ in }
++        visibility.begin { .init(stream: stream, isReady: { true }, invalidate: {}) }
++        let ready = try await visibility.waitForFrame(until: ProcessInfo.processInfo.systemUptime + 0.3)
++        XCTAssertTrue(ready)
++        let intent = try NativeIntent(["kind": "read", "parameters": [:]], mode: "read")
++        let op = NativeOperation(timeoutMs: 1000, writable: false, intent: intent, target: [:],
++                                 release: {}, cancelActive: {})
++        op.observationVisibility = visibility
++        let reply = try await NativeResourceScope.finish(["operation": op.token], operation: { _ in op }, onEffect: {})
++        XCTAssertEqual(reply["cleanup"] as? String, "complete")
++        XCTAssertEqual(stream.stops, 1)
++    }
++
+     @MainActor func testOnlyTheOwnedAlreadyStoppedReplyConfirmsReadCleanup() async throws {
+         let alreadyStopped = SCStreamError.Code.attemptToStopStreamState.rawValue
+         for (domain, code, complete) in [
