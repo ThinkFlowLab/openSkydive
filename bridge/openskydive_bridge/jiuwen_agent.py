@@ -448,7 +448,7 @@ class JiuwenAgent(RealAgent):
                      ("names", names))
                     if value is not None}
         note = await self._authorize(title, code, **options)
-        if note is not None and (told := self._part("close_told", lambda: None)()):
+        if note is not None and (told := self._part("close_told", lambda _: None)(note)):
             self._mark("close_not_run", outcome="declined" if _no_or_none(note) else "sent_back", **told)
         return self._superseded(note)
 

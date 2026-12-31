@@ -16,8 +16,10 @@ from .confirmation import instruction
 from .gate import input_taken, takes_over_input
 from .kept_names import KeptNames
 from .messages import Message
+from .runs_commands_fixed import WINDOWS_EXPLORER
 
 MAX_TITLE = 80  # characters of a window's title in a question or a note
+_EXPLORER = WINDOWS_EXPLORER | {"资源管理器"}
 _UNSEEN = frozenset({"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp"})
 CLOSE_CHORDS = frozenset(chord for chord, does in RISKY_CHORDS.items() if does.code in (
     "shortcut.closes", "shortcut.closesWindow", "shortcut.closesAll", "shortcut.closesAllTabs"))
@@ -253,6 +255,18 @@ def windows_in(text: str, newest_last: bool) -> list[tuple[int, str]]:
     return [*reversed(rows.items())] if newest_last else [*rows.items()]
 
 
+def _is_explorer(app: str) -> bool:
+    return app.casefold().removesuffix(".exe") in _EXPLORER
+
+
+def _folders(app: str, windows: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """The windows without the desktop and the taskbar (no title), which are File Explorer's too and stand before a folder in
+    the list when they were used last. All of them where it has no other."""
+    if not _is_explorer(app):
+        return windows
+    return [row for row in windows if row[1] not in ("", "Program Manager")] or windows
+
+
 def _written(title: str) -> str:
     try:
         return "" if title == "<untitled>" else str(ast.literal_eval(title))
@@ -309,6 +323,9 @@ def same_windows(asked: tuple[Named, ...], now: tuple[Named, ...]) -> bool:
 def _names_it(words: str, app: str, number: int, windows: list[tuple[int, str]]) -> bool:
     """Whether the words have the title of this window, or a whole part of it that no other window of the app has."""
     parts = {n: {part.strip(" *").casefold() for part in re.split(r"\s[-–—|]\s", title)} for n, title in windows}
+    if _is_explorer(app):  # a setting of File Explorer has the folder's whole path as the title
+        for held in parts.values():
+            held |= {part.rstrip("\\").rpartition("\\")[2] for part in held if re.match(r"[a-z]:\\|\\\\", part)}
     others = set().union(*(held for n, held in parts.items() if n != number)) | {app.casefold(), ""}
     return any(re.search(rf"(?<![a-z0-9]){re.escape(part)}(?![a-z0-9])", words.casefold())
                for part in parts.get(number, set()) - others)
@@ -330,7 +347,8 @@ class ClosedWindows:
         if not app or not target.sure:
             return None
         one = requested_close(words, target.app)
-        shown = [number for number, _ in windows or ()]
+        shown = [number for number, _ in windows or ()]  # a step that closes them all closes the desktop too
+        own = [number for number, _ in _folders(app, windows or [])]
         closed = self._closed.get(app, set())
         others = self._stood.get(app, set()) - closed
         if closed:
@@ -339,15 +357,15 @@ class ClosedWindows:
             more = target.many and (windows is None or len(shown) > 1)
         if more:
             if one:
-                left = "" if windows is None else f" {len(shown)} open now."
+                left = "" if windows is None else f" {len(own)} open now."
                 return ONLY_ONE.format(app=target.app, left=left)
             if app not in self._told:
                 self._told.add(app)
                 return ONLY_IF_ALL.format(app=target.app)
-        elif (not closed and target.window in shown[1:] and app not in self._checked
+        elif (not closed and target.window in shown and target.window != own[0] and app not in self._checked
               and not _names_it(words, target.app, target.window, windows or [])):
             self._checked.add(app)
-            return THE_LATEST.format(app=target.app, count=len(shown), window=shown[0])
+            return THE_LATEST.format(app=target.app, count=len(own), window=own[0])
         return None
 
     def goes(self, target: Target, windows: list[tuple[int, str]] | None, titled: bool = True) -> str | None:
@@ -357,8 +375,11 @@ class ClosedWindows:
         if not app or not target.sure:
             return None
         self._stood.setdefault(app, set(rows))
-        number = target.window if target.window is not None else next(iter(rows), None)
+        own = dict(_folders(app, windows or []))
+        number = target.window if target.window is not None else next(iter(own), None)
         self._closed.setdefault(app, set()).update(rows if target.many else () if number is None else (number,))
+        if number is None or number in own:
+            rows = own  # what is told of
         if len(rows) < 2:
             return None
         if target.many:

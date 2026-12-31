@@ -1187,7 +1187,8 @@ async def test_the_run_log_says_how_a_close_that_was_not_run_is_written_and_noth
     for step in (close, "print(1)"):
         run.step._ask = _says_no  # noqa: SLF001
         await agent._gated("Close it", step)  # noqa: SLF001
-    assert marks == [("close_not_run", {"outcome": "declined", "ways": "method:IfExp", "unnamed": "several_windows"})]
+    assert marks == [("close_not_run", {"outcome": "declined", "ways": "method:IfExp", "unnamed": "several_windows",
+                                         "why": "declined"})]
 
 
 async def _says_no(*_args) -> bool:

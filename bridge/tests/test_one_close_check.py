@@ -691,6 +691,67 @@ async def test_the_shortcut_closes_the_window_that_was_named() -> None:
 async def test_what_the_run_log_is_told_of_a_close_not_run(way: str, kind: str, why: str) -> None:
     run = run_with(TWO_WINDOWS, safe=True)
     await run.asked(PICKED + WHICH[way][0])
-    assert run.step.close_told() == {"ways": kind, "unnamed": why}
+    assert run.step.close_told() == {"ways": kind, "unnamed": why, "why": ""}
     await run.asked("print(1)")
     assert run.step.close_told() is None
+
+
+# --- the folder that the user named, beside the desktop and the taskbar, which are File Explorer's windows too
+EXPLORER = "computer.app('explorer')"
+FOLDER = r"app=1 window=4 'D:\\Files\\测试文件夹' (foreground app)"
+OTHER = r"app=1 window=6 'D:\\Files\\下载' (foreground app)"
+TASKBAR, DESKTOP = "app=1 window=1 <untitled> (foreground app)", "app=1 window=2 'Program Manager' (foreground app)"
+
+
+@pytest.mark.parametrize("words, windows, number, runs", [
+    ("关掉那个窗口", [TASKBAR, FOLDER, DESKTOP], 4, True), ("关掉那个窗口", [DESKTOP, FOLDER], 4, True),  # the only folder
+    ("关掉那个窗口", [TASKBAR, OTHER, FOLDER, DESKTOP], 6, True), ("关掉那个窗口", [TASKBAR, OTHER, FOLDER, DESKTOP], 4, False),
+    ("把测试文件夹的窗口关掉", [TASKBAR, OTHER, FOLDER, DESKTOP], 4, True),  # by the folder's name, where the title is its path
+    ("把测试文件夹的窗口关掉", [FOLDER, FOLDER.replace("4", "8").replace("Files", "Old"), DESKTOP], 8, False),  # two of that name
+    ("关掉那个窗口", [TASKBAR, FOLDER, DESKTOP], 2, False), ("关掉那个窗口", [TASKBAR, FOLDER, DESKTOP], 1, False)])
+async def test_the_desktop_and_the_taskbar_are_not_the_window_used_last(words, windows, number, runs) -> None:
+    run = run_with("\n".join(windows), safe=False, words=words)
+    said = await went(run, f"{EXPLORER}.close_window({number})")
+    assert (said is None) is runs, said
+    if not runs:
+        first = next(row for row in windows if row not in (TASKBAR, DESKTOP))
+        assert first.split()[1] in said
+        assert run.step.close_told(said) == {"ways": "method:Constant", "unnamed": "no_title" if number == 1 else "",
+                                             "why": "not_the_latest"}
+
+
+@pytest.mark.parametrize("app", ["explorer", "File Explorer", "文件资源管理器"])
+def test_the_model_is_told_only_of_folders_left_open(app: str) -> None:
+    from openskydive_bridge.window_close import ClosedWindows, Target
+    desk, folder, other = [(1, ""), (2, "Program Manager")], (4, r"D:\Files\测试文件夹"), (6, r"D:\Files\下载")
+    assert ClosedWindows().goes(Target(app, 4), [*desk, folder]) is None  # nothing of it is left
+    told = ClosedWindows().goes(Target(app, 4), [*desk, folder, other])
+    assert told is not None and "had 2 windows" in told and "1 more" in told
+
+
+async def test_after_the_folder_is_closed_the_desktop_is_not_closed_too() -> None:
+    run = run_with("\n".join([TASKBAR, FOLDER, DESKTOP]), safe=False, words="关掉那个窗口")
+    assert await went(run, f"{EXPLORER}.close_window(4)") is None
+    run.step.reads_with(screen("\n".join([TASKBAR, DESKTOP])))
+    assert await went(run, f"{EXPLORER}.close_window(2)") is not None
+
+
+async def test_every_window_of_the_file_manager_is_still_not_closed_at_once() -> None:
+    run = run_with("\n".join([TASKBAR, FOLDER, DESKTOP]), safe=False, words="关掉那个窗口")
+    said = await went(run, "for w in computer.list_windows(app_name='explorer').windows:\n"
+                           "    computer.app('explorer').close_window(w.window_ref)")
+    assert said is not None and run.step.close_told(said)["why"] == "closes_several"
+
+
+async def test_the_log_names_why_a_close_was_not_run_and_nothing_else() -> None:
+    from openskydive_bridge import authorizer
+    from openskydive_bridge.window_close import ONLY_IF_ALL, ONLY_ONE, THE_LATEST, WINDOWS_CHANGED
+    told = authorizer.why_not_run
+    assert told(ONLY_ONE.format(app="Private", left=" 2 open now.")) == "only_one"
+    assert told(ONLY_IF_ALL.format(app="Private")) == "closes_several"
+    assert told(THE_LATEST.format(app="Private", count=2, window=7)) == "not_the_latest"
+    assert told(WINDOWS_CHANGED) == "windows_changed" and told(authorizer.NOT_RUN["act"]) == "declined"
+    assert told(authorizer.STEERED_NOTE) == "steered" and told(authorizer.INTERRUPTED) == "interrupted"
+    assert told(authorizer.SHORTCUT_WITHHELD) == "shortcut_withheld" and told("Not run: Private window") == "other"
+    names = set(authorizer.NOT_RUN_WHY)
+    assert all(name.replace("_", "").isalpha() for name in names) and told(None) == ""

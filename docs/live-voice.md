@@ -597,6 +597,13 @@ desktop agent still uses its own model and sharing settings.
   its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says whether the ear called a sentence vague** (`live_intent` field `needs_which`, true or false) and, then,
   whether it is an order for an app or a window that this computer has (`live_which_checked`: `named`, `looked`, `ms`). No name, no title.
+- **The run log says why a spoken "close that window" went to the task's model** (`live_close_passed` field `why`: the first
+  condition that failed, such as `only_close_missing`, `only_close_false`, `not_whole_order`, `holding_word`). When the window was
+  looked for, `live_close_found` has `what` came of it, and in `ear` what the ear said of `only_close` (true, false, missing). Where
+  it left that out, the sentence must be such an order as a whole, and name a window or a folder or come with `close_app`.
+  No words, no name, no title.
+- **The run log says which check sent back a step that closes a window** (`close_not_run` field `why`, such as `not_the_latest`,
+  `closes_several`, `steered`; `other` for one without a name). No words, no name, no title.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict` and `read_back`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how

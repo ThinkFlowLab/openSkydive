@@ -60,6 +60,9 @@ from .read_ahead import ahead
 from .undo_log import UndoLog
 from .window_close import (
     NO_CLOSE,
+    ONLY_IF_ALL,
+    ONLY_ONE,
+    THE_LATEST,
     WINDOWS_CHANGED,
     ClosedWindows,
     Named,
@@ -416,6 +419,24 @@ _INDIRECT = frozenset({"partial", "partialmethod", "methodcaller", "__call__", "
 SPELL_OUT_NOTE = ("Not run: in code that clicks or reads, write each argument of a call out by name, as "
                   "computer.click(target=...) or app.read(view=...): not through **, partial, methodcaller or "
                   "__call__. openSkydive checks which options a click or a read is given.")
+
+# Which check gave a note, for the run log: its name alone, since a note may have the name of an app.
+NOT_RUN_WHY = {
+    "only_one": ONLY_ONE, "closes_several": ONLY_IF_ALL, "not_the_latest": THE_LATEST, "windows_changed": WINDOWS_CHANGED,
+    "declined": NOT_RUN["act"], "dry_run": NOT_RUN["dry"], "guided": NOT_RUN["guide"],
+    "steered": STEERED_NOTE, "interrupted": INTERRUPTED, "repeat_ended": REPEAT_ENDED,
+    "shortcut_refused": SHORTCUT_REFUSED, "shortcut_withheld": SHORTCUT_WITHHELD, "key_not_written": WRITE_THE_KEY,
+    "number_not_written": WRITE_THE_NUMBER, "menu_closes": MENU_CLOSES,
+    "apps_not_read": APPS_NOT_READ, "app_not_read": NOT_READ, "app_not_seen": NOT_SEEN, "app_not_listed": NOT_LISTED,
+    "password_not_confirmed": NOT_CONFIRMED, "bridge_only": BRIDGE_ONLY_NOTE, "not_spelled_out": SPELL_OUT_NOTE,
+}
+_WHY = {name: re.compile(".*?".join(map(re.escape, re.split(r"\{[^{}]*\}", note))), re.S) for name, note in NOT_RUN_WHY.items()}
+
+
+def why_not_run(note: str | None) -> str:
+    """The name of the check that gave this note; "other" for one that is not listed, "" for none."""
+    return "" if note is None else next((name for name, written in _WHY.items() if written.match(note)), "other")
+
 
 
 def _literal_keys(value: ast.AST) -> bool:
@@ -1244,13 +1265,13 @@ class Authorizer:
             names[number] = await self._close_app(number)
         return read(names.get)
 
-    def close_told(self) -> dict[str, str] | None:
-        """How the last step wrote the close of a window, and why the question had not one title: for the run log, without
-        any title, name or code. None where it closes none."""
+    def close_told(self, note: str | None = None) -> dict[str, str] | None:
+        """How the last step wrote the close of a window, why the question had not one title, and which check gave ``note``, for
+        which it was not run: for the run log, without any title, name or code. None where it closes none."""
         if self._closing is NO_CLOSE:
             return None
         why = "not_looked" if self._closing_named is None else ",".join(sorted({n.why for n in self._closing_named if n.why}))
-        return {"ways": self._closing.ways, "unnamed": why}
+        return {"ways": self._closing.ways, "unnamed": why, "why": why_not_run(note)}
 
     async def _windows(self, close: WindowClose, unsure: bool = True,
                        known: dict[str, list[tuple[int, str]] | None] | None = None) -> dict[str, list[tuple[int, str]] | None]:

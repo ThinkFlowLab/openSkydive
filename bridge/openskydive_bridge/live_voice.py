@@ -2949,18 +2949,44 @@ class LiveVoice:
 
     def _may_close(self, turn: _Turn, event: LiveEvent, heard: str) -> bool:
         """Whether the sentence may order a window closed: heard whole and clearly, in both hearings, as the newest one,
-        with no holding word in it and nothing asked that it could answer. ``only_close`` or, in a pause, a stop: a stop
-        that means a window must not end the task."""
+        with no holding word in it and nothing asked that it could answer. That it is all of the sentence is told by
+        ``close_app.only_that``. Or, in a pause, a stop: a stop that means a window must not end the task."""
+        why = self._why_not_closed(turn, event, heard)
+        if why and event.name == INTENT and close_app.may_be_meant(event.args, heard):
+            self._mark("live_close_passed", turn=turn.n, why=why)
+        return not why
+
+    def _why_not_closed(self, turn: _Turn, event: LiveEvent, heard: str) -> str:
+        """The first condition of ``_may_close`` that fails, by a name for the run log; "" when all hold."""
         ear, h = event.args, self._hands
         kind = ear.get("kind")
-        return (h.find_window is not None and event.name == INTENT and kind in (STOP, PAUSE, "change", "request")
-                and (ear.get("only_close") is True or kind == STOP and turn.paused_at_start)
-                and turn is self._turn and turn.task_epoch == self._task_epoch and ear.get("complete") is not False
-                and not (turn.playback_only or turn.faint or turn.short_over_reply or turn.cut or turn.cut_in
-                         or turn.keep_hold or turn.unfinished_before or self._echo(turn))
-                and bool(close_app.asked(heard)) and vd.grounded(str(ear.get("evidence") or ""), heard)
-                and not vd.hold(heard) and not vd.hold(turn.local_words) and not vd.more_said(turn.local_words, heard)
-                and not h.asking() and self._unchecked is None and self._half is None and self._vague is None)
+        checks: tuple[tuple[str, Callable[[], object]], ...] = (
+            ("cannot_look", lambda: h.find_window is None),
+            ("kind", lambda: event.name != INTENT or kind not in (STOP, PAUSE, "change", "request")),
+            ("not_whole_order", lambda: not close_app.asked(heard)),
+            ("incomplete", lambda: ear.get("complete") is False),
+            ("not_newest", lambda: turn is not self._turn),
+            ("other_task", lambda: turn.task_epoch != self._task_epoch),
+            ("spoken_over", lambda: turn.playback_only),
+            ("faint", lambda: turn.faint),
+            ("short", lambda: turn.short_over_reply),
+            ("start_missed", lambda: turn.cut_in),
+            ("held", lambda: turn.cut or turn.keep_hold),
+            ("unfinished_before", lambda: turn.unfinished_before),
+            ("echo", lambda: self._echo(turn)),
+            ("not_grounded", lambda: not vd.grounded(str(ear.get("evidence") or ""), heard)),
+            ("holding_word", lambda: vd.hold(heard) or vd.hold(turn.local_words)),
+            ("more_heard_here", lambda: vd.more_said(turn.local_words, heard)),
+            ("question_open", h.asking),
+            ("number_open", lambda: self._unchecked is not None),
+            ("half_open", lambda: self._half is not None),
+            ("which_open", lambda: self._vague is not None),
+            # Last: the log then says that the ear's mark alone was in the way.
+            ("needs_which", lambda: close_app.mark_of(ear) == "missing" and ear.get("needs_which")
+             and not (kind == STOP and turn.paused_at_start)),
+            ("only_close_" + close_app.mark_of(ear), lambda: not (
+                close_app.only_that(ear, heard) or kind == STOP and turn.paused_at_start)))
+        return next((name for name, fails in checks if fails()), "")
 
     async def _close_asked(self, turn: _Turn, event: LiveEvent) -> LiveEvent | None:
         """"把计算器关掉" closes that window now, whether a task runs, is paused or none is there, and ends or stops none (the
@@ -2970,14 +2996,15 @@ class LiveVoice:
         if not self._may_close(turn, event, heard):
             return event
         kind = event.args.get("kind")
-        h, only, since, resumed = self._hands, event.args.get("only_close") is True, self._clock(), self._resumed
+        h, only, since, resumed = self._hands, close_app.only_that(event.args, heard), self._clock(), self._resumed
 
         def still() -> bool:
             return resumed == self._resumed and self._as_heard(turn, heard)
 
         found = await h.find_window(heard, str(event.args.get("close_app") or "")[:80])
         turn.found = found.what
-        self._mark("live_close_found", turn=turn.n, what=found.what, only=only, ms=round(1000 * (self._clock() - since)))
+        self._mark("live_close_found", turn=turn.n, what=found.what, only=only,
+                   ear=close_app.mark_of(event.args), ms=round(1000 * (self._clock() - since)))
         if found.what == close_app.CALLED_OFF or not still():
             # The task's model is not given it as a request: the user stopped, paused or went on speaking since.
             whole = " ".join(turn.heard).strip() == heard
@@ -2990,7 +3017,7 @@ class LiveVoice:
             closing.add_done_callback(self._closings.discard)
             await self._answer(event, "done")
             return None
-        if only and found.what != close_app.NONE:
+        if event.args.get("only_close") is True and found.what != close_app.NONE:  # unmarked, it goes the way it always went
             return replace(event, args={**event.args, "kind": "change" if h.running() else "request"})
         # Nothing to close is no stop either: a running task goes on, a paused one stays so, and the bar says why.
         if only and kind in (STOP, PAUSE) or kind == STOP and turn.paused_at_start:
