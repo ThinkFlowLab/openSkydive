@@ -22,6 +22,7 @@ from openskydive_bridge.remote_control import RemoteControl
 
 START_LIMIT = 60
 STOP_LIMIT = 1.5
+LATE_INPUT_MS = 200  # escape_pair() reads the clock just before the second Escape, and a key already sent still arrives
 QUIET = 3
 
 
@@ -130,11 +131,11 @@ async def stop(remote: RemoteControl, page: StopPage) -> None:
         while (await remote.task_status())["phase"] != "stopped":
             await asyncio.sleep(.05)
     await observed_until(page, (time.time() + QUIET) * 1000)
-    last, phase = page.last_input, (await remote.task_status())["phase"]
-    if last >= sent or phase != "stopped":
-        raise RuntimeError(f"After double Escape: last form input {last - sent:+d} ms after it, task {phase}, "
+    late, phase = page.last_input - sent, (await remote.task_status())["phase"]
+    if late > LATE_INPUT_MS or phase != "stopped":
+        raise RuntimeError(f"After double Escape: last form input {late:+d} ms after it, task {phase}, "
                            f"{len(page.ops)} changes: {page.ops[-8:]}")
-    print(f"Double Escape stopped the task. No form input followed for {QUIET} seconds.")
+    print(f"Double Escape stopped the task: last form input {late:+d} ms after it, limit {LATE_INPUT_MS} ms.")
 
 
 async def exercise(link: Path, home: Path) -> None:
