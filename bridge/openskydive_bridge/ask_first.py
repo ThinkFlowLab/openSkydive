@@ -717,15 +717,17 @@ class AskFirst:
             return Task(True)  # nobody said what it is about: each step is judged by itself
         self.begin()
         while (task := self._task) is not None:
-            await asyncio.wait({task})
+            done, _ = await asyncio.wait({task}, timeout=TASK_S)  # from here, not from ``begin``: the agent may still load then
             if task is self._task:  # else the user changed the task meanwhile
-                return Task(True) if task.cancelled() else task.result()
+                if not done:
+                    log.warning("What the task might do was not judged in time")
+                    task.cancel()  # no later step waits for it
+                return Task(True) if not done or task.cancelled() else task.result()
         return Task(True)
 
     async def _judge_task(self, question: str) -> Task:
         try:
-            async with asyncio.timeout(TASK_S):
-                answer = await self.judge(self._scrub(question))
+            answer = await self.judge(self._scrub(question))
         except Exception as error:  # noqa: BLE001 - whatever went wrong, each step is judged then
             log.warning("What the task might do was not judged: %s", type(error).__name__)
             return Task(True)
