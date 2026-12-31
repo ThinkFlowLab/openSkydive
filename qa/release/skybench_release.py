@@ -104,9 +104,12 @@ def attempt(unit: str, app: str, key: str, home: Path) -> Result:
 
 
 def keep_run_logs(home: Path, unit: str, folder: Path) -> None:
-    folder.mkdir(exist_ok=True)
-    for log in (home / "runs").glob("*.jsonl"):
-        shutil.copyfile(log, folder / f"{unit}-{log.name}")
+    try:
+        folder.mkdir(exist_ok=True)
+        for log in (home / "runs").glob("*.jsonl"):
+            shutil.copyfile(log, folder / f"{unit}-{log.name}")
+    except OSError as error:  # the remaining forms still run
+        print(f"Run log of {unit} not saved: {type(error).__name__}")
 
 
 def main() -> int:
@@ -126,9 +129,11 @@ def main() -> int:
     for unit in driver.units("mac-applications")["units"]:
         print(f"Starting {unit}")
         with tempfile.TemporaryDirectory() as folder:
-            result = attempt(unit, sys.argv[1], key, Path(folder))
+            try:
+                result = attempt(unit, sys.argv[1], key, Path(folder))
+            finally:
+                keep_run_logs(Path(folder), unit, results.parent / "skybench-runs")
             result.publish(results, summary)
-            keep_run_logs(Path(folder), unit, results.parent / "skybench-runs")
         failed |= result.outcome != "pass"
     return int(failed)
 

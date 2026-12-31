@@ -140,6 +140,26 @@ class Release(unittest.TestCase):
         self.assertEqual({log.name: log.read_text() for log in (self.home / "skybench-runs").iterdir()},
                          {"job-application-4-task.jsonl": "run 2", "job-application-5-task.jsonl": "run 3"})
 
+    def test_run_log_survives_an_unexpected_error(self) -> None:
+        def crash(unit: str, app: str, key: str, home: Path) -> None:
+            (home / "runs").mkdir()
+            (home / "runs/task.jsonl").write_text("paused")
+            raise ValueError("unexpected")
+
+        with patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_STEP_SUMMARY": str(self.summary)}), \
+                patch.object(sys, "stdin", io.StringIO("stand-in")), \
+                patch.object(sys, "argv", ["tool", "app", str(self.results)]), \
+                patch.object(sky, "attempt", side_effect=crash), self.assertRaisesRegex(ValueError, "unexpected"):
+            sky.main()
+        self.assertEqual((self.home / "skybench-runs/job-application-2-task.jsonl").read_text(), "paused")
+
+    def test_unsaved_run_log_is_reported_without_an_error(self) -> None:
+        (self.home / "runs").mkdir()
+        (self.home / "runs/task.jsonl").touch()
+        with patch.object(sky.shutil, "copyfile", side_effect=PermissionError("private path")):
+            sky.keep_run_logs(self.home, "job-application-4", self.home / "saved")
+        self.assertEqual(self.console.getvalue(), "Run log of job-application-4 not saved: PermissionError\n")
+
     def test_all_pass_and_browser_selection(self) -> None:
         for system, name in (("darwin", "Safari"), ("linux", "Google Chrome"), ("win32", "Microsoft Edge")):
             with self.subTest(system=system), patch.object(sys, "platform", system), \
