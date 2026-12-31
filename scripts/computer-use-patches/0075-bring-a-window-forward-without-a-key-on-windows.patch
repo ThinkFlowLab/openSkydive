@@ -511,7 +511,7 @@ index c8f96e7..0000000
 -    }
 -}
 diff --git a/os_adapter/windows/Sources/Control/NativePointerWin32.cs b/os_adapter/windows/Sources/Control/NativePointerWin32.cs
-index 89303cd..035e621 100644
+index 89303cd..135bb7d 100644
 --- a/os_adapter/windows/Sources/Control/NativePointerWin32.cs
 +++ b/os_adapter/windows/Sources/Control/NativePointerWin32.cs
 @@ -263,17 +263,9 @@ namespace ComputerUse.Windows
@@ -535,6 +535,17 @@ index 89303cd..035e621 100644
              if (selected.Interaction != null)
                  NativeUiaBoundary.SameWindow(
                      window, new NativeUiaBoundary(windows).Validate(selected.Binding, selected.Within, r), r);
+@@ -295,8 +287,8 @@ namespace ComputerUse.Windows
+                 bool previous = r.Effect;
+                 try
+                 {
+-                    Native.Foreground(window, true, r, true,
+-                        () => NativeUiaBoundary.SameWindow(original, windows.Validate(target, r), r));
++                    NativeUiaBoundary.SameWindow(original, windows.Validate(target, r), r);
++                    Native.Foreground(window, true, r);
+                 }
+                 finally
+                 {
 diff --git a/os_adapter/windows/Sources/Control/NativeStartMenu.cs b/os_adapter/windows/Sources/Control/NativeStartMenu.cs
 index 0a4cce2..c117f73 100644
 --- a/os_adapter/windows/Sources/Control/NativeStartMenu.cs
