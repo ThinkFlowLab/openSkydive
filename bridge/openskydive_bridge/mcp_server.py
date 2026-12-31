@@ -61,8 +61,8 @@ sends, deletes, pays, buys, submits, posts, publishes or transfers something, or
 start the title with that word: openSkydive reads titles and code to decide when it asks the user
 first (in its Safe mode), and such a step waits until the user picks Allow or Skip.
 
-The first content block is JSON: outcome is "ran", "not_run" (with a note: the user chose Skip, or
-the task is a dry run or a guide, so the step was shown and not done), "stopped_by_user" (Esc Esc;
+The first content block is JSON: outcome is "ran", "not_run" (with a note: the user said no, and
+the same is then not to be done in another way; or the task is a dry run or a guide, so the step was shown and not done), "stopped_by_user" (Esc Esc;
 end your work), "failed", "no_task" or "no_answer". After it come the text and screenshots the code
 produced. If the user moves the mouse the task pauses (in background mode only during a step that
 takes over the mouse and keyboard) and this call waits until they resume.

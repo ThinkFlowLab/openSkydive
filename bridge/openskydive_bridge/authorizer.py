@@ -22,13 +22,14 @@ from .chords import (
     DELETE_FOR_GOOD, IN_FINDER, RISKY_CHORDS, Pressed, app_shortcut, deletes_in_finder, normalize_chord, read_keys,
     refused_with_other_code, shown_chord,
 )
-from .confirmation import PLAIN_ALLOW, STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
+from .confirmation import AFTER_NO, PLAIN_ALLOW, STEERED_NOTE, TAKE_OVER_ALLOW, Confirmations, allow_for, instruction, naming_keys, question_for, take_over_question
 from .foreground import Foreground, Shower, Wanted, while_wanted
 from .messages import Message
 from .gate import (
     Decision,
     Gate,
     OutOfScope,
+    _role_and_name,
     aims_its_keys,
     continues_drag,
     drags_held,
@@ -55,6 +56,7 @@ from .textedit_save import TextEditSave
 from .app_question import LEFT, AppQuestion
 from . import delete_item, delete_worker
 from .ask_first import AskFirst, Step, described
+from .refused import Refused
 from .plan_steps import WINDOW_GONE, app_handle, read_code
 from .read_ahead import ahead
 from .undo_log import UndoLog
@@ -244,7 +246,7 @@ def not_in_front_note(bound: int | str) -> str:
 
 
 NOT_RUN = {
-    "act": "Not run: the user chose Skip. Do something else, or finish.",
+    "act": f"Not run: the user said no. {AFTER_NO}",
     "dry": "Not run: this is a dry run. The step was added to the plan shown to the user.",
     "guide": "Not run: the user is being guided. The step was shown to the user to do themselves.",
 }
@@ -772,7 +774,7 @@ class Authorizer:
         self._shortcut: tuple[str, tuple[int, int], dict[str, str]] | None = None
         self._asked_keys: tuple[str, tuple[int, int], tuple[str, ...]] | None = None  # see ``not_asked``
         self._sent_input = False  # whether a step of this task went that clicks or types: what is selected may be its doing
-        self._not_to_delete: dict[str, list[str]] = {}  # items the user said no to deleting, by path, with the words said until then
+        self.refused = Refused()
         self._not_where_said: dict[str, list[str]] = {}  # items in another folder than the user said, by path, with the words said until then
         self._not_there: list[str] = []  # names it was asked to delete that no open folder has
         self.offers_delete = False  # whether the agent has the tool that deletes in File Explorer (``delete_item``)
@@ -979,12 +981,13 @@ class Authorizer:
                 title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
+        step = None
         if decision is Decision.ALLOW and not agreed and not continuing and self.counts_as_input(code):
+            step = described(title, code, reading, apps, sorted(numbers.possible), kept, secret=private, once=repeat is None)
             try:
                 # What the task was judged to do tells nothing of a password.
                 # One that the user gave is all that this step types: it deletes and pays nothing.
-                asks = private and self._gate.safe_mode or not (given or as_said) and await self._asks_first(
-                    described(title, code, reading, apps, sorted(numbers.possible), kept, secret=private, once=repeat is None))
+                asks = private and self._gate.safe_mode or not (given or as_said) and await self._asks_first(step)
             except TimeoutError:  # paused or stopped meanwhile
                 asks = True
             if asks and self.holds == looked_at:
@@ -997,6 +1000,12 @@ class Authorizer:
                 return self._not_run(title, reading, command)
             if asks:
                 decision = Decision.CONFIRM
+        if self.refused and not (own_step or as_said or continuing or private) and self.counts_as_input(code):
+            step = step or described(title, code, reading, apps, sorted(numbers.possible), kept, once=repeat is None)
+            if await self._no_again(step, self._pressed_names(code, *kept)):
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else NOT_RUN[self._gate.mode]
+            if self.holds != looked_at:
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         if agreed and decision is Decision.CONFIRM and (close is NO_CLOSE or not self._gate.safe_mode):
             decision = Decision.ALLOW  # asked when the repeated clicking began
         if field is not None:
@@ -1028,6 +1037,9 @@ class Authorizer:
         # Where the password goes, not the model's title for it: this one call is all that the step does.
         about = title if field is None else Message("ask.typesPassword", field=field.name, app=field.app)
         if asked and not await self._ask(about, command, close, closing, shown, taking_over, keys and not aimed_here, pressed, shortcut):
+            if self._confirmations.withdrawals != withdrawn:  # new words took the question back: that is no no
+                return STEERED_NOTE
+            self.refused.add(*(() if private else (title, self._pressed_names(code, *kept))))
             return NOT_RUN[self._gate.mode]
         if field is not None and asked_at == self.holds:
             try:
@@ -1243,6 +1255,7 @@ class Authorizer:
 
     def new_app_request(self, words: str) -> None:
         self.app_request, self.app_blocker = words, ""
+        self.refused.clear()
         self._closed = ClosedWindows()
         self.app_question.heard(words)
 
@@ -1742,9 +1755,23 @@ class Authorizer:
             return True
 
         async def judged() -> bool:
-            return await self.ask_first.might() and await self.ask_first.step(step, look)
+            return await self.ask_first.might() and await self.ask_first.step(step, look, self.refused.told())
 
         return await self._unless_held(judged())
+
+    def _pressed_names(self, *codes: str) -> str:
+        """What the elements that this code, with the earlier code it uses, names are called, one line each, without what a field holds."""
+        listed = dict.fromkeys(line for code in codes for line in self._labels.newest(code).splitlines())
+        return "\n".join(filter(None, (" ".join(filter(None, _role_and_name(line))) for line in listed)))
+
+    async def _no_again(self, step: Step, names: str = "") -> bool:
+        """Whether this step does what the user said no to, in the same or another way. It goes where that is not known."""
+        if self.ask_first is None or not self.refused:
+            return False
+        try:
+            return await self._unless_held(self.ask_first.again(step, names, self.refused.told()))
+        except TimeoutError:  # paused or stopped meanwhile: the caller sees that
+            return False
 
     def _only_closes(self, step: Step) -> bool:
         """The direct close check already matched the request or required confirmation."""
@@ -2315,8 +2342,9 @@ class Authorizer:
         plan = delete_item.plan(target, answers and answers[:len(asks)], for_good, self._gate.safe_mode or not self.given, self._sent_input, there)
         if isinstance(plan, str):
             return False, plan
-        if self._not_to_delete.get(plan.item["path"]) == words:
-            return False, delete_item.DECLINED  # they have said nothing new since
+        # Its name as the task's model gave it: the item's own goes to a model only where the user said it.
+        if self.refused.item(path) or await self._no_again(Step(title := delete_item.step(ntpath.basename(name.rstrip("\\/")), for_good), title)):
+            return False, STEERED_NOTE if self._confirmations.withdrawals != withdrawn else delete_item.DECLINED
         for folder in above if target.named else ():  # said too, and further up: it may have one of this name itself
             rivals = (await self._unless_held(asyncio.to_thread(
                 worker.ask, {"do": "above", "folder": folder, "path": path, "words": "\n".join(words), "missed": self._not_there})))["rivals"]
@@ -2330,7 +2358,7 @@ class Authorizer:
             if not await self._answer(delete_item.ask(item, for_good, no_bin), PLAIN_ALLOW):
                 if self._confirmations.withdrawals != withdrawn:
                     return STEERED_NOTE
-                self._not_to_delete[item["path"]] = list(words)
+                self.refused.add(delete_item.step(ntpath.basename(name.rstrip("\\/")), for_good), path=item["path"])
                 return delete_item.DECLINED
             await self._arbiter.admit()
             return None

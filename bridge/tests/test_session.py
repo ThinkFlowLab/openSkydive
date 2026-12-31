@@ -1082,7 +1082,7 @@ async def test_a_step_that_takes_over_is_not_run_when_the_user_says_no():
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=False)
     await overlay.until("done")
-    assert asked[0] is not None and "Skip" in asked[0] and not overlay.of("step")
+    assert asked[0] is not None and "said no" in asked[0] and not overlay.of("step")
 
 
 async def test_after_a_step_that_took_over_your_app_is_brought_back_to_the_front():
@@ -1700,7 +1700,7 @@ async def test_a_step_marked_risky_is_not_run_when_the_user_says_no():
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=False)
     await overlay.until("done")
-    assert answers[0] is not None and "Skip" in answers[0]
+    assert answers[0] is not None and "said no" in answers[0]
 
 
 async def test_a_step_marked_risky_runs_unasked_when_confirmations_are_off():

@@ -107,6 +107,13 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   letter is the item's own. The task's own model is told the paths of the items when several fit, without the name of your
   user folder; up to five names
   close to one that no open folder has; and the name of the item it chose when your words call it by another.
+  After you say no to a step, it also asks the same provider about each later step of the task that clicks or types,
+  or deletes an item, whether it is the same thing in another way: with your words for the task, the title of the step
+  you said no to and the names of the buttons or items it was for, and the title, code, app and such names of the later
+  step, not what a text field holds. Here a path in a common form is cut to its last name, and an item to delete goes by
+  the name that the task's own model gave it. When this is asked together with the check for deleting and paying, the
+  later step is sent as described for that check, with whole paths. This ends when you say something new. A step that may
+  type a password is left out, and in Private mode nothing of this is sent.
   The steps of a task that another agent drives through MCP are sent in the same way, without what that
   agent said of the task, and only in Act and Background: in Private mode none is, and turning it on during such a
   task ends the sending for the rest of that task and takes back a question that waits for its answer. Nothing is sent

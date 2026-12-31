@@ -134,6 +134,7 @@ async def test_a_no_to_deleting_for_good_deletes_nothing_until_the_user_says_som
         assert await run.authorize.delete_item("a.txt", for_good) == (False, delete_item.DECLINED)
     assert not files.deleted and len(run.asked) == 1
     run.authorize.given.append("The Recycle Bin is fine")
+    run.authorize.new_app_request("The Recycle Bin is fine")  # as the session tells both
     assert (await run.authorize.delete_item("a.txt", False))[0]
     assert files.deleted == [("a.txt", False)] and len(run.asked) == 1
 

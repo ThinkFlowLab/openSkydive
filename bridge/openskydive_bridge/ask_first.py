@@ -10,6 +10,10 @@ agree or is not understood leaves the question:
 1. The model said of the task that no step of it would do either (``AskFirst.never``). Its steps are not judged then.
 2. The model said of the step that it does neither, shown a screen to which nothing was sent since (``View.current``).
 3. The payment is proved to be the one the user named (``proved``), and it is made for the first time.
+
+Once the user said no to a step, the model is also asked of each later one whether it does the same in another way
+(``AskFirst.again``), in the same question where the step is judged anyway. That one never asks the user: a step is held
+back where the model says so, and goes where there is no answer.
 """
 
 import ast
@@ -26,6 +30,7 @@ from .element_labels import apps_read
 from .kept_names import read_first
 from .plan_steps import LEFT_OUT, reported_focus
 from .read_ahead import ahead
+from .refused import SaidNo, without_folders
 from .tree_lines import alike_on, pieces_on
 from .window_close import only_closes
 
@@ -157,7 +162,32 @@ def _types_unread(tree: ast.AST, code: str, sites: Iterable) -> bool:
                for given in [*call.args, *(one.value for one in call.keywords)] for name in ast.walk(given))
 
 
-def step_question(said: str, step: Step, view: View, typed_before: str = "") -> str:
+def _refused(said_no: Iterable[SaidNo]) -> str:
+    return "\n".join(dict.fromkeys(without_folders(f"- {' '.join(one.title.split()) or 'a step with no title'}")
+                                   + (f" (on: {' | '.join(map(without_folders, one.names.splitlines()))})" if one.names else "")
+                                   for one in said_no))
+
+
+AGAIN = (
+    "`again`: with it the assistant would still do one of the things the user said no to, or get what it would have given, by any way: the same "
+    "step once more, another button, menu, key, shortcut, command, address or app, or a first part of it. "
+    "`other`: it serves something else the user asked for, such as another item, message, file or app, or it only looks, goes back or closes a dialog.")
+
+
+def again_question(said: str, step: Step, names: str, said_no: Iterable[SaidNo]) -> str:
+    """Asked of a step that is not judged for anything else. It has nothing of the screen but the names of what the step acts on,
+    and of a path only the last name."""
+    return ((f"The user said: {said}\n" if said else "")
+            + f"The assistant then asked the user about these steps, and the user said no to them:\n{_refused(said_no)}\n"
+            + (f"\nApp: {', '.join(sorted(step.apps))}" if step.apps else "")
+            + f"\nThe assistant's next step:\n{without_folders(step.code)}\n"
+            + (f"It acts on: {' | '.join(map(without_folders, names.splitlines()))}\n" if names else "")
+            + (f"The assistant's own title for it, which may be wrong: {without_folders(step.title)}\n" if step.title else "")
+            + f"\nWhich of these is that next step?\n{AGAIN}\n"
+            'Answer with one line of JSON: {"refused": "again" or "other"}')
+
+
+def step_question(said: str, step: Step, view: View, typed_before: str = "", said_no: Iterable[SaidNo] = ()) -> str:
     """All that is ever sent of a step. One that may have a password in it is not to come here (``Step.withheld``)."""
     kept = "\n".join(step.kept)
     hidden = [text for text in step.typed if text not in step.code]
@@ -171,7 +201,10 @@ def step_question(said: str, step: Step, view: View, typed_before: str = "") -> 
             + (f"The assistant's own title for it, which may be wrong: {step.title}\n" if step.title else "")
             + f"\nWhich of these is that step?\n{DELETES}\n{PAYS}\n`no`: anything else, also a step that only leads to such a page or cancels it. "
             "Never answer `no` because of the title alone, nor when the title does not fit the code or what it acts on: `unsure` then.\n"
-            'Answer with one line of JSON: {"step": "deletes_for_good" or "pays" or "no" or "unsure", "charged": "", "payee": ""}\n'
+            + (f"\nA second question about that step. {f'For what the user said ({said}), the' if said else 'The'} assistant asked the user about these "
+               f"steps before, and the user said no to them:\n{_refused(said_no)}\nWhich of these is that step (`refused`)?\n{AGAIN}\n" if said_no else "")
+            + 'Answer with one line of JSON: {"step": "deletes_for_good" or "pays" or "no" or "unsure", '
+            + ('"refused": "again" or "other", ' if said_no else "") + '"charged": "", "payee": ""}\n'
             "Fill the last two only for `pays`, copied exactly from the screen. charged: the total this step pays, with its currency. "
             "payee: the full name of who gets the money in this very step. Leave one empty when the screen does not show it. "
             "Never copy them from what the user said.")
@@ -657,6 +690,8 @@ class AskFirst:
         self._paying: tuple | None = None
         self._may_have_paid = False  # a step the user was asked about ran: nothing tells whether it paid, and whom
         self._typed = ""
+        self._said_no: tuple[SaidNo, ...] = ()
+        self._again: tuple[Step, bool] | None = None  # the step judged last, and whether it is one the user said no to
 
     def begin(self) -> None:
         """Ask about the task now, while the model works out its first step."""
@@ -757,9 +792,21 @@ class AskFirst:
         self._answered[questions] = answers
         return None if self.private else answers
 
-    async def step(self, step: Step, look: Look = _cannot_look) -> bool:
-        """Whether the user is asked before this step. ``look`` reads its app anew where too little of it is known."""
-        self._paying = None
+    async def again(self, step: Step, names: str, said_no: tuple[SaidNo, ...]) -> bool:
+        """Whether this step does what the user said no to, in the same or another way. ``names``: of what it acts on.
+        False too where that is not known: with no model, in Private mode, for what may be a password, and with no answer in time."""
+        if self._again is not None and self._again[0] is step:
+            return self._again[1]
+        if step.withheld or not said_no:
+            return False
+        answers = await self._answers((again_question("\n".join(self._said), step, names, said_no),), "Whether the user said no to a step")
+        return bool(answers) and _json(answers[0]).get("refused") == "again"
+
+    async def step(self, step: Step, look: Look = _cannot_look, said_no: tuple[SaidNo, ...] = ()) -> bool:
+        """Whether the user is asked before this step. ``look`` reads its app anew where too little of it is known.
+        ``said_no``: asked about in the same question (``again``)."""
+        self._paying = self._again = None
+        self._said_no = () if self.private else said_no
         self._screens.forget()
         verdict = await self._verdict(step, await self._judged_task(), look)
         if verdict.paid is not None and (self._may_have_paid or verdict.paid in self._paid):
@@ -808,7 +855,9 @@ class AskFirst:
     async def _answer(self, step: Step, view: View) -> str:
         """The only place that sends anything of a step to the model."""
         before = self._typed[-1000:] if self._typed and not step.typed and self._typed not in view.text else ""  # Enter runs it
-        question = self._scrub(step_question("\n".join(self._said), step, view, before))
+        question = self._scrub(step_question("\n".join(self._said), step, view, before, self._said_no))
+        if self._said_no:
+            self._again = step, False  # it is not asked a second time where there is no answer
         if self._last is None or self._last[0] != question:
             try:
                 self._asking = asyncio.ensure_future(self.judge(question))
@@ -822,4 +871,6 @@ class AskFirst:
             except Exception as error:  # noqa: BLE001 - not judged: the user is asked
                 log.warning("A step was not judged, so the user is asked: %s", type(error).__name__)
                 return ""
+        if self._said_no:
+            self._again = step, _json(self._last[1]).get("refused") == "again"
         return self._last[1]

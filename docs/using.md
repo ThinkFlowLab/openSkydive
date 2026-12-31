@@ -75,6 +75,14 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
   command unless the agent says it is harmless, before a step that takes over the real mouse and keyboard, and each time
   repeated clicking starts.
 
+After a no, the step stays not done until you say something new. In the same task, your model is asked whether each later step
+that clicks, types or deletes is the same thing in another way; such a step does not run, and you are not asked again. Known limits:
+
+- The model can be wrong either way, and without an answer in five seconds the step goes on.
+- In Private mode, or when no model is set up for it, steps are not compared.
+- A no to taking over the mouse and keyboard counts as a no to the step itself, also when it could be done without them. Say
+  something new, such as "do it without my mouse", and it goes on.
+
 #### Deleting in File Explorer
 
 On Windows, openSkydive deletes a file or folder of a folder that is open in File Explorer as one action. The agent only says

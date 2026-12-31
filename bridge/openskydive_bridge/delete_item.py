@@ -23,6 +23,7 @@ from typing import Any
 from . import explorer_items
 from .chords import normalize_chord
 from .close_app import _EXPLORER
+from .confirmation import AFTER_NO
 from .explorer_items import BIN, FOR_GOOD, NOT_DONE
 from .given_password import has_password, without_passwords
 from .messages import Message
@@ -64,8 +65,7 @@ WHICH = ("Not deleted: more than one item fits what the user said:\n{items}\nAsk
          f"Only once they have said it, call {TOOL} with the path of that one.")
 NOT_LOOKED = ("Not deleted: openSkydive could not look into the folders open in File Explorer. One of them may be on a drive that does not "
               "answer. Tell the user.")
-DECLINED = ("Not deleted: the user said no, and the item is still there. Do not delete it in another way and do not ask again. Tell them that it "
-            f"is still there. Only when they say something new about it, call {TOOL} as they then ask.")
+DECLINED = f"Not deleted: the user said no, and the item is still there. {AFTER_NO} To delete it then, call {TOOL}."
 NO_ANSWER = ("Not certain: openSkydive lost the process that looks into the folders. Look at the folder to see whether the item is still there, "
              "and tell the user what you see. Do not try again.")
 _WHY = {

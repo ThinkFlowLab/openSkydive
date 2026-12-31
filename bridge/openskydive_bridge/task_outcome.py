@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from functools import cached_property, reduce
 from typing import NamedTuple
 
+from .confirmation import AFTER_NO
 from .element_labels import MAX_TEXT, identity, result_text, without_element_reads
 from .gate import _role_and_name, input_taken, is_input
 from .messages import Message
@@ -704,7 +705,7 @@ class TaskOutcome:
                 self.blocked_action = action
                 return f"Not run: the user did not request {action}. Only edit the requested fields."
             if action in actions & self.skipped:
-                return f"Not run: the user skipped {action}. Do not try it again. Do something else, or finish."
+                return f"Not run: the user said no to {action}. {AFTER_NO}"
         always = {"overwrite"} if self.save_requested else set()
         self.asking = [action for action in _ACTIONS if action in actions & (self.restricted | always)]
         return None

@@ -98,6 +98,11 @@ def allow_for(title: str, pressed: Pressed) -> str:
 
 # What the model is told of a call a new instruction withdrew, in every mode: not run, and why.
 STEERED_NOTE = "Not run: the user gave a new instruction, which comes next. Read it before acting again."
+# What a model is told, after what was not done, once the user said no to it: the one text for every question. "Do something
+# else" alone was taken as leave to do the same in another way. The start comes first: a long task's record keeps only that.
+AFTER_NO = ("Do not do it in another way: not with another button, menu, shortcut, command or app, and not in smaller steps. Do not ask for it "
+            "again. Still do each part of the request that does not need it. Then finish, and tell the user what was not done because they "
+            "said no. Only when the user says something new about it, do as they then say.")
 
 
 class Confirmations:

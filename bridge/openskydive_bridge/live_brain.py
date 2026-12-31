@@ -58,7 +58,7 @@ from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
 from .closed_last import _GONE
-from .confirmation import STEERED_NOTE
+from .confirmation import AFTER_NO, STEERED_NOTE
 from .delete_item import TOOL as DELETE
 from .element_labels import _HEADER_START, _HOSTED_MENU, _SUPPLEMENT, NOT_READ, ElementLabels, did_nothing, same_element, tree_labels
 from .id_ledger import RENUMBERED_SAID, STALE_IDS
@@ -249,6 +249,7 @@ STOPPED_EARLY = ("Not finished: your last step, or group of steps, stopped befor
 OFF = ("Not finished: your answer says the result is not what the task asked. Fix it now (clear or undo, then do the "
        "wrong or missing steps again) and finish with what the last picture then shows. If it cannot be done, call "
        "finish again and say why.")
+EXCEPT_REFUSED = " What the user said no to in this task stays not done: leave it out, and say so in your answer."
 UNSEEN = ("Not finished: your answer has {numbers}, but the app shows {shown}. The app is right and your answer is not: "
           "something was entered wrong. Look at the app, clear it, enter it again and check each number. Finish only with a "
           "number that the app shows.")
@@ -2685,7 +2686,13 @@ class LiveBrain:
         return is_right(last) and went_through(text) and self._app_of({"args": last}) == self._app_of(call)
 
     async def _objection(self, answer: str) -> str | None:
-        """Why this finish is sent back, each reason at most once in a task, and once more after a move."""
+        """Why this finish is sent back (``_unfinished``). An answer that says what was not done because the user said no
+        reads as one that admits a mistake: the model must not take the reason as leave to do that after all."""
+        why = await self._unfinished(answer)
+        return why + EXCEPT_REFUSED if why and any(AFTER_NO in text for _, text in self._actions_done()) else why
+
+    async def _unfinished(self, answer: str) -> str | None:
+        """Each reason at most once in a task, and once more after a move."""
         if self.calls == 0:
             return None
         besides = await self._besides_no_such_app(answer)
