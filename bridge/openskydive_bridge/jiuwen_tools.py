@@ -4,6 +4,7 @@ They need openJiuwen, so import this module only once it loads. What a plan does
 ``plan_runner`` and ``plan_steps``, which are tested without it.
 """
 
+from collections.abc import Awaitable
 from typing import Callable
 
 from openjiuwen.core.foundation.llm import ToolMessage
@@ -11,6 +12,7 @@ from openjiuwen.core.foundation.tool import Tool, ToolCard
 from openjiuwen.core.foundation.tool.schema import ToolOutput
 from openjiuwen.core.single_agent.rail.base import AgentRail, ToolCallInputs
 
+from . import delete_item
 from .plan_runner import Desktop, Outcome, PlanRun, PlanState, Unwatched, Watch, behind_note
 from .plan_steps import TOOL, TOOL_DESCRIPTION, TOOL_SCHEMA
 from .window_frames import FrameSource
@@ -50,6 +52,30 @@ class RunPlanTool(Tool):
         behind = self._not_in_front()
         text = outcome.text if behind is None else f"{outcome.text}\n\n{behind_note(behind, outcome.text)}"
         return ToolOutput(success=outcome.complete, data={"content": text}, error=None if outcome.complete else text)
+
+    async def stream(self, inputs, **kwargs):
+        yield await self.invoke(inputs, **kwargs)
+
+    def render_for_llm(self, output):
+        return output.data["content"]
+
+
+class DeleteItemTool(Tool):
+    """One item deleted in File Explorer, start to finish (delete_item.py)."""
+
+    def __init__(self, delete: Callable[[str, bool], Awaitable[tuple[bool, str]]]):
+        super().__init__(ToolCard(
+            id=f"openskydive.{delete_item.TOOL}", name=delete_item.TOOL, description=delete_item.TOOL_DESCRIPTION, idempotent=False,
+            input_params=delete_item.TOOL_SCHEMA, properties={"resilience": {"timeout_s": None}}))  # it waits for the user's answer
+        self._delete = delete
+
+    async def invoke(self, inputs, **kwargs):
+        name, for_good = inputs.get("name"), inputs.get("for_good", False)
+        if not isinstance(name, str) or not name.strip() or not isinstance(for_good, bool):
+            done, text = False, "Not run: name takes the item's name, and for_good true or false."
+        else:
+            done, text = await self._delete(name, for_good)
+        return ToolOutput(success=done, data={"content": text}, error=None if done else text)
 
     async def stream(self, inputs, **kwargs):
         yield await self.invoke(inputs, **kwargs)

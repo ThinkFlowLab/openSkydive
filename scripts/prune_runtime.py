@@ -29,16 +29,20 @@ NATIVE_HELPER: Parts = ("computer_use", "_resources")
 MLX_HEADERS: Parts = ("mlx", "include")
 # win32com stays: model-written Python drives Excel, Word and Outlook through win32com.client.
 PYWIN32_UNUSED: tuple[Parts, ...] = (
-    ("pythonwin",), ("win32comext",), ("adodbapi",), ("isapi",), ("PyWin32.chm",), ("win32com", "demos"),
+    ("pythonwin",), ("adodbapi",), ("isapi",), ("PyWin32.chm",), ("win32com", "demos"),
     ("win32com", "libs"), ("win32", "Demos"), ("win32", "test"), ("win32", "scripts"), ("win32", "include"),
     ("win32", "libs"),
 )
+# Of these only the shell part is used: it moves a file to the Recycle Bin (bridge/openskydive_bridge/explorer_items.py).
+WIN32COMEXT: Parts = ("win32comext",)
+WIN32COM_SHELL: Parts = (*WIN32COMEXT, "shell")
 # Installed packages such as mcp and portalocker import the win32 modules; pywintypes and pythoncom also need
 # pywin32_system32, which no rule names.
 PYWIN32_NEEDED: tuple[Parts, ...] = (
     ("win32", "win32api.pyd"), ("win32", "win32job.pyd"), ("win32", "win32file.pyd"), ("win32", "win32cred.pyd"),
     ("win32", "lib", "pywintypes.py"), ("pythoncom.py",), ("win32com", "__init__.py"),
-    ("win32com", "client", "__init__.py"),
+    ("win32com", "client", "__init__.py"), (*WIN32COM_SHELL, "__init__.py"), (*WIN32COM_SHELL, "shell.pyd"),
+    (*WIN32COM_SHELL, "shellcon.py"),
 )
 # Tcl/Tk and its bundled extensions under lib/ on POSIX: tcl9.0, tcl9, tk9.0, itcl4.3.9, thread3.0.7.
 POSIX_TCL_DIR = re.compile(r"(tcl|tk|itcl|thread|tdbc)\d[\w.]*")
@@ -123,6 +127,8 @@ def rules_for(layout: Layout) -> list[Rule]:
     rules: list[Rule] = []
     if layout.windows:
         rules += [Rule(f"pywin32 {'/'.join(part)}", "pywin32 extras", under(sp + part)) for part in PYWIN32_UNUSED]
+        in_shell = under(sp + WIN32COM_SHELL)
+        rules.append(Rule("pywin32 win32comext", "pywin32 extras", lambda entry: under(sp + WIN32COMEXT)(entry) and not in_shell(entry)))
     rules += [
         Rule("pip", "pip", pip),
         Rule("test suites in site-packages", "test suites", test_suite),
