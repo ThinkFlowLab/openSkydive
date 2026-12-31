@@ -87,6 +87,20 @@ async def test_only_inputs_from_second_escape_on_fail(offset: int, late: bool) -
             await installed.stop(remote, page)
 
 
+async def test_an_input_during_the_last_status_call_does_not_count() -> None:
+    page = Mock(ops=[{}], heartbeat=2**52, last_input=1)
+    phases = ["working", "stopped", "stopped"]
+
+    async def status() -> dict[str, str]:
+        phase = phases.pop(0)
+        if not phases:
+            page.last_input = 2**52
+        return {"phase": phase}
+
+    with patch.object(installed, "escape_pair", side_effect=milliseconds), patch.object(installed, "QUIET", 0):
+        await installed.stop(Mock(task_status=status), page)
+
+
 async def test_lost_page_cannot_certify_a_stop() -> None:
     remote = AsyncMock()
     remote.task_status.side_effect = [{"phase": "working"}, {"phase": "stopped"}, {"phase": "stopped"}]
