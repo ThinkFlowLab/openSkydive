@@ -295,6 +295,8 @@ Each patch's note says what it does in full. In short:
   Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
 - `0119-stage-linux-frame-ring.patch`: include the two frame ring modules in the Linux driver environment.
 
+- `0120-scan-each-character-count-once.patch`: scan each run of digits once when looking for a character count.
+
 
 ## Adding a patch
 

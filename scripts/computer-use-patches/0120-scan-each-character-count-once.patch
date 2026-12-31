@@ -1,0 +1,21 @@
+What: start a character-count match only at the beginning of a digit run.
+  A 40,000-digit observation without a count suffix otherwise retries every suffix twice.
+Default behaviour changed: no. Both consumers still find the first full run before 个字符.
+Systems: all
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
+Upstream: TODO
+Remove when: the agent scans a long digit run in linear time.
+
+diff --git a/computer_use_agent/state.py b/computer_use_agent/state.py
+index 9364363..3423b16 100644
+--- a/computer_use_agent/state.py
++++ b/computer_use_agent/state.py
+@@ -22,7 +22,7 @@ _WINDOW_APP = re.compile(r'Window (\d+)[:,]\s*App: "([^"]+)"')
+ _DOCUMENT = re.compile(r"Document text:\s*(.+)")
+ _FOREGROUND = re.compile(r'Foreground: "([^"]+)"')
+ _RECEIPT = re.compile(r"Action \[([^\]]+)\]:\s*(.+)")
+-_CHAR_COUNT = re.compile(r"(\d+)\s*个字符")
++_CHAR_COUNT = re.compile(r"(?<!\d)(\d+)\s*个字符")
+ _SELECTED_ITEM = re.compile(r"列表项目 \(selected[^)]*\)\s+([^\s,]+)")
+ _DISPLAY = re.compile(r"(?:Display is|显示为)\s*[:：]?\s*([0-9,.\-]+)", re.IGNORECASE)
+ 
