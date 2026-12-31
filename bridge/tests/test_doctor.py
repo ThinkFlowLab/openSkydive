@@ -428,12 +428,17 @@ def runs() -> str | None:
 @pytest.mark.parametrize("absent", [("libXss.so.1",), ("libXi.so.6",), ("libXext.so.6",), ("libXss.so.1", "libXi.so.6")])
 def test_on_linux_each_library_that_pausing_for_you_needs_is_named_when_it_is_missing(absent: tuple[str, ...]) -> None:
     problem = doctor.packages_problem("linux", libraries(*absent), runs)
-    assert problem == f"openSkydive cannot pause when you use the mouse or keyboard: {', '.join(absent)} not found"
+    assert problem == f"openSkydive may not pause when you use the mouse or keyboard: {', '.join(absent)} not found"
 
 
 def test_a_system_python_that_cannot_run_the_driver_is_named() -> None:
-    problem = doctor.packages_problem("linux", libraries("libXss.so.1"), lambda: "No module named 'gi'")
+    problem = doctor.packages_problem("linux", libraries(), lambda: "No module named 'gi'")
     assert problem == "The agent's native helper is not usable: No module named 'gi'"
+
+
+def test_a_driver_that_cannot_run_does_not_hide_a_library_that_pausing_needs() -> None:
+    problem = doctor.packages_problem("linux", libraries("libXss.so.1"), lambda: "No module named 'gi'")
+    assert problem is not None and "No module named 'gi'" in problem and "libXss.so.1 not found" in problem
 
 
 def test_with_every_package_or_on_another_system_there_is_no_packages_problem() -> None:
@@ -464,13 +469,24 @@ def test_the_installed_drivers_folder_is_asked_and_a_checkouts_is_not(
     paths = ModuleType("computer_use.paths")
     paths.__file__ = str(tmp_path / "paths.py")
     setattr(paths, "LINUX_RUNTIME", Path("linux/runtime"))
-    setattr(paths, "linux_python", lambda: sys.executable)
     monkeypatch.setitem(sys.modules, "computer_use.paths", paths)
+    monkeypatch.delenv("COMPUTER_USE_PYTHON", raising=False)
+    monkeypatch.setattr(doctor, "SYSTEM_PYTHON", sys.executable)
     driver = tmp_path / "_resources" / "linux" / "runtime"
     driver.mkdir(parents=True)
     if guard is not None:
         (driver / "openskydive_python.py").write_text(guard, encoding="utf-8")
     assert doctor.installed_driver_refusal() == refusal
+    # Another Python named for the driver is the one asked.
+    monkeypatch.setenv("COMPUTER_USE_PYTHON", str(tmp_path / "another"))
+    assert ("another" in (doctor.installed_driver_refusal() or "")) == (guard is not None)
+
+
+def test_a_python_that_does_not_answer_is_named_without_the_code_it_was_given(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "openskydive_python.py").write_text("import time; time.sleep(30)", encoding="utf-8")
+    monkeypatch.setattr(doctor, "CHECK_DRIVER_TIMEOUT", 0.5)
+    assert doctor.driver_refusal(sys.executable, tmp_path) == f"{sys.executable} did not answer within 0.5 s"
 
 
 def test_a_system_without_that_python_says_so(tmp_path: Path) -> None:

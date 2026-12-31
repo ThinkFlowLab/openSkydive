@@ -38,6 +38,7 @@ is missing to the runtime that came with the app, not to a checkout's `bridge/.v
 | --- | --- | --- |
 | macOS 26.2 or later, Apple silicon (the DMG) | inside the app, with the MLX backend | only [step 2](#2-download-the-files-about-45-gb-at-the-pinned-revision) |
 | Windows (`build-exe.ps1`'s installer, installed for the current user) | `%LOCALAPPDATA%\openSkydive\bridge\runtime\python.exe` | PyTorch as below, then step 2 |
+| Linux archive | `<folder>/openSkydive/lib/openSkydive/bridge/runtime/bin/python3` | as for the `.deb`, with this path and without `sudo` (not tried) |
 | Linux (`build-linux.sh`'s `.deb`) | `/usr/lib/openSkydive/bridge/runtime/bin/python3` | PyTorch as below (installed and found without a GPU; not run with an NVIDIA card), then step 2 |
 
 **Windows, with an NVIDIA card.** In PowerShell, with [uv](https://docs.astral.sh/uv/) installed:

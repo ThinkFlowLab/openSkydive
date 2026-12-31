@@ -44,7 +44,7 @@ What differs on Linux:
 
 ## The .deb package
 
-The `.deb` needs a system whose python3 is 3.11 to 3.15, such as Ubuntu 24.04 or 26.04 or Debian 12 or
+The `.deb` needs a system whose python3 is 3.11 to 3.15 (3.14 for 0.4.0), such as Ubuntu 24.04 or 26.04 or Debian 12 or
 13. Install it with `sudo apt install ./openSkydive-Linux.deb`. On Ubuntu 22.04, whose python3 is 3.10, apt refuses
 it with `Depends: python3 (>= 3.11) but 3.10… is to be installed`: the agent's driver runs on the system python3 and
 needs 3.11 or newer, so install openSkydive on Ubuntu 24.04 or newer. What the package depends on, and how to
@@ -56,7 +56,8 @@ For Fedora, Arch, openSUSE and others without apt, releases after 0.4.0 have an 
 the same files as the `.deb`. It needs x86_64, glibc 2.35 or newer, a python3 from 3.11 to 3.15 and an X11 session. GNOME
 since Fedora 43 and Plasma since 6.8 have no X11 session. Pick another desktop there, such as Xfce.
 
-First install the packages that apt would bring along. On Fedora:
+First install the packages that openSkydive needs. On Debian and Ubuntu the `.deb` brings them along, and a checkout needs
+those in `scripts/linux-packages.txt`. On Fedora:
 
 ```bash
 sudo dnf install webkit2gtk4.1 gtk3 libayatana-appindicator-gtk3 python3-gobject at-spi2-core libXScrnSaver libXi libXext libXcomposite libXdamage libxkbcommon curl xdg-utils
@@ -88,4 +89,5 @@ you use the computer.
 
 Start at login and the entries for other agents name the program's full path, so set them again when you move the folder.
 To update, quit openSkydive, delete the folder and unpack the new archive in the same place. Your settings and keys are
-stored elsewhere and stay. To uninstall, turn off Start at login and delete the folder.
+stored elsewhere and stay. What you added to the app's own Python, such as the [local model](local-model.md), goes with the
+folder: add it again. To uninstall, turn off Start at login and delete the folder.

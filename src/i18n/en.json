@@ -997,7 +997,7 @@
         "fixInstalled": "Reinstall openSkydive from the latest release."
       },
       "packages": {
-        "fix": "Install the packages that {guide} lists for your distribution, then start openSkydive again."
+        "fix": "Set up the Python version and the packages that {guide} lists, then start openSkydive again."
       },
       "reply": {
         "demo": "Model reply: not tried; Demo runs no model",

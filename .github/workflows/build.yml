@@ -97,7 +97,7 @@ jobs:
 
   # The .deb installed with apt as a user does (its dependencies resolved), checked from the installed paths and
   # removed (scripts/check-linux-install.sh). Not a step of the build above: the .deb asks for a system python3 the
-  # agent's driver is staged for (3.11 to 3.14), which the ubuntu-22.04 it is built on does not have. x86_64 only.
+  # agent's driver is staged for (3.11 to 3.15), which the ubuntu-22.04 it is built on does not have. x86_64 only.
   linux-deb-install:
     needs: build
     if: ${{ !cancelled() }}

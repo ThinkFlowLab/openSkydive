@@ -31,8 +31,8 @@ from openskydive_bridge.redact import Redactor, scrub_tree
 Importer = Callable[[str], ModuleType]
 Sender = Callable[[Request, float], bytes]
 
-# On X11 the first says when the desktop was last used, and the other two tell your input from the agent's. Without them
-# hands_off.py pauses for nothing or misses your keys, and only a log says so.
+# On X11 the first says when the desktop was last used, and the other two tell your input from the agent's. Without one
+# of them hands_off.py misses some of what you do, and only a log says so.
 PAUSE_LIBRARIES = ("libXss.so.1", "libXi.so.6", "libXext.so.6")
 # The installers' driver folder has the guard of scripts/linux_driver_pythons.py; a checkout's has not.
 DRIVER_GUARD = "openskydive_python"
@@ -43,6 +43,8 @@ from computer_use_linux.runtime.resources import check_installation
 check_installation(6, installed=True)
 """
 CHECK_DRIVER_TIMEOUT = 20.0
+# computer-use runs the driver on this one, and on the bundled Python, which cannot load it, where this one is too old.
+SYSTEM_PYTHON = "/usr/bin/python3"
 
 # Loaded first and configured as real_agent.send_openjiuwen_logs_to_root does: otherwise the modules below
 # make openJiuwen write ./logs files.
@@ -117,7 +119,9 @@ def driver_refusal(python: str, driver: Path) -> str | None:
     try:
         done = subprocess.run([python, "-I", "-c", CHECK_DRIVER, str(driver)], stdin=subprocess.DEVNULL,
                               capture_output=True, encoding="utf-8", errors="replace", timeout=CHECK_DRIVER_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except subprocess.TimeoutExpired:
+        return f"{python} did not answer within {CHECK_DRIVER_TIMEOUT:g} s"
+    except OSError as error:
         return str(error)
     said = done.stderr.strip().splitlines()
     return None if done.returncode == 0 else said[-1] if said else f"exit code {done.returncode}"
@@ -130,22 +134,31 @@ def installed_driver_refusal() -> str | None:
     except ImportError:
         return None
     driver = Path(paths.__file__).parent / "_resources" / paths.LINUX_RUNTIME
-    return driver_refusal(paths.linux_python(), driver) if (driver / f"{DRIVER_GUARD}.py").is_file() else None
+    if not (driver / f"{DRIVER_GUARD}.py").is_file():
+        return None
+    return driver_refusal(os.environ.get("COMPUTER_USE_PYTHON") or SYSTEM_PYTHON, driver)
 
 
 def packages_problem(system: str, load_library: Callable[[str], object], refusal: Callable[[], str | None]) -> str | None:
     """What the driver or pausing for the person needs and this Linux lacks, in words, or None."""
     if system != "linux":
         return None
-    if (why := refusal()) is not None:
-        return Message("setup.helperUnusable", why=why)
+    problems = [] if (why := refusal()) is None else [Message("setup.helperUnusable", why=why)]
     missing = []
     for name in PAUSE_LIBRARIES:
         try:
             load_library(name)
         except OSError:
             missing.append(name)
-    return Message("setup.cannotPause", names=", ".join(missing)) if missing else None
+    if missing:
+        problems.append(Message("setup.mayNotPause", names=", ".join(missing)))
+    match problems:
+        case [first, second]:
+            return Message("local.both", first=first, second=second)
+        case [only]:
+            return only
+        case _:
+            return None
 
 
 def runtime_problem(load: Importer) -> str | None:

@@ -64,7 +64,9 @@ step "The installed app's setup check reaches the bridge ($app --doctor; no mode
 report="$("$app" --doctor 2>&1)" || true
 echo "$report"
 grep -q "Agent runtime: ready" <<<"$report" || { echo "the app's setup check did not find the runtime ready" >&2; exit 1; }
-if grep -E "cannot pause|helper is not usable" <<<"$report"; then echo "a package that the agent needs is missing" >&2; exit 1; fi
+checks="$("$app" --doctor --json 2>/dev/null)" || true
+grep -q '"agent_runtime"' <<<"$checks" || { echo "the setup check printed no JSON" >&2; exit 1; }
+if grep -q '"linux_packages"' <<<"$checks"; then echo "something that the agent needs of this system is missing" >&2; exit 1; fi
 
 step "The installed app starts and keeps running for 15 s"
 log="$(mktemp)"
