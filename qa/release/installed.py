@@ -130,8 +130,10 @@ async def stop(remote: RemoteControl, page: StopPage) -> None:
         while (await remote.task_status())["phase"] != "stopped":
             await asyncio.sleep(.05)
     await observed_until(page, (time.time() + QUIET) * 1000)
-    if page.last_input >= sent or (await remote.task_status())["phase"] != "stopped":
-        raise RuntimeError("Late form input or task restart after double Escape")
+    phase = (await remote.task_status())["phase"]
+    if page.last_input >= sent or phase != "stopped":
+        raise RuntimeError(f"After double Escape: last form input {page.last_input - sent:+d} ms after it, task {phase}, "
+                           f"{len(page.ops)} changes: {page.ops[-8:]}")
     print(f"Double Escape stopped the task. No form input followed for {QUIET} seconds.")
 
 

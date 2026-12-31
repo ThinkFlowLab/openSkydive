@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -79,7 +80,8 @@ async def test_only_inputs_from_second_escape_on_fail(offset: int, late: bool) -
 
     with patch.object(installed, "escape_pair", side_effect=send), patch.object(installed, "QUIET", 0):
         if late:
-            with pytest.raises(RuntimeError, match="input"):
+            said = f"last form input {offset:+d} ms after it, task stopped, 2 changes: [{{}}, {{'op': 'name'}}]"
+            with pytest.raises(RuntimeError, match=re.escape(said)):
                 await installed.stop(remote, page)
         else:
             await installed.stop(remote, page)
