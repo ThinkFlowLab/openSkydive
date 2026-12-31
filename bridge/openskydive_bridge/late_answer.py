@@ -9,6 +9,7 @@ from collections.abc import Iterator, Mapping, Sequence
 
 from .pixels import Unreadable, compare, decode
 from .tree_lines import elements_on
+from .window_frames import RULERS
 
 # When a window that shows no answer yet is read again: seconds after the click, at the earliest.
 READ_AGAIN_AT = (1.5, 3.0)
@@ -25,7 +26,8 @@ def changed_part(before: str, after: str) -> float:
     if before == after:
         return 0.0
     try:
-        change = compare(decode(base64.b64decode(before)), new := decode(base64.b64decode(after)))
+        old, new = decode(base64.b64decode(before)), decode(base64.b64decode(after))
+        change = compare(old, new)
     except Unreadable:
         return 1.0
     if not change.comparable:
@@ -33,6 +35,11 @@ def changed_part(before: str, after: str) -> float:
     if not change.changed or change.bbox is None:
         return 0.0
     left, top, right, bottom = change.bbox
+    # Windows can recolour just the one-pixel focus border inside the driver's rulers.
+    if (change.bbox == (0, 0, new.width - RULERS[0], new.height - RULERS[1])
+            and change.pixels == 2 * (right + bottom) - 4
+            and not compare(old, new, (1, 1, right - 1, bottom - 1)).pixels):
+        return 0.0
     return (right - left) * (bottom - top) / (new.width * new.height)
 
 

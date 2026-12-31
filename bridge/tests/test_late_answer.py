@@ -62,3 +62,9 @@ def test_each_look_that_is_new_is_shown_once_and_the_last_one_when_none_is(taken
     (window((50, 30, 90, 50)), 0.04), (window((0, 0, 10, 10), (190, 90, 200, 100)), 1.0), (window(size=(200, 101)), 1.0), ("AAAA", 1.0)])
 def test_how_much_of_a_picture_changed(after, part):
     assert changed_part(window(), after) == pytest.approx(part)
+
+
+def test_a_windows_focus_border_alone_is_not_an_answer():
+    border = ((0, 0, 136, 1), (0, 61, 136, 62), (0, 1, 1, 61), (135, 1, 136, 61))
+    assert changed_part(window(), window(*border)) == 0
+    assert changed_part(window(), window(*border, (20, 20, 40, 35))) > 0
