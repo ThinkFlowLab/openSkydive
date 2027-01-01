@@ -1176,6 +1176,7 @@ describe("a key that the provider refused", () => {
     ["a Mac that has given no permission yet", [computer("accessibility_permission", "missing"), computer("screen_recording_permission", "missing")]],
     ["a Mac whose permissions cannot be read", [computer("permissions", "warn")]],
     ["a Linux session that the agent cannot use", [computer("desktop_session", "missing")]],
+    ["a Linux computer that lacks a package", [computer("linux_packages", "missing")]],
   ])("is said at its field on %s", async (_, about) => {
     await connect(...about, answer("failed.keyRefused"));
     expect([said(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], true]);

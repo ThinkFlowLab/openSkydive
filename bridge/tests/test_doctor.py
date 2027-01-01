@@ -412,6 +412,14 @@ def test_the_probe_prints_one_json_line_without_the_key(capsys: pytest.CaptureFi
     assert "sk-secret" not in line
 
 
+def test_the_setup_check_prints_what_the_linux_packages_lack(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["doctor"])
+    monkeypatch.setattr(doctor, "probe", lambda ping, env, load, send: Probe(None, None, None))
+    monkeypatch.setattr(doctor, "packages_problem", lambda system, load, refusal: "libXss.so.1 not found")
+    doctor.main()
+    assert json.loads(capsys.readouterr().out)["packages"] == "libXss.so.1 not found"
+
+
 def libraries(*absent: str) -> Callable[[str], object]:
     def load(name: str) -> object:
         if name in absent:
