@@ -46,6 +46,7 @@ from typing import Literal, Protocol
 import run_profile
 from openskydive_bridge import live_brain, live_gemini, model_config
 from openskydive_bridge.agent_choice import BRAIN_VARIABLE
+from openskydive_bridge.foreground import WindowsShow
 from openskydive_bridge.gate import risky_words
 from openskydive_bridge.redact import Redactor, scrub_tree
 from openskydive_bridge.run_log import VARIABLE as RUN_LOGS
@@ -445,20 +446,13 @@ def window_to_front(window: int, pid: int) -> bool:
     """Windows can refuse a focus request or recycle a handle between turns."""
     if sys.platform != "win32" or type(window) is not int or type(pid) is not int or min(window, pid) <= 0:
         return False
-    user32 = ctypes.windll.user32
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    handle = wintypes.HWND(window)
 
     def owned() -> bool:
         owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(handle, ctypes.byref(owner))
+        ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
         return owner.value == pid
 
-    if not owned():
-        return False
-    if user32.GetForegroundWindow() != window:
-        user32.SetForegroundWindow(handle)
-    return user32.GetForegroundWindow() == window and owned()
+    return WindowsShow().bring(window, owned) and owned()
 
 
 def numbered(command: Sequence[str], bridge: int) -> list[str]:

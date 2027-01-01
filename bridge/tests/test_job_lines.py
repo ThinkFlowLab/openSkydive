@@ -18,6 +18,8 @@ sys.path.insert(0, str(LIVE))
 import job_lines  # noqa: E402
 from job_lines import Goal, Setup, Turns, budget, end_line, goal_in, question_kind  # noqa: E402
 
+from openskydive_bridge.foreground import WindowsShow  # noqa: E402
+
 SCRIPTED = Path(__file__).with_name("scripted_bridge.py")
 DESK_PLAN = {"title": "Desk Plan", "pid": 4711, "hwnd": 132456}
 
@@ -570,27 +572,67 @@ def test_on_windows_the_whole_process_tree_ends_and_says_nothing_to_the_test(sil
     assert ran == [((["taskkill", "/F", "/T", "/PID", str(silent._process.pid)],), {"capture_output": True})]
 
 
-def test_only_windows_brings_a_window_forward(monkeypatch):
-    front = [0]
+class Screen:
+    """Windows that refuses SetForegroundWindow to a program that has been running, and grants it to one that just started."""
 
-    def foreground():
-        return front[0]
+    def __init__(self, front: int, owners: dict[int, int]) -> None:
+        self.front, self.owners, self.asked = front, owners, []
+        self.GetForegroundWindow = lambda: self.front  # a function, as in ctypes, takes a restype
 
-    def owner(window, pid):
-        pid._obj.value = 42
+    def GetWindowThreadProcessId(self, window, pid) -> int:
+        pid._obj.value = self.owners.get(getattr(window, "value", window), 0)
+        return 1
 
-    user32 = SimpleNamespace(SetForegroundWindow=lambda window: front.__setitem__(0, window.value),
-                             GetForegroundWindow=foreground, GetWindowThreadProcessId=owner)
-    monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=user32), raising=False)
+    def IsIconic(self, window: int) -> bool:
+        return False
+
+    def SetForegroundWindow(self, window) -> int:
+        return 0
+
+    def new_process(self, target: int, front: int, wanted) -> bool:
+        self.asked.append((target, front))
+        self.front = target
+        return True
+
+
+@pytest.fixture
+def screen(monkeypatch):
+    made = Screen(5, {5: 1, 7: 42})
+    monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=made), raising=False)
+    monkeypatch.setattr(job_lines, "WindowsShow", lambda: WindowsShow(made, SimpleNamespace(), list, made.new_process))
+    monkeypatch.setattr(job_lines.sys, "platform", "win32")
+    return made
+
+
+def test_a_window_comes_forward_although_windows_refuses_a_running_program(screen):
+    assert job_lines.window_to_front(7, 42) is True
+    assert screen.asked == [(7, 5)]
+    assert job_lines.window_to_front(7, 42) is True
+    assert screen.asked == [(7, 5)]  # it is in front already
+
+
+def test_only_the_named_process_gets_its_window_brought_forward(screen):
+    assert job_lines.window_to_front(7, 99) is False
+    assert job_lines.window_to_front(8, 42) is False
+    assert (screen.front, screen.asked) == (5, [])
+
+
+def test_a_window_that_stays_behind_or_changes_its_owner_is_not_confirmed(screen, monkeypatch):
+    monkeypatch.setattr(screen, "new_process", lambda *args: True)
+    assert job_lines.window_to_front(7, 42) is False
+
+    def recycled(*args):
+        screen.front, screen.owners[7] = 7, 99
+        return True
+
+    monkeypatch.setattr(screen, "new_process", recycled)
+    assert job_lines.window_to_front(7, 42) is False
+
+
+def test_only_windows_brings_a_window_forward(screen, monkeypatch):
     monkeypatch.setattr(job_lines.sys, "platform", "linux")
     assert job_lines.window_to_front(7, 42) is False
-    monkeypatch.setattr(job_lines.sys, "platform", "win32")
-    assert not job_lines.window_to_front(7, 99)
-    assert front == [0]
-    assert job_lines.window_to_front(7, 42) is True
-    user32.SetForegroundWindow = lambda window: True
-    assert not job_lines.window_to_front(8, 42)
-    assert job_lines.window_to_front(7, 42)
+    assert screen.asked == []
 
 
 @pytest.mark.parametrize("argv", [["--agent", "one"], ["--out", "x"]])
