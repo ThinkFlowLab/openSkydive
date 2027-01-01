@@ -56,8 +56,8 @@ _RISKY = re.compile(
 # log in; "đăng xuất", log out), "đăng ký" alone (also register / sign up), "chuyển" alone (also convert / switch),
 # "đặt" alone (also "cài đặt", settings; "đặt tên", rename), "bỏ" alone (also "bỏ qua", skip), "xuất" alone (also
 # export) and "trống" alone (empty, an adjective: "thư mục trống") are not here; the risky phrases ask below.
-# Past/status "đã gửi"/"đã xóa"/"đã mua"/"đã thanh toán", agent nouns "người gửi"/"người mua" and
-# "lịch sử thanh toán"/"phương thức thanh toán" do not ask either.
+# Past/status "đã gửi"/"đã xóa"/"đã mua"/"đã thanh toán", agent nouns "người gửi"/"người mua", and
+# "lịch sử thanh toán"/"phương thức thanh toán"/"đơn đặt hàng"/"nhà xuất bản" do not ask either.
 _RISKY_ELSEWHERE = re.compile(
     r"\b(?:env[ií](?:ar|a|e|o|as|ad|en)|mand(?:ar|a|e)|pag(?:ar|a|ue|o)|elimin(?:ar|a|e)|borr(?:ar|a|e)"
     r"|compr(?:ar|a|e)|transferir|transfiere|public(?:ar|a|ue)"
@@ -136,8 +136,10 @@ _CHECKOUT = re.compile(
     r"|(?:buat|membuat)\s+(?:pesanan|publikasi)|pesan\s+sekarang|batalkan\s+langganan"
     r"|berhenti\s+berlangganan|ajukan\s+(?:permohonan|aplikasi|klaim)|copot\s+pemasangan"
     r"|(?:lakukan|selesaikan)\s+pembayaran|mulai\s+publikasi"
-    r"|(?<!đã\s)(?<!lịch sử\s)(?<!phương thức\s)thanh\s+toán|trả\s+tiền|đặt\s+(?:hàng|mua)"
-    r"|chuyển\s+(?:khoản|tiền)|xuất\s+bản|đăng\s+bài|công\s+bố|gỡ\s+(?:cài\s+đặt|bỏ)"
+    r"|(?<!đã\s)(?<!lịch sử\s)(?<!phương thức\s)thanh\s+toán"
+    r"|(?:tiến\s+hành|tiếp\s+tục|hoàn\s+tất)\s+thanh\s+toán|hoàn\s+tất\s+đơn\s+hàng"
+    r"|trả\s+tiền|(?<!đơn\s)đặt\s+(?:hàng|mua)"
+    r"|chuyển\s+(?:khoản|tiền)|(?<!nhà\s)xuất\s+bản|đăng\s+bài|công\s+bố|gỡ\s+(?:cài\s+đặt|bỏ)"
     r"|dọn\s+sạch|làm\s+trống|(?:loại|vứt)\s+bỏ|h(?:ủy|uỷ)\s+đăng\s+ký"
     r"|đăng\s+ký\s+(?:gói|thành\s+viên|kênh))\b",
     re.IGNORECASE,
@@ -163,7 +165,8 @@ _CHECKOUT_STARTS = frozenset((
     "anulować", "zrezygnuj", "zrezygnować", "отменить", "отмени", "отмените",
     "satın", "sipariş", "aboneliği", "abone", "abonelikten", "para", "parayı",
     "buat", "membuat", "pesan", "batalkan", "berhenti", "ajukan", "copot", "lakukan", "selesaikan", "mulai",
-    "thanh", "trả", "đặt", "chuyển", "xuất", "đăng", "công", "gỡ", "dọn", "làm", "loại", "vứt", "hủy", "huỷ", "xác",
+    "thanh", "tiến", "tiếp", "hoàn", "trả", "đặt", "chuyển", "xuất", "đăng", "công", "gỡ", "dọn", "làm",
+    "loại", "vứt", "hủy", "huỷ", "xác",
 ))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
