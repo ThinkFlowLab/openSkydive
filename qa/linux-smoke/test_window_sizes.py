@@ -27,6 +27,7 @@ def desktop(windows: dict[str, tuple[bool, int, int]]) -> Mock:
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window_sizes, "STARTS_S", 0.01)
     monkeypatch.setattr(window_sizes, "SETTLES_S", 0.01)
+    monkeypatch.setattr(window_sizes, "STAYS_S", 0.01)
 
 
 @pytest.mark.parametrize("scale,mascot,alarm", [(1.0, (136, 136), (340, 156)), (1.3, (177, 177), (442, 203))])
@@ -55,15 +56,24 @@ def test_a_window_that_gets_its_size_late_is_waited_for(monkeypatch: pytest.Monk
         assert [ok for ok, _ in window_sizes.check(Mock(), RUNNING, 1.3)] == [True, True]
 
 
+@pytest.mark.parametrize("code", [0, 101])
 @pytest.mark.parametrize("windows", [{}, {MASCOT: (True, 136, 136), ALARM: (True, 340, 156)}])
 def test_an_app_that_ended_is_reported_at_once(
-        windows: dict[str, tuple[bool, int, int]], monkeypatch: pytest.MonkeyPatch) -> None:
+        windows: dict[str, tuple[bool, int, int]], code: int, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window_sizes, "STARTS_S", 60)
     monkeypatch.setattr(window_sizes, "SETTLES_S", 60)
     began = time.monotonic()
-    results = window_sizes.check(desktop(windows), Mock(**{"poll.return_value": 101}), 1.3)
+    results = window_sizes.check(desktop(windows), Mock(**{"poll.return_value": code}), 1.3)
     assert time.monotonic() - began < 5
-    assert results[-1] == (False, "[text scale 1.3] the app is still running (it ended with 101)")
+    assert results[-1] == (False, f"[text scale 1.3] the app is still running (it ended with {code})")
+
+
+def test_an_app_that_ends_after_both_windows_fit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(window_sizes, "STAYS_S", 5)
+    x = desktop({MASCOT: (True, 136, 136), ALARM: (True, 340, 156)})
+    codes = iter([None] * 5)  # four looks while the windows are found, and one after
+    app = Mock(**{"poll.side_effect": lambda: next(codes, 101)})
+    assert [ok for ok, _ in window_sizes.check(x, app, 1.0)] == [True, True, False]
 
 
 @pytest.mark.parametrize("output,code", [("all well", 0), ("thread 'main' panicked at src/app.rs", 1)])
@@ -71,11 +81,15 @@ def test_a_panic_in_the_output_of_an_app_that_goes_on_fails(
         tmp_path: Path, output: str, code: int, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(sys, "argv", ["window_sizes", "--app", "demo", "--out", str(tmp_path)])
-    for scale in ("1.0", "1.3"):
-        (tmp_path / scale).mkdir()
-        (tmp_path / scale / "start-0.log").write_text(output if scale == "1.3" else "")
+
+    def last_words() -> None:
+        for folder in tmp_path.iterdir():
+            (folder / "start-0.log").write_text(output if folder.name == "1.3" else "")
+
     with patch.object(window_sizes, "require_test_display"), patch.object(window_sizes.ring, "X"), \
-            patch.object(window_sizes, "Desk"), patch.object(window_sizes, "check", return_value=[(True, "fits")]):
+            patch.object(window_sizes, "Desk") as desk, \
+            patch.object(window_sizes, "check", return_value=[(True, "fits")]):
+        desk.return_value.kill.side_effect = last_words
         assert window_sizes.main() == code
     assert f"app output: {tmp_path}" in capsys.readouterr().out
 

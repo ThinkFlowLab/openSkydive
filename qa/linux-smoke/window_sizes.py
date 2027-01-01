@@ -17,7 +17,7 @@ from pathlib import Path
 
 from isolated_x11 import require_test_display
 from openskydive_bridge.timer_file import Entry, Schedule
-from second_start import Desk, STARTS_S, new_home, wait_for
+from second_start import Desk, STARTS_S, STAYS_S, new_home, wait_for
 from smoke import TEXT_SCALES, ring, scaled
 
 # Title, and the page's width and height in CSS pixels: MASCOT_PX in app.rs, and alarm_window.rs with one reminder.
@@ -46,6 +46,7 @@ def check(x: ring.X, app: subprocess.Popen[bytes], text_scale: float) -> list[tu
         wait_for(lambda: ended() or size_of(x, title) == want, SETTLES_S)
         got = size_of(x, title)
         results.append((got == want, f"[text scale {text_scale}] {title}: {got} (want {want})"))
+    wait_for(ended, STAYS_S)
     code = app.poll()
     how = "" if code is None else f" (it ended with {code})"
     results.append((code is None, f"[text scale {text_scale}] the app is still running{how}"))
