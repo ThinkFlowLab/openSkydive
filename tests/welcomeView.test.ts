@@ -1175,11 +1175,18 @@ describe("a key that the provider refused", () => {
   it.each([
     ["a Mac that has given no permission yet", [computer("accessibility_permission", "missing"), computer("screen_recording_permission", "missing")]],
     ["a Mac whose permissions cannot be read", [computer("permissions", "warn")]],
-    ["a Linux session that the agent cannot use", [computer("desktop_session", "missing")]],
-    ["a Linux computer that lacks a package", [computer("linux_packages", "missing")]],
   ])("is said at its field on %s", async (_, about) => {
     await connect(...about, answer("failed.keyRefused"));
     expect([said(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
+  });
+
+  it.each(["desktop_session", "linux_packages"])("is said at its field, with what else this computer lacks in the box: %s", async (name) => {
+    await connect(computer(name, "missing"), computer("accessibility_permission", "missing"), answer("failed.keyRefused"));
+    expect([said(), document.activeElement === key()]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
+    expect([box().hidden, [...box().querySelectorAll("p:not([hidden])")].map((each) => each.textContent)]).toEqual([false, [name]]);
+    rows = [answer("failed.noCredits")];
+    await click("Try again");
+    expect([said(), box().textContent?.includes("Connection check failed"), box().querySelector("[data-part=verify-status]")?.hasAttribute("hidden")]).toEqual([[], true, false]);
   });
 
   it.each([
