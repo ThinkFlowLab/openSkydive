@@ -985,3 +985,18 @@ def test_done_is_taken_when_the_step_was_not_run_because_it_was_done_already(sai
     history += result(ask(b, history).calls[0]["id"], "Window 1\nTree: full\n7 check box Agree", png(100, 100))
     history += result(ask(b, history).calls[0]["id"], said)
     assert ask(b, history).text == "Done"
+
+
+@pytest.mark.parametrize("state, aim, expected", [
+    ("expanded", {"at": [760, 20]}, {"at": [760, 20]}),
+    ("expanded", {"element": 43}, {"element": 43}),
+    ("expanded", {"element": 44}, {"element": 44}),
+    ("collapsed", {"at": [760, 20]}, {"element": 34}),  # its items are not listed yet: this opens them
+])
+def test_a_title_that_goes_on_after_an_open_menus_name_is_about_an_item_in_it(state, aim, expected):
+    from openskydive_bridge.live_brain import _as_titled
+
+    tree = f"2 menu item (focusable, expanded) File\n\t34 menu item (focusable, {state}) Export as\n"
+    tree += "\t\t43 menu item (focusable) PDF\n\t\t44 menu item (focusable) Web page" if state == "expanded" else ""
+    assert _as_titled({"title": "Export as PDF", **aim}, tree) == {"title": "Export as PDF", **expected}
+    assert _as_titled({"title": "Open Export as", "at": [1, 1]}, tree)["element"] == 34

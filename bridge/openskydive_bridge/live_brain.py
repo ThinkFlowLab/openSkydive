@@ -1497,6 +1497,7 @@ _FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )
 _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
+_OPEN_MENU = r"(?:^|\|)[+~\t ]*{} menu item \([^)\n]*\bexpanded\b"
 _TAB_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\([ *]\) )?tab (?:item (?=\())?(?:\([^)\n]*\) )*\"?([^,|(\n\"]+?)(?= - Memory usage - |[,|(\n\"]|$)", re.M)
 _TICKED = re.compile(r"^\[[^\]]*\] ")
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
@@ -1521,7 +1522,12 @@ def _named_control(title: str, tree: str) -> tuple[str, str] | None:
     if not found:
         return None
     longest = max(found, key=len)
-    return (next(iter(found[longest])), longest) if len(found[longest]) == 1 else None
+    if len(found[longest]) != 1:
+        return None
+    number = next(iter(found[longest]))
+    if longest not in starts and re.search(_OPEN_MENU.format(number), tree, re.M):
+        return None  # "Export as PDF" with "Export as" open: an item in that menu
+    return number, longest
 
 
 def _named_tab(title: str, tree: str) -> str | None:
