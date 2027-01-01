@@ -1,4 +1,5 @@
 import asyncio
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -123,14 +124,34 @@ def test_a_title_without_such_a_character_keeps_its_first_word_whatever_it_is():
     "Anuluj subskrypcję", "Anulować subskrypcję", "Отмени подписку", "Отменить подписку", "Отмените подписку",
     "Скасуй підписку", "Скасуйте підписку", "Скасувати підписку", "İptal et", "iptal et",
     "Batalkan langganan", "Membatalkan langganan", "Avbryt prenumerationen", "Avbryta prenumerationen", "रद्द करें",
+    "Skips the intro", "Declines the offer", "Rejects the offer", "Refuses the call", "Denies the request",
+    "Dismisses the alert", "Aborts the upload", "Stops the recording", "Lehne das Angebot ab",
+    "Отмена подписки", "Скасування підписки", "Batal",
+    # "not" and "no" before what is not done
+    "Don't save the changes", "Don’t save the changes", "Dont save", "Do not save", "Not now", "No, keep it", "Never save",
+    "Não salvar", "Ne pas enregistrer", "Nicht speichern", "Non salvare", "Niet opslaan", "Nie zapisuj", "Не сохранять",
+    "Jangan simpan", "Tidak menyimpan", "Inte spara",
+    # declining and skipping
+    "Rechazar la oferta", "Rechaza la oferta", "Rechace la oferta", "Omitir la introducción", "Omite la introducción",
+    "Recusar a oferta", "Recusa a oferta", "Recuse a oferta", "Rejeitar a oferta", "Rejeita a oferta", "Rejeite a oferta",
+    "Refuser l'offre", "Refuse l'offre", "Refusez l'offre", "Rejeter l'offre", "Rejette l'offre", "Rejetez l'offre",
+    "Ablehnen", "Überspringen", "Rifiuta l'offerta", "Rifiutare l'offerta", "Salta l'introduzione", "Saltare l'introduzione",
+    "Weiger het aanbod", "Weigeren", "Odrzuć ofertę", "Odrzucić ofertę", "Pomiń wstęp", "Pominąć wstęp",
+    "Отклонить заявку", "Отклони заявку", "Отклоните заявку", "Пропустить шаг", "Пропусти шаг", "Пропустите шаг",
+    "Відхилити заявку", "Відхили заявку", "Відхиліть заявку", "Пропустити крок", "Пропустіть крок",
+    "Reddet", "Atla", "Tolak tawaran", "Menolak tawaran", "Lewati langkah ini",
+    "Avböj erbjudandet", "Avböja erbjudandet", "Avvisa erbjudandet", "Neka", "Hoppa över introt", "अस्वीकार करें",
+    # the accents as characters of their own
+    unicodedata.normalize("NFD", "Anulować subskrypcję"), unicodedata.normalize("NFD", "Скасуй підписку"),
 ])
-def test_a_verb_that_reads_as_no_does_not_name_the_button_that_says_yes(title):
+def test_a_word_that_reads_as_no_does_not_name_the_button_that_says_yes(title):
     assert allow_label(title) == "Allow" and allow_label(title).code == "allow.allow"
     assert question_for(title) == f"{title.rstrip('.')}?"
 
 
 @pytest.mark.parametrize(("title", "label"), [
     ("Discard the draft", "Discard"), ("End the call", "End"), ("Close the window", "Close"), ("Avsluta appen", "Avsluta"),
+    ("Note the number", "Note"), ("Notera numret", "Notera"), ("Download it", "Download"),
     ("Cancellation page: open it", "Cancellation"), ("Stopwatch: start it", "Stopwatch:"), ("Skipper, call them", "Skipper,"),
 ])
 def test_another_verb_or_a_longer_word_still_names_the_button(title, label):
