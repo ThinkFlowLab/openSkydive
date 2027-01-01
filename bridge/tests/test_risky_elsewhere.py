@@ -9,6 +9,7 @@ where noted, as its source writes them (review 6).
 
 import gc
 import time
+import unicodedata
 
 import pytest
 
@@ -356,6 +357,30 @@ def test_a_swedish_button_s_label_asks_with_a_title_that_names_nothing():
 
 
 @pytest.mark.parametrize("label", [
+    "Avbryt prenumeration", "Avbryt prenumerationen", "AVBRYT PRENUMERATION", "Avbryta prenumerationen",
+    "Säg upp prenumeration", "Säg upp prenumerationen", "Säga upp abonnemanget", "Säg upp medlemskapet",
+    "Avsluta abonnemang", "Avsluta abonnemanget", "Avbryt medlemskap", "Ja, avbryt prenumerationen",
+    "Avsluta min prenumeration", "Säg upp mitt abonnemang", "Avbryt ditt medlemskap",
+    "Avsluta din prenumeration", "Avsluta denna prenumeration", "Säg upp detta abonnemang",
+    "Avprenumerera", "AVPRENUMERERA",
+    # the accents as characters of their own, as macOS may write them
+    unicodedata.normalize("NFD", "Säg upp prenumerationen"),
+])
+def test_ending_a_subscription_in_swedish_asks_as_a_button_and_as_a_title(label):
+    assert risky_element(f"button {label}")
+    assert needs_confirmation(label, CLICK_5)
+
+
+@pytest.mark.parametrize("label", [
+    "Avbryt", "Avbryt nedladdningen", "Avsluta", "Avsluta appen", "Säg till mig",
+    "Visa prenumerationen", "Hantera prenumeration", "Mitt medlemskap", "Mina abonnemang",
+])
+def test_cancelling_something_else_in_swedish_does_not_ask(label):
+    assert not risky_element(f"button {label}")
+    assert not needs_confirmation(label, CLICK_5)
+
+
+@pytest.mark.parametrize("label", [
     "Şimdi satın al", "Hemen Satın Al", "ŞİMDİ SATIN AL", "Kitabı Satın Al", "Ön Sipariş Ver", "Şimdi Abone Ol",
     "Bu aboneliği iptal et", "Bu abonelikten çık", "Para aktar", "Hesaba para aktar",
 ])
@@ -599,7 +624,8 @@ def test_the_quick_exit_lets_go_only_labels_the_full_reading_would_not_ask_about
               "VER", "ABONELİĞİ", "İPTAL", "ET", "abonelikten", "çık", "boşalt", "Şimdi", "para", "aktar", "Dışa",
               "Kirim", "Hapus", "buat", "pesanan", "Konfirmasi", "batalkan", "langganan", "pesan", "sekarang",
               "copot", "pemasangan", "uninstal", "lakukan", "pembayaran", "publikasi",
-              "Skicka", "radera", "ta", "bort", "bekräfta", "lösenord", "avsluta", "prenumeration", "överför", "pengar"]
+              "Skicka", "radera", "ta", "bort", "bekräfta", "lösenord", "avsluta", "prenumeration", "överför", "pengar",
+              "Avbryt", "avbryta", "Säg", "säga", "upp", "min", "abonnemang", "medlemskapet"]
     rng = random.Random(11)
     labels = [" ".join(rng.choices(pieces, k=rng.randint(1, 7))) for _ in range(30000)]
     quick = [risky_element(label) for label in labels]
