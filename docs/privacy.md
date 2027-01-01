@@ -104,7 +104,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   password. Before it deletes an item in File Explorer on Windows, it asks the same provider whether you asked to
   delete it and in which folder you say it is, with your words for the task, without the passwords it recognizes in them, and, only when
   your words have it, the item's name. In those words it marks each name of a folder that the item is in, and whether a drive
-  letter is the item's own. The task's own model is told the paths of the items when several fit, without the name of your
+  letter is the item's own. When Windows asks whether to replace a file and your words speak of replacing something, it asks the same
+  provider in the same way whether you mean that file, and where you say it is. The file's name is told only when your words have it. The task's own model is told the paths of the items when several fit, without the name of your
   user folder; up to five names
   close to one that no open folder has; and the name of the item it chose when your words call it by another.
   After you say no to a step, it also asks the same provider about each later step of the task that clicks or types,

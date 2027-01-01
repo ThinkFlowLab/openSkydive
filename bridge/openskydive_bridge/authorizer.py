@@ -53,8 +53,8 @@ from .hands_off import OWN_SLACK, HandsOff, may_drag
 from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker, recovery_dialog
 from .textedit_save import TextEditSave
-from .app_question import LEFT, AppQuestion
-from . import delete_item, delete_worker
+from .app_question import LEFT, REPLACE, AppQuestion
+from . import delete_item, delete_worker, replace_question
 from .ask_first import AskFirst, Step, described
 from .refused import Refused
 from .plan_steps import WINDOW_GONE, app_handle, read_code
@@ -896,10 +896,28 @@ class Authorizer:
         close = self._closing = await self._window_close(code)
         named = always_ask
         reading, command = await self._runs_command(code, named) if repeat is None or begins else (None, None)
+        replaces, told_to, over = (False, False, None) if as_said else await self._may_replace(code, reading)
         if self.holds != looked_at:
             return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        if over is not None and self.refused:  # whatever they said before, and however this step would do it
+            try:
+                refused = await self._unless_held(asyncio.to_thread(self.refused.file, over), READ_APPS_S)
+            except TimeoutError:  # paused or stopped, or the disk gave no answer
+                refused = True
+            if self.holds != looked_at:
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+            if refused:
+                return NOT_RUN["act"]
         untold, command = (command, None) if isinstance(command, str) else (None, command)
-        always_ask = always_ask or _for_good(pressed, reading)
+        if isinstance(replaces, str):
+            if reading is None:  # a click repeated, whose code was judged before
+                return replaces
+            untold = untold or replaces
+        elif replaces:
+            if agreed or not self._gate.safe_mode:  # what was agreed to is to click again, not this
+                return LEFT[REPLACE]
+            always_ask = True
+        always_ask = always_ask or told_to is None or _for_good(pressed, reading)
         numbers = element_numbers(code, names)
         apps = self._apps_of(code, names)
         asks_about = command is not None and not (harmless and _all_told(command, reading))
@@ -987,7 +1005,10 @@ class Authorizer:
             try:
                 # What the task was judged to do tells nothing of a password.
                 # One that the user gave is all that this step types: it deletes and pays nothing.
-                asks = private and self._gate.safe_mode or not (given or as_said) and await self._asks_first(step)
+                # The user's own words asked for just what this one press does, so neither what else the window shows nor whether
+                # it was all read is a reason to ask them again.
+                told_to = told_to and step.alone and not step.withheld and not self._gate.safe_mode and not self.refused
+                asks = private and self._gate.safe_mode or not (given or as_said or told_to) and await self._asks_first(step)
             except TimeoutError:  # paused or stopped meanwhile
                 asks = True
             if asks and self.holds == looked_at:
@@ -1039,7 +1060,7 @@ class Authorizer:
         if asked and not await self._ask(about, command, close, closing, shown, taking_over, keys and not aimed_here, pressed, shortcut):
             if self._confirmations.withdrawals != withdrawn:  # new words took the question back: that is no no
                 return STEERED_NOTE
-            self.refused.add(*(() if private else (title, self._pressed_names(code, *kept))))
+            self.refused.add(*(() if private else (title, self._pressed_names(code, *kept))), over=over)
             return NOT_RUN[self._gate.mode]
         if field is not None and asked_at == self.holds:
             try:
@@ -1372,6 +1393,42 @@ class Authorizer:
                 self._commands.holds_no_console, opened):
             return reading, JUST_OPENED.format(app=opened)
         return reading, command
+
+    async def _may_replace(self, code: str, reading: Reading | None) -> tuple[bool | str, bool | None, str | None]:
+        """Whether this step may answer a system window that asks whether to replace a file, where the user did not say
+        to, or why that cannot be told, for the model; and whether they surely said to, of the very file that it is
+        about (None: a model was to tell, and gave no answer). Then, where it may answer one, the file that would be
+        replaced, "" when that is not sure."""
+        if self._commands is None or self._gate.mode != "act" or self.app_question.answers is None:
+            return False, False, None
+        reading = reading or self._commands.reading(code, self._app_name)
+        if not self._commands.sends(reading):
+            return False, False, None
+        try:
+            windows = await self._unless_held(asyncio.to_thread(self._commands.file_windows), READ_APPS_S)
+        except TimeoutError:  # paused or stopped, which the caller sees, or Windows gave no answer
+            log.warning("Reading whether a window asks to replace a file was let go")
+            return False, False, None
+        if windows is None:
+            return False, False, None
+        may = replace_question.answers(reading, windows, self._commands, self._labels.words)
+        over = replace_question.over(windows) if may is True else None
+        if self.app_question.undecided(REPLACE):
+            return may, False, over
+        # Their words speak of replacing something. Of what, a model tells: "replace Monday with Friday" is about a text.
+        if may is not True or not self.given or self.ask_first is None or self.ask_first.judge is None:
+            return False, False, over
+        question = replace_question.answered(reading, windows, self._commands, self._labels.words)
+        target = replace_question.file_said(question or replace_question.FileQuestion(frozenset(), frozenset(), None), self.given)
+        if (words := delete_item.to_send(target, self.given)) is None:
+            return False, False, over
+        try:
+            answers = await self._unless_held(self.ask_first.about_replace(replace_question.questions_of_words(target, words)))
+        except TimeoutError:  # paused or stopped, which the caller sees
+            return False, False, over
+        if answers is None:
+            return False, None, over
+        return not replace_question.said_so(answers), question is not None and replace_question.said_of_it(target, answers, words), over
 
     def _not_run(self, title: str, reading: Reading, why: str) -> str:
         """``why`` for the model, and the step for the person, should the task end without it."""

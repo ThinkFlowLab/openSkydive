@@ -129,7 +129,7 @@ def described(title: str, code: str, reading: Reading | None, apps: Iterable[str
         not withheld and not kept and reading is not None and only_closes(tree, code))
 
 
-_PRESSES = frozenset({"AXPress", "doDefault"})  # the named actions that are the same as a click
+_PRESSES = frozenset({"AXPress", "doDefault", "Invoke.Invoke"})  # the named actions that are the same as a click, by system
 
 
 def _pressed_once(tree: ast.AST | None, site: Site) -> bool:
@@ -774,6 +774,10 @@ class AskFirst:
     async def about_delete(self, questions: tuple[str, ...]) -> list[str] | None:
         """The answers to what the user asked to delete (delete_item.py). None: there are none, and what depends on them is asked about."""
         return await self._answers(questions, "What the user asked to delete")
+
+    async def about_replace(self, questions: tuple[str, ...]) -> list[str] | None:
+        """The answers to whether the user asked for a file to be replaced (replace_question.py). None: there are none."""
+        return await self._answers(questions, "Whether the user asked to replace a file")
 
     async def _answers(self, questions: tuple[str, ...], what: str) -> list[str] | None:
         if self.judge is None or self.private:

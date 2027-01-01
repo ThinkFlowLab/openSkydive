@@ -157,8 +157,11 @@ Private mode those steps are not sent to your model, and openSkydive asks as in 
 
 When an app itself asks whether to save your changes or replace a file, and you did not say which, the agent is told to
 leave that window to you, in both modes. openSkydive also refuses a press on such a button when it recognizes the
-question on screen. It does not recognize one answered with a key or by a click at a point, and does not check the steps of a task that
-another agent drives.
+question on screen. It does not recognize one answered with a key or by a click at a point, with one exception: when Windows itself asks
+whether to replace a file, as it does when you save under a name that is taken or copy files, openSkydive can know the window by how
+it is built. When it does, it leaves the window to you, or asks you in Safe mode. When
+you asked for that very file to be replaced, by its name, Normal mode does not ask you again. It may not recognize a window that an app draws
+itself or one that is slow to appear, and does not check the steps of a task that another agent drives.
 
 In Normal mode, if a step may have clicked something that was not planned, the task goes on and says so at the end. In
 Safe mode it pauses. In both modes, touching the mouse or keyboard pauses as [Modes](#modes) says, Esc Esc stops, and

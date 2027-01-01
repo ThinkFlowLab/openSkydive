@@ -5,7 +5,9 @@ not be answered for the user: unless their words say which, the step that would 
 in Normal mode, the app's question stays open, and the agent ends by telling the user of it. In Safe mode the user is asked.
 
 It is known by the button as the app shows it now, when its name says what is lost ("Don't save"), or else (Replace,
-Discard, Yes, No) by the question beside it in the same read: a form has such buttons of its own. A button pressed at a point, or by a key, is not known here: the prompt tells the model the same rule (preamble.py).
+Discard, Yes, No) by the question beside it in the same read: a form has such buttons of its own. A button pressed at a point, or by a key, is
+not known here: the prompt tells the model the same rule (preamble.py). Where Windows itself asks whether to replace a file, its window is known
+by how it is built, and every way to answer it counts (replace_question.py).
 """
 
 import ast
@@ -83,6 +85,10 @@ class AppQuestion:
     def heard(self, words: str) -> None:
         """The words of the task, or of a change to it: the newest answer counts."""
         self.answers = {**(self.answers or {}), **said(words)}
+
+    def undecided(self, answer: str) -> bool:
+        """Whether the user's words are known and do not give this answer."""
+        return self.answers is not None and not self.answers.get(answer)
 
     def saw(self, result: object) -> None:
         text = result_text(result)
