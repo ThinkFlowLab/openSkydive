@@ -1,5 +1,6 @@
 """qa/live's adapter for a test that talks in JSON lines (no window, no model): what each side is told."""
 
+import ctypes
 import io
 import json
 import os
@@ -577,7 +578,17 @@ class Screen:
 
     def __init__(self, front: int, owners: dict[int, int]) -> None:
         self.front, self.owners, self.asked = front, owners, []
+        self.clicks: list[tuple[tuple[int, int], int]] = []
+        self.on_top, self.free_from, self.scaling = 7, 700, [-4]
+        self.WindowFromPoint = lambda place: self.on_top
+        self.GetAncestor = lambda window, which: window.value
+        self.GetWindowDpiAwarenessContext = lambda window: -1
+        self.SetThreadDpiAwarenessContext = lambda context: self._scale(ctypes.c_ssize_t(context.value).value)
         self.GetForegroundWindow = lambda: self.front  # a function, as in ctypes, takes a restype
+
+    def _scale(self, context: int) -> int:
+        self.scaling.append(context)
+        return self.scaling[-2]
 
     def GetWindowThreadProcessId(self, window, pid) -> int:
         pid._obj.value = self.owners.get(getattr(window, "value", window), 0)
@@ -585,6 +596,20 @@ class Screen:
 
     def IsIconic(self, window: int) -> bool:
         return False
+
+    def SetCursorPos(self, x: int, y: int) -> None:
+        self.pointer = (x, y)
+
+    def mouse_event(self, flags: int, *rest: int) -> None:
+        self.clicks.append((self.pointer, flags))
+        self.front = self.on_top
+
+    def GetWindowRect(self, window, edge) -> None:
+        edge._obj.left, edge._obj.top, edge._obj.right, edge._obj.bottom = 100, 50, 1100, 650
+
+    def SendMessageTimeoutW(self, window, message: int, wide: int, place, flags: int, within: int, hit) -> None:
+        x = place.value & 0xFFFF
+        hit._obj.value = 2 if x >= self.free_from else 1  # the title bar, or something inside the window
 
     def SetForegroundWindow(self, window) -> int:
         return 0
@@ -599,7 +624,7 @@ class Screen:
 def screen(monkeypatch):
     made = Screen(5, {5: 1, 7: 42})
     monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=made), raising=False)
-    monkeypatch.setattr(job_lines, "WindowsShow", lambda: WindowsShow(made, SimpleNamespace(), list, made.new_process))
+    monkeypatch.setattr(job_lines, "WindowsShow", lambda: WindowsShow(made, SimpleNamespace(), list, lambda *args: made.new_process(*args)))
     monkeypatch.setattr(job_lines.sys, "platform", "win32")
     return made
 
@@ -617,8 +642,27 @@ def test_only_the_named_process_gets_its_window_brought_forward(screen):
     assert (screen.front, screen.asked) == (5, [])
 
 
+def test_a_window_that_windows_keeps_behind_gets_a_click_on_its_title_bar(screen, monkeypatch):
+    monkeypatch.setattr(screen, "new_process", lambda *args: True)
+    assert job_lines.window_to_front(7, 99) is False
+    assert screen.clicks == []
+    assert job_lines.window_to_front(7, 42) is True
+    assert screen.clicks == [((700, 66), 2), ((700, 66), 4)]  # the first spot that is free, pressed and let go
+    assert screen.scaling == [-4, -1, -4]  # measured as the window measures, and set back
+
+
+@pytest.mark.parametrize("covered", [{"on_top": 5}, {"free_from": 5000}])
+def test_a_title_bar_that_is_covered_or_full_is_never_clicked(screen, monkeypatch, covered):
+    monkeypatch.setattr(screen, "new_process", lambda *args: True)
+    for name, value in covered.items():
+        monkeypatch.setattr(screen, name, value)
+    assert job_lines.window_to_front(7, 42) is False
+    assert (screen.clicks, screen.scaling[-1]) == ([], -4)
+
+
 def test_a_window_that_stays_behind_or_changes_its_owner_is_not_confirmed(screen, monkeypatch):
     monkeypatch.setattr(screen, "new_process", lambda *args: True)
+    monkeypatch.setattr(screen, "mouse_event", lambda *args: None)
     assert job_lines.window_to_front(7, 42) is False
 
     def recycled(*args):

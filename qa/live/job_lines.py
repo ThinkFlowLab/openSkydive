@@ -68,6 +68,7 @@ STOP_WAIT = 4.0
 CLOSE_WAIT = 4.0  # the bridge ends itself after 3, and a test may give its assistant 5
 ANSWER_TIME = 1.5  # kept for ending the process and telling the test
 FAILED, MISSING_KEY, SAME_FAULT = 1, 2, 3
+WM_NCHITTEST, HTCAPTION, ROOT, LEFT_DOWN, LEFT_UP = 0x84, 2, 2, 2, 4  # Windows' own numbers
 
 
 class BridgeGone(RuntimeError):
@@ -442,6 +443,33 @@ def _event(line: str) -> dict | None:
     return event if isinstance(event, dict) and event.get("dir") == "event" else None
 
 
+def click_title_bar(window: int) -> bool:
+    """A click is the one way to the front that Windows never refuses. False when no free spot of the title bar is in view."""
+    user32, handle = ctypes.windll.user32, wintypes.HWND(window)
+    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    user32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
+    # On a scaled screen a window answers in its own pixels, which are not always the screen's.
+    before = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(user32.GetWindowDpiAwarenessContext(handle)))
+    try:
+        edge, hit = wintypes.RECT(), ctypes.c_size_t()
+        user32.GetWindowRect(handle, ctypes.byref(edge))
+        for tenth in range(5, 10):
+            x, y = edge.left + (edge.right - edge.left) * tenth // 10, edge.top + 16
+            place = wintypes.LPARAM((y & 0xFFFF) << 16 | x & 0xFFFF)
+            user32.SendMessageTimeoutW(handle, WM_NCHITTEST, 0, place, 2, 500, ctypes.byref(hit))
+            on_top = user32.GetAncestor(wintypes.HWND(user32.WindowFromPoint(wintypes.POINT(x, y))), ROOT)
+            if hit.value == HTCAPTION and on_top == window:
+                user32.SetCursorPos(x, y)
+                user32.mouse_event(LEFT_DOWN, 0, 0, 0, 0)
+                user32.mouse_event(LEFT_UP, 0, 0, 0, 0)
+                return True
+        return False
+    finally:
+        user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
+
+
 def window_to_front(window: int, pid: int) -> bool:
     """Windows can refuse a focus request or recycle a handle between turns."""
     if sys.platform != "win32" or type(window) is not int or type(pid) is not int or min(window, pid) <= 0:
@@ -452,7 +480,13 @@ def window_to_front(window: int, pid: int) -> bool:
         ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
         return owner.value == pid
 
-    return WindowsShow().bring(window, owned) and owned()
+    show = WindowsShow()
+    if not show.bring(window, owned):
+        if not owned():
+            return False
+        if not (click_title_bar(window) and show.bring(window, owned)):
+            return False
+    return owned()
 
 
 def numbered(command: Sequence[str], bridge: int) -> list[str]:
