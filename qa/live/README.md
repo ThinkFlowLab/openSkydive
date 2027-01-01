@@ -279,8 +279,8 @@ A goal that had to be stopped ends the bridge's process too, so that no late inp
 
 `provider_error: true` means that the model's provider ended the goal, for example because it was overloaded. The comparison shows such jobs apart.
 
-Exit codes: 0 the test closed its side, 1 it did so while it was asked something, 2 the model has no key here, 3 the same fault of the set-up
-twice in a row. The offline checks are in `bridge/tests/test_job_lines.py`.
+Exit codes: 0 the test closed its side, 2 the model has no key here, 3 the same fault of the set-up twice in a row, 1 any other failure, for
+example that the test closed its side while it was asked something, or that the practice window could not be brought to the front. The offline checks are in `bridge/tests/test_job_lines.py`.
 
 [`job_compare.py`](job_compare.py) compares two such runs job by job:
 `bridge/.venv/bin/python qa/live/job_compare.py BEFORE_DIR AFTER_DIR`. Each folder needs the

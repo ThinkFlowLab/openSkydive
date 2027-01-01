@@ -682,6 +682,11 @@ def test_an_open_menu_is_read_once_and_below_its_menu_bar():
     assert "Menu for window=0" in read
 
 
+def test_a_menu_in_the_next_read_of_one_result_stays():
+    menu = 'Tree: full\nMenu for window=0: ""\n{0} menu (focusable) Text\n\t{1} menu item (focusable) Copy\n'
+    assert "47 menu item" in live_brain.slim(menu.format(26, 27) + menu.format(46, 47))
+
+
 def test_the_changed_rows_of_a_repeated_menu_are_left_out_too():
     text = OPEN_MENU.format(popup=" 26 menu (focusable) View\n~\t28 menu item (on, focusable) Status bar").replace("Full tree for this scope:\n", "")
     assert "28 menu item" not in live_brain.slim(text) and "24 menu item" in live_brain.slim(text)

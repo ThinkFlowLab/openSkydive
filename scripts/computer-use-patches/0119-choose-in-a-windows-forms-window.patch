@@ -13,7 +13,10 @@ What: in a Windows Forms window of today's .NET a radio button and a row of a dr
      500 ms gives an error that says to read it.
 What stays: a dropdown whose children are all its own, one without a window of its own (a web page, WPF), and the other
   selections. No key goes through the keyboard: the message is for the dropdown's window only.
-Default behaviour changed: yes, as above.
+Default behaviour changed: yes, as above, also outside Windows Forms: for every radio button that has Invoke, and for every
+  dropdown with a window of its own, such as one in a classic Windows dialog.
+Known limit: a program that does something more when Enter reaches its dropdown (a search, for example) does it after a choice.
+  A list that is always open (CBS_SIMPLE) may get Enter at each choice; that was not tried.
 Systems: Windows.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO

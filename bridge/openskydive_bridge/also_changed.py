@@ -1,24 +1,31 @@
 """What a step also changed, in words for the model: other fields than the one it filled in, and a menu that closed.
 
-A form can put other fields back when one is chosen (another course: the day, the number of seats and the lunch return to
-the standard). The list of changes has that, and the model saved without reading it. Read from the driver's Windows trees;
-a tree with other words for a field's state gives no note."""
+Read from the driver's Windows trees; a tree with other words for a field's state gives no note."""
 
 import re
 from collections.abc import Callable, Iterable, Mapping
+
+from .element_labels import tree_labels
 
 _FIELD = re.compile(r"(?P<role>checkbox|radio button|combo box|edit|slider|spin button)(?: \((?P<states>[^()\n]*)\))? (?P<rest>.*)", re.S)
 _VALUE = re.compile(r', Value: ("(?:[^"\\]|\\.)*"|[^,\n]*)')
 _ROW = re.compile(r'list item(?: \([^()\n]*\))? (?P<name>"(?:[^"\\]|\\.)*"|[^,\n]*)')
 _MOST, _LONGEST = 6, 40
-NOTE = ("Filling in this field also changed others: {changes}. Unless the task asks for that, put each one back before you "
-        "save, send or finish.")
-
+NOTE = ("Filling in this field also changed others: {changes}. The program did that. Before you save, send or finish, check each "
+        "against the task: leave one that follows from what you filled in, and put back one that the task wants as it was.")
 MENU_CLOSED = ("The menu closed in this step. If the click was on one of its items, that item has been carried out: do not choose it "
                "again to check.")
 _MENU = re.compile(r"menu item \((?:[^()\n]*, )?(expanded|collapsed)[,)]")
+_ITEM = re.compile(r"menu item \((?P<on>on\b)?[^()\n]*\) (?P<name>[^\n]+?)(?=, Secondary Actions: |, Value: |$)")
 
-_ITEM = re.compile(r"menu item \((?P<on>on, )?[^()\n]*\) (?P<name>[^\n]+?)(?=, Secondary Actions: |, Value: |$)")
+
+def notes(changes: str, before: Callable[[int], str], pressed: Iterable[object], clicked: bool) -> list[str]:
+    """``changes``: the trees of a step that went through. ``pressed``: the element of each of its actions, None for one that
+    named no element and may have filled in any field. ``clicked``: whether one of them was a click."""
+    after, numbers = tree_labels(changes), {one for one in pressed if type(one) is int}
+    named = all(type(one) is int for one in pressed)
+    said = [note(after, before, numbers) if named else "", menu_ticks(after, before), menu_closed(after, before, numbers) if clicked else ""]
+    return [one for one in said if one]
 
 
 def _field(words: str) -> tuple[str, str, str] | None:
@@ -54,7 +61,7 @@ def note(after: Mapping[int, list[str]], before: Callable[[int], str], pressed: 
     if not filled:
         return ""  # a button, or a record of a list, may fill in every field
     a_radio = any(changed[number][0] == "radio button" for number in filled)
-    others = [f"{name} is now {_short(state)}" + ("" if role == "radio button" else f" (it was {_short(old)})")
+    others = [f'"{_short(name)}" is now {_short(state)}' + ("" if role == "radio button" else f" (it was {_short(old)})")
               for number, (role, name, state, old) in changed.items()
               if number not in filled and not (role == "radio button" and (a_radio or state == "not chosen"))]
     left = len(others) - _MOST
@@ -75,7 +82,7 @@ def menu_ticks(after: Mapping[int, list[str]], before: Callable[[int], str]) -> 
     for number, words in after.items():
         new, old = _ITEM.match(words[-1]) if words else None, _ITEM.match(before(number))
         if new and old and new["name"] == old["name"] and bool(new["on"]) != bool(old["on"]):
-            said[new["name"]] = f"{new['name']} is now {'on (it was off)' if new['on'] else 'off (it was on)'}."
+            said[new["name"]] = f'"{_short(new["name"])}" is now {"on (it was off)" if new["on"] else "off (it was on)"}.'
     return " ".join(said.values())
 
 

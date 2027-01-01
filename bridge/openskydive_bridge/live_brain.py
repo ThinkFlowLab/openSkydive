@@ -770,8 +770,8 @@ def _leave_out(text: str) -> str:
     text = _NO_TREE.sub(WITHOUT_TREE, text)
     if _NO_SUCH_APP.match(text) and "Tree:" not in text:
         text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
-    lines = _without_a_menu_twice(_without_notes(text.splitlines()))
-    return "\n".join(line for tree in _by_tree(lines) for line in _tree_lines(tree) if line.strip())
+    lines = _without_notes(text.splitlines())
+    return "\n".join(line for tree in _by_tree(lines) for line in _tree_lines(_without_a_menu_twice(tree)) if line.strip())
 
 
 def _without_a_menu_twice(lines: list[str]) -> list[str]:
@@ -785,7 +785,7 @@ def _without_a_menu_twice(lines: list[str]) -> list[str]:
         rest = iter(listed)
         repeated = bool(menu and words) and all(word in rest for word in words)  # in this order, and a diff leaves rows out
         out += [line for line in rows if not (repeated and (_NUMBERED.match(line) or line == "Full tree for this scope:"))]
-        listed += words
+        listed += [word for word in words if word.startswith("menu")]
     return out
 
 
@@ -1497,7 +1497,7 @@ _FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )
 _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
-_OPEN_MENU = r"(?:^|\|)[+~\t ]*{} menu item \([^)\n]*\bexpanded\b"
+_OPEN_MENU = re.compile(r"menu item \([^)\n]*\bexpanded\b[^)\n]*\) \"?([^,|(\n\"]+)")
 _TAB_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\([ *]\) )?tab (?:item (?=\())?(?:\([^)\n]*\) )*\"?([^,|(\n\"]+?)(?= - Memory usage - |[,|(\n\"]|$)", re.M)
 _TICKED = re.compile(r"^\[[^\]]*\] ")
 _VERB = re.compile(r"^(?:open|click|press|tap|tick|select|choose|go to|switch to)(?: on)? (?:the )?", re.I)
@@ -1522,12 +1522,7 @@ def _named_control(title: str, tree: str) -> tuple[str, str] | None:
     if not found:
         return None
     longest = max(found, key=len)
-    if len(found[longest]) != 1:
-        return None
-    number = next(iter(found[longest]))
-    if longest not in starts and re.search(_OPEN_MENU.format(number), tree, re.M):
-        return None  # "Export as PDF" with "Export as" open: an item in that menu
-    return number, longest
+    return (next(iter(found[longest])), longest) if len(found[longest]) == 1 else None
 
 
 def _named_tab(title: str, tree: str) -> str | None:
@@ -2921,6 +2916,8 @@ class LiveBrain:
         found = args
         for tree in of_seen:
             found = await aside(_as_titled, args, tree)
+            if found != args and self._in_the_menu_of(found["element"], title):
+                found = args
             if found != args:
                 break
         number = found.get("element")
@@ -2933,6 +2930,11 @@ class LiveBrain:
         listed = await self._as_listed(app, args)
         now, *older = (self._asks({"name": "click", "args": given}) for given in (found, *elsewhere, listed))
         return {**found, "title": STILL_ASKED.format(title=missing[:90])} if any(older) and not now else found
+
+    def _in_the_menu_of(self, number: int, title: str) -> bool:
+        """"Export as PDF" with "Export as" open is about an item in that menu, whatever an older tree says of the menu."""
+        menu = _OPEN_MENU.match(self._labels.latest(number))
+        return menu is not None and _said(menu[1]) not in (_said(title), _said(_VERB.sub("", title)))
 
     async def _as_listed(self, app: int | None, args: dict) -> dict:
         for trees in (self._newest_given, self._trees_given, self._earlier):
@@ -3236,7 +3238,7 @@ class LiveBrain:
             self._last_result = f"{self._last_result}\n{text}" if more else text
             self._shown_app = self._shown_app if failed_open else app
         await read_ahead(text)
-        filled = self._also_changed(call_id, text)
+        filled = await self._also_changed(call_id, text)
         self._labels.saw(text)
         for failed in [] if self._is_kept(call_id) else await aside(self._failed_calls, group or [call_id], text):
             self._failed[_action_key({"name": self._names.get(failed), "args": self._args[failed]})] = \
@@ -3286,17 +3288,14 @@ class LiveBrain:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
 
-    def _also_changed(self, call_id: str, text: str) -> list[str]:
-        if "Tree: diff" not in text:
+    async def _also_changed(self, call_id: str, text: str) -> list[str]:
+        if "Tree: diff" not in text or not went_through(text):
             return []
         parent = self._parent.get(call_id)
         calls = [call_id] if parent is None else [one for one, of in self._parent.items() if of == parent]
-        pressed = [n for one in calls if type(n := self._args.get(one, {}).get("element")) is int]
-        changes = tree_labels(text[text.index("Tree: diff"):])
-        said = [also_changed.note(changes, self._labels.latest, pressed), also_changed.menu_ticks(changes, self._labels.latest)]
-        if any(self._names.get(one) == "click" for one in calls):
-            said.append(also_changed.menu_closed(changes, self._labels.latest, pressed))
-        return [one for one in said if one]
+        pressed = [self._args.get(one, {}).get("element") for one in calls]
+        clicked = any(self._names.get(one) == "click" for one in calls)
+        return await aside(also_changed.notes, text[text.index("Tree: diff"):], self._labels.latest, pressed, clicked)
 
     def _closed_the_app(self, call_ids: list[str], text: str) -> bool:
         closed = _APP_CLOSED.search(text)

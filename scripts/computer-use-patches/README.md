@@ -296,7 +296,9 @@ Each patch's note says what it does in full. In short:
   caught the error and whatever it did afterwards. The error names what was sent and what was not. On Windows a shortcut that
   Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
 - `0119-choose-in-a-windows-forms-window.patch`: in a Windows Forms window of today's .NET a radio button and a row of a
-  dropdown can be chosen, the choice stays when the list closes, and an open dropdown shows its rows, not the desktop.
+  dropdown can be chosen, the choice stays when the list closes, and an open dropdown shows its rows, not the desktop. It
+  applies to every dropdown that is a Windows control of its own. The choice is accepted with Enter, sent to that dropdown
+  alone: a program that does something more on Enter there does it.
 - `0120-type-into-the-parts-of-a-web-date-on-windows.patch`: on Windows the month, day and year of a date field on a web
   page take text by element. Needs 0093 and 0119.
 

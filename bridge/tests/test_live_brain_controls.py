@@ -987,16 +987,36 @@ def test_done_is_taken_when_the_step_was_not_run_because_it_was_done_already(sai
     assert ask(b, history).text == "Done"
 
 
-@pytest.mark.parametrize("state, aim, expected", [
-    ("expanded", {"at": [760, 20]}, {"at": [760, 20]}),
-    ("expanded", {"element": 43}, {"element": 43}),
-    ("expanded", {"element": 44}, {"element": 44}),
-    ("collapsed", {"at": [760, 20]}, {"element": 34}),  # its items are not listed yet: this opens them
-])
-def test_a_title_that_goes_on_after_an_open_menus_name_is_about_an_item_in_it(state, aim, expected):
-    from openskydive_bridge.live_brain import _as_titled
+MENU_READ = """Window 0, App: "writer"; computer.app('application:x').read(window=0).
+Tree: {kind}
+0 window Writer
+	2 menu item (focusable, expanded) File
+		34 menu item (focusable, {state}) Export as"""
+MENU_ITEMS = "\n\t\t\t43 menu item (focusable) PDF\n\t\t\t44 menu item (focusable) Web page"
 
-    tree = f"2 menu item (focusable, expanded) File\n\t34 menu item (focusable, {state}) Export as\n"
-    tree += "\t\t43 menu item (focusable) PDF\n\t\t44 menu item (focusable) Web page" if state == "expanded" else ""
-    assert _as_titled({"title": "Export as PDF", **aim}, tree) == {"title": "Export as PDF", **expected}
-    assert _as_titled({"title": "Open Export as", "at": [1, 1]}, tree)["element"] == 34
+
+@pytest.mark.parametrize("whole", ["collapsed", "expanded"])
+@pytest.mark.parametrize("aim, sent", [({"at": [760, 20]}, "app.click(at="), ({"element": 43}, "app.element(43).click()"),
+                                       ({"element": 44}, "app.element(44).click()")])
+def test_a_title_that_goes_on_after_an_open_menus_name_is_about_an_item_in_it(whole, aim, sent):
+    from .test_live_brain import SYSTEM, act, ask, brain, png, result, unanswered
+
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Open Export as", element=34)],
+               [act(3, "click", app=2, title="Export as PDF", **aim)]])
+    history = [SYSTEM, {"role": "user", "content": "Export this as a PDF"}]
+    ask(b, history)
+    history += result("c1", MENU_READ.format(kind="full", state=whole), png(1001, 501))
+    assert "app.element(34).click()" in ask(b, history).calls[0]["args"]["code"]
+    opened = "Action [dispatched]: #1 Window 0 / click.\n" + MENU_READ.format(kind="diff", state="expanded") + MENU_ITEMS
+    history += result("c2", opened, png(1001, 501))
+    assert sent in unanswered(b, history, png(1001, 501)).calls[0]["args"]["code"]
+
+
+def test_a_title_that_goes_on_after_a_closed_menus_name_opens_it():
+    from .test_live_brain import SYSTEM, act, ask, brain, png, result
+
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Export as PDF", at=[760, 20])]])
+    history = [SYSTEM, {"role": "user", "content": "Export this as a PDF"}]
+    ask(b, history)
+    history += result("c1", MENU_READ.format(kind="full", state="collapsed"), png(1001, 501))
+    assert "app.element(34).click()" in ask(b, history).calls[0]["args"]["code"]
