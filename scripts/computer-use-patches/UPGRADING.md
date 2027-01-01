@@ -161,3 +161,5 @@ Issue: the upstream issue that reports the problem.
 | `0116-keep-a-page-of-the-wheel-within-the-window-on-linux` | Linux | `test_linux_page_scroll.py` | Keep: its tests fail without it | TODO |
 | `0117-type-into-a-word-document-through-its-queue-on-windows` | Windows | `WindowKeyboardTests.cs` (`TextInADocument`, `LinesInAList`, `OnlyALineBreak`, `PasteInADocument`); type into Word by hand | Keep: develop sends the text past Word's message loop | TODO |
 | `0118-fail-a-call-whose-shortcut-was-not-sent` | all; the refusal in Word on Windows | `test_unsent_keys.py`, `WindowKeyboardTests.cs` (`ShortcutsInADocument`) | Keep: its tests fail without it | TODO |
+| `0119-choose-in-a-windows-forms-window` | Windows | `test_windows_form_choices.py`, `IntentTests.cs`, `DropdownRowsTests.cs` | Keep: its tests fail without it | TODO |
+| `0120-type-into-the-parts-of-a-web-date-on-windows` | Windows | `test_windows_form_choices.py` (`test_each_part_of_a_web_date_takes_its_digits`) | Keep: its test fails without it | TODO |

@@ -1,0 +1,79 @@
+What: the month, day and year of a date field on a web page took no text by element on Windows: "no matching current
+  editor", until the part had the keyboard. Chromium names each part a spin button. 0093 gives a named field the focus
+  before it types, for an edit field, a document and a combo box. It now does so for a spin button too, with the same
+  checks: the window is in front, the person holds no key, and the field itself and Windows both name it as focused.
+What stays: a spin button with a window of its own types as before. Replacing a part that already has digits still fails or
+  adds to them in Chromium, because such a part has no text to select.
+Default behaviour changed: yes, as above.
+Systems: Windows.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0093 and 0119.
+Remove when: the pinned commit gives a named spin button the focus before it types.
+Test: tests/regression/test_windows_form_choices.py (test_each_part_of_a_web_date_takes_its_digits; needs a desktop and
+  Chrome or Edge)
+
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs b/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs
+index 6f57a7c..f07d59d 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowFocusFirst.cs
+@@ -59,7 +59,8 @@ namespace ComputerUse.Windows
+         {
+             if (node.Element.Accessible != null && node.Element.Accessible.IsCell) return false;
+             var role = NativeUiaBoundary.Property(node.Element, AutomationElement.ControlTypeProperty, r);
+-            return (Equals(role, ControlType.Edit) || Equals(role, ControlType.Document) || Equals(role, ControlType.ComboBox)) &&
++            return (Equals(role, ControlType.Edit) || Equals(role, ControlType.Document) || Equals(role, ControlType.ComboBox) ||
++                    Equals(role, ControlType.Spinner)) &&
+                    Equals(NativeUiaBoundary.Property(node.Element, AutomationElement.IsKeyboardFocusableProperty, r), true) &&
+                    Equals(NativeUiaBoundary.Property(node.Element, AutomationElement.IsEnabledProperty, r), true) &&
+                    !Equals(NativeUiaBoundary.Property(node.Element, ValuePattern.IsReadOnlyProperty, r), true) &&
+diff --git a/tests/regression/test_windows_form_choices.py b/tests/regression/test_windows_form_choices.py
+index a000dde..05122fa 100644
+--- a/tests/regression/test_windows_form_choices.py
++++ b/tests/regression/test_windows_form_choices.py
+@@ -1,5 +1,5 @@
+ # coding: utf-8
+-"""A radio button and a dropdown, chosen by element in a real window.
++"""A radio button, a dropdown and the parts of a web date, chosen by element in real windows.
+ 
+ Needs a desktop that shows windows, and PowerShell 7 for a Windows Forms window of today's .NET."""
+ 
+@@ -32,6 +32,8 @@ $save = { @{ fruit = [string]$fruit.SelectedItem; open = $fruit.DroppedDown; siz
+ $timer = [Windows.Forms.Timer]::new(); $timer.Interval = 50; $timer.add_Tick($save); $timer.Start()
+ [void]$form.ShowDialog()
+ """
++PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>{title}</title><label>Seen on <input type="date" id="seen"></label>
++<p id="said">-</p><script>seen.oninput = () => {{ said.textContent = 'chosen ' + seen.value }}</script></html>"""
+ 
+ 
+ def until(found, seconds=10):
+@@ -102,3 +104,29 @@ def test_a_row_of_a_dropdown_is_listed_and_its_click_stays(form):
+         until(lambda: state() == {"fruit": name, "open": False, "size": "Small"})
+     element(app, r"radio button \([^)]*\) Large").click()
+     until(lambda: state() == {"fruit": "Plum", "open": False, "size": "Large"})
++
++
++def browser():
++    places = [os.environ.get(name, "") for name in ("ProgramFiles", "ProgramFiles(x86)")]
++    programs = ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe")
++    return next((path for program in programs for place in places if (path := Path(place, program)).is_file()), None)
++
++
++def test_each_part_of_a_web_date_takes_its_digits(desktop, tmp_path):
++    program = browser()
++    if not program:
++        pytest.skip("needs Chrome or Edge")
++    title = f"Date {os.getpid()}"
++    page = tmp_path / "date.html"
++    page.write_text(PAGE.format(title=title), encoding="utf-8")
++    process = subprocess.Popen([str(program), f"--user-data-dir={tmp_path / 'profile'}", "--no-first-run", "--no-default-browser-check",
++                                "--force-renderer-accessibility", "--lang=en-US", f"--app={page.as_uri()}"])
++    try:
++        app = window(desktop, title)
++        until(lambda: "spin button" in str(app.read(view="tree").text), 20)
++        for part, digits in (("Month", "12"), ("Day", "09"), ("Year", "2026")):
++            element(app, rf"spin button [^\n|]*{part}\b").type_text(digits)
++        until(lambda: "chosen 2026-12-09" in str(app.read(view="tree").text))
++    finally:
++        process.terminate()
++        process.wait(10)

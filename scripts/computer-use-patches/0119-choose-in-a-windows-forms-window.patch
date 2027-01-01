@@ -1,0 +1,356 @@
+What: in a Windows Forms window of today's .NET a radio button and a row of a dropdown could not be chosen, and the receipt
+  said that the click was dispatched. Three causes:
+  1. A radio button has the pattern SelectionItem there, whose Select returns success and changes nothing. Its Invoke is
+     its click. A click on a radio button that has Invoke now uses that. One that has only Select keeps it.
+  2. For an open dropdown UI Automation returns the windows of the whole desktop as its children: the taskbar, other
+     programs, and the form itself. The tree then showed the icons of the desktop in the place of the rows. When a child of
+     a dropdown with a window of its own belongs to another process, or is the window that the dropdown is in, only what is
+     inside the dropdown is kept, and its open list (class ComboLBox of the same thread, which names the dropdown as its
+     parent) takes the place of the rest.
+  3. Select on a row marks it while the list is open, and Windows puts the old choice back when the list closes, unless the
+     new one was accepted, as a click or Enter does. After Select on a row whose dropdown is still open, the driver sends
+     Enter to the dropdown's own window. That closes the list and keeps the choice. A dropdown that does not answer within
+     500 ms gives an error that says to read it.
+What stays: a dropdown whose children are all its own, one without a window of its own (a web page, WPF), and the other
+  selections. No key goes through the keyboard: the message is for the dropdown's window only.
+Default behaviour changed: yes, as above.
+Systems: Windows.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit chooses a radio button and a dropdown row in such a window.
+Test: tests/regression/test_windows_form_choices.py (needs PowerShell 7 and a desktop), tests/native/windows/IntentTests.cs,
+  DropdownRowsTests.cs
+
+diff --git a/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs b/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs
+index 5d1fe4b..b31fe42 100644
+--- a/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs
++++ b/os_adapter/windows/Sources/Control/Click/NativeClickAction.cs
+@@ -74,6 +74,7 @@ namespace ComputerUse.Windows
+             if (action == LegacyDefault && (state.Role == "ControlType.CheckBox" ||
+                 state.Role == "ControlType.Button" && UnambiguousInvoke(state))) return action;
+             if (DefaultToggle(state) || DefaultSelection(state) || InvokedByClick(state)) return action;
++            if (action == "Invoke.Invoke" && state.Role == "ControlType.RadioButton") return action;
+             if (action == "Invoke.Invoke" && UnambiguousInvoke(state) &&
+                 new[] { "ControlType.Button", "ControlType.Hyperlink", "ControlType.SplitButton",
+                         "ControlType.ComboBox", "ControlType.MenuItem" }.Contains(state.Role)) return action;
+@@ -139,8 +140,11 @@ namespace ComputerUse.Windows
+                     actions = InvokedByClick(state) ? new[] { "Invoke.Invoke" }
+                         : new[] { "SelectionItem.Select", "Toggle.Toggle" };
+                     break;
+-                case "ControlType.TabItem":
+                 case "ControlType.RadioButton":
++                    // A WinForms radio button reports success for Select and stays as it was. Its Invoke is its click.
++                    actions = new[] { "Invoke.Invoke", "SelectionItem.Select", "Toggle.Toggle" };
++                    break;
++                case "ControlType.TabItem":
+                     actions = new[] { "SelectionItem.Select", "Toggle.Toggle", "Invoke.Invoke" };
+                     break;
+                 case "ControlType.SplitButton":
+diff --git a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+index bc11078..b1eeb4b 100644
+--- a/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
++++ b/os_adapter/windows/Sources/Control/NativeExecutionUia.cs
+@@ -527,6 +527,29 @@ namespace ComputerUse.Windows
+             return state;
+         }
+ 
++        static IntPtr Dropdown(UiaElement row, Request r)
++        {
++            var list = UiaClient.Parent(row);
++            r.Check();
++            var owner = list == null ? null : UiaClient.Parent(list);
++            r.Check();
++            return owner != null && owner.Native.CurrentControlType == ControlType.ComboBox.Id ? owner.Native.CurrentNativeWindowHandle
++                                                                                              : IntPtr.Zero;
++        }
++
++        // A Windows dropdown puts its old choice back when its list closes, unless the new one was accepted, as a click or Enter does.
++        static void AcceptChoice(IntPtr dropdown)
++        {
++            const uint DroppedState = 0x157, KeyDown = 0x100, KeyUp = 0x101;
++            UIntPtr open, ignored;
++            if (dropdown == IntPtr.Zero) return;
++            if (Native.SendMessageTimeoutRaw(dropdown, DroppedState, IntPtr.Zero, IntPtr.Zero, 2 | 32, 500, out open) == IntPtr.Zero ||
++                open != UIntPtr.Zero &&
++                (Native.SendMessageTimeoutRaw(dropdown, KeyDown, new IntPtr(13), new IntPtr(0x1C0001), 2 | 32, 500, out ignored) == IntPtr.Zero ||
++                 Native.SendMessageTimeoutRaw(dropdown, KeyUp, new IntPtr(13), new IntPtr(0xC01C0001L), 2 | 32, 500, out ignored) == IntPtr.Zero))
++                throw new Failure("execution_unknown", "the row was selected, but the dropdown did not confirm the choice; read it before you go on");
++        }
++
+         static Action WithRepaint(Action mutate)
+         {
+             return () =>
+@@ -635,10 +658,12 @@ namespace ComputerUse.Windows
+                 return WithRepaint(() => ((UIA.IUIAutomationTogglePattern)pattern).Toggle());
+             case "SelectionItem.Select":
+             case "SelectionItem.AddToSelection":
++                var dropdown = action == "SelectionItem.Select" && state.Role == "ControlType.ListItem" ? Dropdown(element, r) : IntPtr.Zero;
+                 return WithRepaint(() => {
+                     var selection = (UIA.IUIAutomationSelectionItemPattern)pattern;
+                     if (action == "SelectionItem.Select") selection.Select();
+                     else selection.AddToSelection();
++                    AcceptChoice(dropdown);
+                     node.Window.LastSelection = node.Id;
+                 });
+             case "SelectionItem.RemoveFromSelection":
+diff --git a/os_adapter/windows/Sources/Read/NativeDropdownRows.cs b/os_adapter/windows/Sources/Read/NativeDropdownRows.cs
+new file mode 100644
+index 0000000..522f8ce
+--- /dev/null
++++ b/os_adapter/windows/Sources/Read/NativeDropdownRows.cs
+@@ -0,0 +1,16 @@
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    internal static class NativeDropdownRows
++    {
++        // For an open WinForms dropdown UI Automation returns the windows of the whole desktop as its children.
++        // It still names the dropdown as the parent of the window that has the rows.
++        internal static T[] Of<T>(T[] children, Func<T, bool> desktop, Func<T, bool> inside, Func<IEnumerable<T>> list)
++        {
++            return children.Any(desktop) ? children.Where(inside).Concat(list()).ToArray() : children;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Read/NativeReadCache.cs b/os_adapter/windows/Sources/Read/NativeReadCache.cs
+index 3f15edb..692880d 100644
+--- a/os_adapter/windows/Sources/Read/NativeReadCache.cs
++++ b/os_adapter/windows/Sources/Read/NativeReadCache.cs
+@@ -3,6 +3,7 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Linq;
++using System.Runtime.InteropServices;
+ using System.Windows.Automation;
+ using UIA = NativeUIA;
+ 
+@@ -308,6 +309,43 @@ namespace ComputerUse.Windows
+         }
+ 
+         internal NativeReadChildren Children(UiaElement element)
++        {
++            var listed = ListedChildren(element);
++            if (!ReferenceEquals(Observe(element, AutomationElement.ControlTypeProperty.Id), ControlType.ComboBox)) return listed;
++            var dropdown = new IntPtr(element.ObservedWindowHandle());
++            if (dropdown == IntPtr.Zero) return listed;
++            uint process = Native.PID(dropdown);
++            var root = Native.GetAncestor(dropdown, 2);
++            var children = listed.Items.ToArray();
++            var rows = NativeDropdownRows.Of(children,
++                child => child != null && Window(child) != IntPtr.Zero && (Window(child) == root || Native.PID(Window(child)) != process),
++                child => child != null && (Window(child) == IntPtr.Zero || Native.Inside(dropdown, Window(child))),
++                () => OpenLists(dropdown).Select(UiaElement.FromHandle)
++                          .Where(list => list != null && Key(UiaClient.Parent(list)) == Key(element)));
++            return ReferenceEquals(rows, children) ? new NativeReadChildren(children, listed.FiniteSnapshot, listed.ConflictingEmptyCache)
++                                                   : new NativeReadChildren(rows, true);
++        }
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
++
++        static IEnumerable<IntPtr> OpenLists(IntPtr dropdown)
++        {
++            uint process, other;
++            uint thread = Native.GetWindowThreadProcessId(dropdown, out process);
++            var list = IntPtr.Zero;
++            // Bounded: the order of the windows can change during the walk.
++            for (int i = 0; i < 64; i++)
++            {
++                list = FindWindowEx(IntPtr.Zero, list, "ComboLBox", null);
++                if (list == IntPtr.Zero) yield break;
++                if (Native.IsWindowVisible(list) && Native.GetWindowThreadProcessId(list, out other) == thread) yield return list;
++            }
++        }
++        static IntPtr Window(UiaElement element)
++        {
++            return new IntPtr(element.ObservedWindowHandle());
++        }
++        NativeReadChildren ListedChildren(UiaElement element)
+         {
+             var known = TreeChildren(element);
+             if (known != null)
+diff --git a/tests/native/windows/DropdownRowsTests.cs b/tests/native/windows/DropdownRowsTests.cs
+new file mode 100644
+index 0000000..1245641
+--- /dev/null
++++ b/tests/native/windows/DropdownRowsTests.cs
+@@ -0,0 +1,31 @@
++using System;
++using System.Linq;
++
++namespace ComputerUse.Windows
++{
++    internal static class DropdownRowsTests
++    {
++        const int Editor = 11, Taskbar = 21, Form = 22, OtherForm = 23, List = 31;
++
++        static void Check(string label, int[] children, int list, params int[] expected)
++        {
++            int asked = 0;
++            var found = NativeDropdownRows.Of(children, item => item == Taskbar || item == Form, item => item == Editor || item == 0,
++                () => { asked++; return list == 0 ? new int[0] : new[] { list }; });
++            if (!found.SequenceEqual(expected))
++                throw new Exception(label + ": " + String.Join(",", found));
++            if (!children.Any(item => item == Taskbar || item == Form) && asked != 0)
++                throw new Exception(label + ": an ordinary dropdown was searched for its list");
++        }
++
++        internal static void Run()
++        {
++            Check("the desktop's windows replace the rows", new[] { Taskbar, Form, OtherForm }, List, List);
++            Check("the dropdown's own parts stay", new[] { Editor, 0, Taskbar, Form }, List, Editor, 0, List);
++            Check("no list is open", new[] { Taskbar, Form }, 0);
++            Check("a list that Windows names itself", new[] { Editor, List }, List, Editor, List);
++            Check("another program's own popup", new[] { Editor, OtherForm }, 0, Editor, OtherForm);
++            Check("an empty dropdown", new int[0], 0);
++        }
++    }
++}
+diff --git a/tests/native/windows/IntentTests.cs b/tests/native/windows/IntentTests.cs
+index 1f912ce..5ebe82f 100644
+--- a/tests/native/windows/IntentTests.cs
++++ b/tests/native/windows/IntentTests.cs
+@@ -1709,6 +1709,7 @@ namespace ComputerUse.Windows
+             DirectedInputTests.Run();
+             VirtualKeyboardTests.Run();
+             WindowPasteTests.Run();
++            DropdownRowsTests.Run();
+             ReadSubscriptions();
+             CheckPrimaryClick("ControlType.Button", new[] { "Invoke.Invoke" }, "Invoke.Invoke", "elementClick");
+             PartialActionEvidence();
+@@ -1728,6 +1729,10 @@ namespace ComputerUse.Windows
+             CheckPrimaryClick("ControlType.ListItem", new[] { "Invoke.Invoke", "ExpandCollapse.Expand" }, null, null,
+                               framework: "XAML");
+             CheckPrimaryClick("ControlType.Text", new[] { "Invoke.Invoke" }, "Invoke.Invoke", "fallbackOnly", framework: "XAML");
++            // A WinForms radio button reports success for Select and stays as it was. Its Invoke is its click.
++            CheckPrimaryClick("ControlType.RadioButton", new[] { "Invoke.Invoke", "SelectionItem.Select" }, "Invoke.Invoke", "elementClick");
++            CheckPrimaryClick("ControlType.RadioButton", new[] { "SelectionItem.Select" }, "SelectionItem.Select", "elementClick");
++            CheckPrimaryClick("ControlType.TabItem", new[] { "Invoke.Invoke", "SelectionItem.Select" }, "SelectionItem.Select", "elementClick");
+             var row = new NativeObjectState { Role = "ControlType.ListItem", Framework = "XAML", ActionsComplete = true,
+                                               Actions = new[] { "Invoke.Invoke" } };
+             Require(NativeClickAction.InvokedByClick(row), "a XAML item that only invokes must open on a click");
+diff --git a/tests/native/windows/IntentTests.csproj b/tests/native/windows/IntentTests.csproj
+index b4115ba..dccd927 100644
+--- a/tests/native/windows/IntentTests.csproj
++++ b/tests/native/windows/IntentTests.csproj
+@@ -34,7 +34,7 @@
+     <Compile Include="$(NativeSources)/Contracts/**/*.cs" />
+     <Compile Include="$(NativeSources)/Runtime/NativeWriteOperation.cs" />
+     <Compile Include="$(NativeSources)/Read/NativeReadSubscription.cs" />
+-    <Compile Include="$(NativeSources)/Read/NativeTreeBudget.cs" />
++    <Compile Include="$(NativeSources)/Read/NativeTreeBudget.cs;$(NativeSources)/Read/NativeDropdownRows.cs" />
+     <Compile Include="$(NativeSources)/Read/NativeCapturedText.cs;$(NativeSources)/Read/NativeReadValues.cs;$(NativeSources)/Read/NativeWireMeter.cs" />
+     <Compile Include="$(NativeSources)/Capture/NativeCaptureGeometry.cs;$(NativeSources)/Capture/WindowPreview.cs" />
+     <Compile Include="$(NativeSources)/Capture/NativeCaptureWorker.cs" />
+diff --git a/tests/regression/test_windows_form_choices.py b/tests/regression/test_windows_form_choices.py
+new file mode 100644
+index 0000000..a000dde
+--- /dev/null
++++ b/tests/regression/test_windows_form_choices.py
+@@ -0,0 +1,104 @@
++# coding: utf-8
++"""A radio button and a dropdown, chosen by element in a real window.
++
++Needs a desktop that shows windows, and PowerShell 7 for a Windows Forms window of today's .NET."""
++
++import ctypes
++import json
++import os
++import re
++import shutil
++import subprocess
++import sys
++import time
++from pathlib import Path
++
++import pytest
++
++pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows")
++
++FORM = r"""
++param([string]$Title, [string]$State)
++Add-Type -AssemblyName System.Windows.Forms, System.Drawing
++$form = [Windows.Forms.Form]::new(); $form.Text = $Title; $form.ClientSize = [Drawing.Size]::new(420, 200)
++$fruit = [Windows.Forms.ComboBox]::new(); $fruit.AccessibleName = 'Fruit'; $fruit.DropDownStyle = 'DropDownList'
++[void]$fruit.Items.AddRange(@('Apple', 'Pear', 'Plum')); $fruit.SetBounds(10, 10, 180, 26); $form.Controls.Add($fruit)
++$radios = foreach ($name in 'Small', 'Large') {
++    $radio = [Windows.Forms.RadioButton]::new(); $radio.Text = $name; $radio.SetBounds(10, $(if ($name -eq 'Small') { 60 } else { 90 }), 120, 26)
++    $form.Controls.Add($radio); $radio }
++$radios[0].Checked = $true
++$save = { @{ fruit = [string]$fruit.SelectedItem; open = $fruit.DroppedDown; size = ($radios | Where-Object Checked).Text } |
++    ConvertTo-Json | Set-Content -LiteralPath "$State.new"; Move-Item -LiteralPath "$State.new" -Destination $State -Force }
++$timer = [Windows.Forms.Timer]::new(); $timer.Interval = 50; $timer.add_Tick($save); $timer.Start()
++[void]$form.ShowDialog()
++"""
++
++
++def until(found, seconds=10):
++    end = time.monotonic() + seconds
++    while time.monotonic() < end:
++        value = found()
++        if value:
++            return value
++        time.sleep(0.1)
++    raise AssertionError("nothing came in time")
++
++
++@pytest.fixture
++def desktop():
++    user = ctypes.WinDLL("user32")
++    user.GetForegroundWindow.restype = ctypes.c_void_p
++    if not user.GetForegroundWindow():
++        pytest.skip("needs a desktop that shows windows")
++    from computer_use import Computer
++
++    return Computer()
++
++
++def window(computer, title):
++    user = ctypes.WinDLL("user32")
++    user.FindWindowW.restype = ctypes.c_void_p
++    until(lambda: user.FindWindowW(None, title), 30)
++    return computer.app(window_title=title)
++
++
++def element(app, line):
++    text = str(app.read(view="tree").text)
++    found = re.search(r"(\d+) " + line, text)
++    assert found, text
++    return app.element(int(found.group(1)))
++
++
++@pytest.fixture
++def form(desktop, tmp_path):
++    shell = shutil.which("pwsh")
++    if not shell:
++        pytest.skip("needs PowerShell 7")
++    title, state = f"Choices {os.getpid()}", tmp_path / "state.json"
++    script = tmp_path / "form.ps1"
++    script.write_text(FORM, encoding="utf-8-sig")
++    process = subprocess.Popen([shell, "-NoProfile", "-STA", "-File", str(script), "-Title", title, "-State", str(state)],
++                               creationflags=subprocess.CREATE_NO_WINDOW)
++    try:
++        yield window(desktop, title), lambda: json.loads(until(lambda: state.exists() and state.read_text(encoding="utf-8")))
++    finally:
++        process.terminate()
++        process.wait(10)
++
++
++def test_a_click_chooses_a_radio_button(form):
++    app, state = form
++    element(app, r"radio button \([^)]*\) Large").click()
++    until(lambda: state()["size"] == "Large")
++
++
++def test_a_row_of_a_dropdown_is_listed_and_its_click_stays(form):
++    app, state = form
++    for name in ("Pear", "Plum", "Plum"):
++        element(app, r"combo box \([^)]*\) Fruit").click()
++        text = str(app.read(view="tree").text)
++        assert "Apple" in text and "Program Manager" not in text and "Taskbar" not in text, text
++        element(app, rf"list item \([^)]*\) {name}\b").click()
++        until(lambda: state() == {"fruit": name, "open": False, "size": "Small"})
++    element(app, r"radio button \([^)]*\) Large").click()
++    until(lambda: state() == {"fruit": "Plum", "open": False, "size": "Large"})

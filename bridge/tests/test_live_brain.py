@@ -661,6 +661,33 @@ def test_a_short_tree_has_no_parts():
     assert live_brain.slim("Tree: full\n0 window Page", 2) == "Tree: full\n0 window Page"
 
 
+OPEN_MENU = """Tree: diff
+Window 0: "Plain Writer" (main, current); window=0
+ \t1 menu bar
+~\t\t4 menu item (focusable, expanded) View
++\t\t\t22 menu (focusable) View
++\t\t\t\t23 menu item (focusable) Word wrap
++\t\t\t\t24 menu item (on, focusable) Status bar
+Menu for window=0: "" (modal unknown, parent=0)
+Full tree for this scope:
+{popup}
+
+1 image(s) attached as multimodal input."""
+
+
+def test_an_open_menu_is_read_once_and_below_its_menu_bar():
+    text = OPEN_MENU.format(popup="26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t28 menu item (on, focusable) Status bar")
+    read = live_brain.slim(text)
+    assert "24 menu item (on, focusable) Status bar" in read and "28 menu item" not in read and "26 menu" not in read
+    assert "Menu for window=0" in read
+
+
+@pytest.mark.parametrize("popup", ["26 menu (focusable) Text\n\t27 menu item (focusable) Copy",
+                                   "26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t28 menu item (focusable) Status bar"])
+def test_a_menu_with_rows_of_its_own_stays(popup):
+    assert all(row.strip() in live_brain.slim(OPEN_MENU.format(popup=popup)) for row in popup.split("\n"))
+
+
 def test_a_control_in_a_later_part_is_found_by_its_name():
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Click Send feedback")]])
     history = [SYSTEM, {"role": "user", "content": "Send feedback on this page"}]
