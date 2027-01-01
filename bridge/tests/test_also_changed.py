@@ -1,5 +1,5 @@
 import pytest
-from openskydive_bridge.also_changed import note
+from openskydive_bridge.also_changed import MENU_CLOSED, menu_closed, note
 from openskydive_bridge.element_labels import ElementLabels, tree_labels
 
 ACTIONS = 'Secondary Actions: "Invoke.Invoke"'
@@ -64,3 +64,40 @@ def test_the_model_reads_the_note_after_the_changes(monkeypatch):
     ask(b, history)
     read = [item for item in sent() if "Pets is now off (it was on)" in str(item)]
     assert len(read) == 1 and str(read[0]).index("Tree: diff") < str(read[0]).index("Pets is now off")
+
+
+MENU = """Tree: {kind}
+0 window Notes
+	1 menu bar
+		2 menu item (focusable, {file}) File, {actions}
+		3 menu item (focusable, {view}) View, {actions}"""
+OPEN = dict(kind="full", file="expanded", view="collapsed", actions=ACTIONS)
+
+
+@pytest.mark.parametrize("pressed, after, closed", [
+    ([], dict(file="collapsed"), True),  # a click at a point
+    ([9], dict(file="collapsed"), True),
+    ([2], dict(file="collapsed"), False),  # its own title closes it and chooses nothing
+    ([], dict(view="expanded", file="collapsed"), False),  # another menu opened
+    ([], dict(), False),
+])
+def test_a_menu_that_closed_is_told(pressed, after, closed):
+    labels = ElementLabels()
+    labels.saw(MENU.format(**OPEN))
+    said = menu_closed(tree_labels(MENU.format(**{**OPEN, "kind": "diff", **after})), labels.latest, pressed)
+    assert said == (MENU_CLOSED if closed else "")
+
+
+@pytest.mark.parametrize("step, told_so", [
+    (dict(name="click", title="Choose PDF", at=[500, 500]), True), (dict(name="key", title="Close the menu", key="Escape"), False)])
+def test_only_a_click_can_have_chosen_an_item(step, told_so):
+    from .test_live_brain import SYSTEM, act, ask, brain, png, result, sent
+
+    b = brain([[act(1, "look", app=2)], [act(2, step.pop("name"), app=2, **step)], [act(3, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": "Export this as a PDF"}]
+    ask(b, history)
+    history += result("c1", MENU.format(**OPEN), png(1001, 501))
+    ask(b, history)
+    history += result("c2", MENU.format(**{**OPEN, "kind": "diff", "file": "collapsed"}), png(1001, 501))
+    ask(b, history)
+    assert any(MENU_CLOSED in str(item) for item in sent()) is told_so

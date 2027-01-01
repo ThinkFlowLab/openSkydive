@@ -3285,8 +3285,11 @@ class LiveBrain:
         parent = self._parent.get(call_id)
         calls = [call_id] if parent is None else [one for one, of in self._parent.items() if of == parent]
         pressed = [n for one in calls if type(n := self._args.get(one, {}).get("element")) is int]
-        said = also_changed.note(tree_labels(text[text.index("Tree: diff"):]), self._labels.latest, pressed)
-        return [said] if said else []
+        changes = tree_labels(text[text.index("Tree: diff"):])
+        said = [also_changed.note(changes, self._labels.latest, pressed)]
+        if any(self._names.get(one) == "click" for one in calls):
+            said.append(also_changed.menu_closed(changes, self._labels.latest, pressed))
+        return [one for one in said if one]
 
     def _closed_the_app(self, call_ids: list[str], text: str) -> bool:
         closed = _APP_CLOSED.search(text)
