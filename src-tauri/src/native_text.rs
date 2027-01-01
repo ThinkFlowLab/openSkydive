@@ -1,5 +1,6 @@
 //! The words of the menus and window titles, which no page draws: `native` in the interface's language files (src/i18n).
 
+use crate::language::shown;
 use crate::settings::UiLanguage;
 use serde::Deserialize;
 use serde_json::Value;
@@ -46,9 +47,9 @@ impl MenuText {
 
 /// The words in this language, in English where its file has none, as the pages do. The files are built in.
 pub fn native_text(language: UiLanguage) -> NativeText {
-    let own = match language {
-        UiLanguage::English => "{}",
-        UiLanguage::SimplifiedChinese => include_str!("../../src/i18n/zh-CN.json"),
+    let own = match shown(language) {
+        "zh-CN" => include_str!("../../src/i18n/zh-CN.json"),
+        _ => "{}",
     };
     over_english(own)
 }

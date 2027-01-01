@@ -277,6 +277,7 @@ _MODES = {"act": "", "dry": ("This is a dry run: actions that click or type will
 # The language the agent's preamble named (the one picked as "My language" in Settings, or the request's): the brain
 # writes in it too.
 LANGUAGE_IS = "Write titles and the answer in {language}."
+TITLES_IN = "Write titles in {titles} and the answer in {language}."
 NUDGE = "Do not reply in words: call the next tool now, or call finish if the task is over."
 NUDGE_AFTER_ACTIONS = ("Do not reply in words. Compare each part of the request (which items, how many, where, which value) with what "
                        "the last result and picture show. If a part is missing or wrong, call the next tool for it. If it is only not "
@@ -552,8 +553,11 @@ def request_of(text: str) -> str:
     for mode, said in _MODES.items():
         parts = preamble.split_request(mode, text)  # the preamble may name the request's language
         if parts is not None:
-            before, named, rest = parts  # before it: what a scope says of the apps it shares
-            told = LANGUAGE_IS.format(language=named) if named is not None else ""
+            before, named, rest, titles = parts  # before it: what a scope says of the apps it shares
+            if titles is not None:
+                told = TITLES_IN.format(titles=titles, language=named)
+            else:
+                told = LANGUAGE_IS.format(language=named) if named is not None else ""
             return before + "\n\n".join(part for part in (said, told, rest) if part)
     return text
 

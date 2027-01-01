@@ -128,7 +128,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keep it out of all of these, do not give it: type it yourself.
 - **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
   each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
-  or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
+  or Gemini when you turn Cloud voice on. On Automatic nothing is sent, but
+  a Chinese request in an English interface asks for English step titles. Cloud voice is told the interface's language
+  with each question it reads out. A task another agent starts through MCP goes
   without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
   **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something

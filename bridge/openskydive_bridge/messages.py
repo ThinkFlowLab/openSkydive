@@ -2,6 +2,7 @@
 the interface's language. messages.json has the sentences; the pages read it too."""
 
 import json
+import ntpath
 import re
 from pathlib import Path
 from typing import Callable, Mapping
@@ -34,6 +35,16 @@ class Message(str):
 
     def __reduce__(self) -> tuple[Callable[..., "Message"], tuple[str, str, Mapping[str, str | int]]]:
         return self._made, (str(self), self.code, self.values)
+
+    @property
+    def aloud(self) -> str:
+        """The sentence for the voice to read: a folder goes by its own name, without the path to it, which the screen
+        shows. Read out, a path takes many seconds, and the voice may spell its letters or leave part of it out."""
+        folder = self.values.get("folder")
+        name = ntpath.basename(folder.rstrip("\\/")) if isinstance(folder, str) else ""
+        if not name or self != Message(self.code, **self.values):  # already in the words of the language spoken
+            return self
+        return Message(self.code, **{**self.values, "folder": name})
 
     @property
     def say(self) -> dict[str, object]:

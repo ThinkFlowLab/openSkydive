@@ -165,6 +165,12 @@ def _language_name(command: Command) -> str | None:
     return picked.name if picked is not None else None
 
 
+def _ui_language_name(command: Command) -> str | None:
+    """The interface's language, as the preamble names it; None where the core named none."""
+    shown = picked_language(command.fields.get("ui_language"))
+    return shown.name if shown is not None else None
+
+
 def _with_notes(command: Command, text: str, scope: Scope) -> str:
     """The request with the notes of the apps it is for, from those the app sent with it."""
     notes = command.fields.get("notes", {})
@@ -285,6 +291,7 @@ class Session:
         self._on_app_gone = on_app_gone
         self._on_run_ending = on_run_ending  # as a run is ended; what it returns is called once the agent has let go
         self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
+        self._ui_language: str | None = None  # the interface's, as the last request or voice switch brought it
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
         self._confirm_all = confirm_all
@@ -441,6 +448,7 @@ class Session:
 
     async def handle(self, command: Command) -> None:
         self._ahead = [ahead for ahead in self._ahead if ahead.command is not command]
+        self._ui_language = _ui_language_name(command) or self._ui_language
         await self._commands[command.type](command)
 
     def _to_the_app(self, emit: Callable[[Event], None]) -> Callable[[Event], None]:
@@ -465,7 +473,10 @@ class Session:
                 return
             if event.type == "confirm" and self.live is not None:
                 read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
-                self.live.say(read_out, self._asked[2], self._asked_for, self._confirmations.pending(self._asked[1]))
+                asked = self._asked[2]
+                aloud = asked.aloud if isinstance(asked, Message) else asked
+                spoken = self._ui_language and self._ui_language.removeprefix("Simplified ")
+                self.live.say(read_out, aloud, self._asked_for, self._confirmations.pending(self._asked[1]), spoken)
 
         return send
 
@@ -1084,7 +1095,7 @@ class Session:
     def _request(self, command: Command, text: str) -> str:
         """What the agent gets for ``text``: the mode, the notes for its apps and the scope around it."""
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
-                                language=_language_name(command))
+                                language=_language_name(command), titles=_ui_language_name(command))
         if isinstance(self._scope, OneApp):
             request = private_preamble(request)
         return self._scope.instructions(request)

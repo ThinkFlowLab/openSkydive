@@ -659,6 +659,7 @@
   "settings": {
     "title": "设置",
     "uiLanguage": "界面语言",
+    "uiLanguageSystem": "跟随系统",
     "save": "保存",
     "checking": "检查中…",
     "unsaved": "你的选择未能保存：{reason}",

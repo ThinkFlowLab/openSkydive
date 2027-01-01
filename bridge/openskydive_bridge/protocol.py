@@ -86,6 +86,9 @@ _OPTIONAL: Mapping[str, Callable[[object], bool]] = {
     # start, follow_up and set_live_voice: "My language" in Settings, added by the core; none means Automatic. A tag
     # this bridge does not know (``languages.TAGS``) is taken as Automatic, not as a broken line.
     "language": lambda value: isinstance(value, str) and 0 < len(value) <= 16,
+    # The same three: the interface's language, which questions and step titles are in. The core adds it, and leaves it out
+    # of a task another agent asked for.
+    "ui_language": lambda value: isinstance(value, str) and 0 < len(value) <= 16,
 }
 
 

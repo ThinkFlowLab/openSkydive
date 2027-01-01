@@ -434,7 +434,8 @@ memory for the speaker (under 10 MB). A reply that would need more ends there, a
 with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
 question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
 that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
-GPT Realtime and OpenRouter only show it. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
+GPT Realtime and OpenRouter only show it. The voice names the folder in a question about deleting without the path to it; the
+card shows all of the path. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
 for its echo. A question that has the word itself is read out as it stands, with nothing said against the word. The reading of a question also stops when its card closes. A number being read back is
 heard to its end also when a card opens, and a yes then counts for the number. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two

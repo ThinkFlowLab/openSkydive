@@ -1547,15 +1547,17 @@ class LiveVoice:
         if self.on and not on:
             self._cut_reply()
 
-    def say(self, instruction: str, text: str, request: str, card: asyncio.Future[bool] | None = None) -> None:
-        """Have the voice say something nobody asked it, when the sound is on and the user is not speaking; in the
-        language of ``request``, the user's own words. ``card``: the answer that the question read out waits for."""
+    def say(self, instruction: str, text: str, request: str, card: asyncio.Future[bool] | None = None,
+            language: str | None = None) -> None:
+        """Have the voice say something nobody asked it, when the sound is on and the user is not speaking; in
+        ``language``, or else in that of ``request``, the user's own words. ``card``: the answer that the question read
+        out waits for."""
         if card is not None:
             self._make_way()
         text = " ".join(Redactor.from_env(os.environ).scrub(text).split())[:SAID_MOST]
         if self.on and self.sound and text and getattr(self._backend, "say", None) is not None:
-            instruction = instruction.format(text=text, language=_language(request))
-            if card is not None and language_of(request) in ("Chinese", None):
+            instruction = instruction.format(text=text, language=language or _language(request))
+            if card is not None and (language or language_of(request)) in ("Chinese", None):
                 instruction += _own_words(text)
             self._saying = asyncio.create_task(self._say(instruction, card))
 

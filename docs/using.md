@@ -374,6 +374,17 @@ run again** puts the request back in the box and turns dictation off, so that it
 on again with the microphone button: it listens once the box has no text you typed or put back. If it was on before, it is on again the next
 time you open the bar. Cloud voice stays on, and a task you say to it still starts.
 
+### Interface language
+
+The windows, the menus and the questions openSkydive asks, on screen and read aloud, are in one language: your system's, or
+English where openSkydive has no text in it (Traditional Chinese included). Pick another at the bottom of the list in
+Settings; **Same as the system** goes back. Only the screen changes at once: a question read aloud follows with your next request. What the
+agent answers stays in the language you use with it. Its step titles, which questions quote, are in that
+language too; for a Chinese request in an English interface the model is asked to write them in English.
+
+If you used version 0.4.0 or earlier, your settings may name English although you never picked it, and it stays English
+until you pick another.
+
 ### My language
 
 Settings → Appearance → **My language**: Automatic (the default), English, 中文（简体）, 日本語, 한국어, Español,
