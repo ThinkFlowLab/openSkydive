@@ -778,6 +778,7 @@ class Authorizer:
         self._not_where_said: dict[str, list[str]] = {}  # items in another folder than the user said, by path, with the words said until then
         self._not_there: list[str] = []  # names it was asked to delete that no open folder has
         self.offers_delete = False  # whether the agent has the tool that deletes in File Explorer (``delete_item``)
+        self.looks_in_explorer = sys.platform == "win32"  # whether a delete key there has its items looked at (``_past_the_bin``)
         self.delete_worker: Callable[[], delete_worker.DeleteWorker] = delete_worker.DeleteWorker
 
     async def __call__(
@@ -999,6 +1000,11 @@ class Authorizer:
                 title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
+        past_bin = None
+        if self._gate.safe_mode and not agreed and not continuing and not _for_good(pressed, reading) and self.counts_as_input(code):
+            past_bin = await self._past_the_bin(code, kept, apps, names)
+            if self.holds != looked_at:
+                return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
         step = None
         if decision is Decision.ALLOW and not agreed and not continuing and self.counts_as_input(code):
             step = described(title, code, reading, apps, sorted(numbers.possible), kept, secret=private, once=repeat is None)
@@ -1008,7 +1014,7 @@ class Authorizer:
                 # The user's own words asked for just what this one press does, so neither what else the window shows nor whether
                 # it was all read is a reason to ask them again.
                 told_to = told_to and step.alone and not step.withheld and not self._gate.safe_mode and not self.refused
-                asks = private and self._gate.safe_mode or not (given or as_said or told_to) and await self._asks_first(step)
+                asks = past_bin is not None or private and self._gate.safe_mode or not (given or as_said or told_to) and await self._asks_first(step)
             except TimeoutError:  # paused or stopped meanwhile
                 asks = True
             if asks and self.holds == looked_at:
@@ -1057,7 +1063,7 @@ class Authorizer:
         asked_at = self.holds
         # Where the password goes, not the model's title for it: this one call is all that the step does.
         about = title if field is None else Message("ask.typesPassword", field=field.name, app=field.app)
-        if asked and not await self._ask(about, command, close, closing, shown, taking_over, keys and not aimed_here, pressed, shortcut):
+        if asked and not await self._ask(about, command, close, closing, shown, taking_over, keys and not aimed_here, pressed, shortcut, past_bin):
             if self._confirmations.withdrawals != withdrawn:  # new words took the question back: that is no no
                 return STEERED_NOTE
             self.refused.add(*(() if private else (title, self._pressed_names(code, *kept))), over=over)
@@ -2325,6 +2331,33 @@ class Authorizer:
             return True  # the tool then says what is wrong
         return selected == 1 or selected == 0 and (points_at_screen(code) or ".click(" in code)
 
+    def _in_explorer(self, code: str, apps: set[str] | None) -> bool:
+        front = self._name(self._front()) if keys_to_front(code) else None
+        return any(map(delete_item.is_explorer, (*(apps or ()), *([front] if front else ()))))
+
+    async def _past_the_bin(self, code: str, kept: list[str], apps: set[str] | None, names: dict | None) -> str | None:
+        """What to ask (a ``Message``'s code) when a delete key of this step in File Explorer deletes for good, as on a drive
+        without a Recycle Bin, or may do so because that cannot be told. It is read from Windows, since no window shows it."""
+        if not self.looks_in_explorer or not any(map(delete_item.may_press_delete, (code, *kept))):
+            return None
+        used = {code: apps, **{each: self._apps_of(each, names) for each in kept}}
+        front = self._name(self._front())
+        for each, to in used.items():
+            if to is not None and any(app.startswith("application:") for app in to):  # no list named it
+                used[each] = None
+            elif to is None and front is not None and delete_item.only_to_front(each):
+                used[each] = {front}
+        known = {app for to in used.values() for app in to or ()}
+        if not any(self._in_explorer(each, to) if to is not None else delete_item.presses_delete(each) or self._in_explorer(each, known)
+                   for each, to in used.items() if delete_item.may_press_delete(each)):
+            return None  # another app gets the keys, or nothing tells that File Explorer gets one that is not written out
+        try:
+            asked = {"do": "keys_bin", "moves": bool(kept) or delete_item.does_more(code)}
+            takes = (await asyncio.to_thread(self._in_worker, asked))["bin"]
+        except delete_worker.Lost:
+            takes = None
+        return None if takes is True else "ask.keysNoBin" if takes is False else "ask.keysMaybeNoBin"
+
     def _in_worker(self, request: dict) -> dict:
         worker = self.delete_worker()
         try:
@@ -2468,11 +2501,13 @@ class Authorizer:
         return naming_keys(question, pressed), allow
 
     async def _ask(self, title: str, command: Found | None, close: WindowClose, closing: tuple[Named, ...], shown: dict | None,
-                            taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None) -> bool:
+                            taking_over: bool, keys: bool, pressed: Pressed, shortcut: _Shortcut | None, past_bin: str | None) -> bool:
         if command is not None:
             title = self._command_question(title, command, shown)
             shown = {**(shown or {}), "whole": True}
         title = close.question(title, closing, self.scrub)
+        if past_bin is not None:  # told besides all the rest
+            title = Message(past_bin, step=instruction(title) or Message("ask.press", key="Delete", where="Explorer"))
         return await self._answer(*self._key_question(title, taking_over, keys, pressed, shortcut), shown)
 
     async def _answer(self, question: str, allow: str, shown: dict | None = None) -> bool:

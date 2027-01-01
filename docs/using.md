@@ -101,6 +101,12 @@ keyboard or the mouse, and checks that it is gone.
 - **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
   disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
   stays, until you say something new, such as that the Recycle Bin is fine.
+- **Several items at once** go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
+  because a drive has no Recycle Bin, as a USB stick or a network drive may not: what it deletes there by key is gone for good.
+- In **Safe mode** it asks Windows first whether the Recycle Bin takes what is selected. Where it does not, or where that cannot be
+  told, the question before the key says that it is, or may be, deleted for good. With nothing selected it goes by the drive of the
+  open folder. There are exceptions: this check can miss a step that does more than press Delete, and it does not cover
+  Delete in a right-click menu.
 - In **Safe mode** it also asks once before it moves an item to the Recycle Bin.
 - In both modes nothing is deleted when several items fit the name and your words do not tell which, when none has the name you said (the agent asks which one),
   or when the item changed after it was checked. The same goes when your words name the item but do not ask to delete it: the

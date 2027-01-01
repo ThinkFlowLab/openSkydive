@@ -21,10 +21,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import explorer_items
-from .chords import normalize_chord
-from .close_app import _EXPLORER
+from .chords import normalize_chord, read_keys
+from .close_app import _EXPLORER, plain
 from .confirmation import AFTER_NO
 from .explorer_items import BIN, FOR_GOOD, NOT_DONE
+from .gate import INPUT_METHODS, KEYS_TO_FRONT
 from .given_password import has_password, without_passwords
 from .messages import Message
 
@@ -581,6 +582,13 @@ def whole(name: str) -> str:
 
 # ---- the delete keys ---------------------------------------------------------------------------------------------
 
+def _chord(keys: str) -> str:
+    try:
+        return normalize_chord(keys)
+    except ValueError:  # no key at all: the driver refuses it
+        return ""
+
+
 def presses_delete(code: str) -> bool:
     """Whether the code shows a key that deletes the selected item in File Explorer."""
     try:
@@ -589,6 +597,34 @@ def presses_delete(code: str) -> bool:
         return False
     return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "press_key"
                and any(isinstance(key, ast.Constant) and isinstance(key.value, str)
-                       and normalize_chord(key.value) in ("delete", "shift+delete", "ctrl+d")
+                       and _chord(key.value) in ("delete", "shift+delete", "ctrl+d")
                        for key in (*node.args, *(given.value for given in node.keywords)))
                for node in nodes)
+
+
+def may_press_delete(code: str) -> bool:
+    """``presses_delete``, or a key that the code does not write out."""
+    return presses_delete(code) or read_keys(code).unread
+
+
+def only_to_front(code: str) -> bool:
+    """Whether every key and text of this code goes through ``computer``, to the app in front."""
+    try:
+        sent = [node.value for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Attribute) and node.attr in KEYS_TO_FRONT]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    return bool(sent) and all(isinstance(to, ast.Name) and to.id == "computer" for to in sent)
+
+
+def is_explorer(app: str) -> bool:
+    return plain(app).removesuffix(".exe") in EXPLORER
+
+
+def does_more(code: str) -> bool:
+    """Whether the code does more than press one key that it writes out: it may select other items first."""
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError):
+        return True
+    return read_keys(code).unread or sum(isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS for node in nodes) != 1 or any(
+        isinstance(node, (ast.For, ast.While, ast.FunctionDef, ast.Lambda)) for node in nodes)

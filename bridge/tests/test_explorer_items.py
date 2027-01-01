@@ -264,6 +264,67 @@ def test_only_what_is_in_a_folder_open_in_file_explorer_is_found(folder):
         assert disk.find(app, wanted, "delete a.txt")["fit"] == []
 
 
+class Shown(Views):
+    """File Explorer's windows, and the desktop with what is selected on it; None: it cannot be read."""
+
+    def __init__(self, *shown, desktop=()):
+        super().__init__(*shown)
+        self.desktop = desktop
+
+    def Windows(self):  # noqa: N802
+        every = super().Windows()
+
+        class Every(list):
+            def FindWindowSW(_, *_args):  # noqa: N802, N805
+                if self.desktop is None:
+                    raise AttributeError
+                return Views((EXPLORER, Path.home(), *self.desktop)).Windows()[0]
+        return Every(every)
+
+
+@pytest.fixture
+def no_bin_on(monkeypatch):
+    """Folders of this name are on a drive without a Recycle Bin."""
+    room = disk._room
+    monkeypatch.setattr(disk, "_room", lambda path: None if "stick" in Path(path).parts else room(path))
+
+
+@windows
+def test_whether_the_bin_takes_what_a_delete_key_deletes(folder, no_bin_on):
+    a, b, c = (make(folder / "here" / f"{name}.txt") for name in "abc")
+    s = make(folder / "stick" / "s.txt")
+    here, stick = (EXPLORER, folder / "here"), (EXPLORER, folder / "stick")
+    for shown, desktop, alone, moves in (
+            ([(*here, a, b, c)], (), True, True),
+            ([(*stick, s)], (), False, False),
+            ([(*here, a, b), (*stick, s)], (), False, False),  # which of the two gets the key is not known
+            ([(*here, a, b), stick], (), False, False),  # nothing is selected there: the key may delete a folder of the tree
+            ([stick], (), False, False),
+            ([here], (), True, True),
+            ([(EXPLORER, "::{20D04FE0}")], (), None, None),
+            ([here], (s,), False, False),
+            ([(EXPLORER, "::{search}", a, b)], (), True, None),  # what a search found has its own folder
+            ([(EXPLORER, "::{search}", a, s)], (), False, False),
+            ([(EXPLORER, folder / "x.zip", folder / "x.zip" / "in.txt")], (), None, None),
+            ([(*here, a, b)], ("::{645FF040-5081-101B-9F08-00AA002F954E}",), True, True),  # only its icon
+            ([(*here, a)], ("::{20D04FE0}\\phone\\a.jpg",), None, None),
+            ([(EXPLORER, "::{645FF040}", "C:\\$Recycle.Bin\\S-1\\$R1.txt")], (), False, False),
+            ([(*here, a)], None, None, None)):
+        app = Shown(*shown, desktop=desktop)
+        assert disk.answer(app, {"do": "keys_bin", "moves": False}, None) == {"bin": alone}
+        assert disk.answer(app, {"do": "keys_bin", "moves": True}, None) == {"bin": moves}
+    assert all(path.exists() for path in (a, b, c, s))
+
+
+@windows
+def test_the_desktop_of_windows_itself_can_be_read():
+    worker = DeleteWorker()
+    try:
+        assert set(worker.ask({"do": "keys_bin", "moves": False})) == {"bin"}
+    finally:
+        worker.close()
+
+
 @windows
 def test_a_name_in_two_open_folders_and_a_longer_name_that_was_said_are_told(folder):
     for name in ("x/a.txt", "y/a.txt", "x/old a.txt"):

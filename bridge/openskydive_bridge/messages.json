@@ -307,6 +307,8 @@
     "deletesToBin": "Move {item} to the Recycle Bin? It is in {folder}.",
     "deletesForGood": "Delete {item} for good? It is in {folder} and cannot be restored.",
     "deletesNoBin": "Delete {item} for good? The Recycle Bin may not take it from {folder}, so it cannot be restored.",
+    "keysNoBin": "{step}. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway",
+    "keysMaybeNoBin": "{step}. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway",
     "deletedFile": "the file “{name}”",
     "deletedFolder": "the folder “{name}” with everything in it",
     "deletedLink": "the link “{name}”, not what it points to",
