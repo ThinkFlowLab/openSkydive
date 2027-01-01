@@ -1,6 +1,7 @@
 """Check the window size trial with simulated windows before using the X server."""
 
 import sys
+import time
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -10,6 +11,7 @@ import window_sizes
 from openskydive_bridge.timer_file import load
 
 MASCOT, ALARM = "openSkydive mascot", "openSkydive alarm"
+RUNNING = Mock(**{"poll.return_value": None})
 
 
 def desktop(windows: dict[str, tuple[bool, int, int]]) -> Mock:
@@ -25,13 +27,14 @@ def desktop(windows: dict[str, tuple[bool, int, int]]) -> Mock:
 def no_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(window_sizes, "STARTS_S", 0.01)
     monkeypatch.setattr(window_sizes, "SETTLES_S", 0.01)
+    monkeypatch.setattr(window_sizes, "STAYS_S", 0.01)
 
 
 @pytest.mark.parametrize("scale,mascot,alarm", [(1.0, (136, 136), (340, 156)), (1.3, (177, 177), (442, 203))])
 def test_windows_as_large_as_their_zoomed_pages_pass(
         scale: float, mascot: tuple[int, int], alarm: tuple[int, int]) -> None:
     x = desktop({MASCOT: (True, *mascot), ALARM: (True, *alarm)})
-    assert [ok for ok, _ in window_sizes.check(x, scale)] == [True, True]
+    assert [ok for ok, _ in window_sizes.check(x, RUNNING, scale)] == [True, True, True]
 
 
 @pytest.mark.parametrize("windows,passed", [
@@ -42,7 +45,7 @@ def test_windows_as_large_as_their_zoomed_pages_pass(
 ])
 def test_a_window_of_another_size_or_off_the_screen_fails(
         windows: dict[str, tuple[bool, int, int]], passed: list[bool]) -> None:
-    assert [ok for ok, _ in window_sizes.check(desktop(windows), 1.3)] == passed
+    assert [ok for ok, _ in window_sizes.check(desktop(windows), RUNNING, 1.3)] == [*passed, True]
 
 
 def test_a_window_that_gets_its_size_late_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -50,7 +53,45 @@ def test_a_window_that_gets_its_size_late_is_waited_for(monkeypatch: pytest.Monk
     sizes = iter([(136, 136)] * 3)
     with patch.object(window_sizes, "WINDOWS", window_sizes.WINDOWS[:1]), \
             patch.object(window_sizes, "size_of", side_effect=lambda x, title: next(sizes, (177, 177))):
-        assert [ok for ok, _ in window_sizes.check(Mock(), 1.3)] == [True]
+        assert [ok for ok, _ in window_sizes.check(Mock(), RUNNING, 1.3)] == [True, True]
+
+
+@pytest.mark.parametrize("code", [0, 101])
+@pytest.mark.parametrize("windows", [{}, {MASCOT: (True, 136, 136), ALARM: (True, 340, 156)}])
+def test_an_app_that_ended_is_reported_at_once(
+        windows: dict[str, tuple[bool, int, int]], code: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(window_sizes, "STARTS_S", 60)
+    monkeypatch.setattr(window_sizes, "SETTLES_S", 60)
+    began = time.monotonic()
+    results = window_sizes.check(desktop(windows), Mock(**{"poll.return_value": code}), 1.3)
+    assert time.monotonic() - began < 5
+    assert results[-1] == (False, f"[text scale 1.3] the app is still running (it ended with {code})")
+
+
+def test_an_app_that_ends_after_both_windows_fit_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(window_sizes, "STAYS_S", 5)
+    x = desktop({MASCOT: (True, 136, 136), ALARM: (True, 340, 156)})
+    codes = iter([None] * 5)  # four looks while the windows are found, and one after
+    app = Mock(**{"poll.side_effect": lambda: next(codes, 101)})
+    assert [ok for ok, _ in window_sizes.check(x, app, 1.0)] == [True, True, False]
+
+
+@pytest.mark.parametrize("output,code", [("all well", 0), ("thread 'main' panicked at src/app.rs", 1)])
+def test_a_panic_in_the_output_of_an_app_that_goes_on_fails(
+        tmp_path: Path, output: str, code: int, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["window_sizes", "--app", "demo", "--out", str(tmp_path)])
+
+    def last_words() -> None:
+        for folder in tmp_path.iterdir():
+            (folder / "start-0.log").write_text(output if folder.name == "1.3" else "")
+
+    with patch.object(window_sizes, "require_test_display"), patch.object(window_sizes.ring, "X"), \
+            patch.object(window_sizes, "Desk") as desk, \
+            patch.object(window_sizes, "check", return_value=[(True, "fits")]):
+        desk.return_value.kill.side_effect = last_words
+        assert window_sizes.main() == code
+    assert f"app output: {tmp_path}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("args", [["--app", "demo"], ["--out", "logs"]])
