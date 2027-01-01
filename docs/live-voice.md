@@ -300,6 +300,11 @@ without waiting for a transcript. It skips pending clicks and keystrokes that an
 queued before the interruption. Input already delivered to the operating system cannot be undone.
 Check the screen before resuming the task.
 
+A pause while no tool call runs keeps the driver, and with it the element numbers the model was given; only the Python
+variables of earlier calls are dropped. Before the first input after the pause the app reads that window once. If it is
+not as the model last saw it, the step does not run and the model gets the window as it is now. A realtime model that
+runs the task itself (`live_brain.py`) has the driver reset at every pause instead.
+
 While a task runs or a request waits, Gemini, Qwen, GPT Realtime and OpenRouter get every sound under 0.6 seconds
 that you make over a reply, unless it is a holding word. No next step starts until the voice model has said what it was.
 These four voices stop making their own reply when they receive speech. You then hear the part that had arrived, and the

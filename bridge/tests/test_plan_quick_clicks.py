@@ -13,7 +13,7 @@ from openskydive_bridge.authorizer import BRIDGE_ONLY_NOTE, quick_element_click
 from openskydive_bridge.code_apps import CodeApps, Reading
 from openskydive_bridge.gate import Gate, takes_over_input
 from openskydive_bridge.jiuwen_agent import JiuwenAgent, ToolkitDesktop
-from openskydive_bridge.plan_runner import PlanRun, PlanState, Reply
+from openskydive_bridge.plan_runner import UNTOLD, PlanRun, PlanState, Reply
 from openskydive_bridge.scope import EveryApp
 from openskydive_bridge.window_frames import DeliveredFrames
 
@@ -96,7 +96,8 @@ async def test_on_linux_only_an_unchecked_click_before_another_click_by_number_a
 
 async def test_a_pause_or_a_new_instruction_during_a_quick_click_is_seen_before_the_next_one():
     """A touch of the mouse or keyboard pauses the run (hands_off.py), here while the first quick click is under way.
-    The next click knows of the pause (PlanRun._after_pause), as after any other step."""
+    The next click knows of the pause (PlanRun._after_pause), as after any other step: nothing read the app since the
+    first one, so what the person changed cannot be told and no element is pressed by its number."""
     for what in ("pause", "instruction"):
         desktop, watch = QuickCalculator(), Watch()
         act = desktop.act
@@ -114,7 +115,7 @@ async def test_a_pause_or_a_new_instruction_during_a_quick_click_is_seen_before_
         if what == "instruction":
             assert desktop.quick == [True] and not outcome.complete, outcome.text
         else:
-            assert outcome.complete and [bool(r.get("held")) for r in outcome.records] == [False, True, False]
+            assert desktop.quick == [True] and not outcome.complete and UNTOLD in outcome.text, outcome.text
 
 
 @pytest.mark.parametrize("check", [{"kind": "tree_text", "text": "text 7"}, {"kind": "screen_change"}],

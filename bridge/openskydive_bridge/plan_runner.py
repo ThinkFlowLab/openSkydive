@@ -65,6 +65,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Protocol
 
+from .after_pause import aims_of_plan, covers, same_window, whole_window
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from . import driver_options
@@ -194,7 +195,12 @@ class Watch(Protocol):
 
     def ids_current(self, app: Selector) -> bool:
         """Whether the model wrote this plan on a read of its app made in the driver session now: a reset of the
-        driver's worker (a pause, a stop, a call cut at its limit) numbers the elements anew at the next read."""
+        driver's worker (a stop, a call cut by a pause or at its limit) numbers the elements anew at the next read."""
+        ...
+
+    def unseen_since_pause(self, app: Selector) -> str | None:
+        """None when the model wrote this plan on a read of its app made since the run was last paused; else the tree it wrote
+        it on, "" when there is none to compare with (id_ledger.IdLedger.unseen)."""
         ...
 
 
@@ -208,12 +214,19 @@ class Unwatched:
     def ids_current(self, app: Selector) -> bool:
         return True
 
+    def unseen_since_pause(self, app: Selector) -> str | None:
+        return None
+
 
 STEERED = "not run: the user gave a new instruction, which this plan was not written for"
 # A4 on this path: after a pause the window looked the same, and a plan went on pressing element numbers that the
 # driver had given to other elements since its worker was reset.
 RENUMBERED = ("not run: the driver's worker was reset (a pause or a stop), and it numbers the elements anew, so this "
               "plan's element numbers now name other elements. Plan again from the app's tree below and its numbers")
+PAUSED_SINCE = ("not run: the user paused the task after you last read the app, and it is not as it was then, or that cannot be "
+                "told. Decide from the app as it is now")
+UNTOLD = ("not run: the run was paused after a step that was not checked, so whether the user changed the app since cannot be "
+          "told, and the steps left name its elements by number. Decide from the app as it is now")
 NEW_NUMBERS = "the driver's worker was reset, so its elements may have new numbers; no other difference was found"
 
 # Why a plan or a step of it was refused, as a kind with none of the message's words (element labels,
@@ -258,6 +271,8 @@ class Outcome:
     refused: str = ""  # why the plan was not run at all, as a kind (refusal_kind), for the run log
     cut: str = ""  # why a later step was invalid, its steps from there not run, as a kind
     app: object = None  # the plan's app, as it named it: its report's tree is a read of it (id_ledger)
+    tree: str = ""  # that tree alone, and how often the run had been held when it was read
+    holds: int = 0
     # What an element a step pressed shows now, when it is no longer the one checked before the press and its words
     # name something hard to take back: the user was not asked about that press, so the agent pauses the task.
     pressed_risky: str = ""
@@ -354,11 +369,17 @@ class PlanRun:
         # Each step that acted on an element by number and ran: (its number in the plan, the element, the element's
         # words as confirmed just before it, the step, its record). Looked at again later (_pressed_still, _report).
         self._pressed: list[tuple[int, int, list[str], Step, dict]] = []
+        self._reported, self._reported_holds = "", 0  # the tree of the report, and the holds it was read under
         self._found = False  # such an element was found changed: the plan is not complete
         self._pressed_risky = ""  # what it shows now, when that names something hard to take back
         self._end: tuple[str | None, str | None] | None = None  # the tree the end looked in, and what it found
 
     async def __call__(self, arguments: object) -> Outcome:
+        outcome = await self._run(arguments)
+        outcome.tree, outcome.holds = self._reported, self._reported_holds
+        return outcome
+
+    async def _run(self, arguments: object) -> Outcome:
         try:
             plan = await self._plan(arguments)
             if isinstance(plan, Outcome):
@@ -446,7 +467,23 @@ class PlanRun:
             text = await self._report(plan.app, [f"1. {first.title} -> {RENUMBERED}"], "Nothing was done.")
             record = {"kind": first.kind, "expect": first.expect.kind, "result": "renumbered"}
             return Outcome(text, app=plan.app, before=self._before, records=[record])
-        return await aside(read_plan, arguments, self._tree)
+        changed = await self._changed_in_pause(plan)
+        return changed if changed is not None else await aside(read_plan, arguments, self._tree)
+
+    async def _changed_in_pause(self, plan: Plan) -> Outcome | None:
+        """The answer to a plan written before a pause for an app that is not as it was then: none of it runs. The read made
+        just now is the look (after_pause.py). A pause after it is ``_boundary``'s."""
+        unseen = getattr(self._watch, "unseen_since_pause", None)
+        before = None if unseen is None else unseen(plan.app)
+        if before is None:
+            return None
+        if (await aside(covers, before, aims_of_plan(plan.steps))
+                and await aside(same_window, before, whole_window(self._tree))):
+            return None
+        first = plan.steps[0]
+        text = await self._report(plan.app, [f"1. {first.title} -> {PAUSED_SINCE}"], "Nothing was done.")
+        record = {"kind": first.kind, "expect": first.expect.kind, "result": "changed while paused"}
+        return Outcome(text, app=plan.app, before=self._before, records=[record])
 
     async def _on_screen(self, app: Selector) -> str:
         """"no" only when the driver lists, with nothing held back, no window of the app on screen.
@@ -1102,7 +1139,13 @@ class PlanRun:
         state = await aside(window_state, tree)
         why = unusable(state)
         odd = await aside(_surprised, before, tree)
-        # After a step with no check the tree was not read since, so a change may be the step's own.
+        # After a step with no check the tree was not read since, so a change may be the step's own: the numbers of the
+        # steps left may then stand on what the person changed.
+        if why is None and odd is None and not fresh and any(numbered(step) for step in self._rest):
+            if self._rest_renumbered(app):
+                return  # _boundary stops the plan, and says so
+            record["result"] = "changed while paused"
+            raise _Stop(UNTOLD)
         if fresh and before is not None:
             lines = record["changed_lines"] = await aside(_lines_changed, before, tree)
             if why is None and odd is None and await aside(_changed, before, tree):
@@ -1357,6 +1400,7 @@ class PlanRun:
             text += f"\n{changed} Look at the app below and decide."
         # The driver's base is now this whole tree: a plain read would give only "Tree: unchanged".
         cut = f"\n{TREE_CUT}{read_code(app)})"
+        self._reported, self._reported_holds = tree, self._holds
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + cut
         return f"{text}\n\n{APP_NOW}\n\n{shown}"
 

@@ -82,6 +82,10 @@ async def _only_stale(_code: str) -> str:
     return STALE_IDS
 
 
+async def _not_paused(_code: str) -> None:
+    return None
+
+
 async def not_held() -> None:
     pass
 
@@ -98,7 +102,8 @@ class ElementCheck:
     ``stale_note``, once nothing holds the run (``admitted``). ``names``: the names
     earlier calls of this driver session left (app_bindings.Bindings). ``around``: the element last seen with this
     number as the text inside it, or None for no such check. On Windows a click on the text in a Calculator key is sent
-    and does nothing; only the key takes it. ``points``: the check of the text under a click at a point (point_labels)."""
+    and does nothing; only the key takes it. ``points``: the check of the text under a click at a point (point_labels).
+    ``paused``: the note for input to an app that the model last read before a pause and that is not as it was, or None."""
 
     def __init__(self, look: Look, known: Callable[[int], list[str]], *, saw_element: Callable[[Any], None],
                  saw: Callable[[Any], None], given_back: Callable[[], Any],
@@ -106,12 +111,13 @@ class ElementCheck:
                  stale: Callable[[str], bool] = lambda code: False, names: Callable[[], dict] = dict,
                  judged_look: Look | None = None, stale_note: Callable[[str], Awaitable[str]] = _only_stale,
                  admitted: Callable[[], Awaitable[None]] = not_held,
-                 around: Callable[[int], int | None] | None = None, points: PointLabels | None = None):
+                 around: Callable[[int], int | None] | None = None, points: PointLabels | None = None,
+                 paused: Callable[[str], Awaitable[str | None]] = _not_paused):
         self._look, self._known, self._saw_element, self._saw = look, known, saw_element, saw
         self._judged_look = judged_look or look
         self._around = around or (lambda number: None)
         self.given_back, self._mark, self.clock, self.stale, self.names = given_back, mark, clock, stale, names
-        self.stale_note, self.admitted, self.points = stale_note, admitted, points
+        self.stale_note, self.admitted, self.points, self.paused = stale_note, admitted, points, paused
 
     def unnamed(self, code: str, aims: list[Target], names: dict) -> str | None:
         """The note for an input step on an element that was never shown and cannot be read here (``UNNAMED``), or None."""
