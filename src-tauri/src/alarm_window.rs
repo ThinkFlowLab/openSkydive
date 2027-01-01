@@ -6,8 +6,9 @@ use tauri::utils::config::WindowConfig;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::app::{desktop_position, logical_work_area};
-use crate::layout::Area;
+use crate::layout::{size_in_logical, Area};
 use crate::overlay_window;
+use crate::page_zoom::page_zoom;
 use crate::timers::display::{Alarm, Answer, Shown};
 use crate::timers::Now;
 
@@ -75,8 +76,8 @@ fn height(shown: &Shown) -> Option<f64> {
     (rows > 0).then(|| CONTROLS + ROW * rows.min(5) as f64)
 }
 
-fn corner(area: Area) -> (f64, f64) {
-    (area.x + area.w - WIDTH - MARGIN, area.y + MARGIN)
+fn corner(area: Area, width: f64) -> (f64, f64) {
+    (area.x + area.w - width - MARGIN, area.y + MARGIN)
 }
 
 fn show(app: &AppHandle, size: Option<f64>) -> tauri::Result<bool> {
@@ -87,10 +88,11 @@ fn show(app: &AppHandle, size: Option<f64>) -> tauri::Result<bool> {
         window.hide()?;
         return window.is_visible();
     };
-    window.set_size(LogicalSize::new(WIDTH, size))?;
+    let (width, height) = size_in_logical(WIDTH, size, page_zoom());
+    window.set_size(LogicalSize::new(width, height))?;
     if let Some(monitor) = window.primary_monitor()? {
         let area = logical_work_area(&monitor);
-        let (x, y) = corner(area);
+        let (x, y) = corner(area, width);
         window.set_position(desktop_position(area, x, y))?;
     }
     overlay_window::show(&window.as_ref().window())?;
@@ -206,7 +208,7 @@ mod tests {
             h: 960.0,
             scale: 2.0,
         };
-        assert_eq!(corner(area), (-356.0, 46.0));
+        assert_eq!(corner(area, WIDTH), (-356.0, 46.0));
     }
 
     #[test]
