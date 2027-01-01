@@ -355,6 +355,10 @@ Connect saves this and sends the model one short request. A provider may charge 
 + OpenRouter refused this key. Paste a new one.
 + Saved in the system keychain. To replace it, paste a new key.
 
+## not connected, key refused and a Linux package missing
+(as before, but)
++ openSkydive may not pause when you use the mouse or keyboard: E1 not found — Set up the Python version and the packages that docs/linux.md lists, then start openSkydive again.
+
 ## not tested
 openSkydive
 aria-label: Step 2 of 3

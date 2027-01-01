@@ -1131,6 +1131,7 @@ describe("a key that the provider refused", () => {
   const said = (): string[] => [...root.querySelectorAll(".key-error")].map((each) => each.textContent ?? "");
   let rows: LocalModelStatus[];
   let checks: number;
+  beforeEach(() => void (Element.prototype.scrollIntoView = () => {})); // jsdom has no layout, so it has none
   const connect = async (...first: LocalModelStatus[]): Promise<void> => {
     [rows, checks] = [first, 0];
     Object.assign(api, { granted: { ...ALL }, checkSetup: async () => (checks++, rows), storeKey: async () => void (api.keyFound = true) });
@@ -1190,6 +1191,31 @@ describe("a key that the provider refused", () => {
     rows = [answer("failed.noCredits")];
     await click("Try again");
     expect([said(), box().textContent?.includes("Connection check failed"), box().querySelector("[data-part=verify-status]")?.hasAttribute("hidden")]).toEqual([[], true, false]);
+  });
+
+  it("has what else this computer lacks read aloud, in a region that is on the page before the answer", async () => {
+    let answers = (_: LocalModelStatus[]): void => {};
+    const checkSetup = (): Promise<LocalModelStatus[]> => new Promise((resolve) => void (answers = resolve));
+    Object.assign(api, { granted: { ...ALL }, checkSetup, storeKey: async () => void (api.keyFound = true) });
+    await start();
+    await connectTo("anthropic");
+    key().value = "sk-test";
+    await click("Connect");
+    const region = box().querySelector(".verify-rows")!;
+    expect([box().hidden, region.getAttribute("role"), region.textContent]).toEqual([false, "status", ""]);
+    answers([computer("linux_packages", "missing"), answer("failed.keyRefused")]);
+    await flush();
+    expect([box().contains(region), region.textContent]).toEqual([true, "linux_packages"]);
+  });
+
+  it("leaves out what the test says of another model that runs the tasks, until the next test", async () => {
+    api.taskModel = "gemini-live";
+    const note = (): boolean => root.querySelector("[data-part=active-task-model-note]")!.hasAttribute("hidden");
+    await connect(computer("linux_packages", "missing"), answer("failed.keyRefused"));
+    expect([box().hidden, note()]).toEqual([false, true]);
+    rows = [answer("failed.noCredits")];
+    await click("Try again");
+    expect(note()).toBe(false);
   });
 
   it.each([

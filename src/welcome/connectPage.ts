@@ -75,7 +75,7 @@ function refusalAt(field: HTMLInputElement, locale: UiLocale) {
 /** What came of Connect, between the fields and the buttons. */
 function resultBox({ copy, locale }: ConnectOptions) {
   const status = el("p", { role: "status", "data-part": "verify-status" });
-  const rows = el("div", { class: "verify-rows" });
+  const rows = el("div", { role: "status", class: "verify-rows" });
   const otherRuns = el("p", { class: "hint warn", "data-part": "active-task-model-note" });
   const node = el("div", { class: "verify-box", hidden: "", "data-part": "model-verify" }, [status, rows, otherRuns]);
   const say = (kind: string, text: string, lines: HTMLElement[]): void => {
@@ -112,6 +112,7 @@ function resultBox({ copy, locale }: ConnectOptions) {
     besideRefusedKey(found: LocalModelStatus[]): void {
       const wrong = found.filter(({ name = "", status }) => status !== "ok" && ON_NO_OTHER_PAGE.includes(name));
       say("", "", wrong.map(problem));
+      setShown(otherRuns, false);
       setShown(node, wrong.length > 0);
     },
     refused: ({ model }: TaskChoice, reason: string): void =>
