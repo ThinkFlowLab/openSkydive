@@ -897,6 +897,7 @@ button[data-missed] { outline: 2px solid var(--amber); outline-offset: 1px; anim
 }
 .welcome .verify-box {
   margin-top: 10px;
+  scroll-margin-bottom: 62px; /* scrolled into view, it brings the buttons below it along */
   padding: 10px 12px;
   border-radius: 8px;
   background: #fff;

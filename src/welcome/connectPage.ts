@@ -124,6 +124,7 @@ function showAnswer(box: ReturnType<typeof resultBox>, refusal: ReturnType<typeo
   if (!onlyKeyRefused(found) || !refusal.takesKey()) return box.answered(asked, verdict, found);
   box.besideRefusedKey(found);
   refusal.show(PROVIDER_LIST.find(({ id }) => id === asked.model.provider) as ProviderInfo);
+  if (!box.node.hidden) box.node.scrollIntoView({ block: "nearest" });
 }
 
 const headings = (copy: OnboardingText): Record<ModelRoute, [title: string, lead: string]> => ({

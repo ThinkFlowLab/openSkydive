@@ -1181,9 +1181,12 @@ describe("a key that the provider refused", () => {
   });
 
   it.each(["desktop_session", "linux_packages"])("is said at its field, with what else this computer lacks in the box: %s", async (name) => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this); }; // jsdom has no layout, so it has none
     await connect(computer(name, "missing"), computer("accessibility_permission", "missing"), answer("failed.keyRefused"));
     expect([said(), document.activeElement === key()]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
     expect([box().hidden, [...box().querySelectorAll("p:not([hidden])")].map((each) => each.textContent)]).toEqual([false, [name]]);
+    expect(shown).toEqual([box()]);
     rows = [answer("failed.noCredits")];
     await click("Try again");
     expect([said(), box().textContent?.includes("Connection check failed"), box().querySelector("[data-part=verify-status]")?.hasAttribute("hidden")]).toEqual([[], true, false]);
