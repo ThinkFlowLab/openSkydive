@@ -122,7 +122,7 @@ def after_a_step(reply, text, first=FORM.format(**BEFORE)):
     """What the model reads after one reply of its own, in a window that showed ``first``."""
     from .test_live_brain import SYSTEM, act, ask, brain, png, result, sent, unanswered
 
-    b = brain([[act(1, "look", app=2)], [reply], [act(3, "look", app=2)]])
+    b = brain([[act(1, "look", app=2)], reply if isinstance(reply, list) else [reply], [act(3, "look", app=2)]])
     history = [SYSTEM, {"role": "user", "content": "Do it"}]
     ask(b, history)
     history += result("c1", first, png(1001, 501))
@@ -145,6 +145,8 @@ def test_a_field_that_the_step_itself_may_have_filled_in_is_not_called_a_side_ef
     unnamed = {"name": "click", "app": 2, "title": "Tick it", "at": [500, 500]}
     assert "also changed" in after_a_step(act(2, "type", app=2, title="Type 5", element=6, text="5"), both)
     steps = [{"do": step.pop("name"), **step} for step in (one, unnamed)]
+    twice = [act(2, "type", app=2, title="Type 5", element=6, text="5"), act(4, "click", app=2, title="Tick it", element=10)]
+    assert "also changed" not in after_a_step(twice, both)
     read = after_a_step(act(2, "steps", app=2, title="Fill in", actions=steps), both)
     assert "Tree: diff" in read and "also changed" not in read
 

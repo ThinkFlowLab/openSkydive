@@ -667,6 +667,7 @@ Window 0: "Plain Writer" (main, current); window=0
 ~\t\t4 menu item (focusable, expanded) View
 +\t\t\t22 menu (focusable) View
 +\t\t\t\t23 menu item (focusable) Word wrap
++\t\t\t\t25 separator
 +\t\t\t\t24 menu item (on, focusable) Status bar
 Menu for window=0: "" (modal unknown, parent=0)
 Full tree for this scope:
@@ -676,7 +677,7 @@ Full tree for this scope:
 
 
 def test_an_open_menu_is_read_once_and_below_its_menu_bar():
-    text = OPEN_MENU.format(popup="26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t28 menu item (on, focusable) Status bar")
+    text = OPEN_MENU.format(popup="26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t29 separator\n\t28 menu item (on, focusable) Status bar")
     read = live_brain.slim(text)
     assert "24 menu item (on, focusable) Status bar" in read and "28 menu item" not in read and "26 menu" not in read
     assert "Menu for window=0" in read

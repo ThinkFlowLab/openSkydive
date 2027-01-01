@@ -785,7 +785,7 @@ def _without_a_menu_twice(lines: list[str]) -> list[str]:
         rest = iter(listed)
         repeated = bool(menu and words) and all(word in rest for word in words)  # in this order, and a diff leaves rows out
         out += [line for line in rows if not (repeated and (_NUMBERED.match(line) or line == "Full tree for this scope:"))]
-        listed += [word for word in words if word.startswith("menu")]
+        listed += [word for word in words if word.startswith(("menu", "separator"))]
     return out
 
 
@@ -2933,7 +2933,7 @@ class LiveBrain:
 
     def _in_the_menu_of(self, number: int, title: str) -> bool:
         """"Export as PDF" with "Export as" open is about an item in that menu, whatever an older tree says of the menu."""
-        menu = _OPEN_MENU.match(self._labels.latest(number))
+        menu = _OPEN_MENU.match(self._labels.newest(f"app.element({number})"))
         return menu is not None and _said(menu[1]) not in (_said(title), _said(_VERB.sub("", title)))
 
     async def _as_listed(self, app: int | None, args: dict) -> dict:
@@ -3238,7 +3238,7 @@ class LiveBrain:
             self._last_result = f"{self._last_result}\n{text}" if more else text
             self._shown_app = self._shown_app if failed_open else app
         await read_ahead(text)
-        filled = await self._also_changed(call_id, text)
+        filled = await self._also_changed(call_id, text, group or [call_id])
         self._labels.saw(text)
         for failed in [] if self._is_kept(call_id) else await aside(self._failed_calls, group or [call_id], text):
             self._failed[_action_key({"name": self._names.get(failed), "args": self._args[failed]})] = \
@@ -3288,11 +3288,11 @@ class LiveBrain:
                 await self._picture(b64, app, whole=not _CROP.search(text))
         return app
 
-    async def _also_changed(self, call_id: str, text: str) -> list[str]:
+    async def _also_changed(self, call_id: str, text: str, group: list[str]) -> list[str]:
         if "Tree: diff" not in text or not went_through(text):
             return []
         parent = self._parent.get(call_id)
-        calls = [call_id] if parent is None else [one for one, of in self._parent.items() if of == parent]
+        calls = group if parent is None else [one for one, of in self._parent.items() if of == parent]
         pressed = [self._args.get(one, {}).get("element") for one in calls]
         clicked = any(self._names.get(one) == "click" for one in calls)
         return await aside(also_changed.notes, text[text.index("Tree: diff"):], self._labels.latest, pressed, clicked)
