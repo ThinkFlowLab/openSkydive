@@ -25,7 +25,9 @@ plan says so too. Steps with no check read nothing, so a dialog after them is se
 
 The check of a step that enters input often only repeats that input, in words the app does not use. For such a step
 before the last one, what the app shows where the input went decides (``plan_steps.input_arrived``): the plan goes on
-at once when it is all there, unless a step left in it may do harm; it stops when the field holds something else. A
+at once when it is all there, unless a step left in it may do harm, or the
+next one presses again the sign that the input ended in and its result shows already; it stops when the field holds something else. Where it may not go on
+after typing, it stops as soon as the typed text is all there and the app stands still (``shows_all_typed``). A
 window without a text field may show input so that nobody can tell whether it took all of it: then only more characters
 may follow, never Return or a button, and the task does not end with the plan. A check that says more than the input
 stays a check, and so does every check of Return, Escape and the last step. Of a button, only a wrong guess of how
@@ -96,6 +98,9 @@ from .plan_steps import (
     presses_the_focus,
     result_of_entry,
     selects_all,
+    shows_all_typed,
+    checks_only_typed,
+    presses_again,
     went_to_field,
     Plan,
     Step,
@@ -143,6 +148,9 @@ CLICK_SETTLE = 0.5
 # How long a text field must hold the same other text before the plan stops. One that holds the first part of the typed
 # text may still be filling: it has the whole time of the check.
 FIELD_SETTLE = 0.5
+# The same for a typing step whose text is all there while its check's is not (``shows_all_typed``): how long the whole
+# app must stand still before the plan stops waiting for that check. Said in the step's record, for the run log.
+ARRIVED_OTHER_CHECK = "arrived_other_check"
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
@@ -338,6 +346,7 @@ class PlanRun:
         self._since: list[Step] = []  # the steps run since that read
         self._since_look: list[Step] = []  # the steps run since the tree in self._tree was read, by a look or not
         self._unread: list[Step] = []  # the steps before the last one that ran since the tree in self._tree was read
+        self._only_the_check = False  # all that a step typed is there, and its check's text is not
         self._screen_changed = False  # a screen_change check held in this plan
         self._input_only = False  # the last step's tree_text check found only what this plan entered
         self._other_words = False  # a step went on though its check's own text did not show (_arrived)
@@ -698,6 +707,7 @@ class PlanRun:
         self._unread = self._since_look[:-1]
         if begins_entry(self._ran):
             self._entry_first = before or ""
+        self._only_the_check = False
         try:
             if step.expect.kind == REGION_CHANGE:
                 held, detail = await self._region_check(app, step, picture_before, record)
@@ -713,6 +723,8 @@ class PlanRun:
             if shown is not None:
                 self._was_shown.setdefault(shown[0], set()).update(shown[1])
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
+        if self._only_the_check:
+            record["why"] = ARRIVED_OTHER_CHECK
         if step.kind == "type" and (not held or step.expect.kind == "none"):
             if uncertain := TEXT_UNCERTAIN.search(reply.text):
                 detail += f"; {uncertain[1][0].lower()}{uncertain[1][1:]}"
@@ -1170,6 +1182,8 @@ class PlanRun:
         before = self._tree
         deadline = self._clock() + self._timeouts[expect.kind]
         other, since = None, 0.0  # what the step's field holds instead of the input, and since when
+        still, still_since = "", 0.0  # what the app shows, and since when
+        all_typed = False  # whether that has all of the text this step typed
         harmless: bool | None = None  # what is left of the plan, asked about once and only when it matters
         all_harmless: bool | None = None  # the same with this step
         while True:
@@ -1204,7 +1218,8 @@ class PlanRun:
                 other = None
                 if arrived is not None and (not arrived.filling or self._clock() >= deadline):
                     if harmless is None:
-                        harmless = ((arrived.held or all(map(is_entry, self._rest[1:])))
+                        harmless = ((not await self._next_is_there(step, before, tree) if arrived.held
+                                     else all(map(is_entry, self._rest[1:])))
                                     and await self._harmless(app, tree, self._rest[1:]))
                     if harmless:
                         self._other_words = True
@@ -1219,12 +1234,22 @@ class PlanRun:
                     if all_harmless:
                         self._other_words = True
                         return True, "the input arrived, in other words than the check's"
+            if step.kind == "type" and expect.kind == "tree_text" and before is not None:
+                if (shows := await aside(_body, tree)) != still:
+                    still, still_since = shows, self._clock()
+                    all_typed = odd is None and await self._all_typed(step, reply, before, tree)
+                elif all_typed and self._clock() - still_since >= FIELD_SETTLE and self._watch.holds() == self._holds:
+                    self._only_the_check = True
+                    break
             if self._clock() >= deadline:
                 break
             await self._sleep(POLL)
         if expect.kind == "screen_change" and before is None:
             return False, "there was no earlier tree to compare with"
         failed = f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
+        if self._only_the_check:
+            failed = (f"the app shows all of the typed text and stands still, but not the check's {expect.text!r}. "
+                      "Do not type it again; judge from the app below")
         seen = await aside(seen_instead, expect.text, self._tree) if expect.kind == "tree_text" and self._tree else None
         field = await aside(went_to_field, step, self._tree) if seen else None
         if field is not None and seen != seen_instead(
@@ -1243,6 +1268,25 @@ class PlanRun:
             return None
         return await aside(input_arrived, step, self._ran, self._entry_first or before, before, tree,
                            self._only_this_step(), TEXT_INTERPRETED.search(reply.text) is not None)
+
+    async def _all_typed(self, step: Step, reply: Reply, before: str, tree: str) -> bool:
+        """Whether all that a step typed is there, so that only its check can be wrong (``shows_all_typed``)."""
+        if TEXT_NOT_SHOWN.search(reply.text) or TEXT_UNCERTAIN.search(reply.text):
+            return False
+        return await aside(shows_all_typed, step, tuple(self._unread), before, tree,
+                           TEXT_INTERPRETED.search(reply.text) is not None)
+
+    async def _next_is_there(self, typed: Step, before: str, tree: str) -> bool:
+        """Whether the next step presses once more the sign that the input ended in (``presses_again``), and the app shows its
+        result already, not only the input: "=" after 135*565= would multiply once more. Of any other step the text that it
+        checks for may stand there for another reason, as in the list that a click on an address bar opens."""
+        step = self._rest[1]
+        if step.expect.kind != "tree_text" or not presses_again(typed, step):
+            return False
+        held = await aside(_held_text, step, before, tree)
+        if held is None or checks_only_typed(replace(typed, expect=step.expect)):
+            return False
+        return not await aside(check_is_input, held, self._ran, before, tree)
 
     def _only_this_step(self) -> bool:
         """Whether no other step ran since the tree before this one was read."""
