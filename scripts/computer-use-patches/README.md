@@ -295,6 +295,9 @@ Each patch's note says what it does in full. In short:
 - `0118-fail-a-call-whose-shortcut-was-not-sent.patch`: a refused or uncertain shortcut fails the call, also when its code
   caught the error and whatever it did afterwards. The error names what was sent and what was not. On Windows a shortcut that
   Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
+- `0119-read-a-chromium-window-with-a-label-on-linux.patch`: on Linux a guest or incognito window of Chromium, and one
+  that shares a tab or plays sound, can be read.
+- `0120-open-a-browser-tab-by-its-number.patch`: on Linux a click by number opens a tab of Chrome.
 
 ## Adding a patch
 
