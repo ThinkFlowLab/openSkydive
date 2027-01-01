@@ -35,7 +35,8 @@ class ReadsOut(Says):
 class Asked:
     """A task that waits at a question which the voice has begun to read aloud."""
 
-    def __init__(self, refuse=False, read=READ, step=STEP):
+    def __init__(self, refuse=False, read=READ, step=STEP, voice=b"\1\7" * int(24_000 * READ_S)):
+        self.voice = voice  # the sound of the read-out, 24 kHz
         self.now, self.refuse, self.read, self.step = 100.0, refuse, read, step
 
     async def __aenter__(self):
@@ -53,14 +54,17 @@ class Asked:
                 break
             await asyncio.sleep(0.005)
         self.began, self.reading = self.now, True
-        await self.app.backend.says(LiveEvent("said", text=self.read), LiveEvent("audio", data=b"\1\7" * int(24_000 * READ_S)))
+        await self.app.backend.says(LiveEvent("said", text=self.read), LiveEvent("audio", data=self.voice))
         return self
 
     async def __aexit__(self, *_):
         await self.app.session.close()
 
-    async def says(self, words, *, at=None, local=None, seconds=None, kind="answer", evidence=None, **more):
-        """The user says ``words`` ``at`` seconds after the read-out began, and the ear calls it ``kind``."""
+    async def says(self, words, *, at=None, local=None, seconds=None, kind="answer", evidence=None, sound=None, **more):
+        """The user says ``words`` ``at`` seconds after the read-out began, and the ear calls it ``kind``. ``sound``: what the
+        microphone hears of it, at 16 kHz."""
+        blocks = [LOUD] * 1000 if sound is None else [sound[i:i + 640] for i in range(0, len(sound) - 639, 640)]
+        seconds = seconds if sound is None else len(blocks) / 50
         if at is not None:
             self.now = max(self.now, self.began + at)
         if self.reading and self.now >= self.began + READ_S:
@@ -70,7 +74,7 @@ class Asked:
         await live.speech_start()
         for frame in range(1, round(seconds * 50) + 1):
             self.now += 0.02
-            await live.audio(LOUD, speech_s=frame / 50)
+            await live.audio(blocks[(frame - 1) % len(blocks)], speech_s=frame / 50)
         self.now += 0.5
         await live.speech_end()
         if self.reading:

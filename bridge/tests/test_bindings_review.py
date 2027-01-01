@@ -294,7 +294,11 @@ async def test_code_check_refuses_before_the_resolver_reads_any_name(monkeypatch
 
     monkeypatch.setattr(real_agent, "check", check)
     monkeypatch.setattr(real_agent, "aimed", aimed)
-    checker = SimpleNamespace(names=lambda: order.append("names") or {}, stale=lambda code: False)
+    async def nothing(*code):
+        return None
+
+    checker = SimpleNamespace(names=lambda: order.append("names") or {}, stale=lambda code: False, admitted=nothing,
+                              paused=nothing)
 
     async def authorize(title, code, **options):
         order.append("authorize")

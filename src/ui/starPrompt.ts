@@ -1,4 +1,4 @@
-import { clicks, isRunning, taskMode, type OverlayState } from "../core/overlayState";
+import { clicks, endingOf, isRunning, taskMode, type OverlayState } from "../core/overlayState";
 import { reasonOf } from "../core/said";
 import { textIn, type UiLocale } from "../i18n";
 import { el } from "./dom";
@@ -72,7 +72,7 @@ export function starPrompt(open: (() => Promise<void>) | undefined) {
   let locale: UiLocale = "en";
   function update(state: OverlayState): void {
     const ready = due(state);
-    if (state.view !== "panel" || state.phase !== "done") return hide();
+    if (state.view !== "panel" || endingOf(state) !== "done") return hide();
     if (ready || (node.firstChild !== null && locale !== state.uiLocale)) node.replaceChildren(...ask(state.uiLocale));
     locale = state.uiLocale;
   }
@@ -84,7 +84,7 @@ function trackCompletions() {
   let qualifyingResult: boolean | undefined;
   return (state: OverlayState): boolean => {
     if (previous !== state.phase) {
-      qualifyingResult = isRunning(previous) && state.phase === "done" && eligible(state);
+      qualifyingResult = isRunning(previous) && endingOf(state) === "done" && eligible(state);
       previous = state.phase;
       if (qualifyingResult) countCompletion();
     }

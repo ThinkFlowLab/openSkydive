@@ -25,7 +25,9 @@ plan says so too. Steps with no check read nothing, so a dialog after them is se
 
 The check of a step that enters input often only repeats that input, in words the app does not use. For such a step
 before the last one, what the app shows where the input went decides (``plan_steps.input_arrived``): the plan goes on
-at once when it is all there, unless a step left in it may do harm; it stops when the field holds something else. A
+at once when it is all there, unless a step left in it may do harm, or the
+next one presses again the sign that the input ended in and its result shows already; it stops when the field holds something else. Where it may not go on
+after typing, it stops as soon as the typed text is all there and the app stands still (``shows_all_typed``). A
 window without a text field may show input so that nobody can tell whether it took all of it: then only more characters
 may follow, never Return or a button, and the task does not end with the plan. A check that says more than the input
 stays a check, and so does every check of Return, Escape and the last step. Of a button, only a wrong guess of how
@@ -65,6 +67,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Awaitable, Callable, Protocol
 
+from .after_pause import aims_of_plan, covers, same_window, whole_window
 from .app_selector import Selector, ambiguity_note, ambiguous, candidates, candidates_code
 from .authorizer import NOT_RUN
 from . import driver_options
@@ -96,6 +99,9 @@ from .plan_steps import (
     presses_the_focus,
     result_of_entry,
     selects_all,
+    shows_all_typed,
+    checks_only_typed,
+    presses_again,
     went_to_field,
     Plan,
     Step,
@@ -143,6 +149,9 @@ CLICK_SETTLE = 0.5
 # How long a text field must hold the same other text before the plan stops. One that holds the first part of the typed
 # text may still be filling: it has the whole time of the check.
 FIELD_SETTLE = 0.5
+# The same for a typing step whose text is all there while its check's is not (``shows_all_typed``): how long the whole
+# app must stand still before the plan stops waiting for that check. Said in the step's record, for the run log.
+ARRIVED_OTHER_CHECK = "arrived_other_check"
 # After a yes that took longer than this (a question was open), a step's element is read again before it runs.
 RECHECK_AFTER = 0.2
 SHOWN_TREE = 8000  # characters of the tree given back with a plan that did not finish
@@ -194,7 +203,12 @@ class Watch(Protocol):
 
     def ids_current(self, app: Selector) -> bool:
         """Whether the model wrote this plan on a read of its app made in the driver session now: a reset of the
-        driver's worker (a pause, a stop, a call cut at its limit) numbers the elements anew at the next read."""
+        driver's worker (a stop, a call cut by a pause or at its limit) numbers the elements anew at the next read."""
+        ...
+
+    def unseen_since_pause(self, app: Selector) -> str | None:
+        """None when the model wrote this plan on a read of its app made since the run was last paused; else the tree it wrote
+        it on, "" when there is none to compare with (id_ledger.IdLedger.unseen)."""
         ...
 
 
@@ -208,12 +222,19 @@ class Unwatched:
     def ids_current(self, app: Selector) -> bool:
         return True
 
+    def unseen_since_pause(self, app: Selector) -> str | None:
+        return None
+
 
 STEERED = "not run: the user gave a new instruction, which this plan was not written for"
 # A4 on this path: after a pause the window looked the same, and a plan went on pressing element numbers that the
 # driver had given to other elements since its worker was reset.
 RENUMBERED = ("not run: the driver's worker was reset (a pause or a stop), and it numbers the elements anew, so this "
               "plan's element numbers now name other elements. Plan again from the app's tree below and its numbers")
+PAUSED_SINCE = ("not run: the user paused the task after you last read the app, and it is not as it was then, or that cannot be "
+                "told. Decide from the app as it is now")
+UNTOLD = ("not run: the run was paused after a step that was not checked, so whether the user changed the app since cannot be "
+          "told, and the steps left name its elements by number. Decide from the app as it is now")
 NEW_NUMBERS = "the driver's worker was reset, so its elements may have new numbers; no other difference was found"
 
 # Why a plan or a step of it was refused, as a kind with none of the message's words (element labels,
@@ -258,6 +279,8 @@ class Outcome:
     refused: str = ""  # why the plan was not run at all, as a kind (refusal_kind), for the run log
     cut: str = ""  # why a later step was invalid, its steps from there not run, as a kind
     app: object = None  # the plan's app, as it named it: its report's tree is a read of it (id_ledger)
+    tree: str = ""  # that tree alone, and how often the run had been held when it was read
+    holds: int = 0
     # What an element a step pressed shows now, when it is no longer the one checked before the press and its words
     # name something hard to take back: the user was not asked about that press, so the agent pauses the task.
     pressed_risky: str = ""
@@ -338,6 +361,7 @@ class PlanRun:
         self._since: list[Step] = []  # the steps run since that read
         self._since_look: list[Step] = []  # the steps run since the tree in self._tree was read, by a look or not
         self._unread: list[Step] = []  # the steps before the last one that ran since the tree in self._tree was read
+        self._only_the_check = False  # all that a step typed is there, and its check's text is not
         self._screen_changed = False  # a screen_change check held in this plan
         self._input_only = False  # the last step's tree_text check found only what this plan entered
         self._other_words = False  # a step went on though its check's own text did not show (_arrived)
@@ -354,11 +378,17 @@ class PlanRun:
         # Each step that acted on an element by number and ran: (its number in the plan, the element, the element's
         # words as confirmed just before it, the step, its record). Looked at again later (_pressed_still, _report).
         self._pressed: list[tuple[int, int, list[str], Step, dict]] = []
+        self._reported, self._reported_holds = "", 0  # the tree of the report, and the holds it was read under
         self._found = False  # such an element was found changed: the plan is not complete
         self._pressed_risky = ""  # what it shows now, when that names something hard to take back
         self._end: tuple[str | None, str | None] | None = None  # the tree the end looked in, and what it found
 
     async def __call__(self, arguments: object) -> Outcome:
+        outcome = await self._run(arguments)
+        outcome.tree, outcome.holds = self._reported, self._reported_holds
+        return outcome
+
+    async def _run(self, arguments: object) -> Outcome:
         try:
             plan = await self._plan(arguments)
             if isinstance(plan, Outcome):
@@ -446,7 +476,23 @@ class PlanRun:
             text = await self._report(plan.app, [f"1. {first.title} -> {RENUMBERED}"], "Nothing was done.")
             record = {"kind": first.kind, "expect": first.expect.kind, "result": "renumbered"}
             return Outcome(text, app=plan.app, before=self._before, records=[record])
-        return await aside(read_plan, arguments, self._tree)
+        changed = await self._changed_in_pause(plan)
+        return changed if changed is not None else await aside(read_plan, arguments, self._tree)
+
+    async def _changed_in_pause(self, plan: Plan) -> Outcome | None:
+        """The answer to a plan written before a pause for an app that is not as it was then: none of it runs. The read made
+        just now is the look (after_pause.py). A pause after it is ``_boundary``'s."""
+        unseen = getattr(self._watch, "unseen_since_pause", None)
+        before = None if unseen is None else unseen(plan.app)
+        if before is None:
+            return None
+        if (await aside(covers, before, aims_of_plan(plan.steps))
+                and await aside(same_window, before, whole_window(self._tree))):
+            return None
+        first = plan.steps[0]
+        text = await self._report(plan.app, [f"1. {first.title} -> {PAUSED_SINCE}"], "Nothing was done.")
+        record = {"kind": first.kind, "expect": first.expect.kind, "result": "changed while paused"}
+        return Outcome(text, app=plan.app, before=self._before, records=[record])
 
     async def _on_screen(self, app: Selector) -> str:
         """"no" only when the driver lists, with nothing held back, no window of the app on screen.
@@ -698,6 +744,7 @@ class PlanRun:
         self._unread = self._since_look[:-1]
         if begins_entry(self._ran):
             self._entry_first = before or ""
+        self._only_the_check = False
         try:
             if step.expect.kind == REGION_CHANGE:
                 held, detail = await self._region_check(app, step, picture_before, record)
@@ -713,6 +760,8 @@ class PlanRun:
             if shown is not None:
                 self._was_shown.setdefault(shown[0], set()).update(shown[1])
         record.update(check_ms=round((self._clock() - started) * 1000, 1), result="ok" if held else "check failed")
+        if self._only_the_check:
+            record["why"] = ARRIVED_OTHER_CHECK
         if step.kind == "type" and (not held or step.expect.kind == "none"):
             if uncertain := TEXT_UNCERTAIN.search(reply.text):
                 detail += f"; {uncertain[1][0].lower()}{uncertain[1][1:]}"
@@ -1102,7 +1151,13 @@ class PlanRun:
         state = await aside(window_state, tree)
         why = unusable(state)
         odd = await aside(_surprised, before, tree)
-        # After a step with no check the tree was not read since, so a change may be the step's own.
+        # After a step with no check the tree was not read since, so a change may be the step's own: the numbers of the
+        # steps left may then stand on what the person changed.
+        if why is None and odd is None and not fresh and any(numbered(step) for step in self._rest):
+            if self._rest_renumbered(app):
+                return  # _boundary stops the plan, and says so
+            record["result"] = "changed while paused"
+            raise _Stop(UNTOLD)
         if fresh and before is not None:
             lines = record["changed_lines"] = await aside(_lines_changed, before, tree)
             if why is None and odd is None and await aside(_changed, before, tree):
@@ -1170,6 +1225,8 @@ class PlanRun:
         before = self._tree
         deadline = self._clock() + self._timeouts[expect.kind]
         other, since = None, 0.0  # what the step's field holds instead of the input, and since when
+        still, still_since = "", 0.0  # what the app shows, and since when
+        all_typed = False  # whether that has all of the text this step typed
         harmless: bool | None = None  # what is left of the plan, asked about once and only when it matters
         all_harmless: bool | None = None  # the same with this step
         while True:
@@ -1204,7 +1261,8 @@ class PlanRun:
                 other = None
                 if arrived is not None and (not arrived.filling or self._clock() >= deadline):
                     if harmless is None:
-                        harmless = ((arrived.held or all(map(is_entry, self._rest[1:])))
+                        harmless = ((not await self._next_is_there(step, before, tree) if arrived.held
+                                     else all(map(is_entry, self._rest[1:])))
                                     and await self._harmless(app, tree, self._rest[1:]))
                     if harmless:
                         self._other_words = True
@@ -1219,12 +1277,22 @@ class PlanRun:
                     if all_harmless:
                         self._other_words = True
                         return True, "the input arrived, in other words than the check's"
+            if step.kind == "type" and expect.kind == "tree_text" and before is not None:
+                if (shows := await aside(_body, tree)) != still:
+                    still, still_since = shows, self._clock()
+                    all_typed = odd is None and await self._all_typed(step, reply, before, tree)
+                elif all_typed and self._clock() - still_since >= FIELD_SETTLE and self._watch.holds() == self._holds:
+                    self._only_the_check = True
+                    break
             if self._clock() >= deadline:
                 break
             await self._sleep(POLL)
         if expect.kind == "screen_change" and before is None:
             return False, "there was no earlier tree to compare with"
         failed = f"{expect.describe()} did not hold within {self._timeouts[expect.kind]:g} s"
+        if self._only_the_check:
+            failed = (f"the app shows all of the typed text and stands still, but not the check's {expect.text!r}. "
+                      "Do not type it again; judge from the app below")
         seen = await aside(seen_instead, expect.text, self._tree) if expect.kind == "tree_text" and self._tree else None
         field = await aside(went_to_field, step, self._tree) if seen else None
         if field is not None and seen != seen_instead(
@@ -1243,6 +1311,25 @@ class PlanRun:
             return None
         return await aside(input_arrived, step, self._ran, self._entry_first or before, before, tree,
                            self._only_this_step(), TEXT_INTERPRETED.search(reply.text) is not None)
+
+    async def _all_typed(self, step: Step, reply: Reply, before: str, tree: str) -> bool:
+        """Whether all that a step typed is there, so that only its check can be wrong (``shows_all_typed``)."""
+        if TEXT_NOT_SHOWN.search(reply.text) or TEXT_UNCERTAIN.search(reply.text):
+            return False
+        return await aside(shows_all_typed, step, tuple(self._unread), before, tree,
+                           TEXT_INTERPRETED.search(reply.text) is not None)
+
+    async def _next_is_there(self, typed: Step, before: str, tree: str) -> bool:
+        """Whether the next step presses once more the sign that the input ended in (``presses_again``), and the app shows its
+        result already, not only the input: "=" after 135*565= would multiply once more. Of any other step the text that it
+        checks for may stand there for another reason, as in the list that a click on an address bar opens."""
+        step = self._rest[1]
+        if step.expect.kind != "tree_text" or not presses_again(typed, step):
+            return False
+        held = await aside(_held_text, step, before, tree)
+        if held is None or checks_only_typed(replace(typed, expect=step.expect)):
+            return False
+        return not await aside(check_is_input, held, self._ran, before, tree)
 
     def _only_this_step(self) -> bool:
         """Whether no other step ran since the tree before this one was read."""
@@ -1357,6 +1444,7 @@ class PlanRun:
             text += f"\n{changed} Look at the app below and decide."
         # The driver's base is now this whole tree: a plain read would give only "Tree: unchanged".
         cut = f"\n{TREE_CUT}{read_code(app)})"
+        self._reported, self._reported_holds = tree, self._holds
         shown = tree if len(tree) <= SHOWN_TREE else tree[:SHOWN_TREE] + cut
         return f"{text}\n\n{APP_NOW}\n\n{shown}"
 

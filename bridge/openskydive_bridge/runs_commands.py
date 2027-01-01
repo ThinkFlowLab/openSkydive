@@ -35,12 +35,15 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import reduce
-from typing import Callable, Iterable, Mapping
+from typing import TYPE_CHECKING, Callable, Iterable, Mapping
 
 from .app_names import AppNames
 from .messages import Message
 from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, CodeApps, Reading, Site
 from .typed_text import as_typed
+
+if TYPE_CHECKING:
+    from .replace_question import FileWindows
 
 log = logging.getLogger(__name__)
 
@@ -377,6 +380,28 @@ class CommandInput:
         self._apps.ran(as_typed(code), whole)
         if not whole:  # only a part of the text may be there: "rm -rf /tmp/x" cut short is another command
             self._typed = None
+
+    # --- the system's own windows about files (replace_question.py)
+
+    def file_windows(self) -> "FileWindows | None":
+        """Those open now; None where this computer's reader does not know them, or could not read them. Blocks."""
+        read = getattr(self._read, "file_windows", None)
+        try:
+            return read() if read is not None else None
+        except Exception:  # noqa: BLE001 - whatever failed, the app's buttons are still known by their names (app_question.py)
+            log.warning("Could not read whether a window asks to replace a file", exc_info=True)
+            return None
+
+    def targets(self, site: Site, reading: Reading) -> frozenset:
+        return self._targets(site, reading)
+
+    def shown_as(self, app: App) -> frozenset[str]:
+        """The app's name in the code, the titles its windows were shown with, and its process then."""
+        name = plain(app.selector)
+        return frozenset(_called(app)) | self._titles.get(name, frozenset()) | self._process.get(name, frozenset())
+
+    def window_title(self, app: App, number: int) -> str | None:
+        return self._windows.get((plain(app.selector), number))
 
     # --- which input
 

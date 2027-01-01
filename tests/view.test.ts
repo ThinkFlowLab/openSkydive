@@ -2287,6 +2287,20 @@ describe("how a task ended", () => {
     expect(intents).toEqual([{ type: "open" }]);
   });
 
+  it("shows the reply of a task that only answered, then says so in the bar's language", () => {
+    const ended = [...started, { type: "done", task: "t1", summary: "Which report?", steps: 0, result: "answered" }] as OverlayInput[];
+    show(state(ended));
+    expect(pill().dataset).toMatchObject({ outcome: "answered", fresh: "true" });
+    expect(text("[data-part=title]")).toBe("Which report?");
+    expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
+    show(state([...ended, settle]));
+    expect([pill().dataset["size"], text("[data-part=title]")]).toEqual(["chip", "Answered"]);
+    show({ ...state([...ended, settle]), uiLocale: "zh-CN" });
+    expect(text("[data-part=title]")).toBe("已回答");
+    show(state([...started, { type: "ui/open" }, ended.at(-1)!]));
+    expect((root.querySelector(".result") as HTMLElement).dataset["outcome"]).toBe("answered");
+  });
+
   it("folds a stopped task to a small Stopped that opens", () => {
     const folded = [...started, { type: "ui/stop" }, settle] as OverlayInput[];
     show(state(folded));

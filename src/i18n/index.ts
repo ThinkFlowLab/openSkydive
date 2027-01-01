@@ -29,8 +29,14 @@ const isLocale = (tag: string): tag is UiLocale => Object.hasOwn(languages, tag)
 /** Each language's tag and its own name for itself, in the order the picker shows them. */
 export const LOCALES = Object.entries(languages).filter((entry): entry is [UiLocale, string] => isLocale(entry[0]));
 
-/** Opening an older profile always starts in English, whatever the OS or speech language. */
-export const resolveUiLocale = (tag?: string | null): UiLocale => (typeof tag === "string" && isLocale(tag) ? tag : "en");
+/** The language of the system, among the interface's own: the core puts it there before a page's code runs (language.rs). */
+const systemUiLocale = (): UiLocale => {
+  const { openSkydiveSystemLanguage: tag } = globalThis as { openSkydiveSystemLanguage?: string };
+  return tag !== undefined && isLocale(tag) ? tag : "en";
+};
+
+/** The language to show: the one picked in Settings, or else the system's. */
+export const resolveUiLocale = (tag?: string | null): UiLocale => (typeof tag === "string" && isLocale(tag) ? tag : systemUiLocale());
 
 export const textIn = (locale: UiLocale): UiText => TEXT[locale];
 

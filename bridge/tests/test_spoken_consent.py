@@ -35,7 +35,7 @@ async def test_a_yes_said_seconds_after_the_read_out_counts_the_first_time(words
 
 
 @pytest.mark.parametrize("words, at, told", [
-    ("确认。", WHILE_READ, ANSWER_ECHO_ZH), ("确认。", JUST_AFTER, ANSWER_ECHO_ZH), ("同意。", WHILE_READ, ANSWER_OVER_VOICE_ZH)])
+    ("确认。", WHILE_READ, ANSWER_ECHO_ZH), ("确认。", JUST_AFTER, ANSWER_ECHO_ZH), ("好。", WHILE_READ, ANSWER_OVER_VOICE_ZH)])
 async def test_a_yes_over_the_read_out_is_told_why_it_did_not_count(words, at, told):
     async with Asked() as asked:
         await asked.says(words, at=at)

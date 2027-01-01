@@ -190,7 +190,7 @@ async def test_a_risky_step_the_user_skips_is_not_run_and_says_so():
     await driven.until(lambda: driven.of("confirm"))
     await driven.send("answer", task="t1", id=driven.of("confirm")[0].fields["id"], allow=False)
     answer = await driven.answered(1)
-    assert answer.outcome == "not_run" and "Skip" in answer.note
+    assert answer.outcome == "not_run" and "said no" in answer.note
     assert driven.desk.calls == []
 
 

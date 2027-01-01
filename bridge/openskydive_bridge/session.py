@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, desktop_move, driver_patches, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, desktop_move, driver_patches, lost_words, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -104,6 +104,14 @@ VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send i
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
 
 
+def _lost_question(sentence: str, task: list[str], paused: bool, waiting: list[str]) -> tuple[str, lost_words.Kinds]:
+    """The question about a sentence, with no password in it, and the answers it has."""
+    said = [*task, *waiting]
+    task, waiting = ([without_passwords(words, said) for words in each if words.strip()] for each in (task, waiting))
+    return (lost_words.question(without_passwords(sentence, said), task, paused, waiting),
+            lost_words.kinds(task, paused, waiting))
+
+
 def _voice_and_task_text(agent: AgentPort, request: str, asked_for: str) -> tuple[str, str]:
     """Only voice needs the original timer request to match a pending pause or stop."""
     if isinstance(agent, TimerAgent):
@@ -163,6 +171,12 @@ def _language_name(command: Command) -> str | None:
     """The language the person picked as "My language" in Settings, as the preamble names it; None for Automatic."""
     picked = picked_language(command.fields.get("language"))
     return picked.name if picked is not None else None
+
+
+def _ui_language_name(command: Command) -> str | None:
+    """The interface's language, as the preamble names it; None where the core named none."""
+    shown = picked_language(command.fields.get("ui_language"))
+    return shown.name if shown is not None else None
 
 
 def _with_notes(command: Command, text: str, scope: Scope) -> str:
@@ -285,6 +299,7 @@ class Session:
         self._on_app_gone = on_app_gone
         self._on_run_ending = on_run_ending  # as a run is ended; what it returns is called once the agent has let go
         self._asked: tuple[str, str, str] | None = None  # the last question asked: (task, id, words)
+        self._ui_language: str | None = None  # the interface's, as the last request or voice switch brought it
         self._emit = self._to_the_app(emit)
         self._confirm = confirm
         self._confirm_all = confirm_all
@@ -441,6 +456,7 @@ class Session:
 
     async def handle(self, command: Command) -> None:
         self._ahead = [ahead for ahead in self._ahead if ahead.command is not command]
+        self._ui_language = _ui_language_name(command) or self._ui_language
         await self._commands[command.type](command)
 
     def _to_the_app(self, emit: Callable[[Event], None]) -> Callable[[Event], None]:
@@ -465,7 +481,10 @@ class Session:
                 return
             if event.type == "confirm" and self.live is not None:
                 read_out = SAY_QUESTION + ("" if self._voice_answers else ON_SCREEN)
-                self.live.say(read_out, self._asked[2], self._asked_for, self._confirmations.pending(self._asked[1]))
+                asked = self._asked[2]
+                aloud = asked.aloud if isinstance(asked, Message) else asked
+                spoken = self._ui_language and self._ui_language.removeprefix("Simplified ")
+                self.live.say(read_out, aloud, self._asked_for, self._confirmations.pending(self._asked[1]), spoken)
 
         return send
 
@@ -1084,7 +1103,7 @@ class Session:
     def _request(self, command: Command, text: str) -> str:
         """What the agent gets for ``text``: the mode, the notes for its apps and the scope around it."""
         request = with_preamble(self._mode, _with_notes(command, text, self._scope), command.text,
-                                language=_language_name(command))
+                                language=_language_name(command), titles=_ui_language_name(command))
         if isinstance(self._scope, OneApp):
             request = private_preamble(request)
         return self._scope.instructions(request)
@@ -1730,7 +1749,21 @@ class Session:
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
             warm=self._warm_driver,
+            kind_of=self._kind_of,
         )
+
+    def _kind_of(self, sentence: str, paused: bool, waiting: list[str]) -> Awaitable[str | None] | None:
+        """What kind of thing a spoken sentence is, by the user's own model (lost_words.py). None: none may be asked. A task
+        that another agent drives (MCP) is not told to it."""
+        judge = getattr(self._agent, "judge", None)
+        if judge is None or self._brain_stopped or not self._every_app_shown() or self._running() and self._driver is not None:
+            return None
+        asked, offered = _lost_question(sentence, self._requests if self._running() else [], paused, waiting)
+
+        async def ask() -> str | None:
+            return lost_words.kind(await judge(asked), offered)
+
+        return ask()
 
     def _release_soft_hold(self) -> bool:
         if self._arbiter.holder != VOICE_SOFT:
@@ -2365,7 +2398,7 @@ class Session:
                     run.incomplete(Message(verdict))
                     return
                 summary = Message(verdict)
-            run.done(summary)
+            run.done(summary, acts=authorize.acts_on_apps)
             if not stopped and not ended_before and run.ended and self._run is run:
                 self._last_request = run.asked_for  # ended by itself, with its answer
                 finished, result = True, run.hidden(run.noted(summary))

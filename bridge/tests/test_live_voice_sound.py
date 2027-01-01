@@ -6,6 +6,8 @@ import pytest
 
 from openskydive_bridge.live_port import ONE_HEARING, LiveEvent
 from openskydive_bridge.live_voice import NO_YES_WORD, ON_SCREEN, SAID_MOST, SAY_RESULT, Ledger, _language
+from openskydive_bridge.messages import Message
+from openskydive_bridge.protocol import Event
 
 from .test_live_voice import SLOW, App, FakeAgent, Steerable, call
 from .test_live_voice_clarify import Responds
@@ -370,4 +372,47 @@ async def test_a_question_that_has_the_word_itself_is_read_out_with_nothing_said
     await app.send("start", task="t1", text="把消息发出去", mode="act")
     await until(lambda: said(app))
     assert title in said(app)[0] and NO_YES_WORD not in said(app)[0]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("request_text, tag, spoken, no_yes_word", [
+    ("把消息发出去", "en", "in English", False), ("Send the message to Mara now", "zh-CN", "in Chinese", True)])
+async def test_a_question_is_read_out_in_the_interface_s_language_whatever_the_task_was_asked_in(request_text, tag, spoken, no_yes_word):
+    app = App(FakeAgent([("Send the message", "app.element(1).click()")]), backend=Says)
+    await app.voice_on(ui_language=tag)
+    await app.live._connect()
+    await app.send("start", task="t1", text=request_text, mode="act", ui_language=tag)
+    await until(lambda: said(app))
+    assert spoken in said(app)[0] and (NO_YES_WORD in said(app)[0]) == no_yes_word
+    await app.session.close()
+
+
+async def test_a_question_follows_the_interface_s_language_as_the_last_request_brought_it():
+    app = App(FakeAgent([("Send the message", "app.element(1).click()")]), backend=Says)
+    await app.voice_on(ui_language="zh-CN")
+    await app.live._connect()
+    await app.send("start", task="t1", text="把消息发出去", mode="act", ui_language="en")
+    await until(lambda: said(app))
+    assert "in English" in said(app)[0]
+    await app.session.close()
+
+
+@pytest.mark.parametrize("tag, spoken", [("en", "in English"), ("zh-CN", "in Chinese")])
+@pytest.mark.parametrize("asked", ["永久删除旧资料", "Permanently delete 旧资料"])
+async def test_a_question_is_read_out_with_the_folder_by_its_own_name_and_shown_with_all_of_its_path(asked, tag, spoken):
+    """The voice spelled out a path of any letters, or left some of it out: the same question took 7 to 16 s (Windows, 12-31)."""
+    app = App(FakeAgent([]), backend=Says)
+    await app.voice_on(voice_answers=True, ui_language=tag)
+    await app.live._connect()
+    app.session._asked_for = asked
+    shown = []
+    folder = r"D:\Claude\osd-sim-1zo0um6g\测试文件夹"
+    question = Message("ask.deletesForGood", item=Message("ask.deletedFolder", name="旧资料"), folder=folder)
+    app.session._to_the_app(shown.append)(Event("confirm", {"task": "t1", "id": "c1", "question": question}))
+    await until(lambda: said(app))
+    [text] = said(app)
+    assert spoken in text and "osd-sim" not in text and "D:" not in text
+    for told in ("Delete the folder", "旧资料", "for good", "测试文件夹", "cannot be restored"):
+        assert told in text
+    assert folder in shown[0].fields["question"] and folder in app.session._asked[2]
     await app.session.close()

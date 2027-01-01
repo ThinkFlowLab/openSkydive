@@ -128,3 +128,21 @@ def test_a_sentence_within_another_leaves_its_full_stop_to_the_mark_that_follows
     assert Message("ask.question", step=busy) == "The model is busy right now. Try again in a moment?"
     assert Message("voiceOff.deviceFailed", why=busy) == ("Cloud voice stopped: The model is busy right now. Try again in a moment. "
                                                          "Check audio devices, then turn Cloud voice on again.")
+
+
+@pytest.mark.parametrize("folder, named", [
+    (r"D:\Claude\osd-sim-1zo0um6g\测试文件夹", "测试文件夹"), (r"~\Documents\2026 Q4", "2026 Q4"), ("/home/me/notes/", "notes"),
+    ("D:\\", "D:\\"), ("~", "~"), ("Downloads", "Downloads")])
+@pytest.mark.parametrize("code", ["ask.deletesForGood", "ask.deletesNoBin", "ask.deletesToBin"])
+def test_aloud_a_folder_goes_by_its_own_name_and_the_rest_stays(code, folder, named):
+    item = Message("ask.deletedFolder", name=r"a\b 旧资料")
+    question = Message(code, item=item, folder=folder)
+    assert folder in question and str(item) in question
+    assert question.aloud == Message(code, item=item, folder=named) and str(item) in question.aloud
+
+
+def test_aloud_a_sentence_in_the_spoken_language_and_one_without_a_folder_are_as_they_are():
+    worded = Message("ask.deletesForGood", item="a.txt", folder=r"C:\x\y").worded(r"永久删除 C:\x\y 里的 a.txt?")
+    assert worded.aloud == worded
+    question = Message("ask.question", step=r"Run del C:\x\y\a.txt")
+    assert question.aloud == question

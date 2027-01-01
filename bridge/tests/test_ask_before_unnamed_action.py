@@ -56,7 +56,7 @@ async def test_an_action_that_an_edit_does_not_name_is_asked_about(request_text,
     notes, cards, end = await click(request_text, action, allow=True)
     assert notes == [None] and len(cards) == 1 and end != "failed"
     notes, cards, end = await click(request_text, action, allow=False)
-    assert "Skip" in notes[0] and len(cards) == 1 and end != "failed"
+    assert "said no" in notes[0] and len(cards) == 1 and end != "failed"
     notes, cards, end = await click(request_text, action, confirm=False)
     assert notes == [None] and not cards and end != "failed"  # Normal mode
 
@@ -89,7 +89,7 @@ async def test_what_ran_before_runs_without_a_new_question(request_text, action)
 async def test_a_skipped_action_is_not_asked_about_again():
     notes, cards, end = await click("修改备注", "save save submit save", allow=False)
     assert ["保存" in card["question"] or "提交" in card["question"] for card in cards] == [True, True]
-    assert all("Not run" in note for note in notes) and "skipped save" in notes[1] == notes[3] and end != "failed"
+    assert all("Not run" in note for note in notes) and "said no to save" in notes[1] == notes[3] and end != "failed"
 
 
 async def test_overwriting_for_a_requested_save_is_asked_about_each_time():
@@ -119,7 +119,7 @@ async def test_replace_is_an_overwrite_only_after_a_yes_to_the_save():
     notes, cards, _ = await click("修改备注", "save replace", allow=True)
     assert notes == [None, None] and "覆盖" in cards[1]["question"]
     notes, cards, _ = await click("修改备注", "save replace", allow=False)
-    assert "Skip" in notes[0] and notes[1] is None and len(cards) == 1
+    assert "said no" in notes[0] and notes[1] is None and len(cards) == 1
     assert not (await click("把 A 替换为 B", "replace"))[1]
 
 

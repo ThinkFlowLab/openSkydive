@@ -17,13 +17,15 @@ from . import app_switch, code_loop, point_labels
 from .agent_port import Authorize, OnEvent
 from .chords import windows_input
 from .code_check import KNOWN, check
-from .code_loop import CLEARED_SAID, NAMES_GONE, Cut, Worker, begin_run, limited, reset_when_held
+from .after_pause import CHANGED, READ_NOW, UNSEEN, aims_of, covers, same_window, whole_window
+from .code_loop import (CLEARED_SAID, NAMES_GONE, PAUSED_NAMES_GONE, VARIABLES, Cut, Worker, begin_run, limited,
+                        reset_when_held)
 from .app_bindings import Aim, Bindings, resolve
 from .element_check import LOOK_TITLE, RECHECK_AFTER, ElementCheck, aimed, not_held
 from .driver_connection import FORGET, RESET_TOOL, kept
 from .driver_options import background_input
 from .id_ledger import (OLD_NUMBERS_NOTE, PLANNED_BEFORE, READ_FOR_YOU, RENUMBERED_SAID, STALE_IDS, UNREAD, UNREAD_READ,
-                        WINDOW_FOR_KEYS, IdLedger, kept_behind, names_a_window, one_app, plan_app, shows_window)
+                        WINDOW_FOR_KEYS, IdLedger, apps_used, kept_behind, names_a_window, one_app, plan_app, shows_window)
 from .model_config import (
     ANTHROPIC_CLIENT,
     ConfigError,
@@ -39,13 +41,15 @@ from .model_config import (
 )
 from . import driver_patches, model_proxy
 from .messages import Message
+from .gate import is_input
 from .driver_warm import CONNECT_AND_LIST, CONNECT_ONLY, CONNECT_TITLE, Warmth
 from .plan_access import PlanAccess
 from .plan_runner import behind_note
+from .window_frames import app_of
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
 from . import open_first
-from .read_ahead import read_ahead, read_answers_ahead
+from .read_ahead import aside, read_ahead, read_answers_ahead
 from .restart import Refresher, with_apps
 from .point_labels import GivenPictures, PointLabels, Seen, to_ask_about
 from .screen_text import recognizer
@@ -141,17 +145,18 @@ class RealAgent:
         # open_first.CARRY_S (review of 73797e7a).
         self._carried: tuple[str, float, tuple[dict, dict]] | None = None
         self._clock = time.monotonic
-        self._worker = Worker()  # the driver's worker: reset on a pause or a stop between calls (code_loop.py)
+        self._worker = Worker()  # the driver's worker, and what a pause or a stop between calls does to it (code_loop.py)
         # Connected before a task (driver_warm.py), one that still waits for the agent's build included.
         self._warmth = Warmth(self._worker, lambda: self._runs > 0 and self._agent is not None)
         self._task_going = False  # a task of several runs (JiuwenAgent's follow-ups) clears the worker at its end
-        # The driver session is the ledger's: counted up at each reset of the worker (a pause, a stop and a call cut at
-        # its limit all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
+        # The driver session is the ledger's: counted up at each reset of the worker (a stop, and a call cut by a
+        # pause or at its limit, all reset it through ``Worker.reset``), after which the driver numbers the elements anew. A driver
         # connection replaced or restarted, or one that resets by itself after a cancelled call, counts too
         # (``_driver_renewed``).
         self.ledger = IdLedger()  # which element numbers the model may use, per driver session (id_ledger.py)
         self._conversation: str | None = None  # the last run's
         self._pictures = GivenPictures()
+        self._holds_ended = 0  # how often the last run had been held when it ended
         self._unchecked_task: Authorize | None = None  # the task whose clicks at a point are no longer read: one read was cut short
         self._bindings = Bindings()  # the app handles earlier calls left in the worker (app_bindings.py)
         self._denied = False  # macOS denied the driver a permission in this task
@@ -181,7 +186,8 @@ class RealAgent:
             if hasattr(authorize, "reads_with"):
                 authorize.reads_with(self._bridge_look, self._driver_renewed)
             # Code a call left running (a thread, another program) ends at a pause or a stop between calls too.
-            watching = asyncio.ensure_future(reset_when_held(authorize, self._worker))
+            watching = asyncio.ensure_future(
+                reset_when_held(authorize, self._worker, self.ledger.paused if self._looks_after_pause(authorize) else None))
             self._look, self._opened_only = None, None
             if conversation_id != self._conversation:
                 self._conversation = conversation_id
@@ -192,6 +198,8 @@ class RealAgent:
                 self.ledger.reads_left_out()  # of the tasks before it: a new conversation has none
                 self._worker.windows_left_out = True
             self.ledger.began(new_task)
+            if new_task and getattr(authorize, "free", True):  # one paused before it began is looked at, as after any pause
+                self.ledger.next_task(self._holds_ended, self._holds())
             keep_names_of = getattr(authorize, "keep_names_of", None)
             if keep_names_of is not None:
                 keep_names_of(self.ledger.labels, self.ledger.app_names)
@@ -229,6 +237,7 @@ class RealAgent:
                     self._carried = (conversation_id, self._clock(), open_first.carried(self._opened_only))
                     self._look = None
                 else:
+                    on_event("model_asked", {})
                     result = await agent.invoke({"query": query, "conversation_id": conversation_id})
                 await self._verify_outcome()
             except asyncio.CancelledError:  # a stop, which may have come before the watch above saw it
@@ -239,6 +248,7 @@ class RealAgent:
                 raise
             finally:
                 watching.cancel()
+                self._holds_ended = self._holds()
                 self._on_event, self._authorize = _ignore, _refuse
             await self._task_ended()
         finally:
@@ -724,8 +734,16 @@ class RealAgent:
     def _use_driver(self) -> None:
         """What the bridge itself asks of the driver goes to ``_connection`` from here on."""
         self._worker.set_reset(self._new_session(lambda: self._connection().call(RESET_TOOL, {})))
-        self._worker.set_forget(lambda kinds: self._connection().call(GATED_TOOL, {FORGET: list(kinds)}))
+        self._worker.set_forget(self._have_forgotten)
         self._warmth.use(self._connect_worker)
+
+    async def _have_forgotten(self, kinds: tuple[str, ...]) -> Any:
+        """The driver told what to forget between calls (its patch 0057)."""
+        self._driver_renewed()  # after a cancelled call the connection resets the worker first: the numbers are gone then
+        result = await self._connection().call(GATED_TOOL, {FORGET: list(kinds)})
+        if VARIABLES in kinds:
+            self._bindings.forget()
+        return result
 
     async def _connect_worker(self, code: str) -> Any:
         """The driver's worker started and connected by one of driver_warm.py's codes: not a step, and no run's."""
@@ -749,7 +767,7 @@ class RealAgent:
                             stale=self._outdated, names=lambda: self._bindings.names(self.session),
                             judged_look=judged, stale_note=self._outdated_note,
                             admitted=getattr(authorize, "admitted", not_held), around=around,
-                            points=self._point_labels())
+                            points=self._point_labels(), paused=self._changed_in_pause)
 
     def _point_labels(self) -> PointLabels | None:
         """The check of the text under a click at a point, or None where no text can be read (Linux without local-ocr)."""
@@ -856,7 +874,13 @@ class RealAgent:
             from openjiuwen.core.foundation.tool.schema import ToolOutput
 
             return ToolOutput(success=False, data={"content": PLANNED_BEFORE}, error=PLANNED_BEFORE)
-        session = self.session
+        if not plan_step and not _FOR_THE_BRIDGE.get() and isinstance(code, str):
+            changed = await self._changed_in_pause(code)  # a pause since ``screen`` looked
+            if changed is not None:
+                from openjiuwen.core.foundation.tool.schema import ToolOutput
+
+                return ToolOutput(success=False, data={"content": changed}, error=changed)
+        session, holds = self.session, self._holds()
         names_before = self._bindings.names(session)
         check_step = getattr(self._authorize, "before_dispatch", None)
         preparing = None if plan_step else _PREPARING.get()
@@ -903,11 +927,11 @@ class RealAgent:
         told = not plan_step and self.ledger.notice()
         if not isinstance(outcome, Cut):
             note = self._worker.cleared_note()
-            if told and note is not None and note.startswith(NAMES_GONE):
+            if told and note is not None and note.startswith((NAMES_GONE, PAUSED_NAMES_GONE)):
                 note = CLEARED_SAID  # a new connection meanwhile: the numbers are gone too
             if not plan_step and session == self.session and isinstance(code, str) and not _FOR_THE_BRIDGE.get():
                 self._pictures.given(code, names_before, outcome, session)
-                self._given(code, _content(outcome), _blocks(outcome))  # not one the model does not get
+                self._given(code, _content(outcome), _blocks(outcome), holds)  # not one the model does not get
                 if getattr(outcome, "success", False) and (request := getattr(self._authorize, "app_request", "")):
                     _with_note(outcome, app_step(request, _content(outcome))[1], after=True)
             if told:
@@ -1026,12 +1050,23 @@ class RealAgent:
         app = one_app(code) if self._rereads() else None
         if app is None or getattr(self._authorize, "may_look", None) is None or not self.ledger.reread():
             return ""
-        look = f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
+        holds = self._holds()
+        reply = await self._read_running(app, self.ledger.reread_started)
+        if isinstance(reply, Cut):
+            return f"\n{reply.note}"  # the names of the model's code are gone, or the run was paused
+        return "" if reply is None else said + self._read_for_model(app, reply, holds)
+
+    async def _read_running(self, app: str, started: Callable[[], None] = lambda: None, name: str = "") -> "Reply | Cut | None":
+        """The whole window of an app that is running with one, as the model's own read would give it; None when there is none
+        to give. ``started``: called when the read is sent. ``name``: what the app is listed under, where ``app`` is its id."""
+        from .plan_runner import Reply
+
+        look = _whole_read(app)
 
         async def read():
-            if not await self._refresher.running(app):
+            if not await self._refresher.running(name or app):
                 return None
-            self.ledger.reread_started()
+            started()
             return await self._bridge_look(look, given=True)
 
         self._driver_renewed()
@@ -1041,21 +1076,82 @@ class RealAgent:
                                   after_pause=self._asks_after_pause)
         except Exception as error:  # noqa: BLE001 - the refusal stands without it, as before
             _LOG.info("Reading the window again failed: %s", type(error).__name__)
-            return ""
+            return None
         if isinstance(reply, Cut):
-            return f"\n{reply.note}"  # the names of the model's code are gone, or the run was paused
-        if not isinstance(reply, Reply) or not reply.ok or session != self.session or not shows_window(reply.text):
-            return ""
+            return reply
+        return reply if (isinstance(reply, Reply) and reply.ok and session == self.session and shows_window(reply.text)) else None
+
+    def _read_for_model(self, app: str, reply: "Reply", holds: int) -> str:
+        """The text of such a read, noted as given to the model."""
         saw = getattr(self._authorize, "saw", None)
         if saw is not None:
             saw(reply.text)  # the gate judges the model's next numbers by what the model saw
-        self._given(look, reply.text)
-        self.ledger.notice()  # said by ``said``: told once more after the next call, the model would read again
-        return said + reply.text
+        self._given(_whole_read(app), reply.text, holds=holds)
+        self.ledger.notice()  # said by the note: told once more after the next call, the model would read again
+        return reply.text
 
-    def _given(self, code: str, text: str, blocks: list | None = None) -> None:
-        """A result that the model is given at its next call."""
-        self.ledger.given(code, text, self._bindings.names(self.session), blocks)
+    async def _changed_in_pause(self, code: str) -> str | None:
+        """For the model's input to an app that it last read before a pause: None when the app is as it was then, or the note the
+        model gets in the call's place, with the window as it is now (after_pause.py). One look for each app and pause;
+        nothing is read when the run was not paused since. The app is read only while it runs: a read by name opens one
+        that the person closed."""
+        authorize = self._authorize
+        if not self._looks_after_pause(authorize) or not getattr(authorize, "counts_as_input", is_input)(code):
+            return None
+        await self._worker.cleared()  # a pause that is over already: whether the driver kept its numbers is known then
+        holds, names = self._holds(), self._bindings.names(self.session)
+        apps = apps_used(code, names) or {None}
+        before = self.ledger.unseen(apps, holds)
+        if before is None:
+            return None
+        # Code whose app cannot be told most likely means the one that the model read: it is not run, but that app is shown.
+        known = None not in apps
+        app = one_app(code) or app_of(before) if known else self.ledger.only_app() if apps == {None} else None
+        if app is None or len(apps) > 1 or not self.ledger.reread():
+            return self._paused_note("not_known", UNSEEN)
+        comparable = known and await aside(covers, before, aims_of(code, names))
+        name = self.ledger.name_of(app) or app  # the list of running apps has names, no ids
+        reply = await self._read_running(app, name=name)
+        if isinstance(reply, Cut):
+            return self._paused_note("cut", f"{UNSEEN}\n{reply.note}")
+        if reply is None:
+            if known and self.ledger.never_given(apps) and not await self._refresher.running(name):
+                return None  # it is opened: the model planned on nothing that a pause could have changed
+            return self._paused_note("not_read", UNSEEN)
+        if comparable and await aside(same_window, before, whole_window(reply.text)) and self._holds() == holds:
+            self.ledger.still_so(apps, holds)
+            self.ledger.reread_undone()
+            self._mark("after_pause", same=True)
+            return None
+        self.ledger.reread_started()
+        return self._paused_note("changed" if comparable else "not_comparable", CHANGED,
+                                 READ_NOW + self._read_for_model(app, reply, holds))
+
+    def _looks_after_pause(self, authorize: Any) -> bool:
+        """Whether the first input after a pause is compared with the app as it is, so that the driver may keep its numbers.
+        A brain that hands out a reply's actions one by one has the worker reset: it reads again itself."""
+        return self._rereads() and hasattr(authorize, "holds") and hasattr(authorize, "may_look")
+
+    def _paused_note(self, why: str, note: str, read: str = "") -> str:
+        """Why the step did not run, with ``read``, the app as it is now. The Python names went at the pause, and the model is
+        told so here: this answer has it write the next call."""
+        self._mark("after_pause", same=False, why=why)
+        names = f"\n{self._worker.names_note()}" if self._worker.names_gone() else ""
+        return note + names + read
+
+    def unseen_since_pause(self, app: object) -> str | None:
+        """For a run_plan on this app: ``IdLedger.unseen`` (run_plan's ``Watch``)."""
+        if not self._looks_after_pause(self._authorize):
+            return None
+        return self.ledger.unseen(plan_app(app), self._holds())
+
+    def _holds(self) -> int:
+        """How often the run going on has been held so far (paused, or stopped)."""
+        return getattr(self._authorize, "holds", 0)
+
+    def _given(self, code: str, text: str, blocks: list | None = None, holds: int = 0) -> None:
+        """A result that the model is given at its next call; ``holds`` as when its call began."""
+        self.ledger.given(code, text, self._bindings.names(self.session), blocks, holds)
 
     @property
     def session(self) -> int:
@@ -1193,6 +1289,10 @@ def send_openjiuwen_logs_to_root() -> None:
     configure_log_config(OPENJIUWEN_LOGS)
 
 
+def _whole_read(app: str) -> str:
+    return f"computer.app({json.dumps(app, ensure_ascii=False)}).read(view=\"tree\", full=True)"
+
+
 def _content(output: Any) -> str:
     data = getattr(output, "data", None)
     content = data.get("content") if isinstance(data, dict) else None
@@ -1239,6 +1339,16 @@ async def _refuse_outdated(call: Call, authorize: Authorize, element_check: Elem
         return None
     element_check.unchecked({}, "stale_session")
     return await element_check.stale_note(call.code)
+
+
+async def _refuse_changed(call: Call, authorize: Authorize, element_check: ElementCheck) -> str | None:
+    """The note for input to an app that changed while the run was paused, before the person is asked about it."""
+    if not is_input(call.code) and not getattr(authorize, "counts_as_input", is_input)(call.code):
+        return None
+    await element_check.admitted()
+    if await authorize(call.title, call.code, probe=True) is not None:
+        return None  # not run anyway: a dry run or a guide has its own answer
+    return await element_check.paused(call.code)
 
 
 class _Points(NamedTuple):
@@ -1303,6 +1413,8 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         names = element_check.names() if element_check is not None else {}
         if (note := await _refuse_outdated(call, authorize, element_check)) is not None:
             return note
+        if element_check is not None and (note := await _refuse_changed(call, authorize, element_check)) is not None:
+            return note
         aims, missed = aimed(call.code, names) if element_check is not None else ([], {})
         if missed:
             element_check.unchecked(missed)  # by shape and count only: never the code's or the app's text
@@ -1320,7 +1432,7 @@ async def screen(arguments: object, authorize: Authorize, offers_watch: bool = F
         note = await _asked(call, authorize, names, to_ask_about(points.texts))
         granted = note is None
         if granted and element_check is not None:
-            note = await _still_there(element_check, seen, asked_at, points)
+            note = await element_check.paused(call.code) or await _still_there(element_check, seen, asked_at, points)
             if note is not None:
                 granted = False
                 element_check.given_back()  # not sent: no call result will give back what the yes held

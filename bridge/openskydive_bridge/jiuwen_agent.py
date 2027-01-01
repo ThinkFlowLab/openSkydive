@@ -266,7 +266,7 @@ class JiuwenAgent(RealAgent):
         return with_driver_env(super()._config(), driver_env(self._env, area_possible(self._env)))
 
     def _record_plan(self, outcome) -> None:
-        self.ledger.given_plan(outcome.app, outcome.text)  # its report ends with the app's tree, read after its last step
+        self.ledger.given_plan(outcome.app, outcome.text, outcome.tree, outcome.holds)  # its report ends with the app's tree, read after its last step
         self._run_log.mark("plan", before=outcome.before, steps=outcome.records, complete=outcome.complete,
                            finished=outcome.finished, refused=outcome.refused, cut=outcome.cut)
         if outcome.pressed_risky:
@@ -448,7 +448,7 @@ class JiuwenAgent(RealAgent):
                      ("names", names))
                     if value is not None}
         note = await self._authorize(title, code, **options)
-        if note is not None and (told := self._part("close_told", lambda: None)()):
+        if note is not None and (told := self._part("close_told", lambda _: None)(note)):
             self._mark("close_not_run", outcome="declined" if _no_or_none(note) else "sent_back", **told)
         return self._superseded(note)
 

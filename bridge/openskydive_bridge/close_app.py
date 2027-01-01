@@ -1,7 +1,8 @@
 """Closing one app's window on the user's spoken words, at once and without a model.
 
 "把计算器关掉" is an order for a window, not for the task. It is carried out here only when all three agree: the ear says
-that closing an app is all of the sentence (``only_close``), the whole sentence is such an order (``asked``), and this
+that closing an app is all of the sentence (``only_close``; where it left that out, see ``only_that``), the whole
+sentence is such an order (``asked``), and this
 computer shows what has that name (``find_code``): one app, whose window used last is closed and the others stay, or
 exactly one window of a folder. With any of them missing nothing is closed here, and the sentence goes the way it always
 went.
@@ -120,6 +121,26 @@ def asked(text: str) -> tuple[str, ...]:
         name = match["app"].strip()
         names += [name, _KIND_OF.sub("", name)]
     return tuple(dict.fromkeys(p for n in names if (p := plain(n)) and p not in _NO_APP))
+
+
+def mark_of(ear: Mapping) -> str:
+    """What the ear said of ``only_close``, for the run log: true, false or missing. Anything else that it gave is no yes."""
+    return "missing" if "only_close" not in ear else "true" if ear["only_close"] is True else "false"
+
+
+def only_that(ear: Mapping, heard: str) -> bool:
+    """Whether closing one window is all that the user asked for. The ear may forget to say so: a request or a change that
+    is such an order as a whole then counts, if the ear gave ``close_app`` or the words themselves say that it is a window
+    or a folder. "关闭音乐" with neither may mean the playing. The ear's no, and its "which one?", stand."""
+    if (mark := mark_of(ear)) != "missing":
+        return mark == "true"
+    return (ear.get("kind") in ("request", "change") and not ear.get("needs_which")
+            and bool(names := asked(heard)) and bool(ear.get("close_app") or any(map(_FOLDER.fullmatch, names))))
+
+
+def may_be_meant(ear: Mapping, heard: str) -> bool:
+    """Whether a sentence is about a close at all, so that the run log says why it was not done from here."""
+    return bool(ear.get("close_app") or ear.get("only_close") or asked(heard))
 
 
 def _script(name: str) -> str:

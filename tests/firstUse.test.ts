@@ -25,6 +25,12 @@ it.each<[string, OverlayState]>([["another agent's task", over(done, { fromAgent
   expect(first.now).toBe(true);
 });
 
+it("goes on after a task that only answered", () => {
+  const first = new FirstUse(memory());
+  first.update(over({ type: "done", task: "t1", summary: "Which report?", steps: 0, result: "answered" }));
+  expect(first.now).toBe(true);
+});
+
 it("shows the examples when nothing can be read or saved", () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const refuse = (): never => { throw new Error("denied"); };

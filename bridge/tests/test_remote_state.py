@@ -1,3 +1,5 @@
+import pytest
+
 from openskydive_bridge.remote_state import RemoteState
 
 
@@ -190,3 +192,10 @@ def test_a_step_finishing_during_a_pause_does_not_end_the_pause():
     state = after(event("thinking"), event("step", n=1, title="One", dry=False), event("paused", reason="Paused"),
                   event("thinking"))
     assert state.current.phase == "paused"
+
+
+@pytest.mark.parametrize("result, phase", [("answered", "answered"), ("later_kind", "done")])
+def test_a_task_over_with_an_answer_says_how_it_ended(result, phase):
+    state = after(event("thinking"), event("done", summary="Which report?", steps=0, result=result))
+    assert state.current.as_dict() == {"task": "t1", "phase": phase, "summary": "Which report?", "steps": []}
+    assert not state.busy

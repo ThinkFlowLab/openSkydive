@@ -75,6 +75,14 @@ Pick one in Settings → Privacy and safety. A choice you saved before stays as 
   command unless the agent says it is harmless, before a step that takes over the real mouse and keyboard, and each time
   repeated clicking starts.
 
+After a no, the step stays not done until you say something new. In the same task, your model is asked whether each later step
+that clicks, types or deletes is the same thing in another way; such a step does not run, and you are not asked again. Known limits:
+
+- The model can be wrong either way, and without an answer in five seconds the step goes on.
+- In Private mode, or when no model is set up for it, steps are not compared.
+- A no to taking over the mouse and keyboard counts as a no to the step itself, also when it could be done without them. Say
+  something new, such as "do it without my mouse", and it goes on.
+
 #### Deleting in File Explorer
 
 On Windows, openSkydive deletes a file or folder of a folder that is open in File Explorer as one action. The agent only says
@@ -84,15 +92,29 @@ keyboard or the mouse, and checks that it is gone.
 - In **Normal mode**, "delete report.docx" moves it to the Recycle Bin without a question. It asks first when the Recycle Bin
   may not take the item, or when your words name no item. "Delete it" moves the only item selected to the Recycle Bin without
   a question if you selected it yourself.
+- **The folder you say counts.** "Delete report.docx in Invoices" deletes it only from that folder or one inside it. An item of the same
+  name in another folder stays: the agent is told so, and opens the folder you said or asks you. When the folder you said has an item of
+  the name and so has the open one inside it, the agent asks which one. When openSkydive cannot tell whether you mean the folder it
+  is in, it asks once and names that folder. So it does when you name two folders apart, as in "delete a.txt in Work, keep the one in
+  Invoices". With an item of the name in each of two open folders, "the one in Invoices on drive D" is deleted without a question when it is
+  the only one there.
 - **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
   disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
   stays, until you say something new, such as that the Recycle Bin is fine.
+- **Several items at once** go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
+  because a drive has no Recycle Bin, as a USB stick or a network drive may not: what it deletes there by key is gone for good.
+- In **Safe mode** it asks Windows first whether the Recycle Bin takes what is selected. Where it does not, or where that cannot be
+  told, the question before the key says that it is, or may be, deleted for good. With nothing selected it goes by the drive of the
+  open folder. There are exceptions: this check can miss a step that does more than press Delete, and it does not cover
+  Delete in a right-click menu.
 - In **Safe mode** it also asks once before it moves an item to the Recycle Bin.
-- In both modes nothing is deleted when several items fit the name, when none has the name you said (the agent asks which one),
+- In both modes nothing is deleted when several items fit the name and your words do not tell which, when none has the name you said (the agent asks which one),
   or when the item changed after it was checked. The same goes when your words name the item but do not ask to delete it: the
-  configured model tells that. Without its answer, as in Private mode, with no such model or when it is too slow, an item that your
-  words name and the agent wants to delete goes to the Recycle Bin in Normal mode without a question. A link is deleted
-  itself, not what it points to.
+  configured model tells that, and which folder you say. Without its answer, as in Private mode, with no such model or when it is too
+  slow, an item that your words name and the agent wants to delete goes to the Recycle Bin in Normal mode without a question. If you
+  said another folder, that may be the wrong item: you can restore it from the Recycle Bin. Only a drive letter or
+  a full path in your words, such as `drive D` or `D:\Work\report.docx`, is still compared then: when it is not that of the item or
+  its folder, or when you name two folders apart, openSkydive asks once. A link is deleted itself, not what it points to.
 - It never deletes past a file in use, a missing permission or, for good, a file or folder marked read-only: the agent tells you
   what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
   deleted for good stays deleted.
@@ -141,8 +163,11 @@ Private mode those steps are not sent to your model, and openSkydive asks as in 
 
 When an app itself asks whether to save your changes or replace a file, and you did not say which, the agent is told to
 leave that window to you, in both modes. openSkydive also refuses a press on such a button when it recognizes the
-question on screen. It does not recognize one answered with a key or by a click at a point, and does not check the steps of a task that
-another agent drives.
+question on screen. It does not recognize one answered with a key or by a click at a point, with one exception: when Windows itself asks
+whether to replace a file, as it does when you save under a name that is taken or copy files, openSkydive can know the window by how
+it is built. When it does, it leaves the window to you, or asks you in Safe mode. When
+you asked for that very file to be replaced, by its name, Normal mode does not ask you again. It may not recognize a window that an app draws
+itself or one that is slow to appear, and does not check the steps of a task that another agent drives.
 
 In Normal mode, if a step may have clicked something that was not planned, the task goes on and says so at the end. In
 Safe mode it pauses. In both modes, touching the mouse or keyboard pauses as [Modes](#modes) says, Esc Esc stops, and
@@ -330,7 +355,8 @@ The bar has two sizes:
 - **The pill**, while a task runs: one line that keeps its width while the task works or is paused. A question or a
   failure is wider and takes as many lines as it needs, with its buttons under it. Nothing the agent sends makes it
   larger than that. A few seconds after a task is done or stopped, the pill folds to a small **Done** or **Stopped**; its
-  arrow opens the bar.
+  arrow opens the bar. **Answered** in its place means that the agent took no step: it only answered or
+  asked you something.
 - **The panel**, once you open it: every step with a tick, the full answer, earlier turns, and a box to follow up. When the
   task ends, open the bar and click the mic to say the follow-up. **Settings → Voice → Keep listening** (off by default) does that
   with dictation after each task of yours, until you turn the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
@@ -356,6 +382,17 @@ keeps the language the interface had when the task ended. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
 on again with the microphone button: it listens once the box has no text you typed or put back. If it was on before, it is on again the next
 time you open the bar. Cloud voice stays on, and a task you say to it still starts.
+
+### Interface language
+
+The windows, the menus and the questions openSkydive asks, on screen and read aloud, are in one language: your system's, or
+English where openSkydive has no text in it (Traditional Chinese included). Pick another at the bottom of the list in
+Settings; **Same as the system** goes back. Only the screen changes at once: a question read aloud follows with your next request. What the
+agent answers stays in the language you use with it. Its step titles, which questions quote, are in that
+language too; for a Chinese request in an English interface the model is asked to write them in English.
+
+If you used version 0.4.0 or earlier, your settings may name English although you never picked it, and it stays English
+until you pick another.
 
 ### My language
 

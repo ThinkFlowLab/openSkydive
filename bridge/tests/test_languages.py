@@ -27,6 +27,18 @@ def test_a_line_carries_a_language_only_as_a_short_tag(kind, fields):
         assert protocol.parse_command(line(type=kind, **fields, language=broken)) is None
 
 
+@pytest.mark.parametrize("kind, fields", [
+    ("start", {"task": "t1", "text": "Export", "mode": "act"}),
+    ("follow_up", {"task": "t1", "text": "继续"}),
+    ("set_live_voice", {"on": True, "voice_provider": "openai"}),
+])
+def test_a_line_carries_the_interface_s_language_beside_the_person_s_own(kind, fields):
+    said = protocol.parse_command(line(type=kind, **fields, language="ja", ui_language="zh-CN")).fields
+    assert (said["language"], said["ui_language"]) == ("ja", "zh-CN")
+    for broken in (7, "", None, ["en"], "x" * 17):
+        assert protocol.parse_command(line(type=kind, **fields, ui_language=broken)) is None
+
+
 def test_a_tag_this_bridge_does_not_know_is_automatic():
     assert language("tlh") is None and language(None) is None and language(7) is None
     assert language("zh-CN").name == "Simplified Chinese"
@@ -100,3 +112,30 @@ def test_what_a_scope_says_before_the_instructions_stays_with_a_picked_language(
 
     text = request_of("Only Notes is shared.\n\n" + with_preamble("act", "Open it", language="English"))
     assert text.startswith("Only Notes is shared.\n\n") and text.endswith("\n\nOpen it") and "English" in text
+
+
+ZH, EN = "Simplified Chinese", "English"
+
+
+@pytest.mark.parametrize("mode", ["act", "dry", "guide"])
+def test_a_chinese_request_gets_english_titles_and_chinese_replies_where_the_interface_is_in_english(mode):
+    from openskydive_bridge.preamble import language_named, split_request
+
+    text = with_preamble(mode, "打开计算器算 18 乘 25", titles=EN)
+    assert "write every reply in Chinese, but every title in English" in text and "every title and reply" not in text
+    assert split_request(mode, text) == ("", "Chinese", "打开计算器算 18 乘 25", EN)
+    assert language_named(mode, text) == EN  # the titles the live brain writes itself
+    assert request_of(text).endswith("Write titles in English and the answer in Chinese.\n\n打开计算器算 18 乘 25")
+
+
+@pytest.mark.parametrize("request_text, titles", [
+    ("打开计算器算 18 乘 25", ZH), ("Work out 18 times 25 in Calculator", EN), ("OK", ZH), ("Открой калькулятор", ZH),
+    ("Work out 18 times 25 in Calculator", ZH), ("電卓をひらいてください", EN),  # as before: see preamble.py
+    ("打开计算器算 18 乘 25", None)])
+def test_any_other_request_goes_to_the_model_as_before(request_text, titles):
+    assert with_preamble("act", request_text, titles=titles) == with_preamble("act", request_text)
+
+
+def test_my_language_names_the_titles_too():
+    assert with_preamble("act", "Open it now please", language="Japanese", titles=ZH) == with_preamble(
+        "act", "Open it now please", language="Japanese")

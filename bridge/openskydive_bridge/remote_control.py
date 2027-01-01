@@ -10,7 +10,7 @@ from .app_link import AppLink, AppUnavailable, is_event, is_mode_reply, is_reply
 from .local_status import without_paths
 from .protocol import MODES
 from .redact import Redactor, scrub_tree
-from .remote_state import DONE, FAILED, STOPPED, RemoteState, TaskView
+from .remote_state import ANSWERED, DONE, FAILED, STOPPED, RemoteState, TaskView
 
 TASK_MODES = ("act", "background", "dry", "guide")  # Background is for one task, never for the person's next ones
 ACCEPT_TIMEOUT = 5.0
@@ -25,7 +25,7 @@ NOT_DRIVING = "No task is being driven. Call begin first."
 NO_STEP_ANSWER = "openSkydive did not answer this step in time. Call task_status to see where the task is, or stop."
 # The bridge's word for a step's fate, as the calling agent reads it; the user ended a stopped task.
 STEP_OUTCOMES = {"ran": "ran", "not_run": "not_run", "stopped": "stopped_by_user", "failed": "failed", "no_task": "no_task"}
-ENDED_AS = {STOPPED: "stopped_by_user", FAILED: "failed", DONE: "no_task"}
+ENDED_AS = {STOPPED: "stopped_by_user", FAILED: "failed", DONE: "no_task", ANSWERED: "no_task"}
 
 
 @dataclass(frozen=True)

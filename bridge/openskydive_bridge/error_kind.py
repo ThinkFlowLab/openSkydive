@@ -8,6 +8,7 @@ window. The kinds change nothing in what is run or told to the model.
 import re
 from typing import Any
 
+from .after_pause import UNSEEN
 from .authorizer import SHORTCUT_REFUSED
 from .id_ledger import PLANNED_BEFORE, STALE_IDS
 from .restart import NO_UNIQUE_MATCH, NOT_FOUND, OLD_NUMBER, RESTARTED, _text
@@ -15,6 +16,7 @@ from .restart import NO_UNIQUE_MATCH, NOT_FOUND, OLD_NUMBER, RESTARTED, _text
 _KINDS = (
     ("stale_number", re.compile(re.escape(STALE_IDS[:40]))),
     ("planned_before_read", re.compile(re.escape(PLANNED_BEFORE[:40]))),
+    ("changed_in_pause", re.compile(re.escape(UNSEEN[:60]))),
     ("import_computer_use", re.compile(r"\ANot run: this code uses what .*?`(?:from|import) computer_use\b", re.S)),
     ("import_other", re.compile(r"\ANot run: this code uses what .*?`(?:from|import) ", re.S)),
     ("code_refused", re.compile(r"\ANot run: this code ")),

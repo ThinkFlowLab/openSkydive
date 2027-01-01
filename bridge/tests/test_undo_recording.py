@@ -376,7 +376,7 @@ async def test_a_hold_while_the_text_is_typed_delays_no_result_and_the_next_fiel
         assert out.success
     assert task.window.fields[5] == "Ada" and not task.undo.stopped
     task.arbiter.signal(voice_resume() if not resets else resume_button())
-    task.agent.ledger.given('computer.app("Shop").read(view="tree", full=True)', TREE)
+    task.agent.ledger.given('computer.app("Shop").read(view="tree", full=True)', TREE, holds=task.authorize.holds)
     task.agent.ledger.plan()
     await task.step('computer.app("Shop").element(6).type_text("2")')
     assert [(f.before, f.after) for f in task.undo.fields] == [("1", "12")]

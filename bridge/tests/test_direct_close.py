@@ -80,7 +80,7 @@ async def test_skip_prevents_close(words: str, asks: dict[str, bool]) -> None:
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=False)
     await overlay.until("done")
-    assert len(answers) == 1 and "Skip" in answers[0]
+    assert len(answers) == 1 and "said no" in answers[0]
 
 
 @pytest.mark.parametrize("safe", [False, True])

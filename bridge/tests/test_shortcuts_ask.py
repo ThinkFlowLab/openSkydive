@@ -365,7 +365,7 @@ async def test_another_agents_step_asks_too_and_each_time():
 async def test_a_no_runs_nothing():
     run = Steps("text area Note")
     run.authorize._ask = AsyncMock(return_value=False)  # noqa: SLF001
-    assert "Skip" in await run.step(TITLE, 'computer.app("Notes").press_key("ctrl+w")')
+    assert "said no" in await run.step(TITLE, 'computer.app("Notes").press_key("ctrl+w")')
 
 
 async def test_a_driven_step_tells_the_driver_what_was_not_asked_about(monkeypatch):

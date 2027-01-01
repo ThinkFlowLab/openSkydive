@@ -58,7 +58,7 @@ async def test_a_no_means_it_does_not_run():
     await overlay.until("confirm")
     await overlay.send("answer", task="t1", id="c1", allow=False)
     await overlay.until("done")
-    assert answers[0] is not None and "Skip" in answers[0]
+    assert answers[0] is not None and "said no" in answers[0]
 
 
 # --- the agreement for repeated clicks (``repeat``) and the gate-only question (``probe``) -------------------------

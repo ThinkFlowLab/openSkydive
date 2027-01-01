@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, taskMode, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
+import { type Chosen, followedUp, handsPause, adoptedRequest, canAllow, chosenIn, endingOf, initialState, isDemoActive, partsToSee, preferencesIn, reduce, takesSteering, taskMode, type OverlayInput, type OverlayState, type Sharing } from "../src/core/overlayState";
 
 const run = (inputs: OverlayInput[], from: OverlayState = initialState()): OverlayState =>
   inputs.reduce(reduce, from);
@@ -1419,4 +1419,27 @@ describe("what voice heard and did, as a note", () => {
     [{ intent: "answer", done: false, note: "say yes or no" }, "answer (not done: say yes or no)"],
     [{ intent: "resume", note: "allowed" }, "resume"],
   ])("%j", (over, said) => expect(note(over)).toBe(said));
+});
+
+describe("a task that only answered", () => {
+  const over = (result?: "answered"): OverlayState =>
+    reduce(submitted(), { type: "done", task: "t1", summary: "Which report?", steps: 0, ...(result === undefined ? {} : { result }) });
+
+  it("says so and is over as a done one is", () => {
+    expect(over("answered")).toMatchObject({ phase: "done", result: "answered", message: "Which report?", fresh: true });
+    expect(endingOf(over("answered"))).toBe("answered");
+    expect(reduce(over("answered"), { type: "ui/settle" })).toMatchObject({ fresh: false, result: "answered" });
+  });
+
+  it("is done without a result, and running tasks have no ending", () => {
+    expect(endingOf(over())).toBe("done");
+    expect(endingOf(submitted())).toBeNull();
+  });
+
+  it("does not colour the next task", () => {
+    const next = run([{ type: "ui/open" }, { type: "ui/submit", task: "t2", text: "More", at: 1 }], over("answered"));
+    expect(next).toMatchObject({ phase: "thinking", result: null });
+    expect(endingOf(reduce(next, { type: "done", task: "t1", summary: "ok", steps: 1 }))).toBe("done");
+    expect(endingOf(reduce(next, { type: "failed", task: "t1", reason: "No", detail: "" }))).toBe("failed");
+  });
 });

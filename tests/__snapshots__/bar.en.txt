@@ -1089,17 +1089,28 @@ data-chip: Collapse · K1
 - Cloud voice stopped: The speaker did not start: HTTP 401 (0x80040154). Check audio devices, then turn Cloud voice on again.
 + Cloud voice stopped: The audio device stopped (it may have been unplugged or taken by another app). Check audio devices, then turn Cloud voice on again.
 
-## history, empty
+## history, answered
 (as before, but)
 - Cloud voice stopped: The audio device stopped (it may have been unplugged or taken by another app). Check audio devices, then turn Cloud voice on again.
 + aria-label: History
++ sort the invoices
++ Answered
++ ·
++ Yesterday
+
+## history, empty
+(as before, but)
+- sort the invoices
+- Answered
+- ·
+- Yesterday
 + No finished tasks yet.
 
 ## the recognizer missed a change
 title: Cloud voice on
 Cloud voice on
-title: Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
-Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
+title: Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
+Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
@@ -1112,8 +1123,8 @@ data-chip: Expand · K1
 
 ## the recognizer missed a request
 (as before, but)
-- title: Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
-- Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
+- title: Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
+- Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
 - title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
@@ -2231,12 +2242,19 @@ title: Expand: Opens the bar: the steps, the result, and a box for what you ask 
 aria-label: Expand
 data-chip: Expand · K1
 
-## stopped, folded
-title: Stopped
-Stopped
+## answered, folded
+title: saved
+Answered
 title: Expand: Opens the bar: the steps, the result, and a box for what you ask next.
 aria-label: Expand
 data-chip: Expand · K1
+
+## stopped, folded
+(as before, but)
+- title: saved
+- Answered
++ title: Stopped
++ Stopped
 
 ## a request that was changed
 Stopped
@@ -2978,7 +2996,7 @@ aria-label: Change
 data-chip: Change · Enter
 title: Cloud voice on
 Cloud voice on
-Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Change not delivered. Review the draft before sending.
+Heard “as a pdf” but it was not carried out. Paused: repeat it or press Resume. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Change not delivered. Review the draft before sending.
 title: Mute spoken replies
 aria-label: Mute spoken replies
 data-chip: Mute spoken replies
@@ -5208,13 +5226,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Didn't catch that: paused. Repeat the instruction or press Resume.
 - Didn't catch that: paused. Repeat the instruction or press Resume.
-+ title: Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
-+ Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
++ title: Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
++ Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
 
 ## voiceSaid.keepsPlan
 (as before, but)
-- title: Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
-- Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
+- title: Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
+- Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
 + title: An instruction was not delivered. Repeat it or press Resume to keep the original plan.
 + An instruction was not delivered. Repeat it or press Resume to keep the original plan.
 
@@ -5639,9 +5657,19 @@ data-chip: Collapse · K1
 - Delete E1 for good? It is in E1 and cannot be restored.
 + Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
 
-## ask.deletedFile, panel
+## ask.keysNoBin, panel
 (as before, but)
 - Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
++ E1. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway
+
+## ask.keysMaybeNoBin, panel
+(as before, but)
+- E1. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway
++ E1. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway
+
+## ask.deletedFile, panel
+(as before, but)
+- E1. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway
 + the file “E1”
 
 ## ask.deletedFolder, panel
@@ -6137,10 +6165,24 @@ data-chip: Expand · K1
 + title: Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
 + Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
 
-## ask.deletedFile, pill
+## ask.keysNoBin, pill
 (as before, but)
 - title: Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
 - Delete E1 for good? The Recycle Bin may not take it from E1, so it cannot be restored.
++ title: E1. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway
++ E1. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway
+
+## ask.keysMaybeNoBin, pill
+(as before, but)
+- title: E1. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway
+- E1. The Recycle Bin does not take this, so it is deleted for good and cannot be restored. Do it anyway
++ title: E1. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway
++ E1. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway
+
+## ask.deletedFile, pill
+(as before, but)
+- title: E1. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway
+- E1. openSkydive cannot tell whether the Recycle Bin takes this: it may be deleted for good. Do it anyway
 + title: the file “E1”
 + the file “E1”
 

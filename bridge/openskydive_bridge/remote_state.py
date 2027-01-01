@@ -14,8 +14,9 @@ PAUSED = "paused"
 DONE = "done"
 FAILED = "failed"
 STOPPED = "stopped"
+ANSWERED = "answered"  # over with no step taken: the summary is an answer or a question
 LOST = "lost"
-FINISHED = frozenset((DONE, FAILED, STOPPED, LOST))
+FINISHED = frozenset((DONE, ANSWERED, FAILED, STOPPED, LOST))
 CONNECTION_LOST = "The connection to openSkydive was lost"
 
 
@@ -131,7 +132,7 @@ class RemoteState:
         view._move(PAUSED, waiting_for=_text(event, "reason"))
 
     def _done(self, view: TaskView, event: Mapping[str, Any]) -> None:
-        view._move(DONE)
+        view._move(ANSWERED if event.get("result") == ANSWERED else DONE)
         view.summary = _text(event, "summary")
 
     def _failed(self, view: TaskView, event: Mapping[str, Any]) -> None:

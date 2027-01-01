@@ -1,6 +1,6 @@
-import type { OverlayState, Phase } from "./overlayState";
+import type { Ending, OverlayState, Phase } from "./overlayState";
 import { bridgeWords } from "./bridgeWords";
-import { adoptedRequest, isRunning, isTyping, sayOf, takesRequest, taskMode } from "./overlayState";
+import { adoptedRequest, endingOf, isRunning, isTyping, sayOf, takesRequest, taskMode } from "./overlayState";
 import type { OverlayMode } from "./protocol";
 
 export interface HistoryRecord {
@@ -8,7 +8,7 @@ export interface HistoryRecord {
   task: string;
   request: string;
   mode: OverlayMode;
-  outcome: "done" | "failed" | "stopped";
+  outcome: Ending;
   summary: string;
   steps: number;
   durationMs: number;
@@ -25,7 +25,7 @@ export type WindowEffect =
 
 function outcomeOf(prev: OverlayState, next: OverlayState): HistoryRecord["outcome"] | null {
   if (!isRunning(prev.phase)) return null;
-  if (next.phase === "done" || next.phase === "failed") return next.phase;
+  if (next.phase === "done" || next.phase === "failed") return endingOf(next);
   // "prompt": another request takes its place at once.
   if (next.phase === "stopped" || next.phase === "idle" || next.phase === "prompt") return "stopped";
   return null;

@@ -18,7 +18,7 @@ import math
 import re
 import sys
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import wraps
 from itertools import islice
 from typing import TypeVar
@@ -576,12 +576,14 @@ class Arrival:
     first part of the input, or a part of what was there before it, so the rest may still come. Neither held nor
     other: the app took the input, and it cannot be told from what it shows whether it took all of it (1+2+3, of which
     a calculator shows 3). ``signs``: it is all there, but with another sign than the one typed: "×" for "*" is right,
-    "+" for "-" is not, and only the result can tell (``result_of_entry``)."""
+    "+" for "-" is not, and only the result can tell (``result_of_entry``). ``wrong_sign``: one of those signs is not
+    known to mean the typed one."""
 
     held: bool = False
     other: str | None = None
     filling: bool = False
     signs: bool = False
+    wrong_sign: bool = False
 
 
 T = TypeVar("T")
@@ -685,7 +687,8 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
 
     def held(number: int, cut: int) -> Arrival:
         shown = [*(new[number][-cut:] if cut else []), *(new[shows][cut - len(typed):] if cut < len(typed) else [])]
-        return Arrival(True, signs=shown != typed)
+        return Arrival(True, signs=shown != typed, wrong_sign=[_SAME_SIGN.get(token, token) for token in shown]
+                       != [_SAME_SIGN.get(token, token) for token in typed])
 
     def named(*numbers: int) -> bool:
         return names <= {token for number in numbers for token in new[number]}
@@ -708,6 +711,74 @@ def _in_window(step: Step, steps, first: str, before: str, after: str, fresh: bo
         and not any(ends_in(n, typed[:cut]) for cut in range(1, len(typed) + 1))
         for n in while_wanted(new) if n != shows and n in base)
     return Arrival(filling=not worked_out and _plain_text(entry).startswith(part))
+
+
+# How apps write the signs of a sum that is typed with the keyboard's.
+_SAME_SIGN = {"×": "*", "∗": "*", "÷": "/", "∕": "/", "−": "-", "＋": "+", "＝": "="}
+_DOCUMENT_TEXT = re.compile(r'(?:[^"]|"(?:[^"\\]|\\.)*")*?, Document text: ("(?:[^"\\]|\\.)*"|[^",\n]*)(?=,|$)')
+
+
+def _document_text(tree: str, number: int) -> str | None:
+    """The whole text of an editor such as Notepad, or None when the tree does not say: also when it gives only a
+    preview of a long one, or when the field has a ``Value``, as a search field does, whose results may still come."""
+    label = visible(element_label(tree, number))
+    found = _DOCUMENT_TEXT.match(label)
+    if found is None or _VALUE.search(label):
+        return None
+    try:
+        return json.loads(found[1]) if found[1].startswith('"') else found[1]
+    except ValueError:
+        return None
+
+
+@_when_too_much(False)
+def shows_all_typed(step: Step, unread, before: str, after: str, interpreted: bool) -> bool:
+    """Whether the window shows all of the text a step typed, exactly, and did not before: then a check whose text
+    is not there named something else than the app shows. ``unread``: the steps that ran since ``before`` was read,
+    without this one. Unlike ``input_arrived`` it asks nothing of the check, so it never makes one hold.
+
+    In an editor (``_document_text``) the text stands in what was there before, or in place of all of it. In a window
+    without a text field: ``_in_window``, for numbers and signs only, as a terminal or a game does more with letters."""
+    typed = _entered(step) if step.kind == "type" else ""
+    if not typed.strip() or has_secret_field(before) or has_secret_field(after):
+        return False
+    field = step.element if step.element is not None else _focused_field(after)
+    if field is not None and _is_text_field(element_label(after, field)):
+        if not all(earlier.kind == "wait" or selects_all(earlier) or earlier.kind == "click" and earlier.element == field
+                   for earlier in unread):
+            return False
+        was, now = _document_text(before, field), _document_text(after, field)
+        return was is not None and now is not None and now != was and _typed_in(visible(typed), was, now)
+    if (step.element is not None or _focused_fields(before) or _focused_fields(after)
+            or any(earlier.kind != "wait" for earlier in unread) or typed.lower() != typed.upper()):
+        return False
+    check = replace(step, expect=replace(step.expect, text=typed))
+    arrival = _in_window(check, [step], before, before, after, True, interpreted)
+    return arrival is not None and arrival.held and not arrival.wrong_sign
+
+
+def checks_only_typed(step: Step) -> bool:
+    """Whether a step's check names just the text that it types, as an app may write it: "135 × 565=" for 135*565=, 1,000
+    for 1000. A plan that leaves the check out gets such a one (``_unsaid_check``)."""
+    checked, typed = ([_SAME_SIGN.get(token, token) for token in _tokens(text or "")]
+                      for text in (step.expect.text, step.text))
+    return bool(typed) and checked == typed
+
+
+def presses_again(typed: Step, step: Step) -> bool:
+    """Whether a key enters once more the sign that the input before it ended in: "=" after 135*565=."""
+    again = _entered(step) if step.kind == "key" else ""
+    return bool(again) and not again.isalnum() and _entered(typed).endswith(again)
+
+
+def _typed_in(typed: str, was: str, now: str) -> bool:
+    """Whether a text is now what it was with all of ``typed`` in it at one place, or is ``typed`` alone. Not alone when
+    it may as well be what was there with only the first part of ``typed`` in it: 44 typed beside a 4 may show 44."""
+    def holds(part: str) -> bool:
+        at = _same_start(was, now)
+        return len(now) == len(was) + len(part) and any(
+            now[n:n + len(part)] == part and now[n + len(part):] == was[n:] for n in range(at + 1))
+    return holds(typed) or now == typed and not holds(typed[:max(0, len(now) - len(was))])
 
 
 def _shown_across(text: str, before: str, after: str) -> bool:

@@ -83,6 +83,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
+- **A spoken sentence that the voice model did nothing with** goes as text to the task model's provider when Cloud voice only
+  wrote it down ([when](live-voice.md)). This may be something you said to another person, or a TV. Sent with it are your words
+  for the running task and for the requests that wait, up to 1,000 characters of each, and nothing from the screen. A
+  password that openSkydive recognizes in them is taken out first. The answer only says what kind of thing the sentence is.
+  The run log gets that kind and the time it took, no words. Nothing is sent in Private mode, or while another agent drives the task.
 - **The check for deleting and paying** asks the task model's provider beside the work, in both modes. It sends your
   words for the task and the last ones before it in the conversation, and for a step that clicks or types also its
   title, its code, the code of earlier steps that it uses, the text of the app it works in and what was typed just
@@ -102,9 +107,19 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   field holds is left out, and so is that password where the window shows it. A text that the window itself shows,
   such as a message or your account name, is among them. In Private mode none of this is sent, and you type the
   password. Before it deletes an item in File Explorer on Windows, it asks the same provider whether you asked to
-  delete it, with your words for the task, without the passwords it recognizes in them, and, only when your words have it, the
-  item's name. The task's own model is told the paths of the items when several fit, without the name of your user folder; up to five names
+  delete it and in which folder you say it is, with your words for the task, without the passwords it recognizes in them, and, only when
+  your words have it, the item's name. In those words it marks each name of a folder that the item is in, and whether a drive
+  letter is the item's own. When Windows asks whether to replace a file and your words speak of replacing something, it asks the same
+  provider in the same way whether you mean that file, and where you say it is. The file's name is told only when your words have it. The task's own model is told the paths of the items when several fit, without the name of your
+  user folder; up to five names
   close to one that no open folder has; and the name of the item it chose when your words call it by another.
+  After you say no to a step, it also asks the same provider about each later step of the task that clicks or types,
+  or deletes an item, whether it is the same thing in another way: with your words for the task, the title of the step
+  you said no to and the names of the buttons or items it was for, and the title, code, app and such names of the later
+  step, not what a text field holds. Here a path in a common form is cut to its last name, and an item to delete goes by
+  the name that the task's own model gave it. When this is asked together with the check for deleting and paying, the
+  later step is sent as described for that check, with whole paths. This ends when you say something new. A step that may
+  type a password is left out, and in Private mode nothing of this is sent.
   The steps of a task that another agent drives through MCP are sent in the same way, without what that
   agent said of the task, and only in Act and Background: in Private mode none is, and turning it on during such a
   task ends the sending for the rest of that task and takes back a question that waits for its answer. Nothing is sent
@@ -119,7 +134,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keep it out of all of these, do not give it: type it yourself.
 - **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
   each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
-  or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
+  or Gemini when you turn Cloud voice on. On Automatic nothing is sent, but
+  a Chinese request in an English interface asks for English step titles. Cloud voice is told the interface's language
+  with each question it reads out. A task another agent starts through MCP goes
   without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
   **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
@@ -658,7 +675,11 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     Mac hears you start (so the first syllable is whole) to about 500 ms after you stop (the quiet that ends the
     sentence), and nothing between sentences. A sound under 0.6 s that you make over the app's voice, such as a hum, a
     cough or "no", also goes while a task runs or a request waits, without a picture. It stays on your computer when
-    nothing runs or waits. Short status lines (a task is running, paused) and the answers to the model's own calls.
+    nothing runs or waits. A yes this short to a question is compared with what the app was playing,
+    to tell your voice from its echo. That is done on your computer; the last seconds of the app's voice are kept in memory for it and never saved or
+    sent. Voice cannot tell who speaks: a short "yes" from someone near you, or from a video or a meeting that is
+    playing, can allow the step, also a payment or a deletion. Short status lines (a task is
+    running, paused) and the answers to the model's own calls.
     When a connection opens again, the task's state and the text of what you said earlier while it was on (made on
     your Mac; the server keeps no session; forgotten when the task ends or Cloud voice goes off). Holding words
     ("停一下", "暂停", "wait") are recognised on your Mac and are not sent, unless you had already paused the task, or nothing runs, starts or waits and you
@@ -694,8 +715,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     counts its audio alone. What it spent is kept on
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
-  - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
-    never your words. When two hearings of a number differ, they record how many numbers each had, which one
+  - Run logs record that a sentence was heard and what was done, with text lengths, how loud it was and
+    the code Google gives for why a Gemini reply ended, never your words. When two hearings of a number differ, they record how many numbers each had, which one
     differed and how (a sign, a digit), never the numbers. When a request is not run because the words the voice
     model quotes are not in the transcript, they record the quote's length, how many characters differ and what
     kind of difference it is (nothing quoted, a number, words, a sign, a negation).

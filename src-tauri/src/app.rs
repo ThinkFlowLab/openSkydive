@@ -359,8 +359,10 @@ fn send_command(app: AppHandle, core: tauri::State<'_, Core>, line: String, from
             hub.started(&task, command.remote.is_some());
         }
     }
-    let language = crate::language::for_request(command.remote.is_some(), core.store.load().language);
-    let line = crate::language::with_language(with_app_notes(&core, command.line), language);
+    let settings = core.store.load();
+    let language = crate::language::for_request(command.remote.is_some(), settings.language);
+    let interface = command.remote.is_none().then(|| crate::language::shown(settings.ui_language));
+    let line = crate::language::with_language(with_app_notes(&core, command.line), language, interface);
     let line = remote::with_by_user(line, command.remote.is_none() && !retried);
     #[cfg(not(target_os = "linux"))]
     let _ = from_bar;
@@ -2957,6 +2959,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(shortcut_plugin)
+        .plugin(crate::language::tell_pages())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             #[cfg(target_os = "macos")]

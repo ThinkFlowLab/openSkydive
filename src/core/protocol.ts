@@ -34,6 +34,9 @@ export interface Say {
   values: Readonly<Record<string, string | number | Say | { text: string; say: Say }>>;
 }
 
+/** How a task ended that is over and not done. `answered`: no step was taken, the agent only replied. */
+export type TaskResult = "answered";
+
 /** `say` names, by field, the texts that a page can show in the interface's language. The field itself is in English. */
 export type AgentEvent = EventBody & { say?: Record<string, Say> };
 
@@ -87,7 +90,8 @@ type EventBody =
    * bar could not be made clickable again.
    */
   | { type: "hands"; task: string; state: HandsState; agreement: string; until_ms?: number; notice?: string }
-  | { type: "done"; task: string; summary: string; steps: number }
+  /** `result` says how it ended where that is not done; without it, it is done. */
+  | { type: "done"; task: string; summary: string; steps: number; result?: TaskResult }
   | { type: "failed"; task: string; reason: string; detail: string }
   | { type: "stopped"; task: string }
   /**

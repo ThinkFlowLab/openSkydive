@@ -46,7 +46,9 @@ on Windows.
    - leave **How tasks run** on **Cloud model** (**Your model** for a local or custom server).
 4. Check that **Settings → Privacy and safety → Approve confirmations by voice** is on (the default).
    Say “confirm”, “yes” or “确认” to approve a step, or “no” or “不要” to decline. “Okay” and “好的” leave
-   the card open. In a shared space, turn voice approvals off to require a click. Voice cannot identify speakers.
+   the card open. You need not wait until the question has been read out, and a short “yes” counts too. In a shared
+   space, turn voice approvals off to require a click. Voice cannot identify speakers: a “yes” from someone near you, or
+   from a video or a meeting that is playing, can count as yours.
 5. Open the panel (⌥Space, or Alt+Space on Windows) and choose **Act** (⌘1 / Ctrl+1).
 6. In **Settings → Voice**, check that the ear is picked (**Gemini**, **GPT Realtime**, **OpenRouter** or **Qwen**). Under
    **Pictures** are two optional boxes, both off by default:
@@ -161,7 +163,7 @@ Every change to cloud voice is checked against this rule.
 - **A request can be taken back before it begins.** One that waits for the sentence you are saying does not start when
   the ear calls that sentence a stop, a pause or cancel_queued ("算了，不用了", the whole sentence quoted). One already sent
   to start begins paused. After a sentence the ear calls unclear, the request begins paused too and the bar says so: say
-  "继续". After an ack, a question, talk in the room or a sentence with no call it starts.
+  "继续". After an ack, a question, talk in the room or a sentence that nothing could place it starts.
 - **A sentence you are saying as one task ends or the next begins counts for the next one.** A queued request waits until
   that sentence is decided; a request that has just begun takes no step until then. "停" or "等一下" in it holds that task,
   and the bar says so; "那个不要了" drops what is queued. A task you had paused and that still ended by itself leaves the next one
@@ -186,8 +188,26 @@ Every change to cloud voice is checked against this rule.
   - *What this does not catch:* a number that the cloud itself got wrong in a request the ear calls harmless, and one that
     both heard wrong. The question before a step is a second check only for the steps that ask: a button such as "捐款" or
     "打赏" does not ask today.
-- **Anything else unclear takes one default.** A sentence the ear made no call for, one whose quoted words you did not
-  say, a question, chat: a running task stays paused and the bar says so ("没听清，任务已暂停，请再说一遍"). Only the ear's
+- **A sentence the ear only wrote down is carried out all the same.** The ear sometimes transcribes an instruction, ends its
+  reply and calls nothing (measured on 2027-01-01: 5 of 55 times with "打开记事本，写上四五六", and 0 of 70 with six other instructions). The model that does your tasks
+  is then asked one short question: what kind of thing the sentence is. Its answer goes the way of the ear's own call, with
+  the same checks. A request starts or waits in the queue, a change reaches the task, and a stop or a wait holds it. What was
+  said to someone else lets the task go on. The task is held until the answer, 2 seconds at most, usually half a second.
+  - *What voids it:* a new sentence, Resume, Stop, or Cloud voice off. What you do counts.
+  - *When it is not asked:* at a question on screen or a number read back (the answer can never be a yes), for a holding word, which
+    this computer decides, after a reply with sound, text or a call, for faint speech, for a sentence that may lack its start
+    or that this computer heard more of, for one you spoke over, for a task that another agent drives, and in Private mode.
+    Nor when the ear gives no reply at all: its words may not be whole then.
+  - *How well the model does it:* `qwen/qwen4-35b-a3b` judged 123 self-written sentences in Chinese and English 3 or 6 times
+    each. It took no stop and no change for talk, and was right in 288 of 291 instructions. 401 of 408 answers came within 2 seconds.
+    Talk to other people, to oneself or from a TV was never taken for an instruction (0 of 78), nor was a bare "ok" or
+    "好的，谢谢" (0 of 6).
+  - *Known limit:* words near you that sound like an order for this computer ("打开浏览器" said to somebody else, or on TV) may be
+    carried out when the ear only wrote them down: with a task running they wait in the queue, with none they start. Before,
+    nothing ran. An order with somebody's name in it ("Tom, close the
+    window please") was told apart 6 of 6 times; one with no name was not in the set. The checks before a harmful step stay.
+- **Anything else unclear takes one default.** A sentence that this model cannot place either, or does not answer about in
+  time, one whose quoted words you did not say, a question, chat: a running task stays paused and the bar says so ("已听到“…”，指令未执行。任务已暂停，请重说改动或手动继续。"). Only the ear's
   ack ("嗯", "好的") or the ear's word of no speech lets it go on. A vague change ("点它", the ear's `needs_which`) is
   asked about. The ear sees no window, so an order to close, open or switch to an app or a window that it calls vague is
   first compared here with the names of this computer's apps and up to two window titles of each: where your own words
@@ -298,6 +318,11 @@ without waiting for a transcript. It skips pending clicks and keystrokes that an
 queued before the interruption. Input already delivered to the operating system cannot be undone.
 Check the screen before resuming the task.
 
+A pause while no tool call runs keeps the driver, and with it the element numbers the model was given; only the Python
+variables of earlier calls are dropped. Before the first input after the pause the app reads that window once. If it is
+not as the model last saw it, the step does not run and the model gets the window as it is now. A realtime model that
+runs the task itself (`live_brain.py`) has the driver reset at every pause instead.
+
 While a task runs or a request waits, Gemini, Qwen, GPT Realtime and OpenRouter get every sound under 0.6 seconds
 that you make over a reply, unless it is a holding word. No next step starts until the voice model has said what it was.
 These four voices stop making their own reply when they receive speech. You then hear the part that had arrived, and the
@@ -402,7 +427,7 @@ answers without a gap can still confuse playback.
    "continue" works or the change must be repeated.
    Stopping the task also turns Cloud voice off, and the bar says so.
 7. **If a change did not get through**, the task stays paused, and the bar says so in the interface's language
-   (*Didn't catch that: paused. Repeat the instruction or press Resume.*, **没听清，任务已暂停，请再说一遍**), with your words when it has them. Saying "继续" or "continue"
+   (*Heard “…” but it was not carried out. Paused: repeat it or press Resume.*, **已听到“…”，指令未执行。任务已暂停，请重说改动或手动继续。**). With no words heard it says *Didn't catch that: paused. Repeat the instruction or press Resume.* (**没听清，任务已暂停，请再说一遍**). Saying "继续" or "continue"
    alone cannot restart it, and neither can a sentence begun while an earlier one was still undecided.
    - Repeat the change. Once the agent accepts it, say "继续" or "continue". The same goes for a request that was lost.
    - To go on with the current plan, press **Resume** (⌘P / Ctrl+P).
@@ -432,7 +457,8 @@ memory for the speaker (under 10 MB). A reply that would need more ends there, a
 with no words). The connection is not closed for being idle, or renewed, while a reply still plays. When a new
 question card opens, the voice stops what it is saying, also an answer to a question of yours, and nothing on the screen says
 that it was cut: ask again for the rest. Gemini then reads the new question, unless its last reply is still being made; Qwen,
-GPT Realtime and OpenRouter only show it. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
+GPT Realtime and OpenRouter only show it. The voice names the folder in a question about deleting without the path to it; the
+card shows all of the path. In Chinese the voice is told to say no "确认" of its own, so that your "确认" is not taken
 for its echo. A question that has the word itself is read out as it stands, with nothing said against the word. The reading of a question also stops when its card closes. A number being read back is
 heard to its end also when a card opens, and a yes then counts for the number. Audio stays out of
 webviews, MCP and history. The live voice stream has no capture of its own and no stream of the screen. Two
@@ -597,6 +623,13 @@ desktop agent still uses its own model and sharing settings.
   its reply was complete is lost, and the bar names it. "确定", "删除吧", "删吧" answer a question yes.
 - **The run log says whether the ear called a sentence vague** (`live_intent` field `needs_which`, true or false) and, then,
   whether it is an order for an app or a window that this computer has (`live_which_checked`: `named`, `looked`, `ms`). No name, no title.
+- **The run log says why a spoken "close that window" went to the task's model** (`live_close_passed` field `why`: the first
+  condition that failed, such as `only_close_missing`, `only_close_false`, `not_whole_order`, `holding_word`). When the window was
+  looked for, `live_close_found` has `what` came of it, and in `ear` what the ear said of `only_close` (true, false, missing). Where
+  it left that out, the sentence must be such an order as a whole, and name a window or a folder or come with `close_app`.
+  No words, no name, no title.
+- **The run log says which check sent back a step that closes a window** (`close_not_run` field `why`, such as `not_the_latest`,
+  `closes_several`, `steered`; `other` for one without a name). No words, no name, no title.
 - **The run log says why an intent was not done** (`live_intent` field `why`: no_words, not_grounded, not_taken,
   no_task, no_question, question_changed, stopped_after, ...). Never the words. For `numbers_conflict` and `read_back`, `numbers` says
   which check failed (`hearings` or `quote`), `why` (count, digits, sign, operation, kind), `at` which number and how
@@ -629,13 +662,21 @@ desktop agent still uses its own model and sharing settings.
   table above and cuts the answer. With no reply the task stays paused, and the bar says so. A sound this
   short that the ear takes for a change or a new request may still be a hum or a stop: nothing is sent, the task pauses,
   and the bar asks you to say it again. A real short change ("rot", "蓝色") must be repeated too, best as a longer
-  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound never allows a
-  step, never ends a pause that was there before it, and never completes a request that waits for its rest. If you
-  press Resume before the ear has answered, only a pause or a stop pauses the task again. While the app
-  asks which one you mean over a running task, the question goes on, the task is paused, and the next sentence that is
-  no hum answers it. The same goes for a sound this short while a number read back waits: nothing is sent, and the question
-  stays with its buttons. With nothing running or waiting, the sound stays on this machine. Longer speech cuts the answer at
-  once, and the ear decides what it was.
+  sentence or once the app has stopped talking. "Continue" alone does not go on before that. Such a sound allows a
+  step only as a clear yes to the question on screen ("同意", "Yes"): the ear and this computer each heard a yes and nothing
+  else, it is none of the words just read out, and it does not sound like what the app was playing at that moment. This
+  computer compares the two sounds, because an echo can be misheard ("统一" as "同意"); for that the last seconds of the
+  app's voice stay in memory, never on disk. If they are too alike, say it again or press the button. The app cannot tell who is
+  speaking: a short yes from someone nearby, or from a video or a call, can count too, also for a payment or a deletion.
+  Turn off voice approvals in shared spaces. A hum, "好" or "OK" is
+  none. A yes or a no at a question that did not count, whatever the ear took it for, is told on the bar, and the question
+  stays open; only a sound in which neither the ear nor this computer heard a yes or a no is passed over.
+  It never ends a pause that was there
+  before it, and never completes a request that waits for its rest. If you press Resume before the ear has answered,
+  only a pause or a stop pauses the task again. While the app asks which one you mean over a running task, the question
+  goes on, the task is paused, and the next sentence that is no hum answers it. The same goes for a sound this short
+  while a number read back waits: nothing is sent, and the question stays with its buttons. With nothing running or
+  waiting, the sound stays on this machine. Longer speech cuts the answer at once, and the ear decides what it was.
 - **The app's own voice coming back is not you.** With laptop speakers the app can hear itself (a Windows test,
   2026-12-22: echo heard as "好。" joined a vague request and started it). Speech that begins while the app plays the
   voice model's audio, or within 0.5 s after it seems to end (speakers and Bluetooth play a little later than the app
@@ -710,8 +751,7 @@ desktop agent still uses its own model and sharing settings.
   sentence waits in the box: press Run if it is all there, or say it again.
   One gap stays: between the two microphones nobody listens. Words said wholly inside it are lost. Cloud voice asks for
   1.8 seconds of quiet when the gap was longer than half a second, but it cannot notice a "don't" lost in a shorter one.
-- **Words never meet silence.** With no task running, a sentence the voice model made no call for, or could not
-  place, and did not answer aloud, gets *Didn't catch that request: say it again* ("没听清，请再说一遍") on the bar, in the interface's language.
+- **Words never meet silence.** With no task running, a sentence that nothing came of and that was not answered aloud is told so on the bar, in the interface's language: that the words were heard and nothing ran, or *Didn't catch that request: say it again* ("没听清，请再说一遍").
 - **Qwen acts first and says no confirmation.** For anything that operates the computer it calls start_task, steer,
   pause, stop or resume at once, with nothing said before or after. It speaks only to ask which one you mean, to
   answer your question, or to give a result. It does not work out what you asked an app for ("用计算器算一下…").

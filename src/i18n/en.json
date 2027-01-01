@@ -197,6 +197,7 @@
       "paused": "Paused",
       "confirm": "Waiting for you",
       "done": "Done",
+      "answered": "Answered",
       "failed": "Failed",
       "stopped": "Stopped"
     },
@@ -484,6 +485,7 @@
     },
     "outcomes": {
       "done": "Done",
+      "answered": "Answered",
       "failed": "Failed",
       "stopped": "Stopped"
     },
@@ -660,6 +662,7 @@
   "settings": {
     "title": "Settings",
     "uiLanguage": "Interface language",
+    "uiLanguageSystem": "Same as the system",
     "save": "Save",
     "checking": "Checking…",
     "unsaved": "Your choice was not saved: {reason}",

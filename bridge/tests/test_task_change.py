@@ -142,7 +142,7 @@ async def test_an_action_that_was_once_forbidden_or_is_left_out_of_a_later_edit_
 async def test_a_skipped_action_runs_once_the_person_names_it():
     first = {"before": FORM + BUTTONS, "between": "save", "click": "save", "allow": False}
     ended, notes, cards = await run("修改备注", ["快一点"], **first)
-    assert ended != "failed" and "skipped save" in notes[1] and len(cards) == 1
+    assert ended != "failed" and "said no to save" in notes[1] and len(cards) == 1
     ended, notes, cards = await run("修改备注", ["现在保存"], **first)
     assert ended != "failed" and notes[1] is None and len(cards) == 1
 

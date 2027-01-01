@@ -19,7 +19,7 @@ pub struct HistoryEntry {
     pub at_ms: u64,
     pub request: String,
     pub mode: String,
-    /// `done`, `failed` or `stopped`.
+    /// `done`, `answered`, `failed` or `stopped`.
     pub outcome: String,
     pub summary: String,
     pub steps: u32,

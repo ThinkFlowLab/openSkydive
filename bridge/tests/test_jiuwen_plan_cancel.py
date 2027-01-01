@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from openskydive_bridge.arbiter import Arbiter, pause_button, resume_button, stop
-from openskydive_bridge.plan_runner import RENUMBERED
+from openskydive_bridge.plan_runner import UNTOLD
 
 from .jiuwen_stand_ins import Connection, ScriptedModel, text_reply, tool_reply
 from .test_jiuwen_agent import CalculatorDriver, _agent, _messages, _press, needs_computer_use  # noqa: F401
@@ -133,9 +133,9 @@ async def test_local_speech_interrupts_a_desktop_call_without_a_model_reply(need
 async def test_a_pause_between_plan_steps_through_the_real_session_holds_the_plan_and_an_id_step_does_not_run_after_it(
         needs_computer_use):
     """The bridge's own Session, Arbiter and Authorizer (not stand-ins): a pause that lands between two steps holds
-    the plan before its next step; after the resume the plan reads the app again. The pause reset the driver's worker,
-    so a step that names an element number does not run (it went on before, with numbers of the old session).
-    The first step has no check, so the plan has no read of its own between the two clicks: the one there is the
+    the plan before its next step; after the resume the plan reads the app again. The driver keeps its numbers over the
+    pause, but the first step has no check, so the plan has no read of its own between the two clicks and cannot tell
+    whether the user changed the app: a step that names an element number does not run. The read there is the
     look after the resume (plan_runner._boundary, or ToolkitDesktop.act's HELD when the pause comes while asked)."""
     from .test_session import Overlay
 
@@ -163,15 +163,14 @@ async def test_a_pause_between_plan_steps_through_the_real_session_holds_the_pla
         assert clicks() == ['computer.app("Calculator").element(9).click()']  # held while paused
         await overlay.send("resume", task="t1")
         await overlay.until("done")
-        # The pause reset the driver's worker, which numbers the elements anew: element 10 is another key now, so
-        # step 2 does not run (A4 on this path), and the plan hands back the app as read after the resume.
+        # Step 2 does not run, and the plan hands back the app as read after the resume.
         assert clicks() == ['computer.app("Calculator").element(9).click()']
         codes = [i.get("code", "") for n, i in connection.calls if n != RESET]
         first = codes.index('computer.app("Calculator").element(9).click()')
         assert any(".read(" in code for code in codes[first + 1:])  # the app was read again after the resume
-        assert agent.session == 1 and agent.ids_current()  # the plan's report gave the model the new numbers
+        assert connection.resets == 0 and agent.session == 0 and agent.ids_current()  # the numbers are as they were
         plan_result = next(m for m in model.requests[1]["messages"] if m.get("role") == "tool")
-        assert RENUMBERED in str(plan_result.get("content"))
+        assert UNTOLD in str(plan_result.get("content"))
     finally:
         await overlay.session.close()
         await agent.close()
