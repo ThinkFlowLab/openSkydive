@@ -219,7 +219,7 @@
     "sayAgain": "Didn't catch that request: say it again",
     "sayAgainWords": "Heard “{words}” but the request did not run. Repeat or type the full request.",
     "undelivered": "Didn't catch that: paused. Repeat the instruction or press Resume.",
-    "undeliveredWords": "Didn't catch that: paused. Repeat the instruction or press Resume.: “{words}”",
+    "undeliveredWords": "Heard “{words}” but it was not carried out. Paused: repeat it or press Resume.",
     "keepsPlan": "An instruction was not delivered. Repeat it or press Resume to keep the original plan.",
     "tooQuiet": "Too quiet to act on. Say it again, closer to the microphone",
     "quietPaused": "Too quiet: paused. Say it again closer to the microphone, or press Resume",

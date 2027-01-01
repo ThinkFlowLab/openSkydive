@@ -746,7 +746,7 @@ async def test_a_page_that_does_not_show_it_is_told_to_say_a_lost_answer_again()
     await app.voice_on()
     await asks(app, name="start_task")
     await says(app, "Evet.", "")
-    assert alert(app).code == "voiceSaid.sayAgain"
+    assert alert(app).say == {"code": "voiceSaid.sayAgainWords", "values": {"words": "Evet."}}
     await app.session.close()
 
 

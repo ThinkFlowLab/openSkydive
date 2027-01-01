@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, desktop_move, driver_patches, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, desktop_move, driver_patches, lost_words, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -102,6 +102,14 @@ EARS = (*ANSWERING_EARS, "asr-chat")
 YOU_MOVED_WHILE_VOICE = Message("paused.byHandsDuringVoice")
 VOICE_STEER_WAIT_S = 3.0  # how long a spoken change waits for the app to send it on
 VOICE_ANSWER_WAIT_S = 2.0  # how long a spoken answer waits for the overlay to answer the question with it
+
+
+def _lost_question(sentence: str, task: list[str], paused: bool, waiting: list[str]) -> tuple[str, lost_words.Kinds]:
+    """The question about a sentence, with no password in it, and the answers it has."""
+    said = [*task, *waiting]
+    task, waiting = ([without_passwords(words, said) for words in each if words.strip()] for each in (task, waiting))
+    return (lost_words.question(without_passwords(sentence, said), task, paused, waiting),
+            lost_words.kinds(task, paused, waiting))
 
 
 def _voice_and_task_text(agent: AgentPort, request: str, asked_for: str) -> tuple[str, str]:
@@ -1741,7 +1749,21 @@ class Session:
             asking=lambda: self._running() and self._confirmations.waiting,
             soft_held=lambda: self._running() and self._arbiter.holder == VOICE_SOFT,
             warm=self._warm_driver,
+            kind_of=self._kind_of,
         )
+
+    def _kind_of(self, sentence: str, paused: bool, waiting: list[str]) -> Awaitable[str | None] | None:
+        """What kind of thing a spoken sentence is, by the user's own model (lost_words.py). None: none may be asked. A task
+        that another agent drives (MCP) is not told to it."""
+        judge = getattr(self._agent, "judge", None)
+        if judge is None or self._brain_stopped or not self._every_app_shown() or self._running() and self._driver is not None:
+            return None
+        asked, offered = _lost_question(sentence, self._requests if self._running() else [], paused, waiting)
+
+        async def ask() -> str | None:
+            return lost_words.kind(await judge(asked), offered)
+
+        return ask()
 
     def _release_soft_hold(self) -> bool:
         if self._arbiter.holder != VOICE_SOFT:

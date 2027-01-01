@@ -519,3 +519,50 @@ async def test_the_key_does_not_follow_a_redirect():
         with pytest.raises(ConnectionError):
             await live_gemini._dial({"GEMINI_API_KEY": "k"}, f"ws://127.0.0.1:{first.sockets[0].getsockname()[1]}/x", live_gemini.DEFAULT_MODEL)
     assert len(asked) == 1 and "x-goog-api-key: k" in asked[0]
+
+
+@pytest.mark.parametrize(("sent", "code"), [
+    ({"turnCompleteReason": "MALFORMED_FUNCTION_CALL"}, "MALFORMED_FUNCTION_CALL"), ({}, "none"),
+    ({"turnCompleteReason": "the user said open Notepad"}, "other"), ({"turnCompleteReason": 7}, "other"),
+])
+async def test_the_end_of_a_reply_says_why_the_server_ended_it(sent, code):
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("open Notepad"))
+    await g.receive({"serverContent": {"turnComplete": True, **sent}})
+    assert sink.events[-1] == LiveEvent("turn_done", end_code=code)
+
+
+async def test_the_end_of_the_next_reply_does_not_replace_why_this_one_ended(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_WAIT_S", 0.01)
+    g, sink = backend()
+    await say(g)
+    await g.receive(call("steer", {"text": "blue"}))  # waits for its words
+    for code in ("NEED_MORE_INPUT", "RESPONSE_REJECTED"):
+        await g.receive({"serverContent": {"turnComplete": True, "turnCompleteReason": code}})
+    await asyncio.sleep(0.05)
+    assert sink.events[-1] == LiveEvent("turn_done", end_code="NEED_MORE_INPUT")
+
+
+async def test_a_reply_with_no_call_ends_once_the_words_have_settled(monkeypatch):
+    # LiveVoice may carry out a sentence that the model called nothing for (lost_words.py): all of it, not its first piece.
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("打开记事本"))
+    await g.receive(DONE)
+    await asyncio.sleep(0.02)
+    await g.receive(WORDS("，先不要写"))
+    assert "turn_done" not in sink.kinds()
+    await asyncio.sleep(0.1)
+    assert sink.kinds() == ["heard", "heard", "turn_done"]
+
+
+async def test_a_reply_with_no_call_ends_at_once_when_its_words_came_long_before(monkeypatch):
+    monkeypatch.setattr(live_gemini, "WORDS_SETTLE_S", 0.05)
+    g, sink = backend()
+    await say(g)
+    await g.receive(WORDS("打开记事本"))
+    await asyncio.sleep(0.08)
+    await g.receive(DONE)
+    assert sink.kinds() == ["heard", "turn_done"]

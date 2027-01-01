@@ -1109,8 +1109,8 @@ data-chip: Collapse · K1
 ## the recognizer missed a change
 title: Cloud voice on
 Cloud voice on
-title: Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
-Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
+title: Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
+Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
 title: Resume: Goes on from where it was.
 aria-label: Resume
 data-chip: Resume
@@ -1123,8 +1123,8 @@ data-chip: Expand · K1
 
 ## the recognizer missed a request
 (as before, but)
-- title: Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
-- Didn't catch that: paused. Repeat the instruction or press Resume.: “改成蓝色”
+- title: Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
+- Heard “改成蓝色” but it was not carried out. Paused: repeat it or press Resume.
 - title: Resume: Goes on from where it was.
 - aria-label: Resume
 - data-chip: Resume
@@ -2996,7 +2996,7 @@ aria-label: Change
 data-chip: Change · Enter
 title: Cloud voice on
 Cloud voice on
-Didn't catch that: paused. Repeat the instruction or press Resume.: “as a pdf”. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Change not delivered. Review the draft before sending.
+Heard “as a pdf” but it was not carried out. Paused: repeat it or press Resume. Speech goes to Qwen, billed to your DashScope key, $0.25 so far. Change not delivered. Review the draft before sending.
 title: Mute spoken replies
 aria-label: Mute spoken replies
 data-chip: Mute spoken replies
@@ -5226,13 +5226,13 @@ data-chip: Expand · K1
 (as before, but)
 - title: Didn't catch that: paused. Repeat the instruction or press Resume.
 - Didn't catch that: paused. Repeat the instruction or press Resume.
-+ title: Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
-+ Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
++ title: Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
++ Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
 
 ## voiceSaid.keepsPlan
 (as before, but)
-- title: Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
-- Didn't catch that: paused. Repeat the instruction or press Resume.: “E1”
+- title: Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
+- Heard “E1” but it was not carried out. Paused: repeat it or press Resume.
 + title: An instruction was not delivered. Repeat it or press Resume to keep the original plan.
 + An instruction was not delivered. Repeat it or press Resume to keep the original plan.
 

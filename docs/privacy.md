@@ -83,6 +83,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
+- **A spoken sentence that the voice model did nothing with** goes as text to the task model's provider when Cloud voice only
+  wrote it down ([when](live-voice.md)). This may be something you said to another person, or a TV. Sent with it are your words
+  for the running task and for the requests that wait, up to 1,000 characters of each, and nothing from the screen. A
+  password that openSkydive recognizes in them is taken out first. The answer only says what kind of thing the sentence is.
+  The run log gets that kind and the time it took, no words. Nothing is sent in Private mode, or while another agent drives the task.
 - **The check for deleting and paying** asks the task model's provider beside the work, in both modes. It sends your
   words for the task and the last ones before it in the conversation, and for a step that clicks or types also its
   title, its code, the code of earlier steps that it uses, the text of the app it works in and what was typed just
@@ -710,8 +715,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     counts its audio alone. What it spent is kept on
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
-  - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
-    never your words. When two hearings of a number differ, they record how many numbers each had, which one
+  - Run logs record that a sentence was heard and what was done, with text lengths, how loud it was and
+    the code Google gives for why a Gemini reply ended, never your words. When two hearings of a number differ, they record how many numbers each had, which one
     differed and how (a sign, a digit), never the numbers. When a request is not run because the words the voice
     model quotes are not in the transcript, they record the quote's length, how many characters differ and what
     kind of difference it is (nothing quoted, a number, words, a sign, a negation).

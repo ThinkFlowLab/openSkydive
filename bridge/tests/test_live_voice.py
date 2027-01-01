@@ -3136,3 +3136,14 @@ async def test_qwen_retry_cannot_override_a_different_resume_or_manual_pause(nex
         assert not app.of("voice_request") and not app.live._queued
     finally:
         await app.session.close()
+
+
+async def test_a_turn_logs_why_the_model_ended_its_reply():
+    app = App()
+    await app.voice_on()
+    for code in ("MALFORMED_FUNCTION_CALL", ""):
+        await app.speak("open Notepad")
+        await app.backend.says(LiveEvent("turn_done", end_code=code))
+    first, second = [f for event, f in app.marks if event == "live_turn_done"]
+    assert first["end_code"] == "MALFORMED_FUNCTION_CALL" and "end_code" not in second  # another voice gives none
+    await app.session.close()
