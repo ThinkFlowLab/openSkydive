@@ -682,6 +682,11 @@ def test_an_open_menu_is_read_once_and_below_its_menu_bar():
     assert "Menu for window=0" in read
 
 
+def test_the_changed_rows_of_a_repeated_menu_are_left_out_too():
+    text = OPEN_MENU.format(popup=" 26 menu (focusable) View\n~\t28 menu item (on, focusable) Status bar").replace("Full tree for this scope:\n", "")
+    assert "28 menu item" not in live_brain.slim(text) and "24 menu item" in live_brain.slim(text)
+
+
 @pytest.mark.parametrize("popup", ["26 menu (focusable) Text\n\t27 menu item (focusable) Copy",
                                    "26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t28 menu item (focusable) Status bar"])
 def test_a_menu_with_rows_of_its_own_stays(popup):

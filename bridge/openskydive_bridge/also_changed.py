@@ -18,6 +18,8 @@ MENU_CLOSED = ("The menu closed in this step. If the click was on one of its ite
                "again to check.")
 _MENU = re.compile(r"menu item \((?:[^()\n]*, )?(expanded|collapsed)[,)]")
 
+_ITEM = re.compile(r"menu item \((?P<on>on, )?[^()\n]*\) (?P<name>[^\n]+?)(?=, Secondary Actions: |, Value: |$)")
+
 
 def _field(words: str) -> tuple[str, str, str] | None:
     """The role, name and state of a field that a person can fill in; None for anything else."""
@@ -65,6 +67,16 @@ def menu_closed(after: Mapping[int, list[str]], before: Callable[[int], str], pr
     closed = any(state == "collapsed" and number not in pressed and (was := _MENU.match(before(number))) and was[1] == "expanded"
                  for number, state in now.items())
     return MENU_CLOSED if closed and "expanded" not in now.values() else ""
+
+
+def menu_ticks(after: Mapping[int, list[str]], before: Callable[[int], str]) -> str:
+    """The menu items whose tick is not as it was when their menu was last open: Windows names a tick, and not its absence."""
+    said = {}
+    for number, words in after.items():
+        new, old = _ITEM.match(words[-1]) if words else None, _ITEM.match(before(number))
+        if new and old and new["name"] == old["name"] and bool(new["on"]) != bool(old["on"]):
+            said[new["name"]] = f"{new['name']} is now {'on (it was off)' if new['on'] else 'off (it was on)'}."
+    return " ".join(said.values())
 
 
 def _short(state: str) -> str:

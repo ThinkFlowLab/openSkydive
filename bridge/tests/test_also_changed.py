@@ -1,5 +1,5 @@
 import pytest
-from openskydive_bridge.also_changed import MENU_CLOSED, menu_closed, note
+from openskydive_bridge.also_changed import MENU_CLOSED, menu_closed, menu_ticks, note
 from openskydive_bridge.element_labels import ElementLabels, tree_labels
 
 ACTIONS = 'Secondary Actions: "Invoke.Invoke"'
@@ -86,6 +86,21 @@ def test_a_menu_that_closed_is_told(pressed, after, closed):
     labels.saw(MENU.format(**OPEN))
     said = menu_closed(tree_labels(MENU.format(**{**OPEN, "kind": "diff", **after})), labels.latest, pressed)
     assert said == (MENU_CLOSED if closed else "")
+
+
+@pytest.mark.parametrize("was, now, said", [
+    ("on, ", "", "Status bar is now off (it was on)."), ("", "on, ", "Status bar is now on (it was off)."), ("on, ", "on, ", ""), ("", "", "")])
+def test_a_tick_that_changed_since_the_menu_was_last_open_is_told(was, now, said):
+    menu = "Tree: diff\n+\t22 menu (focusable) View\n+\t\t24 menu item ({0}focusable) Status bar\n+\t\t28 menu item ({0}focusable) Status bar"
+    labels = ElementLabels()
+    labels.saw(menu.format(was).replace("diff", "full"))
+    labels.saw("Tree: diff\nRemoved element IDs: 22, 24, 28\n 0 window Notes")
+    assert menu_ticks(tree_labels(menu.format(now)), labels.latest) == said
+
+
+def test_another_item_with_the_same_number_has_no_tick_to_compare():
+    after = {24: ["menu item (focusable) Word wrap"]}
+    assert menu_ticks(after, lambda number: "menu item (on, focusable) Status bar") == ""
 
 
 @pytest.mark.parametrize("step, told_so", [

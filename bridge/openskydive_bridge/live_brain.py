@@ -782,7 +782,8 @@ def _without_a_menu_twice(lines: list[str]) -> list[str]:
     for menu, part in itertools.groupby(_with_menu(lines), key=lambda row: row[0]):
         rows = [line for _, line in part]
         words = [_ROW_NUMBER.sub("", row[3]) for row in map(_NUMBERED.match, rows) if row]
-        repeated = bool(menu and words) and any(listed[i:i + len(words)] == words for i in range(len(listed)))
+        rest = iter(listed)
+        repeated = bool(menu and words) and all(word in rest for word in words)  # in this order, and a diff leaves rows out
         out += [line for line in rows if not (repeated and (_NUMBERED.match(line) or line == "Full tree for this scope:"))]
         listed += words
     return out
@@ -3286,7 +3287,7 @@ class LiveBrain:
         calls = [call_id] if parent is None else [one for one, of in self._parent.items() if of == parent]
         pressed = [n for one in calls if type(n := self._args.get(one, {}).get("element")) is int]
         changes = tree_labels(text[text.index("Tree: diff"):])
-        said = [also_changed.note(changes, self._labels.latest, pressed)]
+        said = [also_changed.note(changes, self._labels.latest, pressed), also_changed.menu_ticks(changes, self._labels.latest)]
         if any(self._names.get(one) == "click" for one in calls):
             said.append(also_changed.menu_closed(changes, self._labels.latest, pressed))
         return [one for one in said if one]
