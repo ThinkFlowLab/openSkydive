@@ -33,6 +33,15 @@ _INSTRUCTIONS = {
 # The verbs a button shows in the interface's language; any other is the model's word.
 _ON_BUTTONS = {*_INSTRUCTIONS.values(), "Run", "Press", "Click", "Overwrite", "Save"}
 
+# On the button that says yes these read as "no": refusals in English, and "cancel" in the languages gate.py asks in.
+_READS_AS_NO = re.compile(
+    r"(?:cancel(?:s|l?ing)?|skip(?:ping)?|declin(?:e|ing)|reject(?:ing)?|refus(?:e|ing)|deny(?:ing)?|dismiss(?:ing)?"
+    r"|abort(?:ing)?|stop(?:ping)?"
+    r"|cancel(?:ar?|e)|anul(?:ar?|e)|annule[rz]?|annulla(?:re)?|disd(?:ici|ire)|abbrechen|stornieren?|annule(?:er|ren)"
+    r"|anul(?:uj|ować)|отмен(?:и|ить|ите)|скасу(?:й|йте|вати)|iptal|(?:mem)?batalkan|avbryta?|रद्द)\b",
+    re.IGNORECASE,
+)
+
 
 # These are written without spaces between words, or with the verb last: a title's first word need not be its verb.
 _CJK = re.compile("[\u3005-\u30ff\u3400-\u9fff\uac00-\ud7af\uff66-\uff9f\U00020000-\U0003ffff]")
@@ -82,9 +91,9 @@ def _known_verb(word: str) -> bool:
 
 
 def allow_label(title: str) -> str:
-    """The word on the button that lets the step run: its verb, or a plain word when the first one may be no verb."""
+    """The word on the button that lets the step run: its verb, or a plain word when that may be no verb or reads as "no"."""
     verb, _ = _verb_and_rest(title)
-    if not verb or (_CJK.search(title) and not _known_verb(verb)):
+    if not verb or _READS_AS_NO.match(verb) or (_CJK.search(title) and not _known_verb(verb)):
         return PLAIN_ALLOW
     label = verb.capitalize()
     return Message(f"allow.{label.lower()}") if label in _ON_BUTTONS else label

@@ -320,6 +320,7 @@ async def test_a_plans_step_that_is_marked_risky_asks_once_and_names_the_shortcu
 
 @pytest.mark.parametrize("title, keys, word", (
     ("Send the mail", {"ctrl+enter"}, "Send"), (TITLE, {"ctrl+enter"}, "Allow"), (TITLE, {"a"}, "Go"),
+    ("Cancel the order", {"a"}, "Allow"), ("Cancel the order", {"ctrl+enter"}, "Allow"),
     (Message("step.closeTab"), {"ctrl+w"}, "Close")))
 def test_the_button_has_the_titles_verb_only_where_that_is_what_the_step_does(title, keys, word):
     assert allow_for(title, chords.read_keys("".join(f"app.press_key({key!r})\n" for key in keys))) == word

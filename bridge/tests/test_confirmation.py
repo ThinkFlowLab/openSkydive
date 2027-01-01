@@ -110,6 +110,33 @@ def test_a_title_without_such_a_character_keeps_its_first_word_whatever_it_is():
     assert [allow_label(title) for title in titles] == ["Open", "Password", "1.", "Enviar", "Открыть", "Excel"]
 
 
+@pytest.mark.parametrize("title", [
+    "Cancel the subscription", "cancel it", "CANCEL", "Cancel.", "Cancels the order", "Canceling the order", "Cancelling the order",
+    "Skip the intro", "Skipping the intro", "Decline the invitation", "Declining the invitation", "Reject the offer",
+    "Rejecting the offer", "Refuse the call", "Refusing the call", "Deny the request", "Denying the request",
+    "Dismiss the alert", "Dismissing the alert", "Abort the upload", "Aborting the upload", "Stop the recording",
+    "Stopping the recording",
+    "Cancela la suscripción", "Cancelar a assinatura", "Cancele a assinatura", "Anula la suscripción", "Anular la suscripción",
+    "Anule la suscripción", "Annule mon abonnement", "Annuler mon abonnement", "Annulez mon abonnement",
+    "Annulla l'abbonamento", "Annullare l'abbonamento", "Disdici l'abbonamento", "Disdire l'abbonamento",
+    "Abbrechen", "Storniere das Abo", "Stornieren", "Annuleer het abonnement", "Annuleren",
+    "Anuluj subskrypcję", "Anulować subskrypcję", "Отмени подписку", "Отменить подписку", "Отмените подписку",
+    "Скасуй підписку", "Скасуйте підписку", "Скасувати підписку", "İptal et", "iptal et",
+    "Batalkan langganan", "Membatalkan langganan", "Avbryt prenumerationen", "Avbryta prenumerationen", "रद्द करें",
+])
+def test_a_verb_that_reads_as_no_does_not_name_the_button_that_says_yes(title):
+    assert allow_label(title) == "Allow" and allow_label(title).code == "allow.allow"
+    assert question_for(title) == f"{title.rstrip('.')}?"
+
+
+@pytest.mark.parametrize(("title", "label"), [
+    ("Discard the draft", "Discard"), ("End the call", "End"), ("Close the window", "Close"), ("Avsluta appen", "Avsluta"),
+    ("Cancellation page: open it", "Cancellation"), ("Stopwatch: start it", "Stopwatch:"), ("Skipper, call them", "Skipper,"),
+])
+def test_another_verb_or_a_longer_word_still_names_the_button(title, label):
+    assert allow_label(title) == label
+
+
 @pytest.mark.parametrize(
     ("title", "question"),
     [("Click Save", "Take over your mouse and keyboard to click Save?"),
