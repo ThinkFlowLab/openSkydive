@@ -943,8 +943,9 @@ class LiveVoice:
         self._asking_brain: asyncio.Future | None = None  # the question of ``_ask_brain``, while it is open
         self._steering = 0  # spoken changes on their way to the task, not yet taken
         # A request on its way to start when the user said pause or stop: its task is held the moment it begins
-        # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP).
-        self._hold_start: tuple[str, float, str] | None = None
+        # (``held_at_start``), or ends as stopped (a stop said), as (its words, when, PAUSE or STOP). A queued
+        # request that begins held carries its alert as a fourth item, said only once it begins (#1158).
+        self._hold_start: tuple[str, float, str] | tuple[str, float, str, str] | None = None
         self._activity: tuple[str, str, bool] | None = None  # what the bar was last told (``_show_activity``)
         self._stop_said = 0  # the last ended sentence that said, or may have said, pause or stop (``_stopped``)
         self._unplaced: _Turn | None = None  # a sentence that may take back the request waiting to start (``_hold_waiting``)
@@ -1683,15 +1684,18 @@ class LiveVoice:
             self._unplaced = turn
 
     def _hold_started(self) -> None:
-        """Holds the request on its way, if a sentence said after it asks for that, and says so."""
+        """Holds the request on its way, if a sentence said after it asks for that, and says so. The queued
+        request's alert waits until it begins (``held_at_start``): behind a guide it may not begin yet, and
+        there is no Resume to press meanwhile (#1158)."""
         turn = self._unplaced
         if not (turn or self._next_held) or not self._starting():
             return
         self._unplaced = None
-        self._hold_start = (self._started_words, self._clock(), PAUSE)
         if turn is None:
-            self._alert(NEXT_HELD_ZH if _SYLLABLE.search(self._started_words) else NEXT_HELD_EN)
+            alert = NEXT_HELD_ZH if _SYLLABLE.search(self._started_words) else NEXT_HELD_EN
+            self._hold_start = (self._started_words, self._clock(), PAUSE, alert)
             return
+        self._hold_start = (self._started_words, self._clock(), PAUSE)
         self._alert(HELD_START_ZH if _SYLLABLE.search(" ".join(turn.heard)) else HELD_NOT_CAUGHT)
 
     def held_at_start(self, request: str) -> str | None:
@@ -1707,6 +1711,8 @@ class LiveVoice:
         hold, self._hold_start = self._hold_start, None
         if hold is None or request.strip() != hold[0].strip() or self._clock() - hold[1] >= START_WAIT_S:
             return SPEAKING if self._begins_under_speech(request) else None
+        if len(hold) > 3 and hold[2] == PAUSE:
+            self._alert(hold[3])  # now it begins held, and Resume is there to press (#1158)
         return hold[2]
 
     def _begins_under_speech(self, request: str) -> bool:

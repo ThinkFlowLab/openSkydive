@@ -1131,6 +1131,7 @@ describe("a key that the provider refused", () => {
   const said = (): string[] => [...root.querySelectorAll(".key-error")].map((each) => each.textContent ?? "");
   let rows: LocalModelStatus[];
   let checks: number;
+  beforeEach(() => void (Element.prototype.scrollIntoView = () => {})); // jsdom has no layout, so it has none
   const connect = async (...first: LocalModelStatus[]): Promise<void> => {
     [rows, checks] = [first, 0];
     Object.assign(api, { granted: { ...ALL }, checkSetup: async () => (checks++, rows), storeKey: async () => void (api.keyFound = true) });
@@ -1175,10 +1176,46 @@ describe("a key that the provider refused", () => {
   it.each([
     ["a Mac that has given no permission yet", [computer("accessibility_permission", "missing"), computer("screen_recording_permission", "missing")]],
     ["a Mac whose permissions cannot be read", [computer("permissions", "warn")]],
-    ["a Linux session that the agent cannot use", [computer("desktop_session", "missing")]],
   ])("is said at its field on %s", async (_, about) => {
     await connect(...about, answer("failed.keyRefused"));
     expect([said(), box().hidden]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
+  });
+
+  it.each(["desktop_session", "linux_packages"])("is said at its field, with what else this computer lacks in the box: %s", async (name) => {
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this); }; // jsdom has no layout, so it has none
+    await connect(computer(name, "missing"), computer("accessibility_permission", "missing"), answer("failed.keyRefused"));
+    expect([said(), document.activeElement === key()]).toEqual([["Anthropic refused this key. Paste a new one."], true]);
+    expect([box().hidden, [...box().querySelectorAll("p:not([hidden])")].map((each) => each.textContent)]).toEqual([false, [name]]);
+    expect(shown).toEqual([box()]);
+    rows = [answer("failed.noCredits")];
+    await click("Try again");
+    expect([said(), box().textContent?.includes("Connection check failed"), box().querySelector("[data-part=verify-status]")?.hasAttribute("hidden")]).toEqual([[], true, false]);
+  });
+
+  it("has what else this computer lacks read aloud, in a region that is on the page before the answer", async () => {
+    let answers = (_: LocalModelStatus[]): void => {};
+    const checkSetup = (): Promise<LocalModelStatus[]> => new Promise((resolve) => void (answers = resolve));
+    Object.assign(api, { granted: { ...ALL }, checkSetup, storeKey: async () => void (api.keyFound = true) });
+    await start();
+    await connectTo("anthropic");
+    key().value = "sk-test";
+    await click("Connect");
+    const region = box().querySelector(".verify-rows")!;
+    expect([box().hidden, region.getAttribute("role"), region.textContent]).toEqual([false, "status", ""]);
+    answers([computer("linux_packages", "missing"), answer("failed.keyRefused")]);
+    await flush();
+    expect([box().contains(region), region.textContent]).toEqual([true, "linux_packages"]);
+  });
+
+  it("leaves out what the test says of another model that runs the tasks, until the next test", async () => {
+    api.taskModel = "gemini-live";
+    const note = (): boolean => root.querySelector("[data-part=active-task-model-note]")!.hasAttribute("hidden");
+    await connect(computer("linux_packages", "missing"), answer("failed.keyRefused"));
+    expect([box().hidden, note()]).toEqual([false, true]);
+    rows = [answer("failed.noCredits")];
+    await click("Try again");
+    expect(note()).toBe(false);
   });
 
   it.each([

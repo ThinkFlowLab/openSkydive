@@ -707,6 +707,15 @@ const answers = (status: LocalModelStatus["status"], set: (api: FakeWelcomeApi) 
   api.checkSetup = async () => [row("model_reply", status, "R1")];
   set(api);
 };
+const keyRefused = (...first: LocalModelStatus[]) => (api: FakeWelcomeApi): void => {
+  windows(api);
+  api.checkSetup = async () => [...first, row("model_reply", "missing", asCore("core.setup.model.problem", { model: "m1", problem: { text: "R1", say: { code: "failed.keyRefused", values: {} } } }))];
+};
+const connectsWithKey = async (root: HTMLElement): Promise<void> => {
+  await go(CLOUD)(root);
+  typeIn(root, "fieldset input[type=password]", "k");
+  await go(CONNECT)(root);
+};
 const connects = (...then: string[]) => async (root: HTMLElement): Promise<void> => {
   await go(OWN, offered("ollama"))(root);
   typeIn(root, "[data-part=model-choice] + label input", "m1");
@@ -741,11 +750,8 @@ const WIZARD: [string, Screen][] = [
   ["connected", wizard(answers("ok"), connects())],
   ["not connected", wizard(answers("missing"), connects())],
   ["not connected, no such model", wizard(answers("missing", (api) => (api.checkSetup = async () => [row("model_reply", "missing", "404")])), connects())],
-  ["not connected, key refused", wizard((api) => { windows(api); api.checkSetup = async () => [row("model_reply", "missing", asCore("core.setup.model.problem", { model: "m1", problem: { text: "R1", say: { code: "failed.keyRefused", values: {} } } }))]; }, async (root) => {
-    await go(CLOUD)(root);
-    typeIn(root, "fieldset input[type=password]", "k");
-    await go(CONNECT)(root);
-  })],
+  ["not connected, key refused", wizard(keyRefused(), connectsWithKey)],
+  ["not connected, key refused and a Linux package missing", wizard(keyRefused({ ...row("linux_packages", "missing", { text: fill(messages.setup.mayNotPause, { names: "E1" }), say: { code: "setup.mayNotPause", values: { names: "E1" } } }), fix: asCore("core.setup.packages.fix", { guide: "docs/linux.md" }) }), connectsWithKey)],
   ["not tested", wizard(answers("warn"), connects())],
   ["the test failed", wizard(answers("ok", (api) => (api.checkSetup = async () => { throw new Error("E1"); })), connects())],
   ["connected, another model runs", wizard(answers("ok", (api) => (api.taskModel = "gemini-live")), connects())],

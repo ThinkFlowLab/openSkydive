@@ -31,8 +31,8 @@ use crate::history::{History, HistoryEntry};
 use crate::key_hold::{self, KeyLine};
 use crate::keys::{self, key_variable, KeyVault, ServerVault, SystemVault};
 use crate::layout::{
-    area_of, bar_origin, bar_room_in_css, bar_size_in_logical, clamp_size, dragged, first_stop, mascot_area,
-    mascot_origin, mascot_shows, chip_placement, moved_to, page_ratio, spot_of, spot_origin, Area, Chip, Drag,
+    area_of, bar_origin, bar_room_in_css, clamp_size, dragged, first_stop, mascot_area,
+    mascot_origin, mascot_shows, chip_placement, moved_to, size_in_logical, spot_of, spot_origin, Area, Chip, Drag,
     MascotAway, Placement, Spot, ToldRoom,
 };
 use crate::login_env;
@@ -41,6 +41,9 @@ use crate::native_text::{native_text, NativeText};
 use crate::notes::{self, AppNotes, NotesFile};
 use crate::one_copy::{self, Ask, Asks, Running, Start};
 use crate::overlay_window;
+#[cfg(target_os = "linux")]
+use crate::page_zoom::follow_page_zoom;
+use crate::page_zoom::page_zoom;
 use crate::permissions::{self, Permissions};
 use crate::providers::{required_variable, ADDRESS_VARIABLE, PROVIDERS};
 use crate::remembered::KEYCHAIN;
@@ -109,8 +112,8 @@ struct Core {
     /// Where the bar was last put and the scale of that screen, so an unchanged size never touches the window.
     placed: Mutex<Option<(Placement, f64)>>,
     told_room: Mutex<ToldRoom>,
-    /// The bar page's device pixel ratio as last reported, for sizing its CSS pixels in logical ones.
-    pixel_ratio: Mutex<Option<f64>>,
+    /// The size the bar's page last asked for, in its CSS pixels.
+    asked: Mutex<Option<(f64, f64)>>,
     /// Where the person dragged the bar; none puts it in its default place.
     spot: Mutex<Option<Spot>>,
     /// The current drag, while one is under way.
@@ -472,11 +475,10 @@ fn bar_area(bar: &WebviewWindow, spot: Option<Spot>) -> Option<Area> {
 fn tell_room(app: &AppHandle) {
     let Some(bar) = window(app, BAR) else { return };
     let core = app.state::<Core>();
-    let ratio = *core.pixel_ratio.lock().unwrap();
     let Some(room) = bar_area(&bar, *core.spot.lock().unwrap()) else {
         return;
     };
-    let room = bar_room_in_css(room, ratio, bar.scale_factor().unwrap_or(1.0));
+    let room = bar_room_in_css(room, page_zoom());
     let news = core.told_room.lock().unwrap().news(room);
     if let Some(room) = news {
         let _ = app.emit_to(BAR, "bar-room", room);
@@ -485,24 +487,17 @@ fn tell_room(app: &AppHandle) {
 
 /// Sizes and places the bar from the page's CSS pixels; returns the most room it has there in CSS pixels.
 #[tauri::command]
-fn place_bar(app: AppHandle, width: f64, height: f64, pixel_ratio: Option<f64>) -> Option<(f64, f64)> {
-    let ratio = page_ratio(pixel_ratio, cfg!(target_os = "linux"));
-    *app.state::<Core>().pixel_ratio.lock().unwrap() = ratio;
+fn place_bar(app: AppHandle, width: f64, height: f64) -> Option<(f64, f64)> {
     let bar = window(&app, BAR)?;
-    let (width, height) = bar_size_in_logical(width, height, ratio, bar.scale_factor().unwrap_or(1.0));
-    place_bar_at(&app, width, height, ratio)
-}
-
-/// Sizes and places the bar at a size in logical pixels; returns the most room it has there in CSS pixels.
-fn place_bar_at(app: &AppHandle, width: f64, height: f64, ratio: Option<f64>) -> Option<(f64, f64)> {
-    let bar = window(app, BAR)?;
     let core = app.state::<Core>();
     let spot = *core.spot.lock().unwrap();
     let area = bar_area(&bar, spot)?;
-    let (w, h) = clamp_size(area, width.ceil(), height.ceil());
+    *core.asked.lock().unwrap() = Some((width, height));
+    let (width, height) = size_in_logical(width, height, page_zoom());
+    let (w, h) = clamp_size(area, width, height);
     let (x, y) = spot.map_or_else(|| bar_origin(area, w), |spot| spot_origin(spot, area, w, h));
     move_bar(&bar, &core, (x, y, w, h), area);
-    let room = bar_room_in_css(area, ratio, bar.scale_factor().unwrap_or(1.0));
+    let room = bar_room_in_css(area, page_zoom());
     core.told_room.lock().unwrap().news(room); // the page reads it from this answer
     Some(room)
 }
@@ -607,13 +602,11 @@ fn reset_bar_spot(app: AppHandle) {
     place_again(&app);
 }
 
-/// Places the bar again at its current size, after something other than its size changed where it goes.
+/// Places the bar again at the size its page last asked for, after something else changed where it goes.
 fn place_again(app: &AppHandle) {
-    let core = app.state::<Core>();
-    let placed = *core.placed.lock().unwrap();
-    let ratio = *core.pixel_ratio.lock().unwrap();
-    if let Some(((_, _, w, h), _)) = placed {
-        place_bar_at(app, w, h, ratio);
+    let asked = *app.state::<Core>().asked.lock().unwrap();
+    if let Some((width, height)) = asked {
+        place_bar(app.clone(), width, height);
     }
 }
 
@@ -1028,7 +1021,7 @@ fn hide_mascot(app: &AppHandle) {
 fn begin_mascot_drag(app: AppHandle, core: tauri::State<'_, Core>) {
     let origin = window(&app, MASCOT).and_then(|mascot| origin_of_mascot(&mascot, &core));
     let drag = origin.map(|(area, (x, y))| Drag {
-        from: spot_of((x, y, MASCOT_PX, MASCOT_PX), area.scale),
+        from: spot_of((x, y, mascot_size(), mascot_size()), area.scale),
         pointer: pointer(&app),
     });
     *core.mascot_drag_from.lock().unwrap() = drag;
@@ -1041,7 +1034,7 @@ fn drag_mascot(app: AppHandle, core: tauri::State<'_, Core>, dx: f64, dy: f64) {
     let Some(drag) = *core.mascot_drag_from.lock().unwrap() else { return };
     let areas = work_areas(&mascot);
     let (dx, dy) = drag.travelled((dx, dy), pointer(&app), &areas);
-    let spot = dragged(drag.from, dx, dy, &areas, MASCOT_PX, MASCOT_PX);
+    let spot = dragged(drag.from, dx, dy, &areas, mascot_size(), mascot_size());
     *core.mascot_spot.lock().unwrap() = Some(spot);
     move_mascot(&mascot, &core);
 }
@@ -2197,7 +2190,23 @@ fn build_desktop(app: &AppHandle, timers: Option<String>) -> tauri::Result<()> {
     build_tray(app)
 }
 
+/// Sizes the bar and the mascot again for the page zoom the system has now.
+#[cfg(target_os = "linux")]
+fn fit_page_zoom(app: &AppHandle) {
+    tell_room(app);
+    place_again(app);
+    if let Some(mascot) = window(app, MASCOT) {
+        let _ = mascot.set_size(LogicalSize::new(mascot_size(), mascot_size()));
+        move_mascot(&mascot, &app.state::<Core>());
+    }
+}
+
 fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let zoomed = app.clone();
+        follow_page_zoom(move || fit_page_zoom(&zoomed));
+    }
     let bar = WebviewWindowBuilder::new(app, BAR, WebviewUrl::App("index.html?view=bar".into()))
         .title("openSkydive")
         .transparent(true)
@@ -2226,14 +2235,8 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
     let told = app.clone();
     bar.on_window_event(move |event| {
         use tauri::WindowEvent::{Moved, ScaleFactorChanged};
-        match event {
-            Moved(_) => tell_room(&told),
-            ScaleFactorChanged { .. } => {
-                // The page's last ratio belonged to the old screen; ignore it until the page reports again.
-                *told.state::<Core>().pixel_ratio.lock().unwrap() = None;
-                tell_room(&told);
-            }
-            _ => {}
+        if matches!(event, Moved(_) | ScaleFactorChanged { .. }) {
+            tell_room(&told);
         }
     });
     // Windows that only show something: they never take a click or the keyboard.
@@ -2268,7 +2271,7 @@ fn build_overlay_windows(app: &AppHandle) -> tauri::Result<()> {
         // Kept out of screen captures, so the agent never sees the overlay in its screenshots.
         .content_protected(hidden_from_capture())
         .accept_first_mouse(true)
-        .inner_size(MASCOT_PX, MASCOT_PX)
+        .inner_size(mascot_size(), mascot_size())
         .visible(false)
         .build()?;
     build_mascot_menu(app)?;
@@ -2474,6 +2477,12 @@ fn round_corners(_window: &WebviewWindow) {}
 /// As `.mascot` in glass.css: the picture and its shadow, no larger, since the window takes clicks everywhere it covers.
 const MASCOT_PX: f64 = 136.0;
 
+/// The mascot window's side in logical pixels.
+fn mascot_size() -> f64 {
+    let (side, _) = size_in_logical(MASCOT_PX, MASCOT_PX, page_zoom());
+    side
+}
+
 /// Shows or hides the mascot, only when its own setting changed.
 fn apply_look(app: &AppHandle, before: &Settings, after: &Settings) {
     if before.switches_mascot(after) {
@@ -2487,7 +2496,7 @@ fn origin_of_mascot(mascot: &WebviewWindow, core: &Core) -> Option<(Area, (f64, 
     let (home, _) = work_area(mascot)?;
     let spot = *core.mascot_spot.lock().unwrap();
     let areas = work_areas(mascot);
-    Some((mascot_area(spot, home, &areas), mascot_origin(spot, home, &areas, MASCOT_PX)))
+    Some((mascot_area(spot, home, &areas), mascot_origin(spot, home, &areas, mascot_size())))
 }
 
 fn move_mascot(mascot: &WebviewWindow, core: &Core) {
@@ -3057,7 +3066,7 @@ pub fn run() {
                 pending_steps: Mutex::new(HashMap::new()),
                 placed: Mutex::new(None),
                 told_room: Mutex::default(),
-                pixel_ratio: Mutex::new(None),
+                asked: Mutex::new(None),
                 spot: Mutex::new(saved_spot(&spot_file)),
                 drag_from: Mutex::new(None),
                 spot_file,

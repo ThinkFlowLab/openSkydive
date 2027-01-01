@@ -2018,6 +2018,8 @@ async def test_a_request_behind_a_paused_guide_begins_held_once_the_user_is_thro
     app.live._clock = _Clock()
     app.live._started_at = app.live._clock()
     await app.send("voice_queue_wait", on=True)
+    held_alerts = [e for e in app.of("voice_alert") if "下一个任务先暂停" in e.fields["text"]]
+    assert not held_alerts  # it waits behind the pointers: no Resume to press yet (#1158)
     app.live._clock.now += live_voice.START_WAIT_S + 1  # going through the pointers takes longer than a start may
     await app.send("voice_queue_wait", on=False)
     assert _requests(app) == [FIRST, FIRST]
@@ -2025,6 +2027,8 @@ async def test_a_request_behind_a_paused_guide_begins_held_once_the_user_is_thro
     await app.send("follow_up", task="t1", text=FIRST, mode="guide", previous_request="Export this report", previous_summary="Done")
     await asyncio.sleep(0.05)
     assert len(app.of("paused")) - before == (1 if paused else 0)
+    held_alerts = [e for e in app.of("voice_alert") if "下一个任务先暂停" in e.fields["text"]]
+    assert len(held_alerts) == (1 if paused else 0)  # said once, when it begins held
     await app.session.close()
 
 
