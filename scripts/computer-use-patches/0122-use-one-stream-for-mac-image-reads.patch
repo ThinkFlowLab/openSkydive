@@ -1,0 +1,44 @@
+What: use the exact window capture alone for pixel-only reads, without an extra temporary AX visibility stream.
+Default behaviour changed: only macOS image-only reads. Tree and combined reads keep visibility preparation.
+Systems: macOS
+Driver commit: a3792d81441a9f7e5b05254331f6542312e37bdf
+Upstream: TODO
+Remove when: a covered image read cannot lose its session to a second stream's cleanup.
+
+diff --git a/computer_use_engine/interaction/read/views/macos_content.py b/computer_use_engine/interaction/read/views/macos_content.py
+index 7c059cf..0da8f7c 100644
+--- a/computer_use_engine/interaction/read/views/macos_content.py
++++ b/computer_use_engine/interaction/read/views/macos_content.py
+@@ -334,7 +334,9 @@ class MacWindowSource(PreparedWindowSource):
+                 # driver checks the exact window and an existing grant. A tree
+                 # request still delivers no image or visual references.
+                 and (
+-                    member_view in ("both", "image")
++                    # A pixel-only read already captures the exact window. A second
++                    # stream for AX can lose its stop receipt and retire the session.
++                    member_view == "both"
+                     or (
+                         member_view == "tree" and request.explicit_window
+                         and item["node"] is not None and not recollecting
+diff --git a/tests/regression/background/test_macos_fixed_image_scope.py b/tests/regression/background/test_macos_fixed_image_scope.py
+index 2433416..3e25a82 100644
+--- a/tests/regression/background/test_macos_fixed_image_scope.py
++++ b/tests/regression/background/test_macos_fixed_image_scope.py
+@@ -113,6 +113,17 @@ def _scenario(monkeypatch, *, observed, ended=False, replaced=False, controller=
+     return InterfaceReadPipeline(controller), scope, expected, requested
+ 
+ 
++def test_image_only_window_does_not_open_an_extra_ax_visibility_stream(monkeypatch):
++    from computer_use.interaction.read.views.macos_content import MacWindowSource
++
++    pipeline, scope, _, _ = _scenario(monkeypatch, observed=True)
++    controller = pipeline.controller
++    controller.transport._hello["capabilities"].append("nativeWindowReadVisibility")
++    item, = controller.reader.directory.scoped_surfaces.return_value["surfaces"]
++    request = SimpleNamespace(explicit_read=True, explicit_window=True, full=False)
++    assert not MacWindowSource.member_options(controller, scope, request, item, "image", False)["window_visibility"]
++
++
+ @pytest.mark.parametrize("view", ["tree", "both"])
+ def test_explicit_ax_window_can_publish_covered_content_on_the_first_read(monkeypatch, view):
+     from computer_use.interaction.read.views.macos_content import MacWindowSource
