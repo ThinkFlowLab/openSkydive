@@ -73,6 +73,16 @@ _SYSTEM = frozenset({
 })
 _SYSTEM_FAMILY = re.compile(r"polkit|pinentry|authentication[- ]agent")
 
+# For the log alone, beside what ``_said`` reads: "change it to x" in its common forms, and "make x the password".
+_LOG_NAMES = rf"(?:{_NAMES}|密\s+[码碼]|口令|[验驗][证證][码碼]|(?<![a-z])passcode(?![a-z]))"
+_BECOMES = r"(?:改|[设設]置?|[换換])[成为為]"
+_LOG_VALUE = (rf"(?:{_QUOTED}|((?![:：=,.;!?)]+(?:\s|$))(?:(?!然后|[，。；！？、”’」』])\S)+"
+              rf"(?:(?<![,.;!?])[ \t]+(?!(?:and|then|for|in|on)(?![a-z]))(?![\"'`])(?=[!-~])(?:(?!然后|[，。；！？、”’」』])\S)+)*))")
+_LOG_LINK = rf"{_BECOMES}|是|(?<![a-z])(?:is|as|to(?![^\n，。,]{{0,30}}?(?<![a-z])is(?![a-z])))(?![a-z])|[:：=]"
+_LOG_SAID = re.compile(rf"{_LOG_NAMES}(?:(?:\s*用(?!户)|[^\n，。；,;\"“「『]{{0,30}}?(?:{_LOG_LINK}))(?:\s*[:：])?|(?=\s*[0-9]{{3}}))"
+                       rf"\s*{_LOG_VALUE}", re.IGNORECASE)
+_LOG_BEFORE = re.compile(rf"把\s*(?:{_QUOTED}|([^\s，。；]{{1,64}}?))\s*{_BECOMES}(?:\s*(?:新的?|我的))?\s*{_LOG_NAMES}", re.IGNORECASE)
+
 
 class _Said(NamedTuple):
     start: int
@@ -118,6 +128,17 @@ def kept_from_the_log(words: str) -> set[str]:
         run = re.match(r"\S*", words[each.start:])[0]  # one with letters of several scripts goes on after ``texts``
         texts |= {run.rstrip(".,;:!?)"), re.split(r"[，。；：！？、）”’」』]", run)[0]}
     return texts - {""}
+
+
+def also_kept_from_the_log(words: str) -> set[str]:
+    """The ways to say it that the log alone reads. They are looked for apart from ``kept_from_the_log``'s (``GIVEN.beside``),
+    so that none of them takes the place of one of those."""
+    texts = set()
+    for match in [*_LOG_SAID.finditer(words), *_LOG_BEFORE.finditer(words)]:  # neither overlaps itself: linear in the words
+        value = match[match.lastindex]
+        first = value.split()[:1] if match.lastindex == match.re.groups else []  # where an unquoted one ends is a guess
+        texts |= {form for text in (value, *first) for form in (text, text.rstrip(".,;:!?)"))}
+    return {text for text in texts if any(map(str.isalnum, text))}  # marks alone would blank them all over the log
 
 
 def without_passwords(words: str, earlier: Sequence[str] = ()) -> str:

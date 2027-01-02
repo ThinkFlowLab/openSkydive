@@ -28,7 +28,7 @@ from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
 from .driver_warm import CONNECT_S
 from .foreground import BringsWindows, Foreground, Shower, while_wanted
-from .given_password import kept_from_the_log, without_passwords
+from .given_password import also_kept_from_the_log, kept_from_the_log, without_passwords
 from .gate import Decision, Gate
 from .languages import language as picked_language
 from .messages import Message
@@ -429,6 +429,7 @@ class Session:
         for name in ("text", "previous_request"):  # before anything can log them
             if isinstance(words := command.fields.get(name), str):
                 GIVEN.add(kept_from_the_log(words))
+                GIVEN.add_beside(also_kept_from_the_log(words))
         self._as_read.get(command.type, _nothing)(command)
         halts = command.type in ("stop", "pause") or (command.type == "private_mode" and command.on)
         if not halts:
