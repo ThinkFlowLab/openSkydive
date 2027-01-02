@@ -50,12 +50,12 @@ impl Glass {
         let blurred = UISettings::new()?.AdvancedEffectsEnabled()? && allow_backdrop(hwnd);
         if blurred {
             let backdrop = compositor.CreateSpriteVisual()?;
-            backdrop.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            backdrop.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
             backdrop.SetBrush(&compositor.CreateHostBackdropBrush()?)?;
             root.Children()?.InsertAtBottom(&backdrop)?;
         }
         let tint = compositor.CreateSpriteVisual()?;
-        tint.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        tint.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         tint.SetBrush(&compositor.CreateColorBrushWithColor(if blurred { TINT } else { SOLID })?)?;
         root.Children()?.InsertAtTop(&tint)?;
         target.SetRoot(&root)?;
@@ -64,11 +64,11 @@ impl Glass {
 
     /// Fits the glass to the window, in physical pixels.
     fn fit(&self, size: Size, scale: f64) -> Result<()> {
-        let size = Vector2 { X: size.Width, Y: size.Height };
+        let size = Vector2 { x: size.Width, y: size.Height };
         let radius = (BAR_RADIUS * scale) as f32;
         self.root.SetSize(size)?;
         self.clip.SetSize(size)?;
-        self.clip.SetCornerRadius(Vector2 { X: radius, Y: radius })
+        self.clip.SetCornerRadius(Vector2 { x: radius, y: radius })
     }
 }
 
