@@ -308,6 +308,7 @@ class Refresher:
         self._clock = clock
         self._listed = False
         self.closed_apps: list = []  # the closed apps of the last opening(closed=...), for open_first.py
+        self.closed_ids: dict[str, str] = {}  # and on macOS the bundle identifier of each
         self.listing_ms: float | None = None  # how long the last opening's listing took, for the run log
         self.listing_driver_s = 0.0  # of that, the driver's part: without a pause the listing waited for
         self._asked_driver: float | None = None
@@ -327,10 +328,10 @@ class Refresher:
         ``closed_apps`` and not given to the model. When that call fails, the running apps are listed as without
         it: looking for the app to open must not cost the task its app list (``lookup_failed``: the closed apps are
         then not known, which is not the same as none)."""
-        from .open_first import split_listing, with_closed
+        from .open_first import closed_ids, split_listing, with_closed
 
         self._listed = True
-        self.closed_apps, self.lookup_failed = [], False
+        self.closed_apps, self.closed_ids, self.lookup_failed = [], {}, False
         self._browser = None
         started, self.listing_driver_s = self._clock(), 0.0
         for code in ([with_closed(OPENING_LIST, closed)] if closed else []) + [OPENING_LIST]:
@@ -351,6 +352,7 @@ class Refresher:
         if not closed:
             return _given(_listing_text(result))
         shown, self.closed_apps = split_listing(_listing_text(result))
+        self.closed_ids = closed_ids(_listing_text(result))
         return _given(shown)
 
     def default_browser(self) -> str | None:

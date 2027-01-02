@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive_bridge import code_loop, live_port, real_agent
-from openskydive_bridge.first_look import look_code
+from openskydive_bridge import code_loop, live_port, open_first, real_agent
+from openskydive_bridge.first_look import look_code, running_apps
 from openskydive_bridge.open_first import (BEHIND_NOTE, CLOSED_MARK, NO_WINDOW_NOTE, ONLY_OPEN, OPEN_APP, OPENED_NOTE, SWITCH,
                                            UNFINISHED_NOTE, Hints, choose_open, enabled, noted, only_answer,
                                            is_place, open_or_why, running_named, split_listing, typed,
@@ -152,6 +152,8 @@ class Toolkit:
     async def connection_call(self, name, inputs):
         self.listed.append(inputs["code"])
         text = self.running + (f"\n{CLOSED_MARK}\n{self.closed}" if CLOSED_MARK in inputs["code"] else "")
+        if open_first._ITS_ID in inputs["code"]:  # every closed app here is macOS's Calculator, whatever it is called
+            text += "".join(f"\nclosed app {(name, 'com.apple.calculator')!r}" for name, *_ in running_apps(self.closed))
         return SimpleNamespace(isError=False, content=[SimpleNamespace(type="text", text=text)])
 
 

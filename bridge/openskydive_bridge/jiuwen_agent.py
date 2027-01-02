@@ -174,6 +174,7 @@ class JiuwenAgent(RealAgent):
 
     async def run(self, query: str, conversation_id: str, on_event, authorize) -> str:
         """As the default agent's run, with the run's timings written to the run log."""
+        held = getattr(authorize, "holds", 0)  # before the build is awaited: a pause during it is one since the request
         log = self._run_log = RunLog.start(self._log_folder)
         log.mark("task_received", query_len=len(query), model=self._model_id())
         result = "failed"
@@ -193,7 +194,7 @@ class JiuwenAgent(RealAgent):
             self._plans.halted = self._plans.finished = None
             if authorize is not None:
                 authorize.offers_delete = sys.platform == "win32"  # its delete keys in File Explorer lead to delete_item
-            answer = await super().run(query, conversation_id, on_event, authorize)
+            answer = await super().run(query, conversation_id, on_event, authorize, held)
             # Instructions that came after the last model call: the next turn of the same run.
             self._following = True
             while left := self._left(authorize):
