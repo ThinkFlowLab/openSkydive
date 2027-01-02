@@ -100,7 +100,7 @@ impl RemoteAction {
 #[derive(Debug, Default)]
 pub struct BarInbox {
     listening: bool,
-    /// The person started the app again before the page listened: the bar opens once it does, however late.
+    /// The person asked to open or toggle the bar before the page listened: it opens once it does, however late.
     open_asked: bool,
     held: VecDeque<Held>,
 }

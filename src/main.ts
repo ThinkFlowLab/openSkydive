@@ -226,17 +226,17 @@ async function startBar(): Promise<void> {
         for (const intent of routeRemote(request, active.current, document.hasFocus())) active.handle(intent);
       }),
       listenJson<LiveTask>("live-task", (task) => active.pickUp(task)),
-      // The person started the app again while it runs (Windows and Linux): an open bar stays open.
+      // The person started the app again or pressed toggle before this page listened: an open bar stays open.
       listenJson<null>("open-bar", () => active.handle({ type: "open" })),
+      listenJson<string>("shortcut", (action) => {
+        const intent = routeShortcut(action, active.current);
+        if (intent !== null) active.handle(intent);
+      }),
     ])
       .then(() => tauriShell.invoke("bar_listening"))
       // Held requests then stay in the app and are never sent (none older than 5 s is): their clients stop waiting
       // on their own, and nothing starts late.
-      .catch((error: unknown) => console.error("openSkydive: the bar could not listen for other agents", error));
-    tauriShell.listen("shortcut", (action) => {
-      const intent = routeShortcut(action, active.current);
-      if (intent !== null) active.handle(intent);
-    });
+      .catch((error: unknown) => console.error("openSkydive: the bar could not listen for other agents or shortcuts", error));
     attachBarDrag(root, tauriShell, (run) => requestAnimationFrame(run));
     keepBarSized(root, {
       shell: tauriShell,
