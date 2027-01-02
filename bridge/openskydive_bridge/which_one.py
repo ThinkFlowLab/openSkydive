@@ -1,7 +1,7 @@
 """Whether a list has several rows that the request fits equally well."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from .element_labels import tree_labels
 
@@ -19,9 +19,12 @@ WHICH = ("Not run: the request fits {count} rows equally well: {names}. If the t
          "call finish with one short question that names them. If it does, do this step again.")
 
 
-_INPUT = re.compile(r"(?:edit|text field|text area|combo box|spinner|radio button|check ?box)\b")
-_EMPTY = re.compile(r'(?:edit|text field) \([^)\n]*text-input[^)\n]*\) [^\n]*Value: ""')
-SELECT_IT = ("Not run: the request names {names}, which this window lists, and no row is selected, so the form adds a new entry. To change "
+_EMPTY = re.compile(r'(?:edit|text field|text area|combo box) \([^)\n]*text-input[^)\n]*\) [^\n]*Value: ""')
+_FINDS = re.compile(r"search|filter|find|such|搜索|查找|筛选", re.I)
+_NEW = re.compile(r"\b(?:add|new|sign|write|create|register|book|enter|insert|compose|neu\w*|hinzu\w*|erstell\w*|anleg\w*|schreib\w*|nuev\w*|nouveau\w*|"
+                  r"nouvelle\w*|ajout\w*|añad\w*)\b|新|添加|加入|写|创建|建立", re.I)
+_COMBO = re.compile(r"[+~\t ]*\d+ combo box\b")
+SELECT_IT = ("Not run: the request names {names}, which this window lists, and no row is selected, so the form may add a new entry. To change "
              "that entry, select its row first: the form then shows it. If a new entry is meant, do this step again.")
 
 
@@ -55,12 +58,29 @@ def rows_that_fit(request: str, rows: Iterable[str], chosen: str) -> list[str]:
     return same if len(same) > 1 and not exact and not told & asked else []
 
 
-def not_selected(request: str, tree: str, element: int) -> str | None:
-    """What to tell the model that fills in an empty form beside a list with the entry that the request names; None when it may."""
-    labels = {number: words[-1] for number, words in tree_labels(tree).items() if words}
-    rows = [(label, row["name"].strip('"')) for label in labels.values() if (row := _ROW.match(label))]
-    if (not _INPUT.match(labels.get(element, "")) or not any(map(_EMPTY.match, labels.values()))
-            or any(re.match(r"[a-z ]+\([^)]*\bselected\b", label) for label, _ in rows)):
+def _outside_combo_boxes(tree: str) -> str:
+    kept, within = [], None
+    for line in tree.splitlines():
+        depth = len(line) - len(line.lstrip("+~\t "))
+        if within is not None and depth > within:
+            continue
+        within = depth if _COMBO.match(line) else None
+        kept.append(line)
+    return "\n".join(kept)
+
+
+def not_selected(request: str, tree: str, element: int, latest: Callable[[int], str]) -> str | None:
+    """What to tell the model that begins an empty form beside a list with the entry that the request names; None when it may.
+    ``tree`` is the window's whole list and ``latest`` gives what the newest read said of an element, "" when that is not known."""
+    if _NEW.search(request):
+        return None
+    listed = {number: words[-1] for number, words in tree_labels(_outside_combo_boxes(tree)).items() if words}
+    now = {number: latest(number) or ("" if _ROW.match(label) else label) for number, label in listed.items()}
+    target = now.get(element, "")
+    if not _EMPTY.match(target) or _FINDS.search(target) or sum(_EMPTY.match(label) is not None for label in now.values()) < 2:
+        return None
+    rows = [(label, row["name"].strip('"')) for label in now.values() if (row := _ROW.match(label))]
+    if "" in now.values() or any(re.match(r"[a-z ]+\([^)]*\bselected\b", label) for label, _ in rows):
         return None
     asked = set(re.findall(r"\w+", request.casefold()))
     named = [name for _, name in rows if len(first := next(iter(re.findall(r"\w+", name.casefold())), "")) > 2

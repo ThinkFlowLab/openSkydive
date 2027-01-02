@@ -993,8 +993,9 @@ def _other_windows(text: str) -> str:
 
 HAS_CLOSED = "Window {window} is not a window of this app now, so the whole app is read."
 _HAS_CLOSED = re.compile(r"^Window \d+ is not a window of this app now, so the whole app is read\.$", re.M)
-_WINDOW_GONE = re.compile(r"^ComputerUseError: [^\n]*(?:Window identity no longer exists|working window lifetime ended|"
-                          r"window does not belong to this App)", re.M)
+_GONE_WORDS = ("Window identity no longer exists", "working window lifetime ended", "window does not belong to this App",
+               "working window is not present in the current observed catalogue", "working window is missing from the current directory")
+_WINDOW_GONE = re.compile(rf"^ComputerUseError: [^\n]*(?:{'|'.join(_GONE_WORDS)})", re.M)
 
 _APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\n]*(?:application is no longer (?:in the directory|running)|"
                          r"target process exited)", re.M)
@@ -1012,8 +1013,7 @@ def _read(window: int | None = 0, *, full: bool = False) -> str:
     if window is None:
         return LOOK
     return (f'try:\n    app.read(view="both", window={window}{", full=True" if full else ""})\nexcept ComputerUseError as gone:\n'
-            '    if "Window identity no longer exists" not in str(gone) and "working window lifetime ended" not in str(gone) '
-            'and "window does not belong to this App" not in str(gone):\n'
+            f'    if not any(words in str(gone) for words in {_GONE_WORDS}):\n'
             f'        raise\n    print("{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
 
 
@@ -1063,7 +1063,8 @@ def _enter_waits(args: dict) -> bool:
 
 
 def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = True, window: int | None = 0,
-              *, aimed: int | None = None, mac_box: bool = False, field: bool = True, empty: bool = False) -> dict:
+              *, aimed: int | None = None, mac_box: bool = False, field: bool = True, empty: bool = False,
+              begins: str | None = None) -> dict:
     """An action as the agent's ``computer_use`` arguments: one app by reference, the model's title, aimed at an
     element or at pixels of ``size`` (that app's latest picture, of the window ``aimed`` when that is not ``window``), and a read of the window to end with (not for an
     action of a group that another follows: the group's last one reads)."""
@@ -1104,7 +1105,7 @@ def translate(name: str, args: dict, size: tuple[int, int] | None, read: bool = 
         if LINES.search(str(args.get("text", ""))) and not can_paste_over(bool(args.get("replace")), field, empty):
             raise Refused("Not run: " + _select_first())
         target = f"app.element({element})" if has_element else "app"
-        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None, field, empty, window)
+        act = entering(target, str(args.get("text", "")), bool(args.get("replace")), element if has_element else None, field, empty, window, begins)
         if args.get("enter") and not _enter_waits(args):
             act += f"\n{target}.press_key(\"Return\")"
     elif name == "key":
@@ -1604,6 +1605,23 @@ def _number_as_x(title: str, at: object, tree: str) -> str | None:
     return x if begins and _pressable(tree, name) == [x] else None
 
 
+_VALUE = r'(?:^|\|)[+~\t ]*{} [^\n|]*?(?:\bValue: |\n[+~\t ]*Value:[ \t]*\n[+~\t ]*\| )("(?:[^"\\\n]|\\.)*"|[^,|\n]+)(\n[+~\t ]*\| )?'
+
+
+def _begins(tree: str, element: object) -> str | None:
+    """How the driver writes the start of this field's text when all of it is selected: with what follows the first line, so that a
+    smaller selection differs. None when the text is not known."""
+    if (found := re.search(_VALUE.format(element), tree, re.M)) is None:
+        return None
+    try:
+        text = json.loads(found[1]) if found[1][0] == '"' else found[1].strip()
+    except ValueError:
+        return None
+    first, *more = re.split(r"\r\n?|\n|…", text, maxsplit=1)
+    ends = "" if len(first) > 60 or "…" in text[:len(first) + 1] else "\\" if more or found[2] else '"'
+    return json.dumps(first[:60], ensure_ascii=False)[1:-1] + ends if first.strip() and first != "<unavailable>" else None
+
+
 _HEADING = re.compile(r"[+~\t ]*\d+ heading (?:\([^)\n]*\) )?\"?([^,|(\n\"]+)")
 
 
@@ -1614,9 +1632,11 @@ def _of_card(title: str, tree: str) -> str | None:
     for line in tree.splitlines():
         if (head := _HEADING.match(line)) is not None:
             heading = _said(head[1])
-        elif heading and (button := _CONTROL_LINE.match(line)) is not None and " button " in line:
+        elif (button := _CONTROL_LINE.match(line)) is not None and " button " in line:
             name, of = _said(button[2]).split(), heading.split()
-            if len(name) > 1 and any(words[:i] + words[i + len(of):] == name and words[i:i + len(of)] == of for i in range(1, len(words))):
+            if len(name) > 1 and not of and all(word in words for word in name):
+                return None  # a card may have its buttons above its heading
+            if len(name) > 1 and of and any(words[:i] + words[i + len(of):] == name and words[i:i + len(of)] == of for i in range(1, len(words))):
                 found.append(button[1])
     return found[0] if len(found) == 1 else None
 
@@ -2307,6 +2327,7 @@ class LiveBrain:
         asked = str(self._args.get(last, {}).get("app_name") or "").strip()[:80]
         for app in [app for app, (known, _) in self._running.items() if known == opened[1]]:
             self._sizes.pop(app, None)
+            self._picture_window.pop(app, None)
         self._opened[listed["id"]] = asked, opened[1], said, [b64 for m in shown for b64 in pictures_of(parts_of(m.get("content")))]
         self._handed = listed["id"]
         return listed
@@ -2329,7 +2350,7 @@ class LiveBrain:
             unlisted = _NO_TREE.search(said) is not None
             known = whole or window is not None and self._windows.get(same[0]) == window
             lists = self._trees, self._newest, self._trees_given, self._newest_given
-            for kept in (self._sizes, self._looks, self._chosen, *(() if known or unlisted else lists)):
+            for kept in (self._sizes, self._picture_window, self._looks, self._chosen, *(() if known or unlisted else lists)):
                 kept.pop(same[0], None)
             self._note_window("open", same[0], said)
             await self._keep_tree(same[0], said)
@@ -2354,14 +2375,15 @@ class LiveBrain:
     def _forget_renumbered(self, texts: Iterable[str]) -> None:
         if any(RENUMBERED_SAID in text for text in texts):
             for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                         self._windows, self._in_view, self._chosen, self._numbers, self._known, self._earlier, self._sizes):
+                         self._windows, self._in_view, self._chosen, self._numbers, self._known, self._earlier, self._sizes,
+                         self._picture_window):
                 kept.clear()
 
     def _forget_windows(self) -> None:
         self._earlier.update(self._trees_given)
         self._queue = []
         for kept in (self._outdated, self._trees, self._newest, self._trees_given, self._newest_given, self._parts,
-                     self._in_view, self._chosen, self._sizes, self._looks, self._unrun, self._hints, self._remarks):
+                     self._in_view, self._chosen, self._sizes, self._picture_window, self._looks, self._unrun, self._hints, self._remarks):
             kept.clear()
         self._windows = dict.fromkeys(self._windows)
         self._last_result, self._shown_app, self._scrolled_any = "", None, False
@@ -2984,11 +3006,14 @@ class LiveBrain:
                            for kept in (self._newest, self._trees)))
         lists = [tree for kept in (self._newest, self._trees) if (tree := kept.get(app))] if call["name"] == "type" and args.get("replace") else []
         field = not lists or any(re.search(_FIELD.format(element), tree, re.M) for tree in lists)
+        begins = next((start for tree in lists if (start := _begins(tree, element))), None) if sys.platform == "win32" else None
+        field = field and (sys.platform != "win32" or begins is not None or LINES.search(str(args.get("text", ""))) is None)
         empty = (bool(lists) and type(element) is int and _ENTRY_UNSURE.search(self._last_result) is None
                  and _NO_TEXT.search(self._labels.latest(element)) is not None
                  and not any(c["name"] in ("type", "key") and c["args"].get("element") in (None, element) for c in before))
         written = translate(call["name"], args, self._sizes.get(app), read=read,
-                            window=self._windows.get(app, 0), aimed=self._picture_window.get(app), mac_box=mac_box, field=field, empty=empty)
+                            window=self._windows.get(app, 0), aimed=self._picture_window.get(app), mac_box=mac_box, field=field, empty=empty,
+                            begins=begins)
         if element is not None and args.get("element") is None:
             point, listed = (translate("click", given, self._sizes.get(app), read=False, window=self._windows.get(app, 0),
                                        aimed=self._picture_window.get(app), mac_box=mac_box)["code"].split("\n", 1)[1] for given in (args, was))
@@ -3004,10 +3029,11 @@ class LiveBrain:
         """What the model is told, once, when it chooses one of several rows that the request fits equally well."""
         number = args.get("element")
         for tree in dict.fromkeys(self._lists(app)) if type(number) is int else ():
-            for ask in (which_one.question, which_one.not_selected):
-                if (which := await aside(ask, self._request, tree, number)) is not None:
-                    return None if which in self._which else which
-        return None
+            if (which := await aside(which_one.question, self._request, tree, number)) is not None:
+                return None if which in self._which else which
+        whole = self._trees.get(app) if type(number) is int and app not in self._outdated else None
+        which = await aside(which_one.not_selected, self._request, whole, number, self._labels.latest) if whole else None
+        return None if which in self._which else which
 
     def _acted_before(self, app: int | None, before: Iterable[dict], skip: Callable[[str | None, dict], bool] = lambda *_: False) -> tuple[str | None, dict]:
         """The name and arguments of the action before this one in the same app, without those to ``skip``: of its group, or else the
