@@ -164,3 +164,5 @@ Issue: the upstream issue that reports the problem.
 | `0119-read-a-chromium-window-with-a-label-on-linux` | Linux | `test_linux_gtk4_windows.py` | Keep: its tests fail without it | TODO |
 | `0120-open-a-browser-tab-by-its-number` | Linux | `test_linux_choose_a_list_item.py` | Keep: its tests fail without it | TODO |
 | `0121-choose-an-item-of-a-context-menu-on-windows` | Windows | `test_windows_context_menu.py` | Keep: its tests fail without it | TODO |
+| `0123-right-click-a-row-of-a-list-on-its-name-on-windows` | Windows | `test_windows_row_name.py` (the `whole` tests need `COMPUTER_USE_TEST_SEEN_DESKTOP=1`) | Keep: its tests fail without it | TODO |
+| `0125-open-the-menu-of-a-classic-list-on-windows` | Windows | `test_windows_list_right_click.py`, `DirectedInputTests.cs` | Keep: its tests fail without it | TODO |

@@ -560,6 +560,291 @@ def test_on_windows_an_app_with_no_window_or_one_windows_keeps_back_is_not_shown
     assert not shows(User32(), WINDOWS, refused=True)[0]("Notepad")
 
 
+MAIN, DIALOG, SECOND, OTHER = 0x10, 0x11, 0x12, 0x77
+
+
+class Dialogs(User32):
+    """A window with a modal dialog of its own over it, as user32 tells of the two. ``popup`` is the window of its own
+    that was used last, which is the window itself where there is none. ``on_top`` is the one that lies on top, which
+    Windows gives for ``GW_ENABLEDPOPUP``, where that is another."""
+
+    def __init__(self, **options):
+        super().__init__(**options)
+        self.disabled, self.hidden, self.iconic, self.cloaked = {MAIN}, set(), set(), set()
+        self.style, self.pids = {}, {}
+        self.owners, self.popup, self.on_top = {DIALOG: MAIN}, {MAIN: DIALOG}, {}
+
+    def IsWindowEnabled(self, window):  # noqa: N802
+        return window not in self.disabled
+
+    def IsWindowVisible(self, window):  # noqa: N802
+        return window not in self.hidden
+
+    def IsIconic(self, window):  # noqa: N802
+        return window in self.iconic or (self.minimized and window == MAIN)
+
+    def GetWindow(self, window, which):  # noqa: N802
+        if which == foreground.GW_OWNER:
+            return self.owners.get(window)
+        assert which == 6  # GW_ENABLEDPOPUP
+        return self.on_top.get(window, self.popup.get(window, window))
+
+    def GetLastActivePopup(self, window):  # noqa: N802
+        return self.popup.get(window, window)
+
+    def GetWindowLongW(self, window, index):  # noqa: N802
+        return self.style.get(window, 0)
+
+    def GetWindowThreadProcessId(self, window, pid):  # noqa: N802
+        pid._obj.value = self.pids.get(window, 4242)
+        return 555
+
+
+NOTEPAD = [(MAIN, "Untitled - Notepad", "Notepad")]
+
+
+@pytest.fixture
+def desk(monkeypatch):
+    user32 = Dialogs()
+    monkeypatch.setattr(foreground, "is_cloaked", lambda window: window in user32.cloaked)
+    return user32
+
+
+def test_on_windows_the_dialog_over_the_app_s_disabled_window_is_asked_for_in_its_place(desk):
+    # Asked for the disabled window, Windows makes it active even where it refuses, and a press in the dialog is lost.
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") and ask.asked == [(DIALOG, 0x99)] and desk.front == DIALOG and desk.calls == []
+
+
+def test_on_windows_a_refused_request_for_the_dialog_is_one_request_and_no_success(desk):
+    show, ask = shows(desk, NOTEPAD, refused=True)
+    assert not show("Notepad") and ask.asked == [(DIALOG, 0x99)]
+
+
+def test_on_windows_the_bridge_asks_for_the_dialog_itself_where_no_new_process_can(desk):
+    assert shows(desk, NOTEPAD, starts=False)[0]("Notepad") and desk.calls == [("SetForegroundWindow", DIALOG)]
+
+
+def test_on_windows_the_second_of_two_dialogs_is_asked_for(desk):
+    desk.disabled.add(DIALOG)
+    desk.owners[SECOND], desk.popup[MAIN] = DIALOG, SECOND
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") and ask.asked == [(SECOND, 0x99)]
+
+
+@pytest.mark.parametrize("front", (0x99, DIALOG, MAIN), ids=("behind", "the dialog in front", "it is in front"))
+def test_on_windows_one_window_brought_by_its_handle_is_never_swapped_for_its_dialog(desk, front):
+    # As a step that is sent to that window needs it: a dialog in front of it is not the window in front.
+    desk.front = front
+    show, ask = shows(desk, refused=True)
+    assert show.bring(MAIN) is (front == MAIN) and ask.asked == ([] if front == MAIN else [(MAIN, front)])
+
+
+def test_on_windows_a_disabled_window_that_is_in_front_is_left_there(desk):
+    desk.front = MAIN
+    show, ask = shows(desk, NOTEPAD, refused=True)
+    assert show("Notepad") and ask.asked == []
+
+
+def test_on_windows_a_window_that_came_to_the_front_by_itself_is_left_there(desk):
+    looks = []
+
+    def front():
+        looks.append(1)
+        desk.front = MAIN if len(looks) > 1 else desk.front
+        return desk.front
+
+    desk.GetForegroundWindow = front
+    show, ask = shows(desk, NOTEPAD, refused=True)
+    assert show("Notepad") and ask.asked == []
+
+
+async def test_a_disabled_window_in_front_costs_no_request_and_no_note_at_any_step(desk):
+    desk.front = MAIN
+    show, ask = shows(desk, [(MAIN, "Shopping", "Notes")], refused=True)
+    authorize = authorizer_for(show)
+    await listed(authorize)
+    for _ in range(2):
+        assert await authorize("Read", "computer.app(0).read()") is None and not authorize.not_in_front()
+    assert ask.asked == []
+
+
+@pytest.mark.parametrize("front", (DIALOG, SECOND))
+def test_on_windows_a_window_of_the_app_s_own_that_takes_input_in_front_is_not_changed(desk, front):
+    # Another window of the same owner, not a modal one, can be the first that Windows names.
+    desk.owners[SECOND], desk.popup[MAIN] = MAIN, SECOND
+    desk.front = front
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") and ask.asked == [] and desk.front == front
+
+
+@pytest.mark.parametrize("refused", (True, False))
+def test_on_windows_with_both_behind_the_window_windows_names_is_asked_for_once(desk, refused):
+    # It may not be the modal one: one request, with the result that asking for the disabled window would have.
+    desk.owners[SECOND], desk.popup[MAIN] = MAIN, SECOND
+    show, ask = shows(desk, NOTEPAD, refused=refused)
+    assert show("Notepad") is not refused and ask.asked == [(SECOND, 0x99)]
+
+
+@pytest.mark.parametrize("front_after, asked", (
+    (0x99, [(DIALOG, 0x99)]), (MAIN, []), (DIALOG, []), (OTHER, [])),
+    ids=("stays behind", "the window came", "the dialog came", "another came"))
+def test_on_windows_a_minimized_window_with_a_dialog_is_restored_first(desk, front_after, asked):
+    desk.minimized = True
+    desk.hidden.add(DIALOG)  # Windows hides a dialog with its minimized owner
+
+    def restored(window, how):
+        desk.calls.append(("ShowWindow", window, how))
+        desk.minimized, desk.front = False, front_after
+        desk.hidden.clear()
+
+    desk.ShowWindow = restored
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") is (front_after != OTHER) and ask.asked == asked
+    assert desk.calls == [("ShowWindow", MAIN, foreground.SW_RESTORE)]
+
+
+def test_on_windows_a_window_restored_by_its_own_program_asks_for_nothing(desk):
+    desk.minimized = True
+    show, ask = shows(desk, NOTEPAD, refused=True)
+    restore = show._restore
+
+    def restored_meanwhile(window, wanted):  # after the first look, before the restore
+        desk.minimized, desk.front = False, MAIN
+        return restore(window, wanted)
+
+    show._restore = restored_meanwhile
+    assert show("Notepad") and ask.asked == [] and desk.calls == []
+
+
+def test_on_windows_the_dialog_used_last_is_asked_for_not_a_window_that_lies_on_top(desk):
+    desk.owners[SECOND], desk.on_top[MAIN] = MAIN, SECOND  # an enabled modeless window over the modal dialog
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") and ask.asked == [(DIALOG, 0x99)] and desk.front == DIALOG
+
+
+@pytest.mark.parametrize("gone", ("hidden", "cloaked"))
+def test_on_windows_a_dialog_that_is_not_to_be_seen_after_the_request_is_no_success(desk, gone):
+    show, _ = shows(desk, NOTEPAD)
+    ask = show._ask
+
+    def goes_while_asked(target, front, wanted):
+        ask(target, front, wanted)
+        getattr(desk, gone).add(DIALOG)
+        return True
+
+    show._ask = goes_while_asked
+    assert not show("Notepad")
+
+
+def _no_popup(user32):
+    user32.popup.clear()
+
+
+def _hidden(user32):
+    user32.hidden.add(DIALOG)
+
+
+def _cloaked(user32):
+    user32.cloaked.add(DIALOG)
+
+
+def _disabled_too(user32):
+    user32.disabled.add(DIALOG)
+
+
+def _minimized_by_itself(user32):
+    user32.iconic.add(DIALOG)
+
+
+def _tool_window(user32):
+    user32.style[DIALOG] = foreground.WS_EX_TOOLWINDOW
+
+
+def _never_activated(user32):
+    user32.style[DIALOG] = foreground.WS_EX_NOACTIVATE
+
+
+def _of_another_program(user32):
+    user32.pids[DIALOG] = 7
+
+
+def _not_its_own(user32):
+    user32.owners[DIALOG] = OTHER
+
+
+def _no_process(user32):
+    user32.pids.update({MAIN: 0, DIALOG: 0})
+
+
+def _cannot_be_read(user32):
+    def lost(window, which):
+        raise OSError("the window closed")
+
+    user32.GetWindow = lost
+
+
+def _taken_by_another_program_before_the_request(user32):
+    looks = []
+
+    def front():  # the second look at the front is the last before the request
+        looks.append(1)
+        if len(looks) == 2:
+            user32.pids[DIALOG] = 7
+        return user32.front
+
+    user32.GetForegroundWindow = front
+
+
+@pytest.mark.parametrize("change", (
+    _no_popup, _hidden, _cloaked, _disabled_too, _minimized_by_itself, _tool_window, _never_activated,
+    _of_another_program, _not_its_own, _no_process, _cannot_be_read, _taken_by_another_program_before_the_request))
+def test_on_windows_a_disabled_window_without_a_dialog_to_go_to_is_asked_for_as_before(desk, change):
+    change(desk)
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") and ask.asked == [(MAIN, 0x99)] and desk.front == MAIN
+
+
+def test_on_windows_a_window_that_takes_input_is_asked_for_though_it_has_a_popup(desk):
+    desk.disabled.clear()  # the popup is no dialog that waits for an answer
+    show, ask = shows(desk, NOTEPAD)
+    assert show("Notepad") and ask.asked == [(MAIN, 0x99)]
+
+
+def _answers_while_asked(desk, then):
+    asked = []
+
+    def ask(target, front, wanted):
+        asked.append(target)
+        then()
+        return True
+
+    return WindowsShow(desk, object(), windows=lambda: NOTEPAD, ask=ask, names_of=lambda window: ()), asked
+
+
+def test_on_windows_a_dialog_that_closes_and_gives_its_window_the_front_is_success(desk):
+    def closed():
+        desk.disabled.clear()
+        desk.popup.clear()
+        desk.front = MAIN
+
+    show, asked = _answers_while_asked(desk, closed)
+    assert show("Notepad") and asked == [DIALOG]
+
+
+def test_on_windows_a_dialog_whose_handle_went_to_another_program_is_no_success(desk):
+    def reused():  # the program that asks is on its way: nothing can take the request back
+        desk.pids[DIALOG], desk.front = 7, DIALOG
+
+    show, asked = _answers_while_asked(desk, reused)
+    assert not show("Notepad") and asked == [DIALOG]
+
+
+def test_on_windows_a_dialog_whose_handle_is_gone_leaves_the_window_behind(desk):
+    show, asked = _answers_while_asked(desk, lambda: None)  # Windows refuses a handle that names no window
+    assert not show("Notepad") and asked == [DIALOG] and desk.front == 0x99
+
+
 # A program that brings the "window" forward (writes a file) when it has started: 0.6 s, longer than a real one takes.
 LATE = "import pathlib, sys, time; time.sleep(0.6); pathlib.Path(sys.argv[1]).write_text('in front'); print('accepted')"
 

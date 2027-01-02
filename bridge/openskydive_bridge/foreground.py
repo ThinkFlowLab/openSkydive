@@ -478,7 +478,7 @@ class WindowsShow:
             window = pick_window(self._windows(), name, titles, self._names_of)
         except (OSError, AttributeError, ValueError, TypeError):
             return False
-        return window is not None and self.bring(window, wanted)
+        return window is not None and self.bring(window, wanted, dialog=True)
 
     def _shows_an_app(self, window: int, program: str) -> bool:
         """False for the desktop and the taskbar, which are File Explorer's too."""
@@ -538,6 +538,40 @@ class WindowsShow:
     def active(self) -> tuple[int, int] | None:
         return WindowsFront(self._user32).identity()
 
+    def _stands_in(self, window: int, other: int) -> bool:
+        """Whether ``other`` takes input in the place of the disabled ``window``: an enabled window of its program that
+        it owns, through others too. False when in doubt."""
+        user = self._user32
+        try:
+            if user.IsWindowEnabled(window) or not user.IsWindowEnabled(other):
+                return False
+            owner = other
+            for _ in range(8):  # a dialog of a dialog, and so on
+                owner = user.GetWindow(owner, GW_OWNER)
+                if not owner or owner == window:
+                    break
+            ours, its = self._owned(window), self._owned(other)
+            return bool(owner == window and ours and its and ours[0] == its[0])
+        except (OSError, AttributeError, ValueError, TypeError):
+            return False
+
+    def _takes_input(self, window: int) -> int:
+        """The dialog to ask for in ``window``'s place, or ``window`` itself.
+
+        A modal dialog disables its owner. Asked for the owner, Windows makes that the active window of its thread, even
+        where it refuses to bring it forward, and a press of a button in the dialog can then be lost. Of the windows it
+        owns, the one asked for is the one used last, as for Alt+Tab, not one that only lies on top."""
+        user = self._user32
+        try:
+            dialog = user.GetLastActivePopup(window)
+            if (dialog and self._stands_in(window, dialog) and user.IsWindowVisible(dialog) and not user.IsIconic(dialog)
+                    and not user.GetWindowLongW(dialog, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                    and not is_cloaked(dialog)):
+                return dialog
+        except (OSError, AttributeError, ValueError, TypeError):
+            pass
+        return window
+
     def _restore(self, window: int, wanted: Wanted) -> bool:
         if self._user32.IsIconic(window):
             if not wanted():
@@ -545,7 +579,9 @@ class WindowsShow:
             self._user32.ShowWindow(window, SW_RESTORE)
         return wanted()
 
-    def bring(self, window: int, wanted: Wanted = lambda: True) -> bool:
+    def bring(self, window: int, wanted: Wanted = lambda: True, *, dialog: bool = False) -> bool:
+        """``dialog``: where one waits over the window for an answer, it comes to the front in the window's place and
+        counts as it. Without it only ``window`` counts, as for a step that is sent to that window."""
         try:
             if not wanted():
                 return False
@@ -556,15 +592,21 @@ class WindowsShow:
             front = u.GetForegroundWindow() or 0
             if front == window:
                 return True
+            if dialog and front and self._stands_in(window, front):
+                return True  # a request could make another of the app's windows the active one
             if before and front and front != before:
                 log.info("Another window came forward, so the task's window stays behind")
                 return False
-            if not self._ask(window, front, wanted):
+            target = self._takes_input(window) if dialog else window  # looked at right before the request
+            if not self._ask(target, front, wanted):
                 if (u.GetForegroundWindow() or 0) not in (0, front) or not wanted():
                     log.info("The task's window is no longer wanted in front, or another one came: it is not asked for")
                     return False
-                u.SetForegroundWindow(window)
-            return self._settled(window, front, wanted) == window
+                u.SetForegroundWindow(target)
+            now = self._settled(target, front, wanted)
+            if now == window:
+                return target == window or bool(u.IsWindowEnabled(window))  # its dialog closed on the way
+            return now == target == self._takes_input(window)  # it must still be there to be seen
         except (OSError, AttributeError, ValueError, TypeError):
             return False
 
@@ -731,6 +773,7 @@ def _declare_show(user32, kernel32) -> None:
         ("SetForegroundWindow", wintypes.BOOL, [wintypes.HWND]),
         ("IsWindowVisible", wintypes.BOOL, [wintypes.HWND]),
         ("GetWindow", wintypes.HWND, [wintypes.HWND, ctypes.c_uint]),
+        ("GetLastActivePopup", wintypes.HWND, [wintypes.HWND]),
         ("GetWindowTextLengthW", ctypes.c_int, [wintypes.HWND]),
         ("GetWindowTextW", ctypes.c_int, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]),
     ):
