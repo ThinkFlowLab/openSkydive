@@ -1,0 +1,73 @@
+What: Ctrl+A selected nothing in a multi-line Windows text box (the classic Edit control, also in Windows Forms) while its window
+  was behind. The driver sent the control character for A, which only a single-line Edit obeys, and reported the key as sent. Text
+  typed or pasted next was then added to the old text and did not replace it. The driver now sends EM_SETSEL (0, -1), which both
+  kinds obey.
+What stays: Ctrl+Z, the rich text boxes, Scintilla and every other control.
+Default behaviour changed: yes, as above.
+Systems: Windows.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit selects all with Ctrl+A in a multi-line Edit.
+Test: tests/native/windows/WindowKeyboardTests.cs (run by IntentTests)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 1160944..270ada0 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -130,6 +130,8 @@ namespace ComputerUse.Windows
+             // The Unicode Edit procedure consumes these control characters.
+             // A bare A/Z keydown would be a different, unmodified gesture.
+             if (modifier != 17 || code != 'A' && code != 'Z') return null;
++            // A multi-line Edit ignores the character for A; EM_SETSEL selects everything in both kinds.
++            if (code == 'A') return new NativeWindowKey { EditCommand = 0x00b1u, Data = -1 };
+             return new NativeWindowKey { CharacterOnly = true, Data = data,
+                                          Characters = ((char)(code - 'A' + 1)).ToString() };
+         }
+@@ -793,7 +795,7 @@ namespace ComputerUse.Windows
+                     if (key.EditCommand != 0)
+                     {
+                         planned = 1;
+-                        send(key.EditCommand, 0, 0);
++                        send(key.EditCommand, 0, key.Data);
+                     }
+                     else
+                     {
+@@ -917,6 +919,7 @@ namespace ComputerUse.Windows
+                                                   key != null && key.Mechanism != null ? key.Mechanism :
+                                                   key != null && key.EditCommand == 0x304 ? "WM_UNDO" :
+                                                   key != null && key.EditCommand == 0x454 ? "EM_REDO" :
++                                                  key != null && key.EditCommand == 0xb1 ? "EM_SETSEL" :
+                                                   key != null && key.CharacterOnly ? "WM_CHAR(control)" :
+                                                   breakSent == 0x0109 ? "SendMessageTimeoutW (WM_UNICHAR)" :
+                                                   breakSent == 0x00c2 ? "SendMessageTimeoutW (EM_REPLACESEL)" : "SendMessageTimeoutW",
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 8aa51f0..4ef49b3 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -454,6 +454,7 @@ namespace ComputerUse.Windows
+         bool sendsText;
+         readonly List<uint> messages = new List<uint>();
+         readonly List<int> values = new List<int>();
++        int lastData;
+         NativeWindowKey reserved;
+         public bool WindowOnly { get; private set; }
+         public bool EditPaste { get; private set; }
+@@ -621,8 +622,8 @@ namespace ComputerUse.Windows
+             probe.Dispatch("key", "BackSpace");
+             probe.Expect(0x100, 0x102, 0x101);
+             probe.Dispatch("key", "ctrl+a");
+-            probe.Expect(0x102);
+-            Check(probe.values.Single() == 1);
++            probe.Expect(0xb1); // a multi-line Edit ignores the control character
++            Check(probe.values.Single() == 0 && probe.lastData == -1);
+             probe.Dispatch("key", "ctrl+z");
+             probe.Expect(0x102);
+             Check(probe.values.Single() == 26);
+@@ -1575,6 +1576,7 @@ namespace ComputerUse.Windows
+             messages.Add(message);
+             queued.Add(queuedMessage);
+             values.Add(value);
++            lastData = data;
+             if (slowFirstUnit && values.Count == 1) Thread.Sleep(270);
+             if (cancel != null && values.Count == 1) cancel.Cancel();
+             if (message == 0x100 && queuedMessage && value == 13 && documentText == null) available = false;

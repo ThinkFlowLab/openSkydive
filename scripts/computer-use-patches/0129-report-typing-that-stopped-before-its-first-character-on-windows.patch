@@ -1,0 +1,42 @@
+What: typing that stopped after the key and before the first character no longer ends the driver's session on Windows. Each
+  character comes with a key (0091). When a program moved the focus on that first key, such as a table that opens the editor of a
+  cell, the driver reported "partial" with no character. Its own protocol check refuses that, so the call ended the session and
+  every app and element number was lost. It now reports that the key arrived and that what it did is not known.
+What stays: nothing is typed after the focus moved, and no key is sent again.
+Default behaviour changed: yes, as above.
+Systems: Windows. Needs 0091.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned commit has 0091 and this case.
+Test: tests/native/windows/WindowKeyboardTests.cs (CharactersComeWithAKey, run by IntentTests)
+
+diff --git a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+index 270ada0..db1d6c7 100644
+--- a/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
++++ b/os_adapter/windows/Sources/Control/Keyboard/NativeWindowKeyboard.cs
+@@ -861,6 +861,8 @@ namespace ComputerUse.Windows
+             catch (Exception error)
+             {
+                 stopped = error;
++                // The key before the first character arrived: nothing typed, and its effect is not known.
++                if (attempted && !finished && completed == 0) pending = true;
+                 if (attempted && !finished)
+                     result["dispatch"] = pending ? "unknown" : "partial";
+                 if (upPending) { op.Cleanup = "unknown"; cleanup = "possible"; }
+diff --git a/tests/native/windows/WindowKeyboardTests.cs b/tests/native/windows/WindowKeyboardTests.cs
+index 4ef49b3..578be23 100644
+--- a/tests/native/windows/WindowKeyboardTests.cs
++++ b/tests/native/windows/WindowKeyboardTests.cs
+@@ -921,8 +921,10 @@ namespace ComputerUse.Windows
+                     var cut = moved.Dispatch("insert", "UV");
+                     moved.Expect();
+                     Check(moved.strokes.SequenceEqual(new uint[] { 0x100, 0x101 }));
+-                    AssertProgress(cut, "utf16", 2, 0, false, cause == "person" ? "userTakeover" :
+-                                   cause == "stop" ? "cancelled" : "unavailable");
++                    // The window had the key: what it did with it is not known, and no character was sent.
++                    AssertProgress(cut, "utf16", 2, 0, true, cause == "person" ? "userTakeover" :
++                                   cause == "stop" ? "cancelled" : "transport");
++                    Check(Equals(cut["dispatch"], "unknown"));
+                     var effects = Wire.Array(Wire.Object(cut["impact"])["effects"]).Select(Wire.Object).ToArray();
+                     Check(Equals(effects.Last()["mechanism"], "WM_KEYUP") && Equals(effects.Last()["state"], "invoked"));
+                 }

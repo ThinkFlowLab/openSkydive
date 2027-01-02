@@ -146,7 +146,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
   turned on by `OPENSKYDIVE_BRAIN=gemini-live` instead. The session that Cloud voice opens with Google then also chooses
-  the desktop actions. When a task starts, Google gets the list of running apps. For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+  the desktop actions. When a task starts, Google gets the list of running apps with their window titles and, on Windows, which window is in front. The window in front is then read and shown to the model at once, unless the request names another running app by its own name ("Edge", not "my browser"). For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
   picture switches of Cloud voice do not limit these screenshots. A long task goes on in a new session, which is given a record
   of this conversation again: your requests, the steps with the text they typed, the start of each result, the last window with its picture and
   the controls of other windows it has read. A typed task opens the session too, without microphone
@@ -511,6 +511,14 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
   and cost for each form. The downloadable files have these scores and the app's run log of each form whose task started, which holds what
   "Run logs" above lists. They expire after 14 days. The relay logs stay on the runner. When the app asks a question or
   fails during a form, GitHub's job log has that question or reason, which can name the made-up form's fields and values.
+
+### Optional benchmark runs
+
+The developer tool [job_lines.py](../qa/live/job_lines.py) writes to the new folder passed as `--out`.
+It saves goals, window titles, answers, confirmation questions, timings and usage in `jobs.jsonl`, events in
+`*.events.jsonl`, profiles in `*.profile.svg`, bridge logs under `logs/` and live model usage in `brain.jsonl`.
+Keep these files private. A live run can send screen content and task text to the configured provider and can interact
+with other apps. Use a disposable VM. The comparison tool reads local files and prints its results.
 
 ## Reading the screen on your computer
 

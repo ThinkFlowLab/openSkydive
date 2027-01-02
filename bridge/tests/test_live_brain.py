@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 from openskydive_bridge.code_loop import clicks_repeatedly
 
-from openskydive_bridge import code_check, code_loop, gate, live_brain, live_qwen, typed_text
+from openskydive_bridge import code_check, code_loop, gate, live_brain, live_qwen, typed_text, which_one
 from openskydive_bridge.authorizer import INTERRUPTED, NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
@@ -659,6 +659,44 @@ def test_a_line_longer_than_a_part_is_given_whole_over_several():
 
 def test_a_short_tree_has_no_parts():
     assert live_brain.slim("Tree: full\n0 window Page", 2) == "Tree: full\n0 window Page"
+
+
+OPEN_MENU = """Tree: diff
+Window 0: "Plain Writer" (main, current); window=0
+ \t1 menu bar
+~\t\t4 menu item (focusable, expanded) View
++\t\t\t22 menu (focusable) View
++\t\t\t\t23 menu item (focusable) Word wrap
++\t\t\t\t25 separator
++\t\t\t\t24 menu item (on, focusable) Status bar
+Menu for window=0: "" (modal unknown, parent=0)
+Full tree for this scope:
+{popup}
+
+1 image(s) attached as multimodal input."""
+
+
+def test_an_open_menu_is_read_once_and_below_its_menu_bar():
+    text = OPEN_MENU.format(popup="26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t29 separator\n\t28 menu item (on, focusable) Status bar")
+    read = live_brain.slim(text)
+    assert "24 menu item (on, focusable) Status bar" in read and "28 menu item" not in read and "26 menu" not in read
+    assert "Menu for window=0" in read
+
+
+def test_a_menu_in_the_next_read_of_one_result_stays():
+    menu = 'Tree: full\nMenu for window=0: ""\n{0} menu (focusable) Text\n\t{1} menu item (focusable) Copy\n'
+    assert "47 menu item" in live_brain.slim(menu.format(26, 27) + menu.format(46, 47))
+
+
+def test_the_changed_rows_of_a_repeated_menu_are_left_out_too():
+    text = OPEN_MENU.format(popup=" 26 menu (focusable) View\n~\t28 menu item (on, focusable) Status bar").replace("Full tree for this scope:\n", "")
+    assert "28 menu item" not in live_brain.slim(text) and "24 menu item" in live_brain.slim(text)
+
+
+@pytest.mark.parametrize("popup", ["26 menu (focusable) Text\n\t27 menu item (focusable) Copy",
+                                   "26 menu (focusable) View\n\t27 menu item (focusable) Word wrap\n\t28 menu item (focusable) Status bar"])
+def test_a_menu_with_rows_of_its_own_stays(popup):
+    assert all(row.strip() in live_brain.slim(OPEN_MENU.format(popup=popup)) for row in popup.split("\n"))
 
 
 def test_a_control_in_a_later_part_is_found_by_its_name():
@@ -2861,6 +2899,9 @@ ENDED_TOO = "ComputerUseError: [working window]: The fixed working window lifeti
 DIALOG = 'Window 2: "Options", App: "Editor"\nTree: full\n2 dialog Options\n\t7 button OK\n\t8 text field (text-input) Name'
 WHOLE = 'Window 0: "Page", App: "Editor"\nTree: full\n0 window Page\n\t30 text Two rows'
 NOT_ITS = "ComputerUseError: window does not belong to this App's confirmed application\nEffect: none"
+NOT_LISTED = ("ComputerUseError: [working window]: The fixed working window is not present in the current observed catalogue; its lifetime is "
+              "unconfirmed.\nEffect: none")
+MISSING = "ComputerUseError: The fixed working window is missing from the current directory; another document was not selected.\nEffect: none"
 CLOSED = live_brain.HAS_CLOSED.format(window=2)
 OK = {"do": "click", "element": 7, "title": "Click OK"}
 NAME = {"do": "type", "element": 8, "text": "Ann", "title": "Name it"}
@@ -2887,7 +2928,7 @@ def _run_read(window, *errors, full=False):
     return told
 
 
-@pytest.mark.parametrize("ended", [ENDED, ENDED_TOO, NOT_ITS])
+@pytest.mark.parametrize("ended", [ENDED, ENDED_TOO, NOT_ITS, NOT_LISTED, MISSING])
 def test_a_window_that_an_action_closed_is_named_and_the_app_is_read_once_instead(ended):
     first, again = {"view": "both", "window": 2}, {"view": "both", "full": True}
     assert _run_read(2) == [first] and _run_read(2, ended) == [first, CLOSED, again]
@@ -3520,7 +3561,7 @@ def test_several_lines_that_replace_a_fields_text_are_pasted_over_it_and_nothing
     assert _entered(Field(), text, replace=True) == ["ctrl+a", ("paste", text), "Return"]
 
 
-@pytest.mark.parametrize("platform, key", [("darwin", "cmd+a"), ("win32", "ctrl+a")])
+@pytest.mark.parametrize("platform, key", [("darwin", "cmd+a")])
 def test_where_a_selection_is_not_known_to_hold_the_model_selects_the_old_text_itself(monkeypatch, platform, key):
     monkeypatch.setattr(live_brain.sys, "platform", platform)
     typed = {"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4}
@@ -5867,6 +5908,7 @@ def _ends_after(said, *group, answer="Done", more=()):
 @pytest.mark.parametrize("said, group, back", [
     (f"{DONE_IN_2}\n{ENDED}", (OK, THEN), True),
     (f"{DONE_IN_2}\n{ENDED_TOO}", (NAME, OK, THEN), True),
+    (f"{DONE_IN_2}\n{NOT_LISTED}", (NAME, OK, THEN), True),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{DONE_IN_2}\n{ENDED}", (NAME, OK, THEN), True),
     (f"{DONE_IN_2}\n{DONE_IN_2}\n{DONE_IN_2}\n{NOT_ITS}", (NAME, OK, THEN), True),
     (f"{DONE_IN_2}\nComputerUseError: click [Element 9]: element 9 is gone\nEffect: none", (OK, THEN), True),
@@ -6350,3 +6392,463 @@ def test_a_click_refused_after_an_entry_of_two_steps_is_not_waited_for(on_linux)
     history[-2]["content"] = "\n".join(f"Action [dispatched]: #{n} Window 0 / Element {at}. Sent." for n, at in enumerate(("6 / key", "6 / paste", "4 / click"), 1)) \
         + "\nComputerUseError: click [Window 0 / Element 5]: element is disabled\nEffect: none"
     assert ask(b, history).calls[0]["id"] == "c3"
+
+
+THREE_APPS = ("[app=0 'explorer' (running) · 3 windows 'Program Manager',\n app=1 'notepad' (running) · 1 window 'draft - Notepad',\n"
+              " app=2 'editor' (running) · 2 windows 'Letter', 'Contacts']")
+
+
+@pytest.mark.parametrize("front, app", [("Contacts", 2), ("draft - Notepad", 1)])
+def test_the_start_looks_at_the_app_in_front_and_says_which_it_is(front, app):
+    b = brain([[act(1, "click", app=app, title="Press 1", element=3)]], start=True)
+    b.front_title = lambda: front
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    history += result(ask(b, history).calls[0]["id"], THREE_APPS)
+    look = ask(b, history).calls[0]
+    assert f"computer.app({app})" in look["args"]["code"]
+    ask(b, history + result(look["id"], "Window 0\n3 button 1", png(100, 50)))
+    said = next(item[1] for item in sent() if item[0] == "text" and "'editor'" in item[1])
+    assert live_brain.IN_FRONT.format(app=app, title=front) in said and b.calls == 1
+
+
+@pytest.mark.parametrize("front", [None, "Some dialog", "Same"])
+def test_a_front_window_that_is_not_known_or_not_the_only_one_of_its_name_is_not_said(front):
+    listing = THREE_APPS.replace("'Letter'", "'Same'").replace("'draft - Notepad'", "'Same'")
+    b = brain([[act(1, "look", app=2)]], start=True)
+    b.front_title = lambda: front
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    reply = ask(b, history + result(ask(b, history).calls[0]["id"], listing))
+    assert reply.calls[0]["id"] == "c1" and "In front now" not in str(sent())
+
+
+def test_a_list_the_model_asked_for_says_what_is_in_front_too():
+    b = brain([[act(1, "apps")], [act(2, "look", app=2)]])
+    b.front_title = lambda: "Letter"
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    ask(b, history)
+    ask(b, history + result("c1", THREE_APPS))
+    assert live_brain.IN_FRONT.format(app=2, title="Letter") in next(item[2] for item in sent() if item[0] == "output")
+
+
+PEOPLE = """Window 0: "Mail", App: "mail"
+Tree: full
+1 window Mail
+	2 list (focusable) Mails
+		3 list item (selectable) "Jo Brandt, Lunch, 3 mails"
+		4 list item (selectable) "Jo Winter, Holiday, 1 mail"
+	5 button Archive"""
+
+
+@pytest.mark.parametrize("words, asked", [("Archive the mail from Jo", True), ("Archive the mail from Jo Winter", False)])
+def test_a_row_that_is_one_of_several_the_request_fits_is_sent_back_twice(words, asked):
+    choose = [act(2, "click", app=2, title="Select Jo Winter", element=4)]
+    again = [[act(n, "click", app=2, title="Select Jo Winter", element=4)] for n in (3, 4)]
+    b = brain([[act(1, "look", app=2)], choose, *again, [act(5, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": words}]
+    ask(b, history)
+    call = ask(b, history + result("c1", PEOPLE, png(100, 50))).calls[0]
+    assert "element(4).click()" in call["args"]["code"] and call["id"] == ("c4" if asked else "c2")
+    assert ("Jo Brandt" in str([item for item in sent() if item[0] == "output" and "Not run" in str(item)])) is asked
+
+
+DATE = """Window 0: "Trip", App: "chrome"
+Tree: full
+1 window Trip
+	2 date picker (text-input) Leaving, Value: ""
+		3 spin button (clickable, text-input) Month Leaving, Minimum: 1, Maximum: 12, Value: 0 | 4 spin button (clickable, text-input) Day Leaving, Value: 0
+	5 edit (text-input) Town, Value: Rome
+	6 button Save"""
+
+
+def typed_after(*actions):
+    b = brain([[act(1, "look", app=2)], [steps(2, 2, *actions)], [act(3, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": "I leave on the 3rd of May"}]
+    ask(b, history)
+    return ask(b, history + result("c1", DATE, png(100, 50))).calls[0]["args"]["code"]
+
+
+def test_text_after_a_click_on_a_part_of_a_date_goes_to_that_part():
+    code = typed_after({"do": "click", "title": "Month", "element": 3}, {"do": "type", "title": "May", "text": "5"},
+                       {"do": "click", "title": "Day", "element": 4}, {"do": "type", "title": "3rd", "text": "3"})
+    assert 'app.element(3).type_text("5")' in code and 'app.element(4).type_text("3")' in code
+
+
+def test_text_after_a_click_elsewhere_or_a_key_goes_where_it_went():
+    code = typed_after({"do": "click", "title": "Town", "element": 5}, {"do": "type", "title": "Add", "text": "x"})
+    assert 'app.type_text("x")' in code
+    code = typed_after({"do": "click", "title": "Month", "element": 3}, {"do": "key", "title": "Five", "key": "5"},
+                       {"do": "type", "title": "3rd", "text": "3"})
+    assert 'app.type_text("3")' in code
+
+
+def test_a_click_after_text_that_named_no_field_waits_for_a_picture():
+    code = typed_after({"do": "click", "title": "Date", "at": [300, 300]}, {"do": "type", "title": "Date", "text": "0503"},
+                       {"do": "click", "title": "Save", "element": 6})
+    assert 'app.type_text("0503")' in code and "element(6)" not in code and "app.read(" in code
+
+
+def test_text_for_another_app_does_not_go_to_the_part_of_a_date_clicked_before():
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Month", element=3)], [act(3, "type", app=1, title="Hi", text="hi")]])
+    history = [SYSTEM, {"role": "user", "content": "Say hi"}]
+    ask(b, history)
+    history += result("c1", DATE, png(100, 50))
+    ask(b, history)
+    call = {"id": "c2"}
+    while "type_text" not in str(call) and b.calls < 4:
+        history += result(call["id"], DONE + "Tree: unchanged", png(100, 50))
+        call = ask(b, history).calls[0]
+    assert 'app.type_text("hi")' in call["args"]["code"] and "element(3)" not in call["args"]["code"]
+
+
+WINDOWS_OPEN = """[app=1 'notepad' (running) · 1 window '无标题 - 记事本',
+ app=2 'msedge' (running) · 1 window 'Trains and more - Personal - Microsoft\u200b Edge',
+ app=3 'keys' (running) · 1 window 'Passwords',
+ app=4 'gnome-contacts' (running) · 1 window 'Ann',
+ app=5 'Weixin' (running) · 1 window '微信',
+ app=6 'EXCEL' (running) · 1 window 'Costs - Excel']"""
+
+
+def first_after(words, listing):
+    b = brain([[act(1, "look", app=2)]], start=True)
+    b.front_title = lambda: "Passwords"
+    history = [SYSTEM, {"role": "user", "content": words}]
+    return ask(b, history + result(ask(b, history).calls[0]["id"], listing)).calls[0]
+
+
+@pytest.mark.parametrize("words", ["Open the news in Edge", "Put this in notepad", "Look it up in my contacts", "在记事本里写你好",
+                                   "给小王发微信", "Excelで5を入力", "在Excel里写 5", "Use Microsoft Edge"])
+def test_the_start_reads_no_window_in_front_when_the_request_names_another_app(words):
+    assert first_after(words, WINDOWS_OPEN)["id"] == "c1"
+
+
+@pytest.mark.parametrize("words", ["Add a login for the shop", "Microsoft sent me a new password, save it", "写一个新密码"])
+def test_the_start_reads_the_window_in_front_when_no_other_app_is_named(words):
+    assert "computer.app(3)" in first_after(words, WINDOWS_OPEN)["args"]["code"]
+
+
+@pytest.mark.parametrize("action", [act(2, "click", app=1, title="Open", element=3),
+                                    steps(2, 1, {"do": "click", "title": "Open", "element": 3}, {"do": "click", "title": "Again", "element": 4})])
+@pytest.mark.parametrize("said", ["", "[STEERING] And then close it"])
+def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_window(said, action):
+    b = brain([[act(1, "look", app=1)], [action], [act(3, "apps")], [act(4, "look", app=2)]])
+    b.front_title = lambda: "Letter"
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    ask(b, history)
+    history += result("c1", "Window 0\n3 button Open\n4 button Again", png(100, 50))
+    call = ask(b, history).calls[0]
+    while b.calls < 3:  # until the model asks for the list of apps
+        history += result(call["id"], DONE + "Tree: unchanged", png(100, 50))
+        history += [{"role": "user", "content": said}] if said and b.calls == 2 and not b._queue else []
+        call = ask(b, history).calls[0]
+    assert call["id"] == "c3"
+    ask(b, history + result("c3", THREE_APPS))
+    assert b.calls == 4 and "app=2" in str(sent()) and "In front now" not in str(sent())
+
+
+@pytest.mark.parametrize("title", ["John's notes", 'The "new" one', "It's \"new\"", "C:\\work"])
+def test_a_title_in_any_form_that_the_list_writes_is_found(title):
+    b = brain([])
+    b.front_title = lambda: title
+    assert b._in_front(f"[app=1 'a' (running) · 1 window 'A',\n app=2 'b' (running) · 2 windows 'B', {title!r}]") == (2, title)
+
+
+BROWSER = """Window 0: "Shop", App: "chrome"
+Tree: full
+1 window Shop
+	2 button (reported disabled) Back, Click: deferred
+	3 button (reported disabled) Click: deferred
+		4 alert (reported disabled) Click: deferred
+	5 region
+		6 text (read-only) ""
+		7 heading (read-only, heading level 3) Blue mug
+			8 text (read-only)
+		9 text (read-only) 8.50
+		10 button
+	11 button (reported disabled) Place order, Click: deferred
+	12 check box (reported disabled) Click: deferred"""
+
+
+def test_what_has_no_name_and_cannot_be_used_is_left_out_of_a_windows_tree():
+    shown = live_brain.slim(BROWSER)
+    assert [n for n in range(1, 13) if re.search(rf"^\t*{n} ", shown, re.M)] == [1, 2, 7, 9, 10, 11]
+
+
+def test_a_long_toolbar_without_names_does_not_push_the_page_into_a_second_part():
+    bar = "\n".join(f"\t{n} button (reported disabled) Click: deferred\n\t\t{n + 1} alert (reported disabled) Click: deferred" for n in range(100, 400, 2))
+    assert "Accept" in live_brain.slim(BROWSER + "\n" + bar + "\n\t500 button Accept")
+
+
+def of_windows(*shown):
+    """What the agent hands back after an action that left several windows open: each window's picture, by its number."""
+    words = "\n".join(f"{k}. Image 2.{k}\nImage: window {w}x{h} px\nWindow reference: {n}" for k, (n, w, h) in enumerate(shown, 1))
+    images = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + png(w, h)}} for _, w, h in shown]
+    return {"role": "user", "content": [{"type": "text", "text": "Images loaded by tool results:\n" + words}, *images]}
+
+
+def test_a_point_belongs_to_the_window_of_the_picture_it_was_aimed_at():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Open", element=3)], [act(3, "click", app=1, title="Kitchen", at=[500, 500])],
+               [act(4, "click", app=1, title="Sort", at=[500, 500])], [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Show the kitchen things"}]
+    ask(b, history)
+    history += result("c1", 'Window 0: "Shop"\nTree: full\n1 window Shop\n\t3 combo box Category', png(1001, 801))
+    ask(b, history)
+    history += [*result("c2", 'Action [dispatched]: #1\nTree: diff\nWindow 0: "Shop" (main, current); window=0\nWindow 2: "" (parent=0); window=2'),
+                of_windows((0, 1001, 801), (2, 301, 201))]
+    call = ask(b, history).calls[0]
+    assert call["id"] == "c3" and "app.click(at=app.point((150, 100), window=2))" in call["args"]["code"]
+    history += [*result("c3", 'Action [dispatched]: #1\nWindow 0: "Shop"\nTree: diff\n~\t3 combo box Category, Value: Kitchen'), of_windows((0, 1001, 801))]
+    assert "app.click(at=app.point((500, 400), window=0))" in ask(b, history).calls[0]["args"]["code"]
+
+
+TABLE = """Window 0: "Stock", App: "pwsh"
+Tree: full
+1 window Stock
+	2 data grid (focusable) Stock
+		3 item (replace-only, focusable) Shelf Row 1, Row: 1, Column: 2, Value: A3, Secondary Actions: "Invoke.Invoke"
+	4 edit (text-input) Note, Value: a"""
+
+
+@pytest.mark.parametrize("did, typed", [
+    ([{"do": "type", "text": "B1", "element": 3}], 'app.element(3).type_text("B1", replace=True)'),
+    ([{"do": "click", "element": 3}, {"do": "type", "text": "B1"}], 'app.element(3).type_text("B1", replace=True)'),
+    ([{"do": "click", "element": 3}, {"do": "key", "key": "BackSpace"}, {"do": "type", "text": "B1"}], 'app.element(3).type_text("B1", replace=True)'),
+    ([{"do": "click", "element": 4}, {"do": "key", "key": "BackSpace"}, {"do": "type", "text": "B1"}], 'app.type_text("B1")'),
+    ([{"do": "type", "text": "B1", "element": 4}], 'app.element(4).type_text("B1")'),
+])
+@pytest.mark.parametrize("single", [False, True])
+def test_typing_into_a_table_cell_that_only_takes_a_whole_value_sets_it(monkeypatch, did, typed, single):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    did = [{"title": f"Step {k}", **step} for k, step in enumerate(did)]
+    acts = [[act(n, step["do"], app=1, **{k: v for k, v in step.items() if k != "do"})] for n, step in enumerate(did, 2)] if single else [[steps(2, 1, *did)]]
+    b = brain([[act(1, "look", app=1)], *acts, [act(9, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Put B1 there"}]
+    ask(b, history)
+    history += result("c1", TABLE, png(100, 50))
+    code = ""
+    for _ in range(12):
+        call = ask(b, history).calls[0]
+        if call["id"] == "c9":
+            break
+        code += call["args"]["code"] + "\n"
+        history += result(call["id"], DONE + "Tree: unchanged", png(100, 50))
+    lines = code.split("\n")
+    assert typed in lines
+    if "replace" in typed and not single and any(step["do"] == "key" for step in did):  # the table opens the editor first
+        assert lines[lines.index(typed) - 1].startswith("time.sleep(")
+
+
+def test_enter_after_the_value_of_a_table_cell_is_not_sent_to_the_cell(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, title="Shelf", text="B1", element=3, enter=True)]])
+    history = [SYSTEM, {"role": "user", "content": "Put B1 there"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", TABLE, png(100, 50))).calls[0]["args"]["code"]
+    assert 'app.element(3).type_text("B1", replace=True)' in code and "Return" not in code
+
+
+
+CARDS = """Window 0: "Shop", App: "chrome"
+Tree: full
+1 window Shop
+	2 heading (read-only, heading level 3) Tea towel
+		3 text (read-only)
+	4 button (read-only) Add to cart
+	5 button (read-only) Save for later
+	6 heading (read-only, heading level 3) White mug
+	7 button (read-only) Add to cart
+	8 button (read-only) Save for later"""
+
+
+@pytest.mark.parametrize("title, element", [
+    ("Add tea towel to cart", 4), ("Add the White Mug to cart", 7), ("Save white mug for later", 8), ("Add to cart", None),
+    ("Add blue mug to cart", None), ("Add tea towel and white mug to cart", None), ("Open tea towel", None)])
+def test_a_point_at_a_button_of_a_card_goes_to_the_button_under_the_heading_that_the_title_names(title, element):
+    aimed = live_brain._as_titled({"app": 1, "title": title, "at": [588, 418]}, CARDS)
+    assert aimed.get("element") == element and ("at" in aimed) is (element is None)
+    assert live_brain._as_titled({"app": 1, "title": title, "element": 5}, CARDS)["element"] == 5
+
+
+SIGN_UP = """Window 0: "Sign-up", App: "pwsh"
+Tree: full
+1 window Sign-up
+	2 list (focusable) People
+		3 list item (selectable) "Lena Fischer, Watercolour, Friday", Secondary Actions: "Invoke.Invoke"
+		4 list item (selectable) "Tom Becker, Pottery, Monday", Secondary Actions: "Invoke.Invoke"
+	5 edit (text-input) Name, Value: ""
+	6 combo box (text-input, collapsed) Course, Value: ""
+	7 edit (text-input) Comment, Value: ""
+	8 edit (text-input) Search, Value: ""
+	9 check box (off) Lunch
+	10 button Delete entry"""
+OPEN_COURSES = SIGN_UP.replace("collapsed", "expanded").replace("\n\t7 edit", '\n\t\t20 list item (selectable) Pottery\n\t\t21 list item (selectable) Watercolour\n\t7 edit')
+
+
+@pytest.mark.parametrize("request_, tree, element, told", [
+    ("Move Lena to pottery", SIGN_UP, 6, True), ("Move Lena to pottery", SIGN_UP, 3, False), ("Sign up Mia", SIGN_UP, 6, False),
+    ("Move Lena to pottery", SIGN_UP.replace("3 list item (selectable)", "3 list item (selected)"), 6, False),
+    ("Move Lena to pottery", SIGN_UP.replace('Course, Value: ""', "Course, Value: Pottery"), 6, False),
+    ("Search for Lena's invoice", SIGN_UP, 8, False), ("Tell Lena about lunch", SIGN_UP, 9, False), ("Mia likes pottery", OPEN_COURSES, 5, False),
+    ("Sign up Lena's sister Mia", SIGN_UP, 5, False), ("Write a new mail to Lena", SIGN_UP, 5, False),
+    ("Move Lena to pottery", 'Window 0: "Mail"\nTree: full\n1 window Mail\n\t3 list item (selectable) "Lena Fischer"\n\t5 edit (text-input) To, Value: ""', 5, False)])
+def test_filling_an_empty_form_while_the_entry_it_is_about_is_not_selected_is_questioned_once(request_, tree, element, told):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=element, title="Open it")], [act(3, "click", app=1, element=element, title="Open it")]])
+    history = [SYSTEM, {"role": "user", "content": request_}]
+    ask(b, history)
+    call = ask(b, history + result("c1", tree, png(100, 50))).calls[0]
+    assert call["id"] == ("c3" if told else "c2")
+    assert ("no row is selected" in str(sent())) is told
+
+
+def test_an_entry_that_was_selected_stays_selected_when_later_reads_do_not_show_it():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=3, title="Select Lena")], [act(3, "type", app=1, element=5, text="Lena", title="Name")],
+               [act(4, "click", app=1, element=6, title="Open courses")]])
+    history = [SYSTEM, {"role": "user", "content": "Move Lena to pottery"}]
+    for said in (SIGN_UP, DONE + 'Tree: diff\n~\t\t3 list item (selected, reports focus) "Lena Fischer, Watercolour, Friday"', DONE + "Tree: diff\n~\t5 edit (text-input) Name, Value: Lena"):
+        call = ask(b, history).calls[0]
+        history += result(call["id"], said, png(100, 50))
+    assert ask(b, history).calls[0]["id"] == "c4" and "no row is selected" not in str(sent())
+
+
+@pytest.mark.parametrize("said", [
+    'Tree: diff\n-\t\t3 list item\n+\t\t13 list item (selected, selectable) "Lena Fischer, Watercolour, Friday"', "Tree: diff\n~\t2 list (focusable, reports focus) People"])
+def test_after_a_click_on_a_row_the_form_is_filled_without_a_question(said):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=3, title="Select Lena")], [act(3, "wait", app=1, seconds=1)],
+               [act(4, "click", app=1, element=6, title="Open courses")]])
+    history = [SYSTEM, {"role": "user", "content": "Move Lena to pottery"}]
+    shown = {"c1": SIGN_UP, "c2": DONE + said}
+    for _ in range(8):  # it may look again by itself, since the pictures are alike
+        call = ask(b, history).calls[0]["id"]
+        if call == "c4":
+            break
+        history += result(call, shown.get(call, "Window 0\nTree: unchanged"), png(100, 50))
+    assert call == "c4" and "no row is selected" not in str(sent())
+
+
+@pytest.mark.parametrize("driver, model", [
+    ('"Bring cups, please."', "Bring cups, please."), ('"She said \\"yes\\", twice"', 'She said "yes", twice'), ("Plain", "Plain"), ('"a | 5 button Send, now"', None),
+    ('"5 button Send, now"', None), ('" indented, line"', None), ('"tab\\there, too"', None), ('"~ 3 button, x"', None), ('""', None)])
+def test_a_line_of_a_text_is_shown_as_it_is_and_not_in_the_drivers_quotation_marks(driver, model):
+    shown = live_brain.slim(f"Window 0\nTree: full\n1 window Writer\n\t2 edit (text-input) Text\n\t\tValue:\n\t\t| First\n\t\t| {driver}")
+    assert shown.splitlines()[-1].strip() == f"| {driver if model is None else model}"
+
+
+WINDOWS_EDITORS = ("Window 0\nTree: full\n4 edit (text-input) Text, Value: Old\n5 edit (text-input) B12, Value: 5\n6 document (text-input) Page\n"
+                   "7 edit (text-input) Page 1 content\n8 edit (read-only) Total")
+
+
+@pytest.mark.parametrize("element, over", [(4, True), (5, False), (6, False), (7, False), (8, False), (9, False)])
+def test_several_lines_replace_what_a_text_field_holds_on_windows(monkeypatch, element, over):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="one\ntwo", element=element, replace=True, title="Text")], [act(3, "look", app=1)]])
+    call = _next_call(b, WINDOWS_EDITORS + "\n9 edit (text-input) Of unknown text")
+    assert call["id"] == ("c2" if over else "c3")
+    assert (f"Text selection [{element}] (complete" in call["args"]["code"] and 'paste("one\\ntwo")' in call["args"]["code"]) is over
+
+
+SELECTION = "Text selection [4] (complete; 1/1 ranges): position unknown; UTF-16; "
+LINES_SHOWN = 'Text\n\t\tValue:\n\t\t| The room is free.\n\t\t| "Bring cups, please."'
+
+
+@pytest.mark.parametrize("field, said, pasted", [
+    ("Text, Value: Old", SELECTION + 'not collapsed; "Old"', True), ("Text, Value: Old", SELECTION + 'not collapsed; "ld"', False),
+    ("Text, Value: Old", SELECTION + 'not collapsed; "Ol"', False), ("Text, Value: Old", SELECTION + 'collapsed; ""', False),
+    ("Text, Value: Old", "Text selection [4] (complete; 0/0 ranges): none", False), ("Text, Value: Old", "Tree: unchanged", False),
+    ('Text, Value: "a, \\"b\\""', SELECTION + 'not collapsed; "a, \\"b\\""', True),
+    ('Text, Value: "Dear all,\\r\\nbye"', SELECTION + 'not collapsed; "Dear all,\\r\\nbye"', True),
+    (LINES_SHOWN, SELECTION + 'not collapsed; "The room is free.\\r\\nBring cups, please."', True),
+    (LINES_SHOWN, SELECTION + 'not collapsed; "The room is free."', False),
+    (LINES_SHOWN.replace("The room is free.", '"Dear Ann, hello"'), SELECTION + 'not collapsed; "Dear Ann, hello\\r\\nBring cups, please."', True),
+    ("Text, Value: " + "word " * 40, SELECTION + 'not collapsed; "' + ("word " * 32) + "…", True)])
+def test_on_windows_text_is_pasted_over_a_field_only_when_all_of_its_text_is_said_to_be_selected(monkeypatch, field, said, pasted):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="one\ntwo", element=4, replace=True, title="Text")]])
+    code, did = _next_call(b, f"Window 0\nTree: full\n4 edit (text-input) {field}")["args"]["code"], []
+
+    class Field:
+        text = said
+        def element(self, number): return self
+        def press_key(self, key): did.append(key); return SimpleNamespace(observation=SimpleNamespace(text="Tree: diff"))
+        def read(self, **_): return self
+        def paste(self, text): did.append(text)
+    names = {"computer": SimpleNamespace(app=lambda _: Field()), "ComputerUseError": RuntimeError}
+    if pasted:
+        exec(code, names)
+    else:
+        with pytest.raises(RuntimeError, match="did not select"):
+            exec(code, names)
+    assert did == ["ctrl+a", "one\ntwo"][:1 + pasted]
+
+
+def test_a_button_that_stands_before_the_first_heading_leaves_the_aim_as_it_was():
+    early = CARDS.replace("\t2 heading", "\t9 button (read-only) Add to cart\n\t2 heading")
+    args = {"app": 1, "title": "Add tea towel to cart", "at": [588, 418]}
+    assert live_brain._as_titled(args, early) == args
+
+
+def test_the_window_of_a_picture_is_forgotten_with_its_size():
+    b = brain([])
+    for forget in (b._forget_windows, lambda: b._forget_renumbered([live_brain.RENUMBERED_SAID])):
+        b._sizes[1], b._picture_window[1] = (100, 50), 2
+        forget()
+        assert not b._sizes and not b._picture_window
+
+
+def test_a_long_first_line_of_several_is_not_pasted_over_since_the_selection_is_quoted_only_in_part(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="one\ntwo", element=4, replace=True, title="Text")], [act(3, "look", app=1)]])
+    assert _next_call(b, "Window 0\nTree: full\n4 edit (text-input) Text\n\tValue:\n\t| " + "word " * 20 + "\n\t| second")["id"] == "c3"
+
+
+TWO_LENAS = SIGN_UP.replace("Tom Becker, Pottery", "Lena Braun, Pottery")
+
+
+def _ids_handed(request_, *shown):
+    """The model's calls that were handed out, each answered with the next of ``shown``."""
+    b = brain([[act(1, "look", app=1)], *([act(n, "click", app=1, element=3, title="Select Lena")] for n in (2, 3, 4)),
+               [act(5, "click", app=1, element=6, title="Open courses")]])
+    history, ids, left = [SYSTEM, {"role": "user", "content": request_}], [], list(shown)
+    for _ in range(8):
+        call = ask(b, history).calls[0]["id"]
+        ids += [call] if call.startswith("c") else []
+        if not left:
+            break
+        history += result(call, left.pop(0) if call.startswith("c") else "Window 0\nTree: unchanged", png(100, 50))
+    return ids
+
+
+def test_picking_one_of_two_rows_that_fit_is_held_back_twice_and_then_let_through():
+    assert _ids_handed("Move Lena to pottery", TWO_LENAS) == ["c1", "c4"]
+    told = str(sent())
+    assert "fits 2 rows equally well" in told and "Do not pick one yourself" in told
+    assert _ids_handed("Move Lena Fischer to pottery", TWO_LENAS) == ["c1", "c2"]
+
+
+def test_a_row_chosen_after_that_question_counts_as_chosen():
+    b = brain([[act(1, "look", app=1)], *([act(n, "click", app=1, element=3, title="Select Lena")] for n in (2, 3, 4)),
+               [act(5, "click", app=1, element=6, title="Open courses")]])
+    history = [SYSTEM, {"role": "user", "content": "Move Lena to pottery"}]
+    shown = {"c1": TWO_LENAS, "c4": DONE + "Tree: diff\n~\t2 list (focusable, reports focus) People"}
+    for _ in range(8):
+        call = ask(b, history).calls[0]["id"]
+        if call == "c5":
+            break
+        history += result(call, shown.get(call, "Window 0\nTree: unchanged"), png(100, 50))
+    assert call == "c5" and "no row is selected" not in str(sent())
+
+
+@pytest.mark.parametrize("request_, tree, element, lets", [("Move Lena to pottery", TWO_LENAS, 3, 3), ("Move Lena to pottery", SIGN_UP, 6, 2)])
+def test_a_step_is_held_back_no_longer_when_the_rows_change_their_words_at_every_look(request_, tree, element, lets):
+    b = brain([[act(1, "look", app=1)], *([c] for n in range(2, 12, 2) for c in (
+        act(n, "click", app=1, element=element, title="Select it"), act(n + 1, "look", app=1)))])
+    history, clicks = [SYSTEM, {"role": "user", "content": request_}], 0
+    for minute in range(12):
+        call = ask(b, history).calls[0]
+        if "click" in call["args"]["code"]:
+            break
+        history += result(call["id"], tree.replace("Lena Fischer, Watercolour", f"Lena Fischer, {minute} min ago"), png(100, 50 + minute))
+    assert call["id"] == f"c{2 * lets}"
+
+
+@pytest.mark.parametrize("words", ["the upper one", "either is fine"])
+def test_an_answer_that_settles_which_row_is_meant_is_not_questioned(words):
+    assert which_one.question(f"Move Lena to pottery, {words}", TWO_LENAS, 3) is None
