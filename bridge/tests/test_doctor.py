@@ -472,7 +472,14 @@ def test_the_driver_is_asked_on_the_system_python_whether_it_can_run(
     assert not list(tmp_path.rglob("*.pyc"))  # an unpacked app's folder belongs to the person
 
 
-@pytest.mark.parametrize("guard, refusal", [("raise SystemExit('needs python3 3.11')", "needs python3 3.11"), (None, None)])
+# doctor asks about the Linux driver's Python on Linux only (packages_problem). Windows' own error for a Python that is
+# not there does not name it, which is what these two cases look for.
+LINUX_DRIVER_ONLY = pytest.mark.skipif(sys.platform == "win32",
+                                       reason="the Linux driver's check: Windows' error does not name the missing Python")
+
+
+@pytest.mark.parametrize("guard, refusal", [
+    pytest.param("raise SystemExit('needs python3 3.11')", "needs python3 3.11", marks=LINUX_DRIVER_ONLY), (None, None)])
 def test_the_installed_drivers_folder_is_asked_and_a_checkouts_is_not(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guard: str | None, refusal: str | None) -> None:
     paths = ModuleType("computer_use.paths")
@@ -498,6 +505,7 @@ def test_a_python_that_does_not_answer_is_named_without_the_code_it_was_given(
     assert doctor.driver_refusal(sys.executable, tmp_path) == f"{sys.executable} did not answer within 0.5 s"
 
 
+@LINUX_DRIVER_ONLY
 def test_a_system_without_that_python_says_so(tmp_path: Path) -> None:
     assert "nowhere" in (doctor.driver_refusal(str(tmp_path / "nowhere"), tmp_path) or "")
 

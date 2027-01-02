@@ -6,6 +6,7 @@ import { NO_KEY_LABELS } from "../../../src/core/shortcuts";
 import type { AgentTransport, EventListener } from "../../../src/transport/transport";
 import { Controller } from "../../../src/ui/controller";
 import { createView, SEEN_AFTER_MS } from "../../../src/ui/view";
+import { COMPUTERS, datesOn } from "../../../tests/historyDates";
 
 class QaTransport implements AgentTransport {
   readonly sent: string[] = [];
@@ -176,6 +177,8 @@ const qa = {
       return cut || !inside || right - left < 5 || left < start || right > start + width;
     }).map((n) => n.getAttribute("aria-label") ?? n.textContent ?? "");
   },
+  /** The computers on which History's English dates differ from the table, with what WebKit wrote. */
+  wrongDates: () => COMPUTERS.map(([system, ...dates]) => ({ system, dates, wrote: datesOn(system) })).filter(({ dates, wrote }) => dates.join() !== wrote.join()),
   /** Where the keyboard focus is: the focused element's data-part, or its tag when it has none. */
   focused: () => {
     const at = document.activeElement;

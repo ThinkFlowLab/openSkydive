@@ -890,7 +890,8 @@ class RealAgent:
                 lambda: call(name, self._driver_inputs(inputs, code, preparing)),
                 code if isinstance(code, str) else "", getattr(self._authorize, "held", None),
                 offers_watch=self._offers_watch, plan_step=plan_step, worker=self._worker, before_dispatch=check_step,
-                prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause))
+                prepare=None if preparing is None else preparing.left, after_pause=self._asks_after_pause,
+                live=getattr(self, "_brain", None) is not None and sys.platform == "linux"))
             # Account for a refusal before code_ran and the worker bindings see the outcome.
             if (sys.platform == "win32" and not plan_step and not _FOR_THE_BRIDGE.get()
                     and isinstance(code, str) and not isinstance(outcome, Cut)):

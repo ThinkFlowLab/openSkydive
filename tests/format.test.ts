@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { alertText, elapsed, historyDate, historyMeta, historyWhen, inSentenceCase } from "../src/core/format";
+import { COMPUTERS, datesOn } from "./historyDates";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -71,8 +72,15 @@ describe("historyWhen", () => {
     expect(at(9, 13)).toBe("Yesterday");
     expect(at(9, 12)).toBe("Monday");
     expect(at(9, 8)).toBe("Thursday");
-    expect(at(9, 7)).toBe("Oct 7");
-    expect(at(11, 31, 2025)).toBe("Dec 31, 2025");
+  });
+
+  it.each(COMPUTERS)("writes the time and the date in English on a computer set to %s", (system, ...dates) => {
+    expect(datesOn(system)).toEqual(dates);
+  });
+
+  it("writes an older date in Chinese in a Chinese interface", () => {
+    const chinese = (year: number, month: number, day: number): string => historyWhen(new Date(year, month, day, 23, 5).getTime(), now, "zh-CN");
+    expect([chinese(2026, 9, 7), chinese(2025, 11, 31)]).toEqual(["10月7日", "2025年12月31日"]);
   });
 });
 
@@ -84,8 +92,7 @@ describe("a date in the history", () => {
     expect(historyWhen(at.getTime(), at.getTime(), "zh-CN")).toBe(at.toLocaleTimeString("zh-CN", { hour: "numeric", minute: "2-digit" }));
   });
 
-  it("follows the computer in English", () => {
+  it("follows the computer in English, in full", () => {
     expect(historyDate(at.getTime(), "en")).toBe(at.toLocaleString());
-    expect(historyWhen(at.getTime(), at.getTime(), "en")).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   });
 });

@@ -22,6 +22,13 @@ from openskydive_bridge.restart import with_apps
 
 from .test_id_ledger import tool_output  # noqa: F401 - the toolkit's failure shape, where openJiuwen is missing
 
+
+@pytest.fixture(autouse=True)
+def _a_driver_without_a_read_limit(monkeypatch):
+    """Whatever driver is installed: on Windows the patched one (0072) adds ``_read_within`` to the first look's call.
+    A test of that limit turns it on again (``_driver_reads_within``)."""
+    monkeypatch.setattr(real_agent.driver_patches, "offers_read_within", lambda: False)
+
 ON = {}  # on by default
 OFF = {SWITCH: "0"}
 RUNNING = "'Notes' 1 window(s)\n'Terminal' 1 window(s)"

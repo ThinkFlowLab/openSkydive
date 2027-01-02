@@ -1,0 +1,151 @@
+What: a click by number on a tab of Chrome (145 and 160) was refused with "hit_mismatch": an empty panel lies over the
+  tab strip. A left click now uses the tab's own action "doDefault", waits up to a second to see the tab active, and
+  says so if it is not.
+Default behaviour changed: yes, on Linux. The click opens the tab, also in a covered or minimized window. Only for the
+  role "page tab" outside a web page, when it has no other action for a click.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Needs: 0080, whose way to use a control's own action for a click it extends.
+Remove when: the pinned commit opens Chrome's tabs by number.
+Test: tests/regression/test_linux_choose_a_list_item.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py b/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
+index c40cea9f..29c4a1f5 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/list_choice.py
+@@ -5,7 +5,7 @@ import time
+ 
+ from computer_use_linux.contracts.protocol import Failure, require
+ 
+-CHOOSE = "select"
++CHOOSE, SWITCH = "select", "doDefault"
+ 
+ 
+ def list_field(item, target):
+@@ -133,6 +133,13 @@ def unchosen(item, chosen):
+     return item
+ 
+ 
++def switched(tab, target, ctx):
++    def active():
++        require(target.state(tab).contains(target.ax.atspi.StateType.SELECTED), "It is not active.", "execution_unknown")
++
++    settled(active, target, ctx, "The tab was asked to open and was not seen active.")
++
++
+ def settled(check, target, ctx, failure):
+     until = time.monotonic() + 1
+     while True:
+diff --git a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+index 453a6b08..73676540 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
++++ b/os_adapter/linux/src/computer_use_linux/control/action/pipeline.py
+@@ -8,7 +8,7 @@ from contextlib import nullcontext
+ 
+ from computer_use_linux.contracts.protocol import Failure
+ 
+-from .list_choice import ListChoice
++from .list_choice import CHOOSE, SWITCH, ListChoice, switched
+ from .passes.build_dispatch_receipt import build_dispatch_receipt
+ from .passes.check_dispatch_conditions import check_dispatch_conditions
+ from .passes.collect_action_index import collect_action_index
+@@ -37,7 +37,7 @@ class NativeActionPipeline:
+             with measure("dispatchNativeAction"):
+                 mark_dispatch_in_flight(operation, ctx)
+                 dispatch, sent = "unknown", time.monotonic()
+-                if contract.get("choice"):
++                if contract.get("choice") == CHOOSE:
+                     evidence = click_ledger.preparation if click_ledger is not None else []
+                     choice = ListChoice(obj, self.target, ctx, target, evidence)
+                     obj = choice.close(
+@@ -51,6 +51,8 @@ class NativeActionPipeline:
+                 detail = "Native action " + selected["name"] + " accepted; read to verify its effect."
+                 answered = self.ax.wait_for_answer(obj, sent, ctx)
+                 ctx.check()
++                if contract.get("choice") == SWITCH:
++                    switched(obj, self.target, ctx)
+         except (Failure, self.ax.glib.Error) as error:
+             detail = choice.outcome(error) if choice is not None else str(error)
+             error_code = (
+diff --git a/os_adapter/linux/src/computer_use_linux/control/native_action.py b/os_adapter/linux/src/computer_use_linux/control/native_action.py
+index 8bf4c211..f7a3c736 100644
+--- a/os_adapter/linux/src/computer_use_linux/control/native_action.py
++++ b/os_adapter/linux/src/computer_use_linux/control/native_action.py
+@@ -10,7 +10,7 @@ persistent action identities. Resolve the exact declared name again at dispatch.
+ from copy import deepcopy
+ 
+ from computer_use_linux.contracts.protocol import Failure, fields, integer, require, string
+-from computer_use_linux.control.action.list_choice import CHOOSE, is_list_item
++from computer_use_linux.control.action.list_choice import CHOOSE, SWITCH, is_list_item
+ from computer_use_linux.control.action.passes.build_dispatch_receipt import build_dispatch_receipt
+ from computer_use_linux.control.action.passes.mark_dispatch_in_flight import mark_dispatch_in_flight
+ from computer_use_linux.control.action.passes.resolve_native_target import resolve_native_target
+@@ -81,12 +81,13 @@ class NativeAction:
+                 catalogue = self.facts.action_descriptions(obj, catalogue)
+         complete = catalogue["state"] == "complete"
+         primitives = []
+-        choice = (
+-            operation.intent["kind"] == "click"
+-            and role == "menu item"
+-            and any(action["name"] == CHOOSE for action in catalogue["items"])
+-            and is_list_item(obj, self.target)
+-        )
++        choice = None
++        if operation.intent["kind"] == "click":
++            names = [action["name"] for action in catalogue["items"]]
++            if role == "menu item" and CHOOSE in names and is_list_item(obj, self.target):
++                choice = CHOOSE
++            elif role == "page tab" and SWITCH in names and self.ax.outside_web_page(obj, ctx):
++                choice = SWITCH
+         if complete:
+             menu = operation.action_intent_offers and operation.intent["kind"] == "openMenu"
+             menu_name = equivalent_action("openMenu", role, [a["name"] for a in catalogue["items"]]) if menu else None
+@@ -124,7 +125,7 @@ class NativeAction:
+                     matchBy=match_by,
+                     roleRequired=not explicit,
+                     menu=menu,
+-                    choice=choice and action["name"] == CHOOSE,
++                    choice=choice if action["name"] == choice else None,
+                 )
+                 # Preserve ambiguous declarations as unsupported facts. Dropping
+                 # them would falsely tell Python that a primary action is absent.
+diff --git a/tests/regression/test_linux_choose_a_list_item.py b/tests/regression/test_linux_choose_a_list_item.py
+index 4a644b17..f51887c0 100644
+--- a/tests/regression/test_linux_choose_a_list_item.py
++++ b/tests/regression/test_linux_choose_a_list_item.py
+@@ -86,7 +86,7 @@ class Desk:
+         if self.silent and self.log:
+             self.silent -= 1
+             raise BusError
+-        if self.roles[obj] == "menu item":
++        if obj == 0:
+             return SimpleNamespace(contains=lambda flag: flag == "SELECTED" and self.selected)
+         field = self.roles[obj] == "combo box"
+         return SimpleNamespace(
+@@ -524,3 +524,25 @@ def test_a_list_that_does_not_answer_is_not_a_choice(linux):
+ 
+     desk.call = call
+     assert not desk.click()
++
++
++def tab_strip(linux, role="page tab", browser=True):
++    desk = Desk(linux, roles=(role, "panel"))
++    desk.actions[role], desk.ax.outside_web_page = ["doDefault", "showContextMenu"], lambda *_: browser
++    return desk
++
++
++@pytest.mark.parametrize("active", [True, False])
++def test_a_tab_of_the_browser_is_opened_by_its_own_action_and_seen_active(linux, active):
++    desk = tab_strip(linux)
++    (offer,) = desk.click()
++    desk.selected = active
++    receipt = desk.run(offer)
++    assert desk.log == [("page tab", "doDefault")] and receipt["dispatch"] == "dispatched"
++    assert receipt["errorCode"] == (None if active else "execution_unknown")
++    assert ("not seen active" in receipt["detail"]) is not active
++
++
++@pytest.mark.parametrize("other", [{"browser": False}, {"role": "link"}])
++def test_the_default_action_of_anything_else_is_no_click(linux, other):
++    assert not tab_strip(linux, **other).click()

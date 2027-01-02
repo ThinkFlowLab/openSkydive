@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 from openskydive_bridge.code_loop import clicks_repeatedly
 
-from openskydive_bridge import code_check, gate, live_brain, live_qwen, typed_text
+from openskydive_bridge import code_check, code_loop, gate, live_brain, live_qwen, typed_text
 from openskydive_bridge.authorizer import INTERRUPTED, NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
@@ -871,6 +871,17 @@ def test_an_app_without_a_window_is_refused_once_then_allowed():
     assert ("output", "c2", live_brain.NOT_RUNNING.format(app=2)) in sent() and "computer.app(1)" in reply.calls[0]["args"]["code"]
     history += result("c3", "w", png(10, 10))
     assert "computer.app(2)" in ask(b, history).calls[0]["args"]["code"]
+
+
+def test_an_input_that_failed_is_not_told_as_sent():
+    said = live_brain.slim("OUTCOME: unconfirmed - x\n\nWindow 0: x\nTree: unchanged\nComputerUseError: insert: Stopped.\nEffect: possible")
+    assert said == ("The input may have been sent: look before repeating it.\nWindow 0: x\nTree: unchanged\n"
+                    "ComputerUseError: insert: Stopped.\nEffect: possible")
+
+
+def test_a_cut_action_is_told_with_the_limit_it_had_alone():
+    said = live_brain.slim(code_loop.limit_note(30, False))
+    assert said.startswith("Stopped after 30 s: a computer_use call may not run longer. The code's worker was reset")
 
 
 def test_the_drivers_unconfirmed_paragraph_is_shortened():
@@ -1984,6 +1995,31 @@ def test_the_same_actions_giving_the_same_picture_twice_are_said_and_not_run_a_t
     assert ("output", "c5", live_brain.BANNED) in sent()
     history += result("c6", "w", pic)
     assert ask(b, history).calls[0]["id"] == "c7~1~g"
+
+
+@pytest.mark.parametrize("after, runs", [(png(100, 102), True), (png(100, 100), False)])
+def test_actions_that_gave_the_same_picture_twice_run_again_once_the_window_shows_something_new(after, runs):
+    pic = png(100, 100)
+    press = lambda i: act(i, "click", app=1, title="Tick", element=1)
+    b = brain([[act(1, "look", app=1)], [press(2)], [press(3)], [act(4, "click", app=1, title="Other", element=2)], [press(5)],
+               [act(6, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Tick"}]
+    ask(b, history)
+    history += result("c1", "w", pic)
+    for call_id, shown in (("c2", pic), ("c3", pic), ("c4", after)):
+        assert unanswered(b, history, pic).calls[0]["id"] == call_id
+        history += result(call_id, DONE, shown)
+    assert (unanswered(b, history, after).calls[0]["id"] == "c5") is runs
+
+
+@pytest.mark.parametrize("answer, text, told", [
+    ("It is 5.<ctrl94>I could not see\nmore<ctrl95> Saved.<ctrl94>Go on<ctrl95>", "", "It is 5. Saved."),
+    ("<ctrl94>I could not<ctrl95>\n<ctrl94>Go", "Saved.<ctrl94>Go on<ctrl95>", "Saved."),
+    ("<ctrl94>It is 5.", "", "It is 5."), ("", "<ctrl94>It is 5.<ctrl95>", "It is 5.")])
+def test_the_models_thinking_is_left_out_of_its_answer(answer, text, told):
+    b = brain([live_brain.Reply(text=text, calls=[act(1, "finish", answer=answer)])])
+    b.calls = 1
+    assert ask(b, [SYSTEM, {"role": "user", "content": "Add"}]).text == told
 
 
 def test_with_the_check_set_a_first_finish_is_sent_back_once_to_compare_with_the_request():
@@ -5638,6 +5674,7 @@ def test_items_under_a_heading_with_their_role_are_kept_whatever_their_names():
 
 @pytest.mark.parametrize("line, shown", [
     ('button Save, Secondary Actions: "Press, then release" [name: "click"]', "button Save"),
+    ('menu File, Secondary Actions: "click" ("Clicks the menuitem"), "open" ("Opens it"… see details)', "menu File"),
     ('button Save, Secondary Actions: "Press, then release"', "button Save"),
     ('link News, Secondary Actions: "doDefault", "showContextMenu" [138 container Value: 5, Secondary Actions: "doDefault", "showContextMenu"]',
      "link News [138 container Value: 5]"),

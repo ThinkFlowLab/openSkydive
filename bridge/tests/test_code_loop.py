@@ -227,8 +227,8 @@ def short(monkeypatch):
     monkeypatch.setattr(code_loop, "READ_CALL_LIMIT", 0.2)
 
 
-def test_the_limits_are_fifteen_and_sixty_seconds():
-    assert (code_loop.INPUT_CALL_LIMIT, code_loop.READ_CALL_LIMIT) == (15.0, 60.0)
+def test_the_limits_are_fifteen_thirty_and_sixty_seconds():
+    assert (code_loop.INPUT_CALL_LIMIT, code_loop.LIVE_INPUT_CALL_LIMIT, code_loop.READ_CALL_LIMIT) == (15.0, 30.0, 60.0)
     assert code_loop.limit_note(15.0, False).startswith("Stopped after 15 s")
 
 

@@ -295,13 +295,16 @@ Each patch's note says what it does in full. In short:
 - `0118-fail-a-call-whose-shortcut-was-not-sent.patch`: a refused or uncertain shortcut fails the call, also when its code
   caught the error and whatever it did afterwards. The error names what was sent and what was not. On Windows a shortcut that
   Word would answer and drop is refused. Needs 0009, 0071, 0088 and 0117.
-- `0119-choose-in-a-windows-forms-window.patch`: in a Windows Forms window of today's .NET a radio button and a row of a
+- `0119-read-a-chromium-window-with-a-label-on-linux.patch`: on Linux a guest or incognito window of Chromium, and one
+  that shares a tab or plays sound, can be read.
+- `0120-open-a-browser-tab-by-its-number.patch`: on Linux a click by number opens a tab of Chrome.
+- `0121-choose-in-a-windows-forms-window.patch`: in a Windows Forms window of today's .NET a radio button and a row of a
   dropdown can be chosen, the choice stays when the list closes, and an open dropdown shows its rows, not the desktop. It
   applies to every dropdown that is a Windows control of its own. The choice is accepted with Enter, sent to that dropdown
   alone: a program that does something more on Enter there does it.
-- `0120-type-into-the-parts-of-a-web-date-on-windows.patch`: on Windows the month, day and year of a date field on a web
-  page take text by element. Needs 0093 and 0119.
-- `0121-select-all-in-a-multi-line-text-box-on-windows.patch`: on Windows Ctrl+A selects everything in a text box with several
+- `0122-type-into-the-parts-of-a-web-date-on-windows.patch`: on Windows the month, day and year of a date field on a web
+  page take text by element. Needs 0093 and 0121.
+- `0123-select-all-in-a-multi-line-text-box-on-windows.patch`: on Windows Ctrl+A selects everything in a text box with several
   lines while its window is behind, so that new text replaces the old.
 
 ## Adding a patch

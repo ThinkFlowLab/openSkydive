@@ -564,6 +564,11 @@ return c.toDataURL('image/png');
         await everyScreen("setup", language: language, width: 520, height: 680)
     }
 
+    // 11. The dates in History in English, on computers set to other systems (tests/historyDates.ts).
+    let wrongDates = await json("return qa.wrongDates()")
+    if wrongDates != "[]" { failures += 1 }
+    print("[\(wrongDates == "[]" ? "PASS" : "FAIL")] 11-history-dates: wrong \(wrongDates)")
+
     print("timing log:")
     for line in (await js("return qa.log") as? [String]) ?? [] { print("    \(line)") }
     print("final counts=\(await json("return window.qaCounts"))")

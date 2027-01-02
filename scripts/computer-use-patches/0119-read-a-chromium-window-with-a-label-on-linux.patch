@@ -1,0 +1,123 @@
+What: Chromium adds a label to a window's accessible title that X11 does not show: "Tab content shared" or "Audio
+  playing" after the page's title, "(Guest)", "(Incognito)" or a profile's name after its own. The driver compared whole
+  titles and read nothing in such a window.
+Default behaviour changed: yes, on Linux. When no window has the same title and place, a Chromium window at the place
+  matches if its accessible title begins with the X11 title, less the browser's name, and no other window of the process
+  fits.
+Systems: Linux only.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
+Upstream: TODO
+Remove when: the pinned driver pairs Chromium's windows without comparing whole titles.
+Test: tests/regression/background/test_linux_gtk4_windows.py
+
+diff --git a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+index 1f1b2b46..88e6c7ca 100644
+--- a/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
++++ b/os_adapter/linux/src/computer_use_linux/objects/native_accessibility.py
+@@ -763,13 +763,24 @@ class NativeAccessibility:
+         # A window that could not be read could be the twin.
+         return found[0] if not notes and [w.key for w in twins] == [window.key] else None
+ 
++    def _labelled(self, window, obj, title, app):
++        def shows(own):
++            page = own.removesuffix(app)
++            return page and title.startswith(page)
++
++        if not shows(window.title) or self._toolkit(obj)[0] != CHROMIUM:
++            return False
++        notes = []
++        keys = [w.key for w in self.desktop_windows(notes=notes) if w.pid == window.pid and shows(w.title)]
++        return not notes and keys == [window.key]
++
+     def matching_window(self, window, candidates):
+         # Equal titles and bounds on different buses identify a window only
+         # after establishing its owning process. X11 coordinates remain usable.
+         if window.pid <= 0:
+             return None
+-        matches, gtk4, unread = [], [], False
+-        for obj, pid, _ in candidates:
++        matches, labelled, gtk4, unread = [], [], [], False
++        for obj, pid, app in candidates:
+             if pid != window.pid:
+                 continue
+             try:
+@@ -783,10 +794,11 @@ class NativeAccessibility:
+                     except self.glib.Error:
+                         unread = True  # Its place still counts, as for any other toolkit; space() refuses input.
+                 bounds = (window.rect, window.frame_rect)
+-                if rect and (title == window.title or window.override_redirect and not title):
++                own = title == window.title or window.override_redirect and not title
++                if rect and (own or self._labelled(window, obj, title, app)):
+                     for bound in bounds:
+                         if bound and all(abs(a - c) <= 3 for a, c in zip(rect, bound)):
+-                            matches.append(obj)
++                            (matches if own else labelled).append(obj)
+                             break
+             except self.glib.Error:
+                 unread = True
+@@ -794,6 +806,7 @@ class NativeAccessibility:
+         if gtk4:
+             # An unread root could be the twin; place cannot tell GTK4 windows apart.
+             return None if matches or unread or not window.rect else self._gtk4_window(window, gtk4)
++        matches = matches or labelled
+         if len(matches) == 1 and window.override_redirect:
+             self.dead.pop(self.native_key(matches[0]), None)
+         return matches[0] if len(matches) == 1 else None
+diff --git a/tests/regression/background/test_linux_gtk4_windows.py b/tests/regression/background/test_linux_gtk4_windows.py
+index 0edc39b7..c9f7145d 100644
+--- a/tests/regression/background/test_linux_gtk4_windows.py
++++ b/tests/regression/background/test_linux_gtk4_windows.py
+@@ -91,6 +91,41 @@ def x11(title="Files", rect=(515, 265, 890, 550), pid=7, **more):
+ 
+ 
+ class Pairing(unittest.TestCase):
++    def test_a_chromium_window_is_found_whatever_its_accessible_title_adds(self) -> None:
++        for own, title in (
++            ("Inbox", "Inbox (Incognito)"),
++            ("Inbox - Browser", "Inbox - Audio playing - High memory usage - 1.2 GB - Browser - Work"),
++        ):
++            window = x11(own, (0, 0, 820, 560))
++            root = Obj(title, (820, 560), toolkit=("Chromium", "148"))
++            ax = driver()
++            ax.desktop_windows = lambda notes, window=window: [
++                window, x11("Other - Browser", window.rect), x11("", window.rect)
++            ]
++            self.assertIs(ax.matching_window(window, [(root, 7, "Browser")]), root)
++            plain = Obj(own, (820, 560), toolkit=("Chromium", "148"))
++            self.assertIs(ax.matching_window(window, [(root, 7, "Browser"), (plain, 7, "Browser")]), plain)
++
++    def test_an_added_label_needs_a_unique_chromium_window(self) -> None:
++        shared = "Inbox - Tab content shared - Browser"
++        window = x11("Inbox - Browser", (0, 0, 820, 560))
++
++        def found(title=shared, toolkit="Chromium", others=(), times=1, gap=()):
++            ax, root = driver(), Obj(title, (820, 560), toolkit=(toolkit, "148"))
++            ax.desktop_windows = lambda notes: notes.extend(gap) or [window, *others]
++            return ax.matching_window(window, [(root, 7, "Browser")] * times)
++
++        self.assertIsNotNone(found(others=[Window(2, "Inbox - Browser", "other", 8, window.rect)]))
++        for case in (
++            {"title": "Inboxes - Browser"},
++            {"toolkit": "gtk"},
++            {"times": 2},
++            {"gap": ["incomplete"]},
++            {"others": [Window(2, shared, "other", 7, window.rect)]},
++        ):
++            with self.subTest(case):
++                self.assertIsNone(found(**case))
++
+     def pair(self, window, *objs, pid=7, desktop=None):
+         ax = driver()
+         ax.desktop_windows = lambda notes: desktop or [window]
+diff --git a/tests/regression/test_linux_popup_windows.py b/tests/regression/test_linux_popup_windows.py
+index 443b18c8..6300f68f 100644
+--- a/tests/regression/test_linux_popup_windows.py
++++ b/tests/regression/test_linux_popup_windows.py
+@@ -131,6 +131,7 @@ def test_a_popup_finds_its_unnamed_accessible_window_also_when_it_opens_again(
+         dead={"root": "root"},
+     )
+     window = SimpleNamespace(pid=7, title="Program", rect=RECT, frame_rect=None, override_redirect=override_redirect)
++    ax._labelled = lambda *_: False
+     match = load("objects.native_accessibility").NativeAccessibility.matching_window
+     assert (match(ax, window, [("root", 7, "app")]) == "root") is found
+     assert ("root" in ax.dead) is not live

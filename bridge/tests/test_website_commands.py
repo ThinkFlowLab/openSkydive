@@ -37,12 +37,23 @@ def test_a_website_is_opened_over_https(words, page):
     assert opened(words) == page
 
 
+@pytest.mark.parametrize("words, page", (
+    ('open "example.com"', "https://example.com/"), ("Open “example.com”", "https://example.com/"), ("open ‘example.com’", "https://example.com/"),
+    ('go to "https://my-site.dev/"', "https://my-site.dev/"), ("open 'GitHub'", "https://github.com/"), ('Please open up "GitHub".', "https://github.com/"),
+    ('open "the Wikipedia website"', "https://www.wikipedia.org/"), ("打开「example.com」", "https://example.com/"), ("打开“知乎”", "https://www.zhihu.com/"),
+))
+def test_a_quoted_site_or_address_opens_as_it_does_without_quotes(words, page):
+    assert opened(words) == page
+
+
 @pytest.mark.parametrize("words", (
     "open report.zip", "open readme.md", "open main.py", "open setup.sh", "open Notes.app", "open lib.rs", "open script.pl", "open logo.ai", "open model.pt",
     "open notes.txt", "open localhost", "open 192.168.1.1", "open example.com/admin", "open example.com:8080", "open me@example.com", "open -a.com", "open a..com",
     "open javascript:alert(1)", "open file:///etc/hosts", "open Paint.NET", "open battle.net", "open draw.io",
     "open Maps", "open Calendar", "open Google Chrome", "打开百度网盘", "打开日历",
     "open YouTube and play a song", "open youtube.com and example.com", "open YouTube in Safari", "don't open YouTube", "should I open GitHub?", "youtube",
+    'open "report.zip"', 'open "Paint.NET"', 'open "draw.io"', 'open "example.com/admin"', 'open "Maps"', 'open "YouTube" and play a song', 'open ""',
+    'open "example.com', 'open example.com"',
 ))
 def test_files_apps_and_longer_wishes_are_for_the_agent(words):
     assert opened(words) is None

@@ -50,17 +50,30 @@ function duration(ms: number, locale: UiLocale): string {
 const DAY_MS = 86_400_000;
 const dayStart = (ms: number): number => Date.parse(new Date(ms).toDateString());
 
+/** Whether this computer writes the day before the month. */
+function dayFirst(at: Date): boolean {
+  const parts = new Intl.DateTimeFormat([], { month: "numeric", day: "numeric" }).formatToParts(at);
+  return /day.*month/.test(parts.map(({ type }) => type).join());
+}
+
+const has24Hours = (): boolean => new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hourCycle === "h23";
+
+/** The locale for a date or time in English: this computer's own if that is English, else the one that writes it in the computer's way. */
+function englishLocale(british: boolean): string | [] {
+  if (new Intl.DateTimeFormat().resolvedOptions().locale.startsWith("en")) return [];
+  return british ? "en-GB" : "en-US";
+}
+
 /** When a task ended, as short as it can be said: the time today, then the day, then the date. */
 export function historyWhen(atMs: number, now: number, locale: UiLocale): string {
   const at = new Date(atMs);
   // Rounded: a day with a clock change is 23 or 25 hours long.
   const days = Math.round((dayStart(now) - dayStart(atMs)) / DAY_MS);
-  const tag = locale === "en" ? "en-US" : locale;
-  if (days <= 0) return at.toLocaleTimeString(locale === "en" ? [] : locale, { hour: "numeric", minute: "2-digit" });
+  if (days <= 0) return new Intl.DateTimeFormat(locale === "en" ? englishLocale(has24Hours()) : locale, { hour: "numeric", minute: "2-digit" }).format(at);
   if (days === 1) return textIn(locale).history.yesterday;
-  if (days < 7) return at.toLocaleDateString(tag, { weekday: "long" });
+  if (days < 7) return at.toLocaleDateString(locale, { weekday: "long" });
   const year = at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
-  return at.toLocaleDateString(tag, { month: "short", day: "numeric", ...year });
+  return new Intl.DateTimeFormat(locale === "en" ? englishLocale(dayFirst(at)) : locale, { month: "short", day: "numeric", ...year }).format(at);
 }
 
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */

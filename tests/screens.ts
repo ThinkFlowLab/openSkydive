@@ -252,7 +252,10 @@ const BAR: [string, Screen][] = [
   ["choice not saved", bar({ inputs: [open], more: { unsaved: "E1" } })],
   ["history", bar({
     inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }],
-    after: (root) => root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false)),
+    after: (root) => {
+      root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false));
+      [...root.querySelectorAll(".past-when")].at(-1)!.lastChild!.textContent = "30 September 2025"; // differs between computers; longer than any the drawer writes
+    },
   })],
   ["history, unread", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], readPast: async () => { throw new Error("E1"); } })],
   ["history, no words of its own", bar({

@@ -89,6 +89,23 @@ async def test_a_call_planned_before_a_reset_is_refused_and_one_after_it_runs(ca
     assert driver.ran[-1] == code(38)
 
 
+@pytest.mark.parametrize("platform, live, cut", [
+    ("linux", True, False), ("darwin", True, True), ("win32", True, True), ("linux", False, True)])
+async def test_only_a_live_brains_input_has_the_longer_limit(platform, live, cut, monkeypatch):
+    class Slow(Driver):
+        async def call(self, name, inputs):
+            await asyncio.sleep(0.2)
+            return await super().call(name, inputs)
+
+    driver = Slow()
+    agent, _ = agent_with(driver)
+    agent._brain = object() if live else None
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(code_loop, "INPUT_CALL_LIMIT", 0.05)
+    out = await agent._limited_call(driver.call, "computer_use", {"title": "1", "code": "computer.app(1).press_key('a')"})
+    assert out.success is not cut and driver.resets == cut
+
+
 @pytest.mark.parametrize("behind", ["It stayed behind.", None])
 async def test_the_result_says_that_the_app_stayed_behind_and_only_the_models_own(behind):
     driver = Driver()

@@ -158,6 +158,7 @@ async def test_while_the_app_keeps_the_request_from_the_brain_nothing_is_answere
 async def test_words_that_are_still_being_said_are_no_question_yet():
     told = Told()
     await told.session.handle(Command("start", {"task": "t", "text": "What is 12 times 7?", "mode": "act", "early": True}))
+    await _wait_for(told._events, "done", "failed", "incomplete")  # or the next request may replace it before it asks
     await told.says("zoom out")
     assert len(told.planner.queries) == 1
 

@@ -56,7 +56,10 @@ ENDINGS = ("com net org edu gov io dev me tv eu asia biz online site shop store 
            "hk hu id ie il in it jp kr mx my nl no nz ph ru se sg tr tw ua uk us vn za").split()
 _APPS = r"(?:paint\.net|battle\.net|draw\.io)"
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_ADDRESS = rf"(?!{_APPS}/?$)(?:{_LABEL}\.)+(?:{'|'.join(ENDINGS)})"
+# A site or address in quotes, as a typed or pasted one often is, opens as it does without them: open "example.com".
+_QUOTE = "[\"'“‘「『]"
+_UNQUOTE = "[\"'”’」』]"
+_ADDRESS = rf"(?!{_APPS}/?{_UNQUOTE}?$)(?:{_LABEL}\.)+(?:{'|'.join(ENDINGS)})"
 
 # A second wish, something on the screen or a browser by name: the agent hears the whole sentence.
 _VERB = ("open|play|click|press|tap|send|call|text|forward|notify|copy|paste|download|save|email|write|type|tell|show|give|read|find|make|create|add|buy|order|book|post|share|print|"
@@ -117,8 +120,8 @@ def _site(heard: re.Match[str]) -> Site:
     return _BY_NAME[_group(heard, "site").casefold().replace(" ", "")]
 
 
-_OPEN = _wish(rf"(?:open(?: up)?|go to|visit) (?:(?:the )?(?P<site1>{_SITE})(?: (?:website|site|home ?page))?|{_host(1)})",
-              rf"(?:打开|访问|进入|去|上)(?:一下)?\s*(?:(?P<site2>{_SITE})\s*(?:网站?|官网|首页|主页)?|{_host(2)})")
+_OPEN = _wish(rf"(?:open(?: up)?|go to|visit) (?P<quote1>{_QUOTE})?(?:(?:the )?(?P<site1>{_SITE})(?: (?:website|site|home ?page))?|{_host(1)})(?(quote1){_UNQUOTE})",
+              rf"(?:打开|访问|进入|去|上)(?:一下)?\s*(?P<quote2>{_QUOTE})?(?:(?P<site2>{_SITE})\s*(?:网站?|官网|首页|主页)?|{_host(2)})(?(quote2){_UNQUOTE})")
 _SEARCH = _wish(rf"(?:search|look) (?:on )?(?P<site1>{_SEARCHED}) for {_query(1)}",
               rf"(?:search for|look up) {_query(2)} (?:on (?P<site2>{_SEARCHED})|(?P<site6>online))",
               rf"(?:在|用|去|上|打开)\s*(?P<site4>{_SEARCHED})\s*(?:上|里|中)?\s*{_FIND}\s*{_query(4)}",

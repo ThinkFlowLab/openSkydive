@@ -165,10 +165,18 @@ async def test_a_call_whose_transport_fails_binds_nothing_for_sure(kind, monkeyp
 async def test_a_read_cut_by_the_time_limit_says_so(monkeypatch):
     monkeypatch.setattr(element_check, "READ_BUDGET", 0.05)
 
+    cut = []
+
     async def paused(code):
-        await asyncio.sleep(1.0)  # as may_look while the run is paused
+        try:
+            await asyncio.sleep(1.0)  # as may_look while the run is paused
+        finally:
+            cut.append(time.get_clock_info("monotonic").resolution)
         return Reply(True, "Element 5:\nTree: full\n5 button Send\n")
 
+    # The loop counts a timer due one clock tick early (15.6 ms on Windows), so the limit can cut a read one tick before
+    # the clock reads the limit. Once a read was cut, the clock the check reads is one tick on.
+    monkeypatch.setattr(element_check, "time", SimpleNamespace(monotonic=lambda: time.monotonic() + sum(cut[:1])))
     check = ElementCheck(paused, lambda n: ["button Send"], saw_element=lambda r: None, saw=lambda r: None,
                          given_back=lambda: None)
     started = time.monotonic()

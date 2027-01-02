@@ -724,6 +724,12 @@ async def test_a_follow_up_in_a_known_conversation_is_not_told_again():
     assert agent.conversations[1][0] == acting("Now email it")
 
 
+# Seconds between the session's own looks for your hands, longer than any test: only the look right before a step can
+# pause it. With a short one it can also pause while the step is still being checked, and the step is then dropped
+# instead of held. Windows does that every time: Python 3.12's loop there counts a timer due a 15.6 ms clock tick early.
+ONLY_BEFORE_A_STEP = 60.0
+
+
 class Hands:
     """Says whether you are using the mouse or keyboard, as the test sets it."""
 
@@ -750,9 +756,10 @@ class Hands:
 @pytest.mark.parametrize("step", [CLICK, STORED_CLICK])
 async def test_using_the_mouse_pauses_before_a_click_and_resume_carries_on(step):
     hands = Hands(active=True)
-    overlay = Overlay(FakeAgent([step]), confirm=False, hands_off=hands)
+    overlay = Overlay(FakeAgent([step]), confirm=False, hands_off=hands, watch_every=ONLY_BEFORE_A_STEP)
     await overlay.start()
     held = await overlay.until("paused")
+    await overlay.quiet()
     paused = overlay.of("paused")[0]
     assert paused == event("paused", reason="Paused: you used the mouse or keyboard", resumable=True)
     assert overlay.of("step") == []
@@ -765,7 +772,7 @@ async def test_using_the_mouse_pauses_before_a_click_and_resume_carries_on(step)
 
 async def test_resume_starts_a_new_grace_period():
     hands = Hands(active=True)
-    overlay = Overlay(FakeAgent([CLICK]), confirm=False, hands_off=hands)
+    overlay = Overlay(FakeAgent([CLICK]), confirm=False, hands_off=hands, watch_every=ONLY_BEFORE_A_STEP)
     await overlay.start()
     await overlay.until("paused")
     starts = hands.starts
@@ -1902,9 +1909,11 @@ async def test_a_follow_up_while_paused_for_your_hands_means_the_step_does_not_r
         return "done"
 
     hands = Hands(active=True)
-    overlay = Overlay(SteerableScript(clicks), confirm=False, hands_off=hands)
+    overlay = Overlay(SteerableScript(clicks), confirm=False, hands_off=hands, watch_every=ONLY_BEFORE_A_STEP)
     await overlay.start()
     await overlay.until("paused")
+    await overlay.quiet()
+    assert answers == []  # the click is held, not let through
     await overlay.send("follow_up", task="t1", text="Don't click it")
     assert overlay.of("steer") == [event("steer", state="taken")]
     hands.active = False

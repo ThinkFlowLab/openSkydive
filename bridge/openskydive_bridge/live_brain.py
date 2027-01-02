@@ -390,7 +390,7 @@ KEPT_BACK = ("App {app}, the one in front, was read. What it shows stays on this
 DONE_BEFORE = ("After these same actions the window looked like this before too: repeating them does the same again. They are not run "
                "again before a look.\n")
 _TITLES = re.compile(r"^(.*?· \d+ windows?)\b.*$", re.M)  # a title may have any mark in it, brackets too
-# Actions in one computer_use call at most: the driver stops a call after 15 s and resets its worker, and a touch of
+# Actions in one computer_use call at most: the driver stops a call after 15 or 30 s and resets its worker, and a touch of
 # the mouse or keyboard pauses the task only between calls, so a call stays short (a few seconds).
 FUSE_MOST = 4
 # Element numbers belong to one driver session: a reset of its worker (a pause, a stop, a call cut at its limit)
@@ -467,7 +467,7 @@ _HIDDEN = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:(?:\([* ]\)|\[[x -]\]) )?(?:aler
                      r"progress indicator|radio button|row|row header|ruler|scroll area|scroll ?bar|section|separator|sheet|slider|spinner|"
                      r"split button|split group|static text|switch|tab|tab group|table|text|text area|text field|time field|toggle button|toolbar|tree|"
                      r"tree item|unknown|value indicator|web area|window) \((?=(?:[^()\n]*, )?hidden(?:, |\)))[^()\n]*\)(?=[ ,]|$)")
-_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] )\"(?:[^\"\\]|\\.)*\"(?= \[name: |[,\]]|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
+_USUAL = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?(?<!: )Secondary Actions: (?:<unavailable>|(?<=[:,] | \()\"(?:[^\"\\]|\\.)*\"(?= \[name: |[,\])…]|  | [|>;\[(]|$)|[^|\n;>\[\]\", ]|,(?! [A-Z][A-Za-z ]*(?: \[[^\]\n]*\])?: )| (?![ >\[;|])|"
                     r" \[name: \"(?:[^\"\\]|\\.)*\"\])*")
 _NONE_SELECTED = re.compile(r"(\"(?:[^\"\\]|\\.?)*(?:\"|$)|Value: [^,\"|]*)|,? ?Selected children: 0(?=,|$)")
 _IN_MENU = re.compile(r"^(?:[A-Za-z ]+: )?\d+ (?:menu|menu item|separator)\b(?! button)")
@@ -497,6 +497,8 @@ _NO_TREE = re.compile(r"(?m)^Tree: deferred \([^)\n]*\)\.[^\n]*(?:\n(?:page = |p
 WITHOUT_TREE = ("The window's elements are not listed here: there was too much to list. If a look at this window has not listed them "
                 "either, do not look again for them: work from the picture, with at. Text and keys may be refused in such a window.")
 STILL_ASKED = "{title} (may submit)"
+_LIMITS = re.compile(r" \([\d.]+ s for code that may send input, [\d.]+ s for the rest\)")
+_THINKING = re.compile(r"<ctrl94>.*?(?:<ctrl95>|\Z)", re.S)
 _UNCONFIRMED = re.compile(r"(?m)^OUTCOME: unconfirmed\b.*$")
 
 
@@ -770,7 +772,9 @@ def _leave_out(text: str) -> str:
     boilerplate and the driver's advice to code-writing models left out, and in a whole tree also hidden elements and
     unnamed ones that nothing can be done with. Element numbers are not changed; the agent and its rails get the result
     as it was."""
-    text = _UNCONFIRMED.sub("Sent. The picture below shows the window after it.", _DRIVER_ADVICE.sub("", text))
+    text = _LIMITS.sub("", _DRIVER_ADVICE.sub("", text))
+    text = _UNCONFIRMED.sub("The input may have been sent: look before repeating it." if _ERROR_LINE.search(text)
+                            else "Sent. The picture below shows the window after it.", text)
     text = _NO_TREE.sub(WITHOUT_TREE, text)
     if _NO_SUCH_APP.match(text) and "Tree:" not in text:
         text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
@@ -1931,6 +1935,8 @@ class LiveBrain:
         if seen in outcomes:
             self._banned.add(sequence)
             return True
+        if not any(seen in given for given in self._outcomes.values()):
+            self._banned.clear()
         outcomes.add(seen)
         return False
 
@@ -2528,7 +2534,10 @@ class LiveBrain:
         for _ in range(ROUNDS_MOST):
             acting, finish = await self._sorted(reply.calls)
             acting, twice = await self._ticked_once(acting)
-            if finish and not acting and (why := await self._objection(str(finish[0]["args"].get("answer") or ""))):
+            given = str(finish[0]["args"].get("answer") or reply.text) if finish else ""
+            answer = (_THINKING.sub("", given).strip() or _THINKING.sub("", reply.text).strip()
+                      or re.sub("<ctrl9[45]>", "", given).strip())
+            if finish and not acting and (why := await self._objection(answer)):
                 reply = await self._sent_back(reply, finish[0], why)
                 continue
             if finish and not acting:
@@ -2536,7 +2545,7 @@ class LiveBrain:
                 for c in finish[1:]:
                     await self._wire.output(c["id"], "Not run.")
                 self._pending[finish[0]["id"]] = FINISH
-                return Reply(text=str(finish[0]["args"].get("answer") or reply.text).strip(), usd=reply.usd)
+                return Reply(text=answer, usd=reply.usd)
             if acting and acting[0]["name"] in HANDED_ON:
                 try:
                     return Reply(calls=[(self._watch if acting[0]["name"] == WATCH else self._delete)(acting[0], [*acting[1:], *twice, *finish])], usd=reply.usd)

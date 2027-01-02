@@ -380,6 +380,7 @@ def test_the_whole_run_is_written_down_and_everything_it_opened_is_closed(more, 
     ("linux", "linux-chrome", ["--app=http://x/"], True)])
 def test_the_page_opens_in_a_window_of_its_own_on_each_system(system, program, shows, for_the_tree, monkeypatch):
     monkeypatch.setattr(slow_click.sys, "platform", system)
+    monkeypatch.setattr(slow_click.demo_platform, "WINDOWS", system == "win32")  # read once, when it was imported
     monkeypatch.setattr(slow_click, "_find_chrome", lambda: "chrome")
     monkeypatch.setattr(slow_click.demo_platform, "browser", lambda: ("linux-chrome", "Google Chrome"))
     monkeypatch.setattr(slow_click.subprocess, "Popen", lambda command, **options: command)
