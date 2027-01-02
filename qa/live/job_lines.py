@@ -261,10 +261,11 @@ class Turns:
     def play(self, goal: Goal) -> None:
         self.owes = True
         self._jobs, self._turn = (self._jobs + 1, 1) if goal.new else (self._jobs, self._turn + 1)
-        in_front = False
+        in_front, begun = False, self._clock()
         if self._setup.require_window and goal.windows:
             target = goal.windows[0]
             in_front = self._to_front(target["hwnd"], target["pid"])
+        front = self._clock() - begun
         if self._setup.require_window and not in_front:
             raise RuntimeError("Cannot verify the practice window in the foreground")
         bridge, task = self.ready(), f"j{self._jobs}"
@@ -272,15 +273,15 @@ class Turns:
         known, told = set(self._setup.logs.glob("*.jsonl")), len(told_by_brain(self._setup.brain_log))
         sent = self._clock()
         bridge.send(self._command(goal, task))
-        seen = self._follow(bridge, task, sent, goal.seconds)
+        seen = self._follow(bridge, task, sent, goal.seconds - front)
         about = {"n": self._jobs, "turn": self._turn, "bridge": self._bridges, "run": self._runs, "task": task,
                  "goal": goal.text, "windows": [window.get("title") for window in goal.windows], "to_front": in_front,
-                 "seconds": goal.seconds, "wall_s": round(self._clock() - sent, 2)}
+                 "seconds": goal.seconds, "front_s": round(front, 2), "wall_s": round(self._clock() - sent, 2)}
         if seen.ending is None:
             bridge.kill()
             self._bridge = None
         elif seen.stopping:  # it says "stopped" before its last input is over: ending by itself, it lets go of a held key too
-            bridge.close(sent + goal.seconds - ANSWER_TIME - self._clock())
+            bridge.close(sent + goal.seconds - front - ANSWER_TIME - self._clock())
             self._bridge = None
         end = seen.end()
         self._last = (goal.text, end["say"])
@@ -459,6 +460,7 @@ def click_title_bar(window: int) -> bool:
         for tenth in range(5, 10):
             x, y = edge.left + (edge.right - edge.left) * tenth // 10, edge.top + 16
             place = wintypes.LPARAM((y & 0xFFFF) << 16 | x & 0xFFFF)
+            hit.value = 0
             user32.SendMessageTimeoutW(handle, WM_NCHITTEST, 0, place, 2, 500, ctypes.byref(hit))
             on_top = user32.GetAncestor(wintypes.HWND(user32.WindowFromPoint(wintypes.POINT(x, y))), ROOT)
             if hit.value == HTCAPTION and on_top == window:

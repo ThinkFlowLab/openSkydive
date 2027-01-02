@@ -107,6 +107,30 @@ def test_a_goal_starts_a_task_in_its_own_words_with_its_first_window_in_front(tm
     assert desk.raised == [132456]
 
 
+def test_the_wait_for_the_window_counts_against_the_goals_time(tmp_path):
+    desk = Desk(tmp_path, [[]])
+
+    def slowly(window, pid):
+        desk.now[0] += 20
+        return True
+
+    desk.turns._to_front = slowly
+    begun = desk.now[0]
+    assert desk.play(seconds=150)["end"] != "done"
+    assert desk.now[0] - begun < 150
+    assert desk.lines()[0]["front_s"] == 20
+
+
+def test_a_spot_that_does_not_answer_is_not_taken_for_a_title_bar(screen, monkeypatch):
+    def answers_once(window, message, wide, place, flags, within, hit):
+        if place.value & 0xFFFF == 600:
+            hit._obj.value = 2
+
+    monkeypatch.setattr(screen, "SendMessageTimeoutW", answers_once)
+    monkeypatch.setattr(screen, "WindowFromPoint", lambda point: 5 if point.x == 600 else 7)
+    assert job_lines.click_title_bar(7) is False and screen.clicks == []
+
+
 def test_the_second_part_follows_up_the_same_task(tmp_path):
     desk = Desk(tmp_path, [[DONE], [DONE]])
     desk.play("Cancel my booking.")
