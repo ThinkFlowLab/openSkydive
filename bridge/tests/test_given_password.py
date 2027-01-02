@@ -1168,3 +1168,15 @@ def test_chrome_on_a_mac_is_told_in_the_same_way():
     assert fits(tree.replace("35 close button", "35 button Pay now"), 17, [SITE]) is True
     assert fits(tree.replace("button (collapsed) Help", "button (collapsed) Pay now"), 17, [SITE]) is None
     assert fits(tree.replace("chat.example", "evil.test"), 17, [SITE]) is False
+
+
+async def test_answers_of_two_tries_do_not_make_one():
+    run = told()
+    for window_answers in (False, True):
+        async def judge(question, window_answers=window_answers):
+            if ('{"app"' in question) is not window_answers:
+                await asyncio.sleep(0.003)  # the other has come by now
+                raise OSError("busy")
+            return its_part(question, YES)
+        run.authorize.ask_first.judge = judge
+        assert await run.authorize("Fill in the form", CODE) == THEIRS_TO_TYPE

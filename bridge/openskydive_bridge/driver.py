@@ -40,11 +40,13 @@ class Desktop(Protocol):
         ...
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool | dict[str, str] = ..., ask_first: list[str] | None = ...) -> Mapping[str, Any]:
+                   front_keys: bool | dict[str, str] = ..., ask_first: list[str] | None = ...,
+                   may: Callable[[], bool] = ...) -> Mapping[str, Any]:
         """The computer_use tool's result as MCP sends it: ``content`` blocks and ``isError``.
 
         ``real_keys``: the chord this call may press once on the person's keyboard, which only Instant's own step names.
-        ``front_keys``: the driver may press an app's keys on that keyboard while the app is in front (patch 0069)."""
+        ``front_keys``: the driver may press an app's keys on that keyboard while the app is in front (patch 0069).
+        ``may``: asked again right before the call is sent, which may be long after it was made."""
         ...
 
     async def close(self) -> None: ...

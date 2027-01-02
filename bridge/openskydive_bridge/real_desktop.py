@@ -5,7 +5,7 @@ Nothing here can run without the computer-use library, so it is kept to wiring.
 
 import asyncio
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Mapping
+from typing import Any, AsyncIterator, Callable, Mapping
 
 from . import driver_patches
 from .driver_connection import kept
@@ -52,7 +52,8 @@ class ComputerUseDesktop:
                 self._turn = None
 
     async def call(self, title: str, code: str, *, real_keys: str | None = None,
-                   front_keys: bool | dict[str, str] = False, ask_first: list[str] | None = None) -> Mapping[str, Any]:
+                   front_keys: bool | dict[str, str] = False, ask_first: list[str] | None = None,
+                   may: Callable[[], bool] | None = None) -> Mapping[str, Any]:
         await self._driver_checked()
         connection = self._connected()
         allowed = {} if real_keys is None else {"real_keys": real_keys}  # a driver without patch 0063 takes no such word
@@ -61,6 +62,8 @@ class ComputerUseDesktop:
             arguments[FRONT_KEYS] = front_keys
         if ask_first is not None:
             arguments[ASK_FIRST] = ask_first
+        if may is not None:
+            allowed["may"] = may
         calling = connection.call(GATED_TOOL, arguments, **allowed)
         result = await (self._turn.run(calling) if self._turn is not None else calling)
         return result.model_dump(mode="json", by_alias=True, exclude_none=True)
