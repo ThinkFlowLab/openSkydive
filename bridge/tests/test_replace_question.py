@@ -2,6 +2,7 @@
 
 The windows are as measured on Windows 10 (12-31), in Chinese: nothing here goes by their words."""
 
+import asyncio
 import ntpath
 
 import pytest
@@ -619,3 +620,23 @@ def test_which_file_a_copy_is_about(tmp_path):
     assert of("目标已包含一个名为“x.txt”的文件") == ("x.txt", "b")
     assert of('The destination already has a file named "x.txt"') == ("x.txt", "b")
     assert of("目标包含 2 个同名文件") == of("“x.txt”", *CHOICE) == ("", "")
+
+
+async def test_answers_of_two_tries_do_not_make_one(tmp_path):
+    class Half(Judge):
+        what = True  # which one comes: what is to become of the file, or where it is
+
+        async def __call__(self, question):
+            if "typed or said this" in question and ("What is to become of that one" in question) is not self.what:
+                await asyncio.sleep(0.003)  # the other has come by now
+                raise OSError("busy")
+            return await super().__call__(question)
+    authorize, _ = told(tmp_path, judge := Half())
+    authorize.saw(CUT)
+
+    async def let_go(*_, **__):
+        raise asyncio.CancelledError
+    authorize._answer = let_go
+    for judge.what in (True, False):
+        with pytest.raises(asyncio.CancelledError):  # asked, both times
+            await authorize("点“是”", CLICK)

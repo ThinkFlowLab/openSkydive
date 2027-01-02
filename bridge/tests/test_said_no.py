@@ -192,7 +192,7 @@ async def test_what_a_field_holds_is_not_sent():
 
 async def test_an_item_not_to_delete_is_not_deleted_in_another_way():
     run = desk(files := Disk("a.txt", "b.txt"), "Permanently delete a.txt and look at b.txt", says(), yes=False)
-    assert await run.authorize.delete_item("a.txt", True) == (False, delete_item.DECLINED)
+    assert await run.authorize.delete_item(["a.txt"], True) == (False, delete_item.DECLINED)
     told = []
 
     async def judge(question):
@@ -210,9 +210,9 @@ async def test_an_item_whose_deleting_was_refused_as_a_step_is_not_deleted_by_th
         return AGAIN if "said no" in question else await says()(question)
     run = desk(files := Disk("a.txt"), "Delete a.txt", judge)
     run.authorize.refused.add("Delete a.txt in the terminal")
-    assert await run.authorize.delete_item("a.txt", False) == (False, delete_item.DECLINED) and not files.deleted
+    assert await run.authorize.delete_item(["a.txt"], False) == (False, delete_item.DECLINED) and not files.deleted
     run.authorize.new_app_request("Yes, delete it")
-    assert (await run.authorize.delete_item("a.txt", False))[0]
+    assert (await run.authorize.delete_item(["a.txt"], False))[0]
 
 
 async def test_without_a_no_nothing_more_is_asked_of_the_model():
@@ -255,7 +255,7 @@ async def test_new_words_while_a_deletion_is_judged_are_told_and_not_the_old_no(
         return AGAIN
     run = desk(files := Disk("a.txt"), "Delete a.txt", judge)
     run.authorize.refused.add("Delete a.txt in the terminal")
-    assert await run.authorize.delete_item("a.txt", False) == (False, STEERED_NOTE) and not files.deleted
+    assert await run.authorize.delete_item(["a.txt"], False) == (False, STEERED_NOTE) and not files.deleted
 
 
 async def test_a_step_without_a_title_is_known_by_what_it_pressed():

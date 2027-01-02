@@ -139,8 +139,8 @@ Word's Document Recovery pane alone does not stop a task: the document beside it
 when Word then asks whether to keep the recovered files, in English or Chinese. The agent does not answer that.
 
 A `run_task` that only says to open one app ("open Calculator") opens it without a model call, in Act mode and with
-openSkydive's default agent, when exactly one installed app has that name. On Windows the same goes for your own folders
-and Settings pages ("open the Downloads folder", "open Wi-Fi settings"). It asks first where the agent's step would.
+openSkydive's default agent, when exactly one installed app has that name. On Windows and macOS the same goes for your own
+folders and Settings pages ("open the Downloads folder", "open Wi-Fi settings"). It asks first where the agent's step would.
 
 `task_status` and `stop` work for both. When driving, `act` takes a step title and computer-use Python code,
 such as `computer.app('Mail').read()`. Each step shows in the overlay like your own. Which ones wait for your Allow or

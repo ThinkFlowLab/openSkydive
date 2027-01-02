@@ -111,7 +111,7 @@ keyboard or the mouse, and checks that it is gone.
 - **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
   disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
   stays, until you say something new, such as that the Recycle Bin is fine.
-- **Several items at once** go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
+- **Several items that you do not name**, as in "delete what I selected", go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
   because a drive has no Recycle Bin, as a USB stick or a network drive may not: what it deletes there by key is gone for good.
 - In **Safe mode** it asks Windows first whether the Recycle Bin takes what is selected. Where it does not, or where that cannot be
   told, the question before the key says that it is, or may be, deleted for good. With nothing selected it goes by the drive of the
@@ -126,10 +126,19 @@ keyboard or the mouse, and checks that it is gone.
   a full path in your words, such as `drive D` or `D:\Work\report.docx`, is still compared then: when it is not that of the item or
   its folder, or when you name two folders apart, openSkydive asks once. A link is deleted itself, not what it points to.
 - It never deletes past a file in use, a missing permission or, for good, a file or folder marked read-only: the agent tells you
-  what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
-  deleted for good stays deleted.
+  what is in the way. Inside one folder that is deleted for good, it stops at the first such file. A pause or a stop keeps the
+  files of that folder that are not deleted yet; what is already deleted for good stays deleted.
 
-It takes one item at a time, on Windows only.
+It can delete up to 10 items of one folder in one go, when your words name each of them. A question about several items
+shows every name. All this is on Windows only.
+
+- **Before the first one** openSkydive checks all of them. If one is not certain, has changed, or is one that the
+  configured model recognizes from your words as one to keep, none is deleted. Without its answer, the rule above holds.
+- **After that** it deletes one after the other, and nothing already deleted is put back. When Windows does not let go
+  of one, such as a file in use, that one stays and the others are deleted. When openSkydive cannot check what became of
+  one, or one has changed meanwhile, it begins no other. A pause holds the ones not begun until you resume; a stop or a
+  new instruction leaves them. Unless you stopped the task, the agent is told which are deleted, which are not, which
+  were not begun, and which openSkydive could not check.
 
 **Passwords.** In both modes, openSkydive types a password only into a field that it recognizes as one to sign in with.
 Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a
@@ -523,6 +532,20 @@ On macOS and Linux, say `open Downloads`, `open the Pictures folder` or `打开�
 Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. On macOS, Videos opens Movies.
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
 Guide and Dry run preview the command without opening a folder.
+
+On macOS this also opens the Applications folder and pages of System Settings, as in `open Wi-Fi settings` or
+`打开声音设置`: Wi-Fi, network, VPN, Bluetooth, printers, mouse, display, sound, notifications, battery, storage,
+wallpaper, login items, date and time, language and region, microphone and camera privacy, software update and About.
+A page takes the word `settings` or `设置`, so `打开蓝牙` still goes to the model. A name that an app may have too, such
+as `display settings`, opens a page only as the first task of a conversation, and so do `打开文稿文件夹`, `打开影片文件夹`,
+`open the Movies folder` and the Applications folder.
+
+openSkydive then says that it is opening the folder or page, not that it is open: it does not check that the window is
+in front. For a page it does check that a System Settings window gets the page's title within about three seconds, since
+an update of macOS may move a page. It knows the titles in English and in Chinese. With macOS in another language, a
+page whose title differs from both goes to the model after that time. The model also gets the request when macOS does not
+take it for a folder or a page. While no mouse is connected, macOS hides the Mouse page, and the model gets that request
+at once.
 
 Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
 Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
