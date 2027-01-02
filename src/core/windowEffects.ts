@@ -58,15 +58,15 @@ const handsBack = (prev: OverlayState, next: OverlayState): boolean =>
 export function windowEffects(prev: OverlayState, next: OverlayState): WindowEffect[] {
   if (prev === next) return [];
   const effects: WindowEffect[] = [];
-  const wasRunning = isRunning(prev.phase);
-  const running = isRunning(next.phase);
+  // Esc stays held while an answer is read aloud after the task ends, so Esc Esc can stop the reading.
+  const escapeHeld = (s: OverlayState): boolean => isRunning(s.phase) || s.speaking;
   if (prev.phase === "idle" && next.phase !== "idle") effects.push({ type: "show" });
   if (holdsKeyboard(next) && !holdsKeyboard(prev) && !isTyping(next)) effects.push({ type: "takeFocus" });
   const letGo = holdsKeyboard(prev) && !holdsKeyboard(next) && next.phase !== "idle";
   // A stopped task's notice stays on screen a few seconds, but the keyboard goes back at once, as when the bar hid.
   const stoppedNow = next.phase === "stopped" && prev.phase !== "stopped";
   if (handsBack(prev, next) || letGo || stoppedNow) effects.push({ type: "returnFocus" });
-  if (running !== wasRunning) effects.push({ type: "escape", on: running });
+  if (escapeHeld(next) !== escapeHeld(prev)) effects.push({ type: "escape", on: escapeHeld(next) });
   effects.push(...record(prev, next));
   if (next.phase === "idle" && prev.phase !== "idle") effects.push({ type: "hide" }, { type: "returnFocus" });
   return effects;

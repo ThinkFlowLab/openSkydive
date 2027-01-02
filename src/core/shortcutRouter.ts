@@ -63,7 +63,8 @@ export function routeShortcut(action: string, state: OverlayState): Intent | nul
     case "settings":
       return { type: "openPane", pane: "models" };
     case "stop":
-      return running ? { type: "stop" } : null;
+      // Esc Esc also stops a reading of the answer, which outlives the task that produced it.
+      return running || state.speaking ? { type: "stop" } : null;
     default:
       return null;
   }

@@ -192,6 +192,9 @@ pub struct Settings {
     pub mic_on: bool,
     /// Dictation listens again after each task of the person's.
     pub keep_listening: bool,
+    /// The final answer and each question are spoken with this computer's own voice. Off by default; the overlay
+    /// reads it, and stays silent in Private mode.
+    pub speak_answers: bool,
     /// Safe mode: ask before each step that sends, deletes or pays. Off is Normal mode, the default, which does what the
     /// person said without asking, commands included, except deleting for good and paying what they did not name.
     pub confirm_risky: bool,
@@ -333,6 +336,7 @@ impl Default for Settings {
             mode: OverlayMode::default(),
             mic_on: true,
             keep_listening: false,
+            speak_answers: false,
             confirm_risky: false,
             confirm_all: false,
             pause_on_input: true,
@@ -952,7 +956,7 @@ mod tests {
     #[test]
     fn defaults_have_the_mic_on_and_normal_mode() {
         let settings = Settings::default();
-        assert!(settings.mic_on && !settings.confirm_risky && settings.keep_history);
+        assert!(settings.mic_on && !settings.confirm_risky && settings.keep_history && !settings.speak_answers);
         assert!(!settings.mcp_enabled && !settings.private_mode);
         assert!(!settings.confirm_all);
         assert!(settings.pause_on_input);

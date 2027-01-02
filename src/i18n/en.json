@@ -779,6 +779,10 @@
       "label": "Keep listening",
       "help": "Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar."
     },
+    "speakAnswers": {
+      "label": "Speak answers aloud",
+      "help": "The final answer and each question are read out with this computer's own voice. Nothing is spoken in Private mode, and Esc stops it."
+    },
     "appearance": {
       "mascot": {
         "label": "Show mascot",

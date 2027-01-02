@@ -42,6 +42,8 @@ export type Intent =
   /** The overlay cannot take up another agent's waiting request now. */
   | { type: "declineRemote"; request: string }
   | { type: "stop" }
+  /** One Esc in the panel: silence the reading only, the task goes on. */
+  | { type: "stopReading" }
   | { type: "pause" }
   /** `byKey`: with the shortcut that also pauses. */
   | { type: "resume"; byKey?: true }

@@ -431,7 +431,7 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
   let installMoved: (install: Install) => void = () => {};
   api.onInstall((install) => installMoved(install));
 
-  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "keepListening" | "showShortcutHints" | "checkUpdates";
+  type Switch = "showMascot" | "confirmRisky" | "confirmAll" | "pauseOnInput" | "backgroundInput" | "voiceApprovals" | "keepHistory" | "mcpEnabled" | "micOn" | "keepListening" | "speakAnswers" | "showShortcutHints" | "checkUpdates";
   const toggle = (named: Named, key: Switch) => {
     const input = el("input", { type: "checkbox" });
     follow((now) => (input.checked = now[key]));
@@ -675,8 +675,8 @@ export async function createSettingsView(root: HTMLElement, api: SettingsApi, in
     },
     async voice(into) {
       into.append(voicePane.node);
-      const { dictationTitle, keepListening } = settingsText();
-      into.append(el("h3", {}, [dictationTitle]), dictationToggle(keepListening, "keepListening"));
+      const { dictationTitle, keepListening, speakAnswers } = settingsText();
+      into.append(el("h3", {}, [dictationTitle]), dictationToggle(keepListening, "keepListening"), toggle(speakAnswers, "speakAnswers"));
       follow((now) => voicePane.draw(now));
       voicePane.open();
     },

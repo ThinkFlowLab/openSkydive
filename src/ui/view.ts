@@ -1780,8 +1780,9 @@ class Panel {
     return this.last === null || offered(this.last) === undefined ? { type: "newTask" } : { type: "open", followUp: true };
   }
 
-  /** What lies over the task closes before the bar does. */
+  /** A reading stops before anything closes; then what lies over the task closes before the bar does. */
   private pressEscape(emit: Emit): void {
+    if (this.last?.speaking) return emit({ type: "stopReading" });
     const drawer = this.last === null ? null : this.last.drawer;
     emit(drawer === null ? { type: "close" } : { type: "toggleDrawer", drawer });
   }

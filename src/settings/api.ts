@@ -39,6 +39,8 @@ export interface Settings {
   micOn: boolean;
   /** Dictation listens again after each task of the person's. */
   keepListening: boolean;
+  /** The final answer and each question are spoken with this computer's own voice. Off by default. */
+  speakAnswers: boolean;
   confirmRisky: boolean;
   confirmAll: boolean;
   /** Pause before a click or keystroke when you have just used the mouse or keyboard. */

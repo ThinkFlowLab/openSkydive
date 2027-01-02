@@ -177,6 +177,7 @@ async function startBar(): Promise<void> {
     saveVoiceSound: (on) => saveVoiceSound(localStorage, on),
     unreadSettings: unreadSettingsOn(tauri),
     settingsNow: settingsNowOn(tauri),
+    speakLanguage: () => (language === undefined || language === "auto" ? undefined : language),
   });
   const active = controller;
   if (tauri) {

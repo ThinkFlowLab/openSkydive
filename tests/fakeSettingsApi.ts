@@ -14,7 +14,7 @@ export const DEFAULTS: Settings = {
   taskModel: "configured",
   showMascot: true,
   mode: "act",
-  micOn: true, keepListening: false,
+  micOn: true, keepListening: false, speakAnswers: false,
   confirmRisky: false,
   confirmAll: false,
   pauseOnInput: true,

@@ -104,6 +104,8 @@ Your words appear in the box as you speak. The system's speech recognition may s
 Dictation
 Keep listening
 Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
+Speak answers aloud
+The final answer and each question are read out with this computer's own voice. Nothing is spoken in Private mode, and Esc stops it.
 
 ## voice, windows
 (as before, but)
@@ -1147,6 +1149,8 @@ Your words appear in the box as you speak. They are turned into text on this Mac
 Dictation
 Keep listening
 Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
+Speak answers aloud
+The final answer and each question are read out with this computer's own voice. Nothing is spoken in Private mode, and Esc stops it.
 
 ## voice, busy
 (as before, but)
@@ -1155,81 +1159,81 @@ Dictation listens again after each task, and runs what you say. It stops when yo
 + Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
 
 ## models, setup checked
-(as before, but)
-- Voice
-- Voice is on or a task runs. Stop it in the panel to change this page.
-- Talk through
-- Dictation
-- Gemini
-- GPT Realtime
-- Qwen
-- GPT-Live-1.2
-- Local ASR + Chat
-- Your words appear in the box as you speak. The system's speech recognition may send your audio to its maker, such as Microsoft on Windows.
-- Dictation
-- Keep listening
-- Dictation listens again after each task, and runs what you say. It stops when you turn the microphone off or close the bar.
-+ Models
-+ In use
-+ OpenRouter · qwen/qwen4-35b-a3b
-+ Add a model or change a key
-+ Provider
-+ aria-label: Provider
-+ Anthropic
-+ OpenAI
-+ Google
-+ DeepSeek
-+ Ollama
-+ LM Studio
-+ Custom server
-+ ChatGPT plan
-+ Claude plan (not available yet)
-+ Gemini plan (not available yet)
-+ Claude and Gemini plans can't be used yet. Ideas and news:
-+ openSkydive on GitHub
-+ aria-label: Model
-+ Model
-+ qwen/qwen4-35b-a3b
-+ Suggested
-+ Another model
-+ Model ID
-+ placeholder: Type any model ID
-+ Use the provider's exact ID. The model needs to read images and call tools.
-+ API key
-+ placeholder: Paste your OpenRouter key
-+ OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
-+ Save
-+ Use Demo
-+ Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
-+ Live models (experimental)
-+ How tasks run
-+ Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
-+ aria-label: How tasks run
-+ Cloud model
-+ The model you connected decides each step. More reliable.
-+ Streaming
-+ Experimental
-+ One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
-+ Another realtime model
-+ Qwen Omni (realtime)
-+ Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
-+ Change Qwen setup
-+ aria-label: Qwen setup
-+ Advanced · Environment variables
-+ DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
-+ Click helper on this computer (fast local model)
-+ Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
-+ Fast local model: on (locate and watch_and_click).
-+ Check the whole setup
-+ Check setup
-+ Include connection tests (may incur charges)
-+ Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
-+ Action needed · HTTP 401 — Check the provider and API key.
-+ Action needed · HTTP 404 — Check the model ID, endpoint and model access.
-+ Action needed · 402 — Check your balance and usage limits.
-+ Action needed · timed out — Check the network and endpoint, then retry.
-+ OK · fine
-+ Check · hm
+aria-label: Settings
+openSkydive
+Models
+Voice
+Appearance
+Shortcuts
+Privacy and safety
+Notes for one app
+History
+Updates
+Interface language
+Same as the system
+English
+Models
+In use
+OpenRouter · qwen/qwen4-35b-a3b
+Add a model or change a key
+Provider
+aria-label: Provider
+OpenRouter
+Anthropic
+OpenAI
+Google
+DeepSeek
+Ollama
+LM Studio
+Custom server
+ChatGPT plan
+Claude plan (not available yet)
+Gemini plan (not available yet)
+Claude and Gemini plans can't be used yet. Ideas and news:
+openSkydive on GitHub
+aria-label: Model
+Model
+qwen/qwen4-35b-a3b
+Suggested
+Another model
+Model ID
+placeholder: Type any model ID
+Use the provider's exact ID. The model needs to read images and call tools.
+API key
+placeholder: Paste your OpenRouter key
+OPENROUTER_API_KEY is set. To replace it, paste a new key. A variable set in your shell wins.
+Save
+Use Demo
+Demo plays a scripted task so you can see openSkydive work with no key. No model runs, nothing is sent over the network, and nothing is clicked or typed.
+Live models (experimental)
+How tasks run
+Your tasks are set to run on openrouter/qwen/qwen4-35b-a3b. Your voice is set to dictation.
+aria-label: How tasks run
+Cloud model
+The model you connected decides each step. More reliable.
+Streaming
+Experimental
+One Gemini Live session hears you and acts. It may get steps wrong. Google gets your request, window text and screenshots. Billed to your Gemini key. Actions stop at $3.00 until the agent restarts.
+Another realtime model
+Qwen Omni (realtime)
+Alibaba Cloud Model Studio gets your request, window text and screenshots of the apps it works in. Billed to your DashScope key. Actions stop at $3.00 until the agent restarts.
+Change Qwen setup
+aria-label: Qwen setup
+Advanced · Environment variables
+DASHSCOPE_API_KEY overrides a saved key. DASHSCOPE_REGION and DASHSCOPE_WORKSPACE_ID apply when no workspace is saved.
+Click helper on this computer (fast local model)
+Finds things on the screen for the agent, such as “the blue button”. It mainly speeds up repeated clicking. It is optional and runs on this computer without a server.
+Fast local model: on (locate and watch_and_click).
+Check the whole setup
+Check setup
+Include connection tests (may incur charges)
+Checks saved settings locally by default. Connection tests may send a fixed prompt or open a session. No audio or screenshots.
+Action needed · HTTP 401 — Check the provider and API key.
+Action needed · HTTP 404 — Check the model ID, endpoint and model access.
+Action needed · 402 — Check your balance and usage limits.
+Action needed · timed out — Check the network and endpoint, then retry.
+OK · fine
+Check · hm
 
 ## models, every line of the setup check
 (as before, but)
@@ -1634,6 +1638,8 @@ Voice is not available here
 Dictation
 Keep listening
 Voice is not available here.
+Speak answers aloud
+The final answer and each question are read out with this computer's own voice. Nothing is spoken in Private mode, and Esc stops it.
 
 ## voice, gemini
 (as before, but)

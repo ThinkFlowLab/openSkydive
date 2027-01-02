@@ -324,7 +324,7 @@ off by default and leaves your confirmation settings unchanged.
 | Action | macOS | Windows and Linux | Works |
 | --- | --- | --- | --- |
 | Open the bar / put it back | ⌥Space | Alt+Space (Linux: Ctrl+Shift+Space) | anywhere |
-| Stop | Esc Esc | Esc Esc | anywhere, while a task runs |
+| Stop | Esc Esc | Esc Esc | anywhere, while a task runs or an answer is read aloud |
 | Pause / resume | ⌘P | Ctrl+P | in the panel |
 | Microphone | ⌘D | Ctrl+D | in the panel |
 | Act / Background / Dry run / Guide | ⌘1 / ⌘2 / ⌘3 / ⌘4 | Ctrl+1 / 2 / 3 / 4 | in the panel |
@@ -335,8 +335,8 @@ off by default and leaves your confirmation settings unchanged.
 On Windows, Ctrl+Shift+Space opens the panel too, until you set your own key. Use it if another app has taken Alt+Space.
 
 If another app has the key that opens the bar, the panel and Settings → Shortcuts say so, and name the other key that works,
-if there is one. If another app has Esc, the bar says *Esc Esc is off* while a task runs: use **Stop**. openSkydive asks
-the system for the open key as it starts and when you change it, and for Esc as a task starts.
+if there is one. If another app has Esc, the bar says *Esc Esc is off* while a task runs or an answer is read aloud: use **Stop**. openSkydive asks
+the system for the open key as it starts and when you change it, and for Esc as a task starts or a reading begins.
 
 The bar's buttons are icons. Only **Stop** has its key written beside it, *Esc Esc to stop*, and stays in one place while a task
 runs. Beside the badge of cloud voice there is not always room for the key. Point at a button to see its name, and its key if pressing it does
@@ -396,6 +396,11 @@ The bar has two sizes:
   task ends, open the bar and click the mic to say the follow-up. **Settings → Voice → Keep listening** (off by default) does that
   with dictation after each task of yours, until you turn the mic off; while the bar is closed nothing listens. The box says *Listening…* while dictation
   listens, and a line under it why it does not. Empty the box while it listens to drop what you said. The next sentence then waits in the box for **Run**.
+  **Settings → Voice → Speak answers aloud** (off by default) reads the final answer and each question out with
+  a voice on this computer, for when you are looking at another screen; with no local voice for the language it
+  stays silent rather than use one online. Nothing is spoken in Private mode. While a task runs, **Esc** in the panel stops only the reading and **Esc Esc** stops the task; once the task is
+  done, either stops only the reading and the answer stays on screen. Dictation takes nothing while an answer is
+  read, and nothing is read aloud while Cloud voice is on or opening.
 
 <table>
   <tr>
