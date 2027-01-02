@@ -1623,7 +1623,6 @@
       "hiddenApp": "已隐藏“{app}”。",
       "folderCreated": "已在下载文件夹里新建“{name}”。",
       "folderOpened": "正在打开{folder}。",
-      "placeOpened": "已打开{folder}。",
       "zipSelected": "已在下载文件夹中创建 ZIP 文件。",
       "verifiedFile": "已核实桌面新文件，未检查正文。",
       "verifiedText": "已核实桌面新文件，正文与要求完全一致。",

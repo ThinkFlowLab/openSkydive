@@ -1,15 +1,12 @@
 """Folders and System Settings pages that macOS opens by name, with no model. The names and the rules about them are those
-of ``open_first.PLACES``, and what macOS itself calls the same places. A place is said to be open only once one read of
-the driver has its window in front with its title, and that window did not have the title before. A window that already
-had it may be of another place with the same name: then the place is only said to be opening. Otherwise the task's model
-looks."""
+of ``open_first.PLACES``, and what macOS itself calls the same places. Once macOS takes the request, the place is said to
+be opening, as for any folder command. For a page the driver is asked too whether System Settings then has a window with
+the page's title, since an update of macOS may change a page's address: if that is not seen, the task's model looks."""
 
-import ast
 import asyncio
 import plistlib
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping
-from functools import partial
 from pathlib import Path
 from threading import Event
 from typing import NamedTuple, Protocol
@@ -18,7 +15,6 @@ from . import open_first
 from .agent_port import Authorize, OnEvent
 from .computer_browser import launch
 from .computer_folders import MAC_FOLDERS, folder_opener
-from .foreground import while_wanted
 from .local_agent import CommandPreview, LocalAccess, PermissionAgent, _in_time
 from .messages import Message
 
@@ -68,13 +64,10 @@ PAGES = {
     "settings-about": Page("com.apple.SystemProfiler.AboutExtension", ("About", "关于本机"), "About settings", "“关于本机”设置",
                            ("about settings", "关于本机设置")),
 }
-# A folder's name in the Finder's title, in every language of macOS, is under its English name here.
-_FOLDERS = {**MAC_FOLDERS, "applications": "Applications"}
-FOLDERS = {*_FOLDERS, "home-folder"}
+FOLDERS = {*MAC_FOLDERS, "home-folder", "applications"}
 _CHINESE_FOLDERS = {"applications": "“应用程序”文件夹"}
 _FOLDER_NAMES = {"documents": ("文稿文件夹",), "videos": ("影片文件夹", "movies folder"),
                  "applications": ("应用程序文件夹", "applications folder")}
-LOCALIZATIONS = Path("/System/Library/CoreServices/SystemFolderLocalizations")
 
 
 def _names() -> dict[tuple[str, str], str]:
@@ -103,26 +96,6 @@ def asked(words: str, first: bool) -> str | None:
     return None
 
 
-def _plain(title: str) -> str:
-    return "".join(c for c in title.casefold() if c.isalnum() or c == "&")
-
-
-def titles(key: str) -> frozenset[str]:
-    """What the window of this place is called, as ``_plain`` writes it. Reads files of macOS: call it in a thread."""
-    if key in PAGES:
-        return frozenset(map(_plain, PAGES[key].titles))
-    if key == "home-folder":
-        return frozenset({_plain(Path.home().name)})
-    english = _FOLDERS[key]
-    names = {english}
-    for path in LOCALIZATIONS.glob("*.lproj/SystemFolderLocalizations.strings"):
-        try:
-            names.add(str(plistlib.loads(path.read_bytes()).get(english, english)))
-        except (OSError, ValueError, plistlib.InvalidFileException):
-            continue
-    return frozenset(map(_plain, names))
-
-
 def _has_mouse(devices: list) -> bool:
     """Whether one of the HID devices is a mouse. A trackpad says it is one as well, and also that it is a touch pad."""
     usages = ({(pair.get("DeviceUsagePage"), pair.get("DeviceUsage")) for pair in device.get("DeviceUsagePairs") or ()}
@@ -134,8 +107,6 @@ class Places(Protocol):
     def has_page(self, key: str) -> bool: ...
 
     def open(self, key: str, allowed: Callable[[], bool]) -> bool: ...
-
-    def in_front(self, app: str, wanted: Callable[[], bool]) -> bool: ...
 
 
 class MacPlaces:
@@ -160,60 +131,43 @@ class MacPlaces:
             return allowed() and launch(["/usr/bin/open", "-a", "Finder", "/Applications/"])
         return self._folder(key, allowed)
 
-    def in_front(self, app: str, wanted: Callable[[], bool]) -> bool:
-        target = open_first.process_of(app)
-        return target is not None and open_first.shown_in_front(app, wanted, target)
-
 
 def for_platform(platform: str) -> Places | None:
     return MacPlaces() if platform == "darwin" else None
 
 
-READ_TITLE = "Check that the window is open"
-READ_TIMEOUT_S = 3.0
+READ_TITLE = "Check which page System Settings shows"
 SHOWS_WITHIN_S = 3.0  # the title of a Settings window can be that of the page before for more than a second
-_MARK = "place shown:"
+_MARK = "page shown:"
 
 
-def _named(wanted: frozenset[str]) -> str:
-    """Runs in the driver: whether the window ``w`` has one of these titles. A window without a title has none of them."""
-    return f"''.join(c for c in str(w.title or '').casefold() if c.isalnum() or c == '&') in {sorted(wanted)!r}"
+def _plain(title: str) -> str:
+    return "".join(c for c in title.casefold() if c.isalnum())
 
 
-def titled_code(app: str, wanted: frozenset[str]) -> str:
-    """Runs in the driver: the numbers of the app's windows that have one of these titles. It prints no title."""
-    return f"""windows = computer.list_windows(app_name={app!r}).windows
-print({_MARK!r}, [w.window_ref for w in windows if {_named(wanted)}])"""
+def shown_code(key: str) -> str:
+    """Runs in the driver: whether a window of System Settings has the title of this page. It prints no title."""
+    wanted = sorted({_plain(title) for title in PAGES[key].titles})
+    return f"""windows = computer.list_windows(app_name='System Settings').windows
+print({_MARK!r}, any(''.join(c for c in str(w.title or '').casefold() if c.isalnum()) in {wanted!r} for w in windows))"""
 
 
-def front_code(app: str, wanted: frozenset[str], before: list[int]) -> str:
-    """Runs in the driver: whether the app is in front, and whether its window used last has one of these titles
-    ('new'), had it already before the place was opened ('old'), or has none ('other'). It prints no title."""
-    return f"""windows = computer.list_windows(app_name={app!r}).windows
-w = windows[0] if windows else None
-what = 'other' if w is None or not {_named(wanted)} else 'old' if w.window_ref in {before!r} else 'new'
-print({_MARK!r}, (w is not None and w.app_is_foreground is True, what))"""
-
-
-def _printed(result: Mapping | None) -> object:
+def _shown(result: Mapping | None) -> bool | None:
     """What the code above printed, or None: the driver did not answer, or not with that."""
     if result is None or result.get("isError"):
         return None
     text = "\n".join(str(block.get("text") or "") for block in result.get("content") or () if isinstance(block, Mapping))
-    lines = [line[len(_MARK):].strip() for line in text.splitlines() if line.startswith(_MARK)]
-    try:
-        return ast.literal_eval(lines[-1]) if lines else None
-    except (ValueError, SyntaxError):
-        return None
+    said = [line[len(_MARK):].strip() for line in text.splitlines() if line.startswith(_MARK)]
+    return {"True": True, "False": False}.get(said[-1]) if said else None
 
 
 def brain_note(key: str, opened: bool) -> str:
-    """For the model, after the request, when the place was asked for and not seen. ``opened``: macOS took the request;
+    """For the model, after the request. ``opened``: macOS took the request for a page, and the page was not seen;
     otherwise the command failed or did not return, and what it asked for may still come."""
     name = PAGES[key].english if key in PAGES else open_first.PLACES[key].english if key in open_first.PLACES else "Applications"
-    asked_for = (f"openSkydive has just asked macOS to open {name} for this request, but could not confirm that it shows."
-                 if opened else f"openSkydive may already have asked macOS to open {name} for this request: the command "
-                 "failed or did not return.")
+    asked_for = (f"openSkydive has just asked macOS to open {name} for this request, but did not see that page's title on a "
+                 "System Settings window." if opened else f"openSkydive may already have asked macOS to open {name} for this "
+                 "request: the command failed or did not return.")
     return f"\n({asked_for} Look at the screen before you go on, and do not say it is open unless you see it.)"
 
 
@@ -229,17 +183,15 @@ class PlaceAgent(PermissionAgent):
         self._key, self._places, self._call, self._noted = key, places, call, noted
         label = Message(f"{'place' if key in PAGES else 'folder'}.{key}")
         self._title = Message("step.openFolder", folder=label)
-        self._result = Message("done.placeOpened", folder=label)
         self._opening = Message("done.folderOpened", folder=label)
         self._chinese = chinese
         if chinese:
             words = PAGES[key].chinese if key in PAGES else _CHINESE_FOLDERS.get(key) or open_first.PLACES[key].chinese
             self._title = self._title.worded(f"打开{words}")
-            self._result = self._result.worded(f"已打开{words}。")
             self._opening = self._opening.worded(f"正在打开{words}。")
 
     def aloud(self, answer: str, failure: str) -> str:
-        return answer if self._handed_over else failure or ("" if answer in (self._result, self._opening) else answer)
+        return answer if self._handed_over else failure or ("" if answer == self._opening else answer)
 
     def _active(self) -> bool:
         return self._initial is not None and self._epoch() == self._initial
@@ -265,18 +217,10 @@ class PlaceAgent(PermissionAgent):
     async def _show(self, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
         if not self._active():
             return Message("done.interrupted")
-        app = "System Settings" if self._key in PAGES else "Finder"
-        wanted = await asyncio.to_thread(titles, self._key)
-        before = _printed(await self._call(READ_TITLE, titled_code(app, wanted), READ_TIMEOUT_S, self._active))
-        if not self._active():
-            return Message("done.interrupted")
         on_event("acted", {})
         opened = await self._open()
-        # Without the windows of before, one of the same name could not be told apart.
-        if opened and isinstance(before, list):
-            seen = await self._seen(app, front_code(app, wanted, before))
-            if seen is not None and self._active():
-                return self._result if seen == "new" else self._opening
+        if opened and (self._key not in PAGES or await self._page_shows()):
+            return self._opening
         return await self._to_model(self._noted(brain_note(self._key, opened)), conversation_id, on_event, authorize)
 
     async def _open(self) -> bool:
@@ -289,25 +233,19 @@ class PlaceAgent(PermissionAgent):
         finally:
             expired.set()
 
-    async def _seen(self, app: str, code: str) -> str | None:
-        """'new' or 'old' once one read has the app in front with the place's title, within ``SHOWS_WITHIN_S``; else
-        None. The app is brought forward once at most, and not after it was seen in front: then the person left it."""
+    async def _page_shows(self) -> bool:
+        """Whether a window of System Settings has the page's title within ``SHOWS_WITHIN_S``. No read is sent after that
+        time or once the task goes no further, also one that still waits for its turn with the driver."""
         clock = asyncio.get_running_loop().time
         until = clock() + SHOWS_WITHIN_S
-        was_front = raised = False
-        while self._active() and (left := until - clock()) > 0:
-            read = _printed(await self._call(READ_TITLE, code, min(READ_TIMEOUT_S, left), self._active))
-            if read is None or clock() > until:
-                return None
-            front, what = read
-            if front:
-                if what != "other":
-                    return what
-                was_front = True
-            elif was_front:
-                return None
-            elif what != "other" and not raised:
-                raised = True
-                await while_wanted(partial(self._places.in_front, app), self._active)
+
+        def may() -> bool:
+            return self._active() and clock() < until
+
+        code = shown_code(self._key)
+        while may():
+            shown = _shown(await self._call(READ_TITLE, code, until - clock(), may))
+            if shown is not False:
+                return shown is True
             await asyncio.sleep(0.1)
-        return None
+        return False

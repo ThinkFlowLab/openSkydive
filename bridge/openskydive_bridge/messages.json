@@ -674,7 +674,6 @@
     "hiddenApp": "Hid “{app}”.",
     "folderCreated": "Created “{name}” in Downloads.",
     "folderOpened": "Opening “{folder}”.",
-    "placeOpened": "Opened “{folder}”.",
     "zipSelected": "Created a ZIP in Downloads.",
     "verifiedFile": "Verified the new Desktop file. Its text was not checked.",
     "verifiedText": "Verified the new Desktop file and its exact text.",

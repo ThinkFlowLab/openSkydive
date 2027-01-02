@@ -8368,14 +8368,9 @@ data-chip: Collapse · K1
 - Created “E1” in Downloads.
 + Opening “E1”.
 
-## done.placeOpened
-(as before, but)
-- Opening “E1”.
-+ Opened “E1”.
-
 ## done.zipSelected
 (as before, but)
-- Opened “E1”.
+- Opening “E1”.
 + Created a ZIP in Downloads.
 
 ## done.verifiedFile
@@ -8461,101 +8456,101 @@ data-chip: Collapse · K1
 ## place.settings-wifi
 (as before, but)
 - Opening “Applications”.
-+ Opened “Wi-Fi settings”.
++ Opening “Wi-Fi settings”.
 
 ## place.settings-network
 (as before, but)
-- Opened “Wi-Fi settings”.
-+ Opened “network settings”.
+- Opening “Wi-Fi settings”.
++ Opening “network settings”.
 
 ## place.settings-vpn
 (as before, but)
-- Opened “network settings”.
-+ Opened “VPN settings”.
+- Opening “network settings”.
++ Opening “VPN settings”.
 
 ## place.settings-bluetooth
 (as before, but)
-- Opened “VPN settings”.
-+ Opened “Bluetooth settings”.
+- Opening “VPN settings”.
++ Opening “Bluetooth settings”.
 
 ## place.settings-printers
 (as before, but)
-- Opened “Bluetooth settings”.
-+ Opened “printer settings”.
+- Opening “Bluetooth settings”.
++ Opening “printer settings”.
 
 ## place.settings-mouse
 (as before, but)
-- Opened “printer settings”.
-+ Opened “mouse settings”.
+- Opening “printer settings”.
++ Opening “mouse settings”.
 
 ## place.settings-display
 (as before, but)
-- Opened “mouse settings”.
-+ Opened “display settings”.
+- Opening “mouse settings”.
++ Opening “display settings”.
 
 ## place.settings-sound
 (as before, but)
-- Opened “display settings”.
-+ Opened “sound settings”.
+- Opening “display settings”.
++ Opening “sound settings”.
 
 ## place.settings-notifications
 (as before, but)
-- Opened “sound settings”.
-+ Opened “notification settings”.
+- Opening “sound settings”.
++ Opening “notification settings”.
 
 ## place.settings-power
 (as before, but)
-- Opened “notification settings”.
-+ Opened “battery settings”.
+- Opening “notification settings”.
++ Opening “battery settings”.
 
 ## place.settings-storage
 (as before, but)
-- Opened “battery settings”.
-+ Opened “storage settings”.
+- Opening “battery settings”.
++ Opening “storage settings”.
 
 ## place.settings-background
 (as before, but)
-- Opened “storage settings”.
-+ Opened “wallpaper settings”.
+- Opening “storage settings”.
++ Opening “wallpaper settings”.
 
 ## place.settings-startup-apps
 (as before, but)
-- Opened “wallpaper settings”.
-+ Opened “login items settings”.
+- Opening “wallpaper settings”.
++ Opening “login items settings”.
 
 ## place.settings-date-time
 (as before, but)
-- Opened “login items settings”.
-+ Opened “date and time settings”.
+- Opening “login items settings”.
++ Opening “date and time settings”.
 
 ## place.settings-language
 (as before, but)
-- Opened “date and time settings”.
-+ Opened “language and region settings”.
+- Opening “date and time settings”.
++ Opening “language and region settings”.
 
 ## place.settings-microphone
 (as before, but)
-- Opened “language and region settings”.
-+ Opened “microphone privacy settings”.
+- Opening “language and region settings”.
++ Opening “microphone privacy settings”.
 
 ## place.settings-camera
 (as before, but)
-- Opened “microphone privacy settings”.
-+ Opened “camera privacy settings”.
+- Opening “microphone privacy settings”.
++ Opening “camera privacy settings”.
 
 ## place.settings-update
 (as before, but)
-- Opened “camera privacy settings”.
-+ Opened “software update settings”.
+- Opening “camera privacy settings”.
++ Opening “software update settings”.
 
 ## place.settings-about
 (as before, but)
-- Opened “software update settings”.
-+ Opened “About settings”.
+- Opening “software update settings”.
++ Opening “About settings”.
 
 ## undo.putBack
 (as before, but)
-- Opened “About settings”.
+- Opening “About settings”.
 + Put back the text in E1.
 
 ## undo.already

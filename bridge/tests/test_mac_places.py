@@ -7,17 +7,17 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import local_agent, mac_places
+from openskydive_bridge.arbiter import voice_soft_hold
 from openskydive_bridge.open_first import PLACES
 from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import OneApp
 from tests.test_instant import FakeDesktop
-from tests.test_local_answers import Told
+from tests.test_local_answers import Told, _wait_for
 
 
 @pytest.mark.parametrize("words,key", [
@@ -72,21 +72,20 @@ def window(title: str | None, ref: int = 1, front: bool = True) -> SimpleNamespa
 
 
 class Driver(FakeDesktop):
-    """The driver's list of an app's windows: ``before`` until the place is opened, then each of ``after`` in turn and the
-    last one again. Each is a title (one window, in front) or a list of windows, front first."""
+    """The driver's list of System Settings' windows: none before the page is opened, then each of ``after`` in turn and
+    the last one again. Each is a title (one window, in front) or a list of windows."""
 
-    def __init__(self, *after: object, before: tuple = (), broken: bool = False, delay: float = 0.0) -> None:
+    def __init__(self, *after: object, broken: bool = False, delay: float = 0.0) -> None:
         super().__init__()
-        self.after, self.before, self.broken, self.delay = list(after), list(before), broken, delay
+        self.after, self.broken, self.delay = list(after), broken, delay
         self.places: Places | None = None
 
     async def call(self, title: str, code: str, **_: object) -> Mapping[str, object]:
         self.calls.append((title, code))
         if self.broken:
             return {"content": [{"type": "text", "text": "no driver"}], "isError": True}
-        if not self.places.opened:
-            windows = self.before
-        else:
+        windows: list = []
+        if self.places.opened:
             await asyncio.sleep(self.delay)
             shown = self.after.pop(0) if len(self.after) > 1 else self.after[0]
             windows = shown if isinstance(shown, list) else [window(shown)]
@@ -101,7 +100,6 @@ class Places:
                  during: Callable[[], None] | None = None) -> None:
         self.opens, self.there, self.fails, self.during = opens, there, fails, during
         self.opened: list[str] = []
-        self.raised: list[str] = []
         self.asked_for: list[str] = []
         self.permissions: list[Callable[[], bool]] = []
 
@@ -122,10 +120,6 @@ class Places:
         self.asked_for.append(key)
         return self.there
 
-    def in_front(self, app: str, wanted: Callable[[], bool]) -> bool:
-        self.raised.append(app)
-        return wanted()
-
 
 def told(places: Places, driver: Driver, **settings: object) -> Told:
     app = Told(**settings)  # type: ignore[arg-type]
@@ -143,17 +137,29 @@ def _quick(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("words,key,title,application,said", [
-    ("打开下载文件夹", "downloads", "下载", "Finder", "已打开“下载”文件夹。"),
-    ("open the Applications folder", "applications", "Applications", "Finder", "Opened “Applications”."),
-    ("打开 Wi-Fi 设置", "settings-wifi", "Wi\u2011Fi", "System Settings", "已打开Wi-Fi 设置。"),
-    ("open display settings", "settings-display", "Displays", "System Settings", "Opened “display settings”."),
+@pytest.mark.parametrize("words,key,said", [
+    ("打开下载文件夹", "downloads", "正在打开“下载”文件夹。"),
+    ("open the Applications folder", "applications", "Opening “Applications”."),
+    ("打开影片文件夹", "videos", "正在打开“视频”文件夹。"),
 ])
-async def test_a_place_is_said_to_be_open_once_its_window_shows(words: str, key: str, title: str, application: str, said: str) -> None:
+async def test_a_folder_is_said_to_be_opening_and_no_window_is_read(words: str, key: str, said: str) -> None:
+    places, driver = Places(), Driver("下载")
+    app = await told(places, driver).says(words)
+    assert (app.planner.queries, places.opened, driver.calls, app.said) == ([], [key], [], [said])
+    assert "failed" not in app.kinds and not places.permissions[0]()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words,key,title,said", [
+    ("打开 Wi-Fi 设置", "settings-wifi", "Wi\u2011Fi", "正在打开Wi-Fi 设置。"),
+    ("open display settings", "settings-display", "Displays", "Opening “display settings”."),
+    ("打开打印机设置", "settings-printers", "打印机与扫描仪", "正在打开打印机与扫描仪设置。"),
+])
+async def test_a_page_is_said_to_be_opening_once_its_title_shows(words: str, key: str, title: str, said: str) -> None:
     places, driver = Places(), Driver(title)
     app = await told(places, driver).says(words)
-    assert (app.planner.queries, places.opened, places.raised, app.said) == ([], [key], [], [said])
-    assert len(driver.calls) == 2 and all(f"app_name={application!r}" in code for _, code in driver.calls)
+    assert (app.planner.queries, places.opened, app.said) == ([], [key], [said])
+    assert len(driver.calls) == 1 and "app_name='System Settings'" in driver.calls[0][1]
     assert "failed" not in app.kinds and not places.permissions[0]()
 
 
@@ -161,70 +167,96 @@ async def test_a_place_is_said_to_be_open_once_its_window_shows(words: str, key:
 async def test_a_title_that_comes_late_is_waited_for() -> None:
     places, driver = Places(), Driver("Displays", "Displays", "Sound")
     app = await told(places, driver).says("打开声音设置")
-    assert (app.planner.queries, app.said, len(driver.calls)) == ([], ["已打开声音设置。"], 4)
+    assert (app.planner.queries, app.said, len(driver.calls)) == ([], ["正在打开声音设置。"], 3)
+
+
+# What the second review found: nothing is called open, no window is brought forward, and no read goes late.
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("words,title,said", [
-    ("打开下载文件夹", "下载", "正在打开“下载”文件夹。"),
-    ("打开显示设置", "显示器", "正在打开显示器设置。"),
-])
-async def test_a_window_that_already_had_the_title_is_not_called_opened(words: str, title: str, said: str) -> None:
-    app = await told(Places(), Driver(title, before=(window(title),))).says(words)
-    assert (app.planner.queries, app.said) == ([], [said])
+async def test_a_folder_window_that_was_out_of_sight_before_is_not_called_opened() -> None:
+    app = await told(Places(), Driver([window("下载", 8)])).says("打开下载文件夹")
+    assert (app.planner.queries, app.said) == ([], ["正在打开“下载”文件夹。"])
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("before,after", [
-    ((window("下载", 1),), [window("下载", 2), window("下载", 1)]),  # a new window in front of one of the same name
-    ((window("文稿", 1),), [window("下载", 1)]),  # the window that was there now shows the folder
-])
-async def test_a_new_window_or_a_changed_title_is_called_opened(before: tuple, after: list) -> None:
-    app = await told(Places(), Driver(after, before=before)).says("打开下载文件夹")
-    assert (app.planner.queries, app.said) == ([], ["已打开“下载”文件夹。"])
+async def test_a_window_that_another_may_cover_is_not_called_opened() -> None:
+    app = await told(Places(), Driver("显示器")).says("打开显示设置")
+    assert (app.planner.queries, app.said) == ([], ["正在打开显示器设置。"])
 
 
 @pytest.mark.asyncio
-async def test_a_window_without_a_title_is_not_the_home_folder(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(mac_places.Path, "home", classmethod(lambda cls: cls("/Users/none")))
-    app = await told(Places(), Driver([window(None)])).says("打开个人文件夹")
-    assert app.said == ["Planner handled it."]
+async def test_a_page_counts_when_its_window_is_behind_another_app() -> None:
+    windows = [window(None, 1, front=False), window("Wi-Fi", 2, front=False)]
+    app = await told(Places(), Driver(windows)).says("打开 Wi-Fi 设置")
+    assert (app.planner.queries, app.said) == ([], ["正在打开Wi-Fi 设置。"])
+
+
+def _held_planner(app: Told) -> tuple[asyncio.Event, asyncio.Event]:
+    """The planner says when it has the request, and answers once it is let go."""
+    handed, finish, planned = asyncio.Event(), asyncio.Event(), app.planner.run
+
+    async def planner(*args: object) -> str:
+        handed.set()
+        await finish.wait()
+        return await planned(*args)
+
+    app.planner.run = planner
+    return handed, finish
+
+
+@pytest.mark.asyncio
+async def test_a_read_still_waiting_for_the_driver_at_the_limit_is_not_sent() -> None:
+    places, driver = Places(), Driver("Wi-Fi")
+    app = told(places, driver)
+    handed, finish = _held_planner(app)
+    async with app.session._own_calls:  # another call of the driver holds its turn
+        await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+        await asyncio.wait_for(handed.wait(), 5)
+    await asyncio.wait_for(app.session._own_call, 2)
+    sent = list(driver.calls)
+    finish.set()
+    await _wait_for(app._events, "done", "failed", "incomplete")
+    await app.session.close()
+    assert places.opened == ["settings-wifi"] and sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("halt", [
+    lambda session: session.arrived(Command("pause", {"task": "t"})),
+    lambda session: session.arrived(Command("stop", {"task": "t", "mode": "act"})),
+    lambda session: session._arbiter.signal(voice_soft_hold()),  # the person starts to say something else
+], ids=["pause", "stop", "speaking"])
+async def test_a_read_waiting_for_the_driver_is_not_sent_once_the_task_is_halted(halt: Callable,
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mac_places, "SHOWS_WITHIN_S", 5.0)
+    places, driver = Places(), Driver("Wi-Fi")
+    app = told(places, driver)
+    async with app.session._own_calls:
+        await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+        async with asyncio.timeout(2):
+            while app.session._own_call is None:
+                await asyncio.sleep(0.01)
+        halt(app.session)
+    await asyncio.wait_for(app.session._own_call, 2)
+    await app.session.close()
+    assert places.opened == ["settings-wifi"] and not driver.calls and not app.planner.queries
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("driver", [
-    Driver("打印机与扫描仪"),  # the Mouse page does not open without a mouse, and Settings stays in front
+    Driver("打印机与扫描仪"),  # the Mouse page does not open without a mouse, and Settings stays on its page
     Driver("鼠标", broken=True),
     Driver([]),
+    Driver([window(None)]),
 ])
-async def test_what_cannot_be_confirmed_goes_to_the_planner(driver: Driver) -> None:
+async def test_a_page_that_is_not_seen_goes_to_the_planner(driver: Driver) -> None:
     places = Places()
     app = await told(places, driver).says("打开鼠标设置")
     assert places.opened == ["settings-mouse"] and len(app.planner.queries) == 1
     query = app.planner.queries[0]
-    assert "打开鼠标设置" in query and "could not confirm" in query and "mouse settings" in query
+    assert "打开鼠标设置" in query and "mouse settings" in query and "did not see that page's title" in query
     assert app.said == ["Planner handled it."]
-
-
-@pytest.mark.asyncio
-async def test_a_window_behind_another_app_is_brought_forward_once_and_never_taken_as_shown() -> None:
-    places = Places()
-    app = await told(places, Driver([window("鼠标", front=False)])).says("打开鼠标设置")
-    assert places.raised == ["System Settings"] and app.said == ["Planner handled it."]
-
-
-@pytest.mark.asyncio
-async def test_a_window_that_was_brought_forward_counts_once_it_is_in_front() -> None:
-    places = Places()
-    app = await told(places, Driver([window("声音", front=False)], "声音")).says("打开声音设置")
-    assert (places.raised, app.planner.queries, app.said) == (["System Settings"], [], ["已打开声音设置。"])
-
-
-@pytest.mark.asyncio
-async def test_a_person_who_goes_to_another_app_is_not_pulled_back() -> None:
-    places, driver = Places(), Driver("Displays", [window("声音", front=False)], "声音")
-    app = await told(places, driver).says("打开声音设置")
-    assert places.raised == [] and app.said == ["Planner handled it."]
 
 
 @pytest.mark.asyncio
@@ -234,14 +266,17 @@ async def test_a_driver_that_answers_after_the_limit_confirms_nothing() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("places", [Places(opens=False), Places(fails=OSError()), Places(during=lambda: time.sleep(0.3))],
+@pytest.mark.parametrize("words,named", [("打开 Wi-Fi 设置", "Wi-Fi settings"), ("打开下载文件夹", "Downloads")])
+@pytest.mark.parametrize("places", [{"opens": False}, {"fails": OSError()}, {"during": lambda: time.sleep(0.3)}],
                          ids=["refused", "error", "no answer"])
-async def test_an_open_that_fails_goes_to_the_planner_as_maybe_asked_for(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_an_open_that_fails_goes_to_the_planner_as_maybe_asked_for(
+        places: dict, words: str, named: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(local_agent, "ANSWERS_WITHIN_S", 0.1)
     driver = Driver("Wi-Fi")
-    app = await told(places, driver).says("打开 Wi-Fi 设置")
-    assert "failed" not in app.kinds and len(app.planner.queries) == 1 and len(driver.calls) == 1
-    assert "打开 Wi-Fi 设置" in app.planner.queries[0] and "may already have asked" in app.planner.queries[0]
+    app = await told(Places(**places), driver).says(words)
+    assert "failed" not in app.kinds and len(app.planner.queries) == 1 and not driver.calls
+    query = app.planner.queries[0]
+    assert words in query and f"may already have asked macOS to open {named} " in query
 
 
 @pytest.mark.asyncio
@@ -300,7 +335,7 @@ async def test_after_a_place_went_to_the_planner_the_next_request_is_the_planner
 @pytest.mark.asyncio
 async def test_a_page_of_another_name_than_an_apps_opens_in_a_follow_up() -> None:
     places = Places()
-    app = await told(places, Driver("下载", "Wi-Fi")).says("打开下载文件夹", "打开 Wi-Fi 设置", "打开显示设置")
+    app = await told(places, Driver("Wi-Fi")).says("打开下载文件夹", "打开 Wi-Fi 设置", "打开显示设置")
     assert places.opened == ["downloads", "settings-wifi"] and len(app.planner.queries) == 1
 
 
@@ -320,26 +355,13 @@ def test_a_mac_opens_pages_by_their_address_and_folders_as_before(monkeypatch: p
         assert mac_places.for_platform(platform) is None
 
 
-def test_a_folder_goes_by_its_name_in_each_language_of_the_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for language, name in (("zh_CN", "影片"), ("fr", "Séquences")):
-        (tmp_path / f"{language}.lproj").mkdir()
-        (tmp_path / f"{language}.lproj" / "SystemFolderLocalizations.strings").write_bytes(plistlib.dumps({"Movies": name}))
-    (tmp_path / "broken.lproj").mkdir()
-    (tmp_path / "broken.lproj" / "SystemFolderLocalizations.strings").write_bytes(b"not a plist")
-    monkeypatch.setattr(mac_places, "LOCALIZATIONS", tmp_path)
-    assert mac_places.titles("videos") == {"movies", "影片", "séquences"}
-    monkeypatch.setattr(mac_places, "LOCALIZATIONS", tmp_path / "none")
-    assert mac_places.titles("videos") == {"movies"}
-    assert mac_places.titles("settings-printers") == {"printers&scanners", "打印机与扫描仪"}
-
-
 @pytest.mark.asyncio
 async def test_a_page_this_mac_does_not_have_goes_to_the_planner_at_once() -> None:
     places, driver = Places(there=False), Driver("鼠标")
     app = await told(places, driver).says("打开鼠标设置")
-    assert places.asked_for == ["settings-mouse"] and not places.opened and not places.raised and not driver.calls
+    assert places.asked_for == ["settings-mouse"] and not places.opened and not driver.calls
     assert len(app.planner.queries) == 1 and "打开鼠标设置" in app.planner.queries[0]
-    assert "could not confirm" not in app.planner.queries[0]
+    assert "asked macOS" not in app.planner.queries[0]
 
 
 def _device(*usages: tuple[int, int]) -> dict[str, object]:

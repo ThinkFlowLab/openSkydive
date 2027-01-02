@@ -1008,8 +1008,8 @@ class Session:
         return await self._send_destination(command, Page(key, title, result, chinese), opener)
 
     async def _mac_place(self, command: Command, chinese: bool) -> bool:
-        """macOS: a folder or Settings page by its name. It is said to be open only once the driver has seen its window
-        (``mac_places``). When the model gets the request after all, that turn counts as the model's."""
+        """macOS: a folder or Settings page by its name (``mac_places``). When the model gets the request after all, that
+        turn counts as the model's."""
         if self._mac_places is None or self._driving is None:
             return False
         key = mac_places.asked(command.text, first=self._first_task == command.task)

@@ -526,10 +526,11 @@ A page takes the word `settings` or `设置`, so `打开蓝牙` still goes to th
 as `display settings`, opens a page only as the first task of a conversation, and so do `打开文稿文件夹`, `打开影片文件夹`,
 `open the Movies folder` and the Applications folder.
 
-openSkydive says a folder or page is open only once it sees its window in front with its title. When a window already
-had that title before, it cannot tell whether that one is the place you asked for, and says only that it is opening it.
-If the window is not seen within about three seconds, or macOS does not take the request, the model gets the request.
-While no mouse is connected, macOS hides the Mouse page, and the model gets that request at once.
+openSkydive then says that it is opening the folder or page, not that it is open: it does not check that the window is
+in front. For a page it does check that a System Settings window gets the page's title within about three seconds, since
+an update of macOS may move a page. It knows the titles in English and in Chinese, so with macOS in another language the
+model gets the request after that time. The model also gets it when macOS does not take the request for a folder or a
+page. While no mouse is connected, macOS hides the Mouse page, and the model gets that request at once.
 
 Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
 Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
