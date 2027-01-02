@@ -66,6 +66,7 @@ OVERLOAD = re.compile(r"\b(?:500|502|503|504|529)\b|overloaded|internal server e
 MARGIN = 8.0  # seconds kept for stopping a task: the test ends as a whole when an answer comes too late
 STOP_WAIT = 4.0
 CLOSE_WAIT = 4.0  # the bridge ends itself after 3, and a test may give its assistant 5
+FRONT_TRIES, FRONT_WAIT = 4, 1.5  # seconds between: two clicks on a title bar within half a second would maximize the window
 ANSWER_TIME = 1.5  # kept for ending the process and telling the test
 FAILED, MISSING_KEY, SAME_FAULT = 1, 2, 3
 WM_NCHITTEST, HTCAPTION, ROOT, LEFT_DOWN, LEFT_UP = 0x84, 2, 2, 2, 4  # Windows' own numbers
@@ -481,12 +482,21 @@ def window_to_front(window: int, pid: int) -> bool:
         return owner.value == pid
 
     show = WindowsShow()
-    if not show.bring(window, owned):
-        if not owned():
-            return False
-        if not (click_title_bar(window) and show.bring(window, owned)):
-            return False
-    return owned()
+    for left in reversed(range(FRONT_TRIES)):
+        if show.bring(window, owned) or owned() and click_title_bar(window) and show.bring(window, owned):
+            return owned()
+        if not left or not owned():
+            break
+        time.sleep(FRONT_WAIT)
+    print(f"In front of the practice window: {window_in_front()}", file=sys.stderr)
+    return False
+
+
+def window_in_front() -> str:
+    """The class of the window in front, such as the one of the lock screen or of a menu. Its title can be private."""
+    user32, name = ctypes.windll.user32, ctypes.create_unicode_buffer(256)
+    front = user32.GetForegroundWindow()
+    return name.value if front and user32.GetClassNameW(wintypes.HWND(front), name, 256) else "no window"
 
 
 def numbered(command: Sequence[str], bridge: int) -> list[str]:

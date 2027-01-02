@@ -614,6 +614,10 @@ class Screen:
     def SetForegroundWindow(self, window) -> int:
         return 0
 
+    def GetClassNameW(self, window, name, size: int) -> int:
+        name.value = "LockScreen"
+        return len(name.value)
+
     def new_process(self, target: int, front: int, wanted) -> bool:
         self.asked.append((target, front))
         self.front = target
@@ -626,6 +630,8 @@ def screen(monkeypatch):
     monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=made), raising=False)
     monkeypatch.setattr(job_lines, "WindowsShow", lambda: WindowsShow(made, SimpleNamespace(), list, lambda *args: made.new_process(*args)))
     monkeypatch.setattr(job_lines.sys, "platform", "win32")
+    made.waits = []
+    monkeypatch.setattr(job_lines.time, "sleep", made.waits.append)
     return made
 
 
@@ -671,6 +677,24 @@ def test_a_window_that_stays_behind_or_changes_its_owner_is_not_confirmed(screen
 
     monkeypatch.setattr(screen, "new_process", recycled)
     assert job_lines.window_to_front(7, 42) is False
+
+
+def test_a_refusal_that_passes_is_tried_again_and_one_that_stays_is_given_up(screen, monkeypatch, capsys):
+    answers = [False, False, True]
+
+    def now_and_then(*args):
+        screen.front = 7 if (done := answers.pop(0)) else screen.front
+        return done
+
+    monkeypatch.setattr(screen, "new_process", now_and_then)
+    monkeypatch.setattr(screen, "on_top", 5)
+    assert job_lines.window_to_front(7, 42) is True
+    assert (screen.waits, screen.clicks) == ([job_lines.FRONT_WAIT] * 2, [])
+
+    screen.front, answers[:] = 5, [False] * 9
+    assert job_lines.window_to_front(7, 42) is False
+    assert len(answers) == 9 - job_lines.FRONT_TRIES and job_lines.FRONT_WAIT > 0.5
+    assert "LockScreen" in capsys.readouterr().err
 
 
 def test_only_windows_brings_a_window_forward(screen, monkeypatch):
