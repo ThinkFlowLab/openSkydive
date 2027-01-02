@@ -121,10 +121,6 @@ def test_the_code_s_own_function_or_another_object_s_method_of_that_name_is_let_
     assert check(code) is None
 
 
-def test_code_that_does_not_parse_is_left_to_the_driver():
-    assert check("for (") is None
-
-
 def test_an_own_tool_is_told_first_and_a_loop_last():
     assert "a tool of its own" in check("import os\ncomputer.app('X').watch_and_click(target='x')")
     assert check(BLUE_BOX) == loop_refusal(False)
@@ -611,7 +607,7 @@ def test_an_earlier_calls_import_is_known_to_a_later_call():
     "import io\nfrom PIL import Image\nim = Image.open(io.BytesIO(bytes(obs.screenshot)), formats=('PNG',))\n"
     "buf = io.BytesIO(); im.crop((1, 2, 3, 4)).save(buf, format='PNG')\nprint_image(buf.getvalue())",
     "import io\nwith io.BytesIO() as b:\n    im.save(b, 'PNG')",
-    "import base64, heapq, statistics, struct, dataclasses, typing\nprint(base64.b64encode(b'x'), heapq.nlargest(1, [1]),"
+    "import base64, heapq, statistics, struct, typing\nprint(base64.b64encode(b'x'), heapq.nlargest(1, [1]),"
     " statistics.mean([1]), struct.pack('i', 1), typing.cast(int, 1))",
     "import json\nprint(json.loads('{}'))",
     "import itertools\nprint(list(itertools.starmap(pow, [(2, 3)])))",
@@ -874,3 +870,133 @@ def test_refused_syntax_is_told_once_at_its_own_line():
 ])
 def test_listed_syntax_is_let_through(code):
     assert check(code, known={}) is None
+
+
+@pytest.mark.parametrize("name", ["setattr", "delattr"])
+def test_what_is_told_in_place_of_a_refused_call_is_not_refused_itself(name):
+    note = check(f"{name}(obj, 'name')")
+    assert f"`{name}` is not allowed: an object's attributes cannot be changed here; keep the value in a variable" in note
+    assert "del " not in note
+
+
+IMPORTS = "from io import BytesIO\nfrom PIL import Image\n"
+FUNCTION = "def w(im):\n    im.save(BytesIO(), 'PNG')"
+SAVES = "buf = BytesIO('x')\nim.save(buf, 'PNG')"
+OPENS = "buf = BytesIO('x')\nprint(Image.open(buf, formats=['PNG']).size)"
+
+
+@pytest.mark.parametrize("codes", [
+    ["import io\nbuf = io.BytesIO()\nim.save(buf, 'PNG')", "buf = 5", "buf = io.BytesIO()\nim.save(buf, 'PNG')"],
+    [IMPORTS + "def png(im):\n    buf = BytesIO()\n    im.save(buf, 'PNG')\n    return buf.getvalue()", "print(png(im))"],
+    ["from io import BytesIO\nfrom io import BytesIO\nbuf = BytesIO()\nim.save(buf, 'PNG')"],
+    [IMPORTS, "BytesIO = 5\nprint(BytesIO)", "for BytesIO in [1]:\n    print(BytesIO)"],
+    ["from datetime import date\nfor date in ['1', '2']:\n    print(date)"],
+    ["x = getattr(app, 'title', None)\nd = {}\nd['a'] = 1\nrows = [0]\nrows[0] += 1\nprint(x, d, rows)"],
+    ["from typing import TypedDict, NamedTuple\nP = NamedTuple('P', [('x', int)])\nprint(P(1).x)"],
+    [IMPORTS + "def size(data):\n    return len(BytesIO(data).getvalue())", "BytesIO = 5"],
+    [IMPORTS + "buf = BytesIO()\nim.save(buf, 'PNG')", "BytesIO = 5"],
+    ["def w():\n    from io import BytesIO\n    im.save(BytesIO(), 'PNG')", "BytesIO = 5"],
+    [IMPORTS + "def w():\n    im.save(BytesIO(), 'PNG')", "def g(BytesIO):\n    return BytesIO + 1\nprint(g(1))"],
+    [IMPORTS + "def w():\n    buf = BytesIO()\n    im.save(buf, 'PNG')", "buf, im, w = 1, 2, 3"],
+])
+def test_ordinary_names_beside_an_import_are_let_through(codes):
+    known = {}
+    for code in codes:
+        assert check(code, known=known) is None, code
+
+
+@pytest.mark.parametrize("use", [SAVES, OPENS, FUNCTION], ids=["save", "open", "function"])
+@pytest.mark.parametrize("code", [
+    "def g(BytesIO):\n    return BytesIO",
+    "def g(*BytesIO, **Image):\n    return BytesIO",
+    "def g():\n    BytesIO = 3\n    return BytesIO",
+    "def g():\n    for BytesIO in [1]:\n        print(BytesIO)",
+    "def g():\n    def BytesIO():\n        return 1\n    return BytesIO()",
+    "g = lambda BytesIO: BytesIO + 1",
+    "print([BytesIO for BytesIO in range(3)])",
+    "print({BytesIO for BytesIO in range(3)}, {BytesIO: 1 for BytesIO in range(3)})",
+    "print(sum(BytesIO for BytesIO in range(3)))",
+])
+def test_a_name_of_a_function_s_own_is_let_through(code, use):
+    assert check(f"{IMPORTS}{code}\n{use}", known={}) is None
+    assert check(f"{IMPORTS}{use}\n{code}", known={}) is None
+    known = {}
+    for each in (IMPORTS, code, use, code, use):
+        assert check(each, known=known) is None, each
+
+
+@pytest.mark.parametrize("codes", [
+    ["import re\nimport re\nprint(re.escape('a'))", "import re", "if ok:\n    import re"],
+    ["from PIL import Image", "import PIL.Image as Image\nprint(Image.new('L', (1, 1)).size)", "import PIL.Image\nimport PIL"],
+    ["try:\n    from io import BytesIO\nexcept ImportError:\n    BytesIO = None"],
+    ["import time, re", "import time\nimport json, re", "from time import sleep\nsleep(1)\ntime.sleep(1)"],
+])
+def test_the_same_import_again_is_let_through(codes):
+    known = {}
+    for code in codes:
+        assert check(code, known=known) is None, code
+
+
+@pytest.mark.parametrize("codes", [
+    ["def shot(b):\n    return Image.open(io.BytesIO(b), formats=['PNG'])", "import io\nfrom PIL import Image", "print(shot(b).size)"],
+    ["def f(x):\n    return math.sqrt(x)", "import math", "print(f(4))", "import math"],
+    ["f = lambda t: json.loads(t)", "import json\nprint(f('1'))"],
+])
+def test_an_import_made_after_the_function_that_needs_it_is_let_through(codes):
+    known = {}
+    for code in codes:
+        assert check(code, known=known) is None, code
+
+
+MARKED = ["import re as qq_module", "from random import choice as qq_member", "from io import BytesIO\nfrom PIL import Image",
+          "def f(qq_parameter):\n    # qq_comment\n    return row.qq_field + 'qq_text'",
+          "def g():\n    return [qq_global.open(qq_path) for _ in part]", "def h():\n    im.save(BytesIO(), 'PNG', qq_option=1)",
+          "qq_variable = 1"]
+
+
+@pytest.mark.parametrize("code, said", [
+    ("Image.open(p)", "is given a file that is not in memory"),
+    ("import os", "`import os` is not allowed"), ("import os\nio.BytesIO()", "`io` is not imported"),
+    ("import math\nmath.zz", "`math.zz` is not allowed"), ("f.__globals__", "`__globals__`"),
+])
+def test_a_refusal_says_nothing_of_earlier_code(code, said):
+    known = {}
+    for each in MARKED:
+        assert check(each, known=known) is None, each
+    before = dict(known)
+    note = check(code, known=known)
+    assert said in note and "qq_" not in note and known == before
+
+
+@pytest.mark.parametrize("earlier", [{}, {"re": "re"}], ids=["fresh", "after others"])
+@pytest.mark.parametrize("refused", [
+    IMPORTS + FUNCTION + "\n" + BLUE_BOX,
+    IMPORTS + FUNCTION + "\nfor _ in range(50):\n    app.element(1).click()\n    app.read()",
+    IMPORTS + FUNCTION + "\nimport os",
+    IMPORTS + FUNCTION + "\nlocate('x')",
+], ids=["loop", "repeat", "import", "own tool"])
+def test_a_refused_call_leaves_no_record(refused, earlier):
+    """It ran nothing, so there is nothing to remember."""
+    known = dict(earlier)
+    assert check(refused, known=known) is not None
+    assert known == earlier and list(known) == list(earlier)
+    assert check("BytesIO = 3\nprint(BytesIO)", known=known) is None
+
+
+async def test_a_refused_call_leaves_no_record_for_the_next_task():
+    """A worker that ran nothing is fresh, so the end of its task clears nothing either."""
+    from openskydive_bridge.code_check import KNOWN
+
+    resets = []
+
+    async def reset():
+        resets.append(1)
+        return SimpleNamespace(isError=False)
+
+    worker = Worker(reset)
+    await worker.reset()
+    assert check(IMPORTS + FUNCTION + "\n" + BLUE_BOX, known=KNOWN) == loop_refusal(False)
+    await worker.end_task()
+    await worker.clear()
+    assert worker.fresh and resets == [1] and KNOWN == {}
+    assert check("BytesIO = 3\nprint(BytesIO)", known=KNOWN) is None

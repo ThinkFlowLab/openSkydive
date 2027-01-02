@@ -463,7 +463,6 @@ READS = [
     APP + "spot = app.point((10, 20))\nprint(spot)",
     'print(computer.list_windows(app_name="Mail"))',
     "print([a.display_name for a in computer.list_apps() if a.is_running])",
-    "print(computer.app('Mail').read(view='tree')",  # does not parse
     voice_screen.IDLE_CODE,
     restart.LIST_APPS,
     restart.OPENING_LIST,
@@ -482,6 +481,13 @@ READS = [
 @pytest.mark.parametrize("code", READS)
 def test_a_read_runs_unasked_in_every_mode(code):
     assert check(code) is None
+    assert Gate("dry", EveryApp()).check("Reading the window", code) == Decision.ALLOW
+    assert Gate("guide", EveryApp()).check("Reading the window", code) == Decision.ALLOW
+    assert Gate("act", EveryApp(), confirm_all=True).check("Send: is it enabled?", code) == Decision.ALLOW
+
+
+def test_a_read_that_does_not_parse_is_not_asked_about():
+    code = "print(computer.app('Mail').read(view='tree')"
     assert Gate("dry", EveryApp()).check("Reading the window", code) == Decision.ALLOW
     assert Gate("guide", EveryApp()).check("Reading the window", code) == Decision.ALLOW
     assert Gate("act", EveryApp(), confirm_all=True).check("Send: is it enabled?", code) == Decision.ALLOW

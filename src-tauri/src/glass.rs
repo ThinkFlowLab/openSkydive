@@ -50,12 +50,12 @@ impl Glass {
         let blurred = UISettings::new()?.AdvancedEffectsEnabled()? && allow_backdrop(hwnd);
         if blurred {
             let backdrop = compositor.CreateSpriteVisual()?;
-            backdrop.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+            backdrop.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
             backdrop.SetBrush(&compositor.CreateHostBackdropBrush()?)?;
             root.Children()?.InsertAtBottom(&backdrop)?;
         }
         let tint = compositor.CreateSpriteVisual()?;
-        tint.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        tint.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         tint.SetBrush(&compositor.CreateColorBrushWithColor(if blurred { TINT } else { SOLID })?)?;
         root.Children()?.InsertAtTop(&tint)?;
         target.SetRoot(&root)?;
@@ -64,11 +64,11 @@ impl Glass {
 
     /// Fits the glass to the window, in physical pixels.
     fn fit(&self, size: Size, scale: f64) -> Result<()> {
-        let size = Vector2 { X: size.Width, Y: size.Height };
+        let size = Vector2 { x: size.Width, y: size.Height };
         let radius = (BAR_RADIUS * scale) as f32;
         self.root.SetSize(size)?;
         self.clip.SetSize(size)?;
-        self.clip.SetCornerRadius(Vector2 { X: radius, Y: radius })
+        self.clip.SetCornerRadius(Vector2 { x: radius, y: radius })
     }
 }
 
@@ -126,4 +126,26 @@ pub fn round_corners(window: &WebviewWindow) {
             fit();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlay_window::tests::{handle, unseen, window};
+
+    #[test]
+    fn the_glass_covers_the_window_and_follows_its_size_and_scale() {
+        unseen("glass", |app| {
+            let bar = window(app, "bar", true);
+            let glass = Glass::new(HWND(handle(&bar) as _)).expect("the glass");
+            assert_eq!(glass._target.Root().expect("what the window shows"), glass.root.cast().unwrap());
+            for (width, height, scale) in [(400.0, 60.0, 1.0), (900.0, 240.0, 1.5)] {
+                glass.fit(Size { Width: width, Height: height }, scale).expect("fitted");
+                let size = Vector2 { x: width, y: height };
+                let radius = (BAR_RADIUS * scale) as f32;
+                assert_eq!((glass.root.Size().unwrap(), glass.clip.Size().unwrap()), (size, size));
+                assert_eq!(glass.clip.CornerRadius().unwrap(), Vector2 { x: radius, y: radius });
+            }
+        });
+    }
 }

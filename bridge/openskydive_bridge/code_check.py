@@ -20,11 +20,14 @@ is parsed once, and three checks read that one tree:
   pattern's attributes, a metaclass, ``str.format`` fields), so syntax is allowed only when it is listed.
 - ``code_loop``'s loop check: code that clicks in a loop that reads the screen.
 
-Code that does not parse is left to the driver, which answers it itself.
+Code that does not parse is not run: nothing here can read it.
 """
 
 import ast
+import itertools
 import string
+import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .code_loop import loop_refusal, repeat_refusal, tree_clicks_repeatedly, tree_watches_and_clicks
@@ -38,7 +41,8 @@ OWN_TOOLS = ("watch_and_click", "locate", "run_plan", "delete_item")
 # module (PIL's Image) has its own entry. The list started from every import in the qa runs 12-16..12-18 (1163
 # codes: time.sleep 55, re.findall/search 5, PIL.Image.open 3, io.BytesIO 6) and adds modules of the same kind
 # that start no thread or program, send no input and reach no file. functools and string stay out (string's
-# Formatter reaches any attribute; decided 12-18); numpy and pathlib are left out too (see the pull request).
+# Formatter reaches any attribute; decided 12-18); numpy and pathlib are left out too (see the pull request), and
+# dataclasses, which is of no use without ``class``.
 # test_code_check.py walks every member listed here for a module, the builtins, or a way to run text or write
 # a file, so a module added or a Python or Pillow upgrade that opens one fails there.
 MEMBERS: dict[str, frozenset[str]] = {name: frozenset(members.split()) for name, members in {
@@ -86,13 +90,15 @@ MEMBERS: dict[str, frozenset[str]] = {name: frozenset(members.split()) for name,
     # typing.get_type_hints is left out: it evaluates annotations written as text.
     "typing": "Any Optional Union List Dict Tuple Set FrozenSet Callable Iterable Iterator Sequence Mapping "
               "NamedTuple TypedDict Literal Generator Type TypeVar cast",
-    "dataclasses": "dataclass field asdict astuple fields replace is_dataclass FrozenInstanceError",
 }.items()}
 ALLOWED_MODULES = tuple(name for name in MEMBERS if "." not in name)
 # Members that take a file: given an in-memory one only (io.BytesIO), as the code reads and writes no file.
 _TAKES_FILE = frozenset({"PIL.Image.open"})
+_IN_MEMORY = frozenset({"io.BytesIO", "io.StringIO"})
 # Names bound to a module or a member by the imports of earlier calls, which later calls use without importing
-# again (the worker keeps its names between calls): filled by ``check`` for the callers that pass it.
+# again (the worker keeps its names between calls): filled by ``check`` for the callers that pass it. A name that an
+# earlier call bound to anything else, or that a function it made counts on, has a key of its own too
+# (``_rebound_key``, ``_kept_key``), and so has code whose functions read names that no import had bound (``_later_key``).
 KNOWN: dict[str, str] = {}
 
 # Built-in names that run text as code, reach any attribute or name by a string, open files, or wait on a console.
@@ -101,8 +107,8 @@ _NAMES = {
     "eval": "write the code out directly instead of running it from text",
     "compile": "write the code out directly instead of running it from text",
     "getattr": "write the attribute out, as obj.name, or give its name as a plain string: getattr(obj, \"name\", default)",
-    "setattr": "assign it written out, as obj.name = value",
-    "delattr": "write it out, as del obj.name",
+    "setattr": "an object's attributes cannot be changed here; keep the value in a variable of your own",
+    "delattr": "an object's attributes cannot be changed here; keep the value in a variable of your own",
     "globals": "use the variable by its name",
     "locals": "use the variable by its name",
     "vars": "use the variable by its name",
@@ -150,7 +156,7 @@ _REACH = frozenset({
     "Thread", "Timer", "start_new_thread", "ThreadPoolExecutor", "ProcessPoolExecutor", "Process", "Popen",
     "system", "popen", "fork", "forkpty", "spawnv", "spawnl", "posix_spawn", "execv", "execl", "startfile",
     "run_in_executor", "to_thread", "subprocess_exec", "subprocess_shell", "create_subprocess_exec",
-    "create_subprocess_shell", "call_soon_threadsafe", "show",
+    "create_subprocess_shell", "call_soon_threadsafe", "show", "load_djpeg",
     # native code
     "CDLL", "cdll", "windll", "WinDLL", "LoadLibrary", "dlopen", "pythonapi",
     # frames and code objects
@@ -160,10 +166,10 @@ _REACH = frozenset({
     "save_ppm",
 })
 # Dunder attributes that are only an object's own operations or plain text: everything else that starts with __
-# reaches the object's class, its function's globals or the interpreter.
+# reaches the object's class, its function's globals or the interpreter. Not __init__, which code here need not call.
 SAFE_DUNDERS = frozenset(
     f"__{name}__" for name in (
-        "init len iter next contains getitem setitem delitem eq ne lt le gt ge hash bool str repr format add sub "
+        "len iter next contains getitem setitem delitem eq ne lt le gt ge hash bool str repr format add sub "
         "mul truediv floordiv mod pow neg pos abs and or xor lshift rshift invert radd rsub rmul rtruediv "
         "rfloordiv rmod rpow iadd isub imul itruediv enter exit call name qualname doc round floor ceil index "
         "int float complex bytes reversed missing post_init"
@@ -184,7 +190,8 @@ _DUNDER_FIX = "call the operation itself (len(x), str(x), x == y); this attribut
 _MODULE_VALUE_FIX = ("use the module's members where they are needed (as {name}.{example}(...)); a module cannot be "
                      "kept in a variable, passed on or returned")
 _FILE_FIX = ("computer_use code reads and writes no file: give it an in-memory one, as buf = io.BytesIO(), with "
-             "import io, before {what}(buf, ...) in the same code")
+             "import io, before {what}(buf, ...) in the same code, which gives the name io no other value")
+_ASSIGNED_FIX = "an object's attributes cannot be changed here; keep the value in a variable of your own"
 
 _OFTEN_FORGOTTEN = {"io": ("io", "import io"), "BytesIO": ("io.BytesIO", "from io import BytesIO"),
                     "Image": ("PIL.Image", "from PIL import Image")}
@@ -206,10 +213,36 @@ def _members_fix(module: str) -> str:
     return f"from {module} computer_use code can use only {shown}"
 
 
-def _imports(tree: ast.AST, found: list[_Finding]) -> dict[str, str]:
-    """The names the code's imports bind, each to the dotted name it stands for (a module, or a member of one);
-    imports outside ``MEMBERS`` are noted."""
-    bound: dict[str, str] = {}
+def _rebound_key(name: str) -> str:
+    """The key in ``KNOWN`` that says an earlier call bound ``name`` to something its imports do not say; no name is
+    written so."""
+    return f"{name}="
+
+
+def _kept_key(name: str) -> str:
+    """The key in ``KNOWN`` that says a function of an earlier call was let through for what ``name`` is outside the
+    function (it makes the in-memory file it opens or saves with, or is ``print``); its value is what the name stands
+    for."""
+    return f"{name}()"
+
+
+def _later_key(code: str) -> str:
+    """The key in ``KNOWN`` of an earlier call's code whose functions read names outside them that no import had bound
+    then; its value is those names. A later import of one is judged with the functions, which read it when they run."""
+    return f"?{code}"
+
+
+def _stands_for(alias: ast.alias, statement: ast.AST) -> str:
+    """The dotted name that the name bound by ``alias`` of an import statement stands for."""
+    if isinstance(statement, ast.ImportFrom):
+        return f"{statement.module}.{alias.name}"
+    return alias.name if alias.asname else alias.name.split(".")[0]
+
+
+def _imports(tree: ast.AST, found: list[_Finding]) -> list[tuple[ast.alias, str]]:
+    """What the code's imports bind, in the order written, each with the dotted name it stands for (a module, or a member
+    of one); imports outside ``MEMBERS`` are noted."""
+    bound: list[tuple[ast.alias, str]] = []
     allowed = ", ".join(ALLOWED_MODULES)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -218,11 +251,8 @@ def _imports(tree: ast.AST, found: list[_Finding]) -> dict[str, str]:
                     found.append(_Finding(node.lineno, f"`import {alias.name}` is not allowed",
                                           f"computer_use code can import only {allowed} (and PIL's Image, "
                                           f"ImageDraw, ImageOps and the like); remove it"))
-                elif alias.asname:
-                    bound[alias.asname] = alias.name
                 else:
-                    top = alias.name.split(".")[0]
-                    bound[top] = top
+                    bound.append((alias, _stands_for(alias, node)))
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
             if node.level or module not in MEMBERS:
@@ -234,19 +264,63 @@ def _imports(tree: ast.AST, found: list[_Finding]) -> dict[str, str]:
                     found.append(_Finding(node.lineno, f"`from {module} import {alias.name}` is not allowed",
                                           _members_fix(module)))
                 else:
-                    bound[alias.asname or alias.name] = f"{module}.{alias.name}"
-    return bound
+                    bound.append((alias, _stands_for(alias, node)))
+    return sorted(bound, key=lambda each: (each[0].lineno, each[0].col_offset))
 
 
 class _Reader:
     """What the names in one code stand for: modules and their members (``of``) and in-memory files
-    (``in_memory``)."""
+    (``in_memory``). ``earlier``: what ``KNOWN`` says; ``imported``: this code's imports (``_imports``).
 
-    def __init__(self, tree: ast.AST, names: dict[str, str], parents: dict[int, ast.AST]):
-        self.names = names
+    A name stands for one import: a second one that gives it another meaning is refused (``clashes``).
+    ``latest``: read it as the last import makes it, and not the first."""
+
+    def __init__(self, tree: ast.AST, earlier: dict[str, str], imported: list[tuple[ast.alias, str]], latest: bool = False):
         self.paths: dict[int, str] = {}
-        self.parents = parents
+        self.parents: dict[int, ast.AST] = {}
+        self.functions: list[ast.AST] = []  # what runs later: functions, lambdas and generators
+        self.read: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, _SCOPES):
+                self.functions.append(node)
+            elif isinstance(node, ast.Name):
+                self.read.add(node.id)
+            for child in ast.iter_child_nodes(node):
+                self.parents[id(child)] = node
         self.bindings = _bindings(tree)
+        self.kept: dict[str, str] = {}  # what ``_kept_key`` says of the functions in this code
+        self.names = dict(earlier)  # with what this code imports outside its functions, for later calls too
+        self.local: dict[str, dict[int, str]] = {}  # what a function's own imports bind, by the function
+        self.new: dict[str, ast.alias] = {}  # the imports of names that no earlier call imported
+        self.clashes: list[_Finding] = []
+        for alias, path in imported:
+            name = alias.asname or alias.name.split(".")[0]
+            scope = self._bound_in(alias)
+            if scope is None and name not in self.names:
+                self.new[name] = alias
+            key, bound = (name, self.names) if scope is None else (id(scope), self.local.setdefault(name, {}))
+            if bound.setdefault(key, path) != path:
+                # What an earlier call imported is not said: it may have been another task's.
+                other = "of an earlier call" if scope is None and name in earlier else "elsewhere in this code"
+                self.clashes.append(_Finding(
+                    alias.lineno, f"`{name}` is given another value",
+                    f"an import {other} gives this name another meaning; {self.renamed(alias)}"))
+                if latest:
+                    bound[key] = path
+
+    def renamed(self, alias: ast.alias) -> str:
+        """The advice to import ``alias`` under a name that is free, with the import written out. That is not in backticks:
+        ``error_kind.py`` takes an import in them for one of what may not be imported."""
+        statement = self.parents[id(alias)]
+        before = alias.asname or alias.name
+        name = before.split(".")[-1]
+        later = {each for key, names in self.names.items() if key.startswith(_later_key("")) for each in names.split()}
+        taken = later | self.names.keys() | self.bindings.keys() | self.read
+        new = next(new for number in itertools.count(2)
+                   if (new := f"{name}_{number}") not in taken and _rebound_key(new) not in taken)
+        source = f"from {statement.module} " if isinstance(statement, ast.ImportFrom) else ""
+        return (f'use another name here: write "{source}import {alias.name} as {new}", and `{new}` in place of `{before}` '
+                "wherever this code means that import")
 
     def of(self, node: ast.AST) -> str | None:
         """The dotted name of the module or member ``node`` stands for (``re``, ``PIL.Image``,
@@ -256,7 +330,7 @@ class _Reader:
             return self.paths[key]
         path = None
         if isinstance(node, ast.Name):
-            path = self.names.get(node.id)
+            path = self._imported_as(node)
         elif isinstance(node, ast.Attribute):
             base = self.of(node.value)
             if base in MEMBERS and node.attr in MEMBERS[base]:
@@ -264,8 +338,92 @@ class _Reader:
         self.paths[key] = path
         return path
 
+    def _imported_as(self, name: ast.Name) -> str | None:
+        local = self.local.get(name.id)
+        if local is None:
+            return self.names.get(name.id)
+        scope, _ = self._bindings_read(name)
+        if id(scope) in local:
+            return local[id(scope)]
+        return self.names.get(name.id) or next(iter(local.values()))  # not that import's name, but held to it all the same
+
     def _made_in_memory(self, value: ast.AST) -> bool:
-        return isinstance(value, ast.Call) and self.of(value.func) in ("io.BytesIO", "io.StringIO")
+        if not isinstance(value, ast.Call) or self.of(value.func) not in _IN_MEMORY:
+            return False
+        return self._as_imported(value.func.value if isinstance(value.func, ast.Attribute) else value.func)
+
+    def _binds_to(self, binding: ast.AST, path: str | None) -> bool:
+        return isinstance(binding, ast.alias) and _stands_for(binding, self.parents[id(binding)]) == path
+
+    def _bound_in(self, binding: ast.AST) -> ast.AST | None:
+        """The function or comprehension whose own name ``binding`` binds, or None for one outside them all, which
+        stays for later calls. Syntax that binds a name of another scope (``global``, ``nonlocal``, ``:=``) is
+        refused whatever it binds (``_SYNTAX``)."""
+        if isinstance(binding, ast.arg):
+            at = self.parents[id(binding)]
+            return self.parents[id(at)]
+        return next(_read_in(binding, self.parents))
+
+    def _bindings_read(self, name: ast.Name) -> tuple[ast.AST | None, list[ast.AST]]:
+        """The scope whose ``name`` is read at this place, as Python finds it, and what binds it there in this code."""
+        bound = [(self._bound_in(binding), binding) for binding in self.bindings.get(name.id, [])]
+        for scope in _read_in(name, self.parents):
+            here = [binding for at, binding in bound if at is scope]
+            if here:
+                return scope, here
+        return None, []
+
+    def rebound(self, name: str) -> bool:
+        """Whether this code gives ``name``, as later calls read it, anything but what ``names`` says its import
+        stands for."""
+        return any(not self._binds_to(binding, self.names.get(name)) and self._bound_in(binding) is None
+                   for binding in self.bindings.get(name, []))
+
+    def taken_from_functions(self, earlier: dict[str, str]) -> list[_Finding]:
+        """Where this code gives another value to a name that a function of an earlier call counts on (``_kept_key``)."""
+        return [_Finding(binding.lineno, f"`{name}` is given another value",
+                         f"a function of an earlier call uses `{name}` as it was; use another name here")
+                for name, bindings in self.bindings.items() if _kept_key(name) in earlier
+                for binding in bindings if not self._binds_to(binding, earlier[_kept_key(name)])
+                and self._bound_in(binding) is None]
+
+    def _reads_later(self, name: ast.Name) -> bool:
+        """Whether ``name`` is in a function: read again, as it is by then, whenever the function runs."""
+        return any(isinstance(at, _SCOPES) for at in _read_in(name, self.parents))
+
+    def outermost(self) -> list[ast.AST]:
+        return [function for function in self.functions if _scope(function, self.parents) is None]
+
+    def unknown_in_functions(self) -> set[str]:
+        """The names outside them that this code's functions read and no import has bound so far."""
+        found: set[str] = set()
+        for function in self.outermost():
+            for node in ast.walk(function):
+                if (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id not in self.names
+                        and node.id not in found and self._bindings_read(node)[0] is None and self._reads_later(node)):
+                    found.add(node.id)
+        return found
+
+    def is_print(self, func: ast.AST) -> bool:
+        """Whether ``func`` is certainly the worker's own ``print``, which only writes what it is given as text."""
+        if not isinstance(func, ast.Name) or func.id != "print" or "print" in self.bindings or "print" in self.names \
+                or _rebound_key("print") in self.names:
+            return False
+        if self._reads_later(func):
+            self.kept[_kept_key("print")] = "print"
+        return True
+
+    def _as_imported(self, name: ast.Name) -> bool:
+        """Whether ``name`` is certainly what its import made it: nothing in this code binds the name read here to
+        anything else, and if an earlier call did, an import in this code has run before ``name``."""
+        path = self.of(name)
+        scope, bindings = self._bindings_read(name)
+        if any(not self._binds_to(binding, path) for binding in bindings):
+            return False
+        if scope is None and self._reads_later(name):
+            self.kept[_kept_key(name.id)] = path
+        return _rebound_key(name.id) not in self.names or any(
+            _runs_before(self.parents[id(binding)], name, self.parents) for binding in bindings)
 
     def in_memory(self, node: ast.AST | None) -> bool:
         """``io.BytesIO()`` itself, or a name that is certainly one where ``node`` reads it: every binding of the
@@ -312,6 +470,26 @@ def _scope(node: ast.AST, parents: dict[int, ast.AST]) -> ast.AST | None:
     while at is not None and not isinstance(at, _SCOPES):
         at = parents.get(id(at))
     return at
+
+
+def _read_in(node: ast.AST, parents: dict[int, ast.AST]) -> Iterator[ast.AST | None]:
+    """The scopes that a name at ``node`` is looked up in, from the innermost out, then None for the names outside them
+    all. Unlike in ``_scope``, a list, set or dict comprehension is one, as its targets are its own. Outside a scope,
+    though written in it: a function's defaults and annotations, and what a comprehension's first ``for`` goes over."""
+    below, child, at = None, node, parents.get(id(node))
+    while at is not None:
+        if isinstance(at, ast.FunctionDef):
+            inside = any(child is statement for statement in at.body)
+        elif isinstance(at, ast.Lambda):
+            inside = child is at.body
+        elif isinstance(at, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            inside = not (child is at.generators[0] and below is at.generators[0].iter)
+        else:
+            inside = False
+        if inside:
+            yield at
+        below, child, at = child, at, parents.get(id(at))
+    yield None
 
 
 def _runs_before(statement: ast.stmt, node: ast.AST, parents: dict[int, ast.AST]) -> bool:
@@ -401,7 +579,7 @@ def _plain_template(template: str) -> bool:
     return True
 
 
-def _format_finding(node: ast.Attribute, parent: ast.AST | None) -> _Finding | None:
+def _format_finding(node: ast.Attribute, parent: ast.AST | None, reader: _Reader) -> _Finding | None:
     """``.format``/``.format_map``: called on a template written in the call whose fields are plain, or only read
     (compared, printed, put in an f-string: an image's ``im.format``); else a finding."""
     called = isinstance(parent, ast.Call) and parent.func is node
@@ -411,7 +589,7 @@ def _format_finding(node: ast.Attribute, parent: ast.AST | None) -> _Finding | N
                 and _plain_template(template.value)):
             return None
     elif isinstance(parent, (ast.Compare, ast.FormattedValue)) or (
-            isinstance(parent, ast.Call) and isinstance(parent.func, ast.Name) and parent.func.id == "print"):
+            isinstance(parent, ast.Call) and reader.is_print(parent.func)):
         return None
     return _Finding(node.lineno, f"`{ast.unparse(node)}` is not allowed here", _FORMAT_FIX)
 
@@ -460,21 +638,78 @@ def _forgotten(tree: ast.AST, names: dict[str, str]) -> dict[str, int]:
     return lines
 
 
-def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | None:
-    """The note for code that uses what computer_use code may not use here (see the module), else None. ``known``:
-    names earlier calls' imports bound (``KNOWN``); this code's own imports are added to it when nothing is found."""
+def _later_findings(reader: _Reader, learned: dict[str, str]) -> list[_Finding]:
+    """Where this code is the first to import a name that functions of earlier calls read, when they use it as the import
+    does not allow. What those functions count on is added to ``learned`` (``KNOWN`` after this code). Nothing of their
+    code is said: it may have been another task's."""
+    found: list[_Finding] = []
+    for key, names in list(learned.items()):
+        here = [name for name in reader.new if name in names.split()] if key.startswith(_later_key("")) else []
+        if not here:
+            continue
+        tree = ast.parse(key.removeprefix(_later_key("")))
+
+        def refused(past: _Reader) -> bool:
+            return any(_uses(function, past) for function in past.outermost())
+
+        past = _Reader(tree, learned, _imports(tree, []))
+        if refused(past):
+            # The one name without which they would be let through, if there is one.
+            blamed = [name for name in here if not refused(_Reader(
+                tree, {each: path for each, path in learned.items() if each != name}, _imports(tree, [])))]
+            found.append(_later_finding(reader, blamed if len(blamed) == 1 else here))
+        learned.update(past.kept)
+    return found
+
+
+def _later_finding(reader: _Reader, names: list[str]) -> _Finding:
+    line = min(reader.new[name].lineno for name in names)
+    if len(names) == 1:
+        return _Finding(line, f"`{names[0]}` is given another value",
+                        "a function of an earlier call reads this name, and with this import it would do what is not allowed "
+                        f"here; {reader.renamed(reader.new[names[0]])}")
+    said = ", ".join(f"`{name}` (line {reader.new[name].lineno})" for name in names)
+    return _Finding(line, f"{said} are imported together",
+                    "a function of an earlier call reads these names, and with these imports it would do what is not allowed "
+                    "here; which name is the cause cannot be told, so import each under another name with `as`, and write "
+                    "that name in its place in this code")
+
+
+def outside_note(tree: ast.AST, code: str, known: dict[str, str] | None) -> str | None:
+    """The note for code (``tree``, of text ``code``) that uses what computer_use code may not use here (see the module),
+    else None. ``known``: names earlier calls' imports bound (``KNOWN``); what this code binds is added to it when nothing
+    is found."""
     not_allowed: list[_Finding] = []
     imported = _imports(tree, not_allowed)
-    names = {**(known or {}), **imported}
-    found = not_allowed + _uses(tree, names)
+    earlier = known or {}
+    reader = _Reader(tree, earlier, imported)
+
+    def uses(forgotten: dict[str, str]) -> list[_Finding]:
+        found = _uses(tree, _Reader(tree, {**earlier, **forgotten}, imported) if forgotten else reader)
+        if not reader.clashes:
+            return found
+        # A name with two meanings is told once, and not also what either of them alone would make wrong.
+        latest = _uses(tree, _Reader(tree, {**earlier, **forgotten}, imported, latest=True))
+        return [finding for finding in found if finding in latest]
+
+    found = uses({})
+    learned = {**reader.names, **{_rebound_key(name): "" for name in reader.bindings if reader.rebound(name)}, **reader.kept}
+    names_told: dict[tuple[int, str], _Finding] = {}  # one reason for each name and line
+    for finding in [*reader.clashes, *(_later_findings(reader, learned) if reader.new else ()),
+                    *reader.taken_from_functions(earlier)]:
+        names_told.setdefault((finding.line, finding.what), finding)
+    not_allowed += names_told.values()
+    found = not_allowed + found
     missing: list[_Finding] = []
-    if found and (forgotten := _forgotten(tree, names)):
-        found = not_allowed + _uses(tree, {**names, **{name: _OFTEN_FORGOTTEN[name][0] for name in forgotten}})
+    if found and (forgotten := _forgotten(tree, reader.names)):
+        found = not_allowed + uses({name: _OFTEN_FORGOTTEN[name][0] for name in forgotten})
         missing = [_Finding(line, f"`{name}` is not imported", f"add `{_OFTEN_FORGOTTEN[name][1]}` before it")
                    for name, line in forgotten.items()]
     if not found and not missing:
         if known is not None:
-            known.update(imported)
+            known.update(learned)
+            if unknown := reader.unknown_in_functions():
+                known[_later_key(code)] = " ".join(sorted(unknown))
         return None
     found = missing + sorted(dict.fromkeys(found), key=lambda finding: finding.line)
     shown = found[:8]
@@ -484,13 +719,9 @@ def outside_note(tree: ast.AST, known: dict[str, str] | None = None) -> str | No
             + " Change those lines and send the call again.")
 
 
-def _uses(tree: ast.AST, names: dict[str, str]) -> list[_Finding]:
+def _uses(tree: ast.AST, reader: _Reader) -> list[_Finding]:
     found: list[_Finding] = []
-    parents: dict[int, ast.AST] = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parents[id(child)] = node
-    reader = _Reader(tree, names, parents)
+    parents = reader.parents
     inside_refused: set[int] = set()  # syntax inside refused syntax (a match's cases) is not told again
     for node in ast.walk(tree):
         if id(node) in inside_refused:
@@ -514,8 +745,10 @@ def _uses(tree: ast.AST, names: dict[str, str]) -> list[_Finding]:
                     continue
             elif (finding := _attribute_finding(node.attr, node.lineno)) is not None:
                 found.append(finding)
+            elif not isinstance(node.ctx, ast.Load):
+                found.append(_Finding(node.lineno, f"`{ast.unparse(node)}` is assigned", _ASSIGNED_FIX))
             elif node.attr in _FORMATS:
-                if (finding := _format_finding(node, parent)) is not None:
+                if (finding := _format_finding(node, parent, reader)) is not None:
                     found.append(finding)
             elif node.attr == "save" and not (isinstance(parent, ast.Call) and parent.func is node):
                 found.append(_Finding(node.lineno, "`.save` is used as a value", _FILE_FIX.format(what=".save")))
@@ -640,17 +873,27 @@ def own_tool_note(tree: ast.AST) -> str | None:
             f"computer_use instead.")
 
 
+def _unread_note(error: Exception) -> str:
+    said = (error.msg if isinstance(error, SyntaxError) else str(error)) or "too deeply nested"
+    line = getattr(error, "lineno", None)
+    return (f"Not run: this code does not parse as Python {sys.version_info.major}.{sys.version_info.minor} "
+            f"({f'line {line}: ' if line else ''}{said}). Correct it and send the call again.")
+
+
 def check(code: str, offers_watch: bool = False, known: dict[str, str] | None = None, offers_plan: bool = False) -> str | None:
     """What the model is told in place of running this computer_use code, or None when it may be asked about.
     ``known``: the names earlier calls' imports bound in the same worker (pass ``KNOWN``), kept up to date here.
     ``offers_watch`` / ``offers_plan``: whether the model has watch_and_click / run_plan, for the notes' advice."""
     try:
         tree = ast.parse(code or "")
-    except (SyntaxError, ValueError):
-        return None  # the driver answers unreadable code itself
-    note = own_tool_note(tree) or outside_note(tree, known)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
+        return _unread_note(error)
+    learned = None if known is None else dict(known)
+    note = own_tool_note(tree) or outside_note(tree, code, learned)
     if note is None and tree_watches_and_clicks(tree):
         note = loop_refusal(offers_watch)
     if note is None and tree_clicks_repeatedly(tree):
         note = repeat_refusal(offers_watch, offers_plan)
+    if note is None and known is not None:
+        known.update(learned)  # only now: refused code binds nothing in the worker
     return note

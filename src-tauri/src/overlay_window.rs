@@ -165,7 +165,7 @@ unsafe extern "system" fn refuse(code: i32, wparam: usize, lparam: isize) -> isi
 
 /// Real windows, on a desktop made for the test: nobody sees them, and they cannot take the person's keyboard.
 #[cfg(all(test, windows))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use tauri::{test::{mock_context, noop_assets}, window::WindowBuilder, App, Wry};
     use windows_sys::Win32::{
@@ -182,7 +182,7 @@ mod tests {
     const GENERIC_ALL: u32 = 0x1000_0000;
 
     /// Runs `test` on a thread of its own, whose windows are on a desktop that is never shown.
-    fn unseen(name: &str, test: impl FnOnce(&App<Wry>) + Send + 'static) {
+    pub(crate) fn unseen(name: &str, test: impl FnOnce(&App<Wry>) + Send + 'static) {
         let name: Vec<u16> = format!("openSkydive-test-{}-{name}\0", std::process::id()).encode_utf16().collect();
         let run = move || {
             // SAFETY: the name ends in 0, the other pointers may be null, and this thread has no window yet.
@@ -200,12 +200,12 @@ mod tests {
     }
 
     /// A window built as the bar and the mascot are, or as the ones that never take the keyboard.
-    fn window(app: &App<Wry>, label: &str, focusable: bool) -> Window {
+    pub(crate) fn window(app: &App<Wry>, label: &str, focusable: bool) -> Window {
         let built = WindowBuilder::new(app, label).visible(false).focused(false).focusable(focusable);
         built.decorations(false).skip_taskbar(true).always_on_top(true).inner_size(40.0, 40.0).build().unwrap()
     }
 
-    fn handle(win: &Window) -> windows_sys::Win32::Foundation::HWND {
+    pub(crate) fn handle(win: &Window) -> windows_sys::Win32::Foundation::HWND {
         win.hwnd().unwrap().0 as _
     }
 

@@ -92,7 +92,7 @@ pub(super) use device::duplex;
 mod device {
     use super::*;
     use crate::voice::frames::{self, FrameSink, Framer};
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
     use ::windows::core::{implement, Interface, Result as WinResult, GUID, HRESULT, PWSTR};
@@ -282,31 +282,35 @@ mod device {
     /// One buffer the DSP fills with microphone audio.
     #[implement(IMediaBuffer)]
     struct Buffer {
-        data: std::cell::UnsafeCell<Vec<u8>>,
-        length: std::cell::Cell<u32>,
+        data: Box<[AtomicU8]>,
+        length: AtomicU32,
+    }
+
+    impl Buffer {
+        fn new(capacity: usize) -> Self {
+            Self { data: (0..capacity).map(|_| AtomicU8::new(0)).collect(), length: AtomicU32::new(0) }
+        }
     }
 
     impl IMediaBuffer_Impl for Buffer_Impl {
         fn SetLength(&self, length: u32) -> WinResult<()> {
-            // SAFETY: the DSP and this worker use the buffer one after the other, never at once.
-            if length as usize > unsafe { (*self.data.get()).len() } {
+            if length as usize > self.data.len() {
                 return Err(E_INVALIDARG.into());
             }
-            self.length.set(length);
+            self.length.store(length, Ordering::Release);
             Ok(())
         }
         fn GetMaxLength(&self) -> WinResult<u32> {
-            // SAFETY: see SetLength.
-            Ok(unsafe { (*self.data.get()).len() } as u32)
+            Ok(self.data.len() as u32)
         }
         fn GetBufferAndLength(&self, buffer: *mut *mut u8, length: *mut u32) -> WinResult<()> {
-            // SAFETY: the DSP passes valid out pointers or null; see SetLength.
+            // SAFETY: the DSP passes valid out pointers or null. It and this worker use the bytes in turn, never at once.
             unsafe {
                 if !buffer.is_null() {
-                    *buffer = (*self.data.get()).as_mut_ptr();
+                    *buffer = self.data.as_ptr().cast::<u8>().cast_mut();
                 }
                 if !length.is_null() {
-                    *length = self.length.get();
+                    *length = self.length.load(Ordering::Acquire);
                 }
             }
             Ok(())
@@ -328,6 +332,22 @@ mod device {
         properties.SetValue(&FEATURE_MODE, &PROPVARIANT::from(true))?;
         properties.SetValue(&GAIN_CONTROL, &PROPVARIANT::from(true))?;
         Ok((dsp, properties))
+    }
+
+    /// Fills a buffer of `capacity` bytes the way the DSP does, then reads it back; `None` when it refuses the length.
+    #[cfg(test)]
+    pub(super) fn through_the_buffer(capacity: usize, bytes: &[u8]) -> Option<Vec<u8>> {
+        let buffer: IMediaBuffer = Buffer::new(capacity).into();
+        let (mut data, mut length) = (std::ptr::null_mut(), 0);
+        // SAFETY: only bytes within the buffer's own maximum are written and read, on this thread.
+        unsafe {
+            assert_eq!(buffer.GetMaxLength().expect("a maximum"), capacity as u32);
+            buffer.SetLength(bytes.len() as u32).ok()?;
+            buffer.GetBufferAndLength(Some(&mut data), None).expect("the data");
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len());
+            buffer.GetBufferAndLength(Some(&mut data), Some(&mut length)).expect("the data and its length");
+            Some(std::slice::from_raw_parts(data, length as usize).to_vec())
+        }
     }
 
     /// What the DSP says of itself once set up: (feature mode, noise suppression, gain control). Opens no microphone.
@@ -369,11 +389,7 @@ mod device {
             dsp.SetOutputType(0, Some(&kind), 0).map_err(fail(what))?;
             dsp.AllocateStreamingResources().map_err(fail(what))?;
             // One second of room: far more than one pull at the loop's pace.
-            let buffer: IMediaBuffer = Buffer {
-                data: std::cell::UnsafeCell::new(vec![0; MIC_RATE as usize * 2]),
-                length: std::cell::Cell::new(0),
-            }
-            .into();
+            let buffer: IMediaBuffer = Buffer::new(MIC_RATE as usize * 2).into();
             Ok(Self { dsp, buffer, framer: Framer::new(MIC_RATE as f64) })
         }
 
@@ -590,6 +606,14 @@ mod tests {
         assert!(describe(NO_MICROPHONE, 0x8007_0490_u32 as i32, "").english().contains("no device was found"));
         let other = describe(ECHO_START, 0x8004_0154_u32 as i32, "Class not registered.");
         assert_eq!(other.english(), "Echo cancellation could not start: Class not registered (0x80040154).");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_microphone_buffer_returns_what_was_written_and_refuses_more_than_it_holds() {
+        assert_eq!(device::through_the_buffer(4, &[1, 2, 3, 4]), Some(vec![1, 2, 3, 4]));
+        assert_eq!(device::through_the_buffer(4, &[5, 6]), Some(vec![5, 6]));
+        assert_eq!(device::through_the_buffer(4, &[0; 5]), None);
     }
 
     #[cfg(windows)]
