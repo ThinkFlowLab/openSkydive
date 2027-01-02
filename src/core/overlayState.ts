@@ -53,6 +53,17 @@ export interface GuideMark {
 /** The pill is one steady line; the panel shows the whole task and takes a follow-up. */
 export type View = "pill" | "panel";
 
+/** The three effective confirmation levels the bar offers, from least to most strict. */
+export type ConfirmLevel = "off" | "risky" | "all";
+
+/** The effective level: confirm-all includes risky actions, so it wins when both switches are on. */
+export const confirmLevelOf = (confirmRisky: boolean, confirmAll: boolean): ConfirmLevel =>
+  confirmAll ? "all" : confirmRisky ? "risky" : "off";
+
+/** The two stored switches for a level. Confirm-all keeps risky confirmations on as its base. */
+export const confirmationSwitches = (level: ConfirmLevel): Pick<Settings, "confirmRisky" | "confirmAll"> =>
+  level === "all" ? { confirmRisky: true, confirmAll: true } : level === "risky" ? { confirmRisky: true, confirmAll: false } : { confirmRisky: false, confirmAll: false };
+
 /** An earlier request in the same conversation, and how it ended. */
 export interface Turn {
   request: string;
@@ -79,7 +90,7 @@ export interface SetupGaps {
 export const NO_SETUP_GAPS: SetupGaps = { model: false, accessibility: false, screen: false };
 const hasSetupGaps = (gaps: SetupGaps): boolean => gaps.model || gaps.accessibility || gaps.screen;
 
-type VoiceSettings = Partial<Pick<Settings, "keepListening" | "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "language" | "uiLanguage">>;
+type VoiceSettings = Partial<Pick<Settings, "keepListening" | "voiceApprovals" | "voicePictures" | "model" | "pauseOnInput" | "confirmRisky" | "confirmAll" | "language" | "uiLanguage">>;
 
 /** What the overlay starts with: the stored settings, or its own defaults in the browser preview, which has none. */
 export function preferencesIn(
@@ -91,17 +102,21 @@ export function preferencesIn(
 }
 
 /** The overlay's part of the settings, which can change while it is open. */
-export type Chosen = Pick<OverlayState, "sharing"> & Partial<Pick<OverlayState, "micOn" | "keepListening" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "uiLocale">>;
+export type Chosen = Pick<OverlayState, "sharing"> & Partial<Pick<OverlayState, "micOn" | "keepListening" | "voiceApprovals" | "voicePictures" | "demo" | "pauseOnInput" | "confirmRisky" | "confirmAll" | "uiLocale">>;
 
 export function chosenIn(settings: Pick<Settings, "micOn" | "privateMode" | "privateApp"> & VoiceSettings): Chosen {
   const { micOn, privateMode, privateApp, voicePictures = {}, model, pauseOnInput, uiLanguage } = settings;
+  const confirmation =
+    settings.confirmRisky === undefined && settings.confirmAll === undefined
+      ? {}
+      : { confirmRisky: settings.confirmRisky === true, confirmAll: settings.confirmAll === true };
   const voiceApprovals = settings.voiceApprovals !== false; // on unless turned off (settings from before it: on)
   const demo = model === undefined ? {} : { demo: isDemoModel(model) };
   const pause = pauseOnInput === undefined ? {} : { pauseOnInput };
   const uiLocale = uiLanguage === undefined ? {} : { uiLocale: resolveUiLocale(uiLanguage) };
   const keeps = settings.keepListening === undefined ? {} : { keepListening: settings.keepListening };
   const picked: Sharing = privateApp === null || privateApp === "" ? { kind: "unpicked" } : { kind: "app", app: privateApp };
-  return { micOn, sharing: privateMode ? picked : { kind: "all" }, voiceApprovals, voicePictures, ...keeps, ...demo, ...pause, ...uiLocale };
+  return { micOn, sharing: privateMode ? picked : { kind: "all" }, voiceApprovals, voicePictures, ...keeps, ...demo, ...pause, ...confirmation, ...uiLocale };
 }
 
 export const PICK_APP = "Pick the app to share";
@@ -336,6 +351,10 @@ export interface OverlayState {
   demoForced: boolean;
   /** Whether touching the mouse or keyboard pauses the agent (Settings → Privacy and safety). */
   pauseOnInput: boolean;
+  /** Settings: ask before risky steps. */
+  confirmRisky: boolean;
+  /** Settings: ask before every click or keystroke. It wins over confirmRisky when both are on. */
+  confirmAll: boolean;
   /** The same as it was when the task that runs began: the bridge takes a change up with the next task. */
   inputPauses: boolean;
   /** Prerequisites missing for running real tasks, read from the Rust core. */
@@ -484,7 +503,7 @@ export const isRunning = (phase: Phase): boolean => RUNNING.includes(phase);
 /** Whether the panel says what setup still lacks. */
 export const showsSetupGaps = (state: OverlayState): boolean => !isDemoActive(state) && hasSetupGaps(state.setupGaps) && !isRunning(state.phase);
 
-export type Preferences = Partial<Pick<OverlayState, "micOn" | "keepListening" | "micAtOpen" | "mode" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "setupGaps" | "keyTrouble" | "uiLocale">>;
+export type Preferences = Partial<Pick<OverlayState, "micOn" | "keepListening" | "micAtOpen" | "mode" | "sharing" | "voiceApprovals" | "voiceSound" | "voicePictures" | "talkRead" | "demo" | "demoForced" | "pauseOnInput" | "confirmRisky" | "confirmAll" | "setupGaps" | "keyTrouble" | "uiLocale">>;
 
 export function initialState(preferences: Preferences = {}): OverlayState {
   return {
@@ -536,6 +555,8 @@ export function initialState(preferences: Preferences = {}): OverlayState {
     demo: false,
     demoForced: false,
     pauseOnInput: true,
+    confirmRisky: false,
+    confirmAll: false,
     inputPauses: true,
     setupGaps: NO_SETUP_GAPS,
     keyTrouble: NO_KEY_TROUBLE,
@@ -571,6 +592,8 @@ const toIdle = (state: OverlayState): OverlayState => ({
   demo: state.demo,
   demoForced: state.demoForced,
   pauseOnInput: state.pauseOnInput,
+  confirmRisky: state.confirmRisky,
+  confirmAll: state.confirmAll,
   setupGaps: state.setupGaps,
   keyTrouble: state.keyTrouble,
   uiLocale: state.uiLocale,

@@ -448,6 +448,41 @@
       "already": "Already starred",
       "hide": "Hide"
     },
+    "confirmLevel": {
+      "name": "Confirmation level",
+      "trigger": "Confirmation level: {level}. Click to change.",
+      "close": "Close",
+      "change": "Use “{level}”",
+      "note": "Changes apply from the next task.",
+      "levels": {
+        "off": {
+          "label": "No extra confirmations",
+          "wide": "Off",
+          "short": "Off",
+          "help": "Acts directly; still asks before deleting for good, and before paying when the amount or recipient is unclear"
+        },
+        "risky": {
+          "label": "Risky actions only",
+          "wide": "Risky",
+          "short": "Risky",
+          "help": "Sending, deleting, paying…"
+        },
+        "all": {
+          "label": "Confirm everything",
+          "wide": "All",
+          "short": "All",
+          "help": "Every click or keystroke"
+        }
+      },
+      "downgrade": {
+        "title": "Lower the confirmation level?",
+        "body": "Changing from “{from}” to “{to}” stops asking at that level before acting, so it may click, type or run commands directly. It still asks before deleting for good, or before paying when the request did not say how much and to whom. The current task keeps its old level.",
+        "cancel": "Cancel"
+      },
+      "saved": "Confirmation level changed to “{level}”.",
+      "savedNext": "Confirmation level changed to “{level}”. Applies from the next task.",
+      "saveFailed": "Could not save the confirmation level: {reason}"
+    },
     "tooltip": "{name}: {help}",
     "keyTrouble": {
       "open": "{keys} does not open the bar. Another app may be using it.",

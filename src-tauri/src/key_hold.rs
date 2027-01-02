@@ -50,6 +50,23 @@ pub fn esc_wanted(task_running: bool, agreement: bool, agent_pressing_keys: bool
     agreement || (task_running && !agent_pressing_keys)
 }
 
+/// Who receives an Esc press: the open confirmation sheet or the stop shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EscapeOwner {
+    Sheet,
+    Stop,
+}
+
+/// The sheet gets Esc only while it is open and the bar has the keyboard, and never during an area agreement,
+/// where one Esc must still stop the task.
+pub fn escape_owner(sheet_open: bool, bar_focused: bool, agreement: bool) -> EscapeOwner {
+    if sheet_open && bar_focused && !agreement {
+        EscapeOwner::Sheet
+    } else {
+        EscapeOwner::Stop
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +125,25 @@ mod tests {
         assert!(esc_wanted(false, true, true));
         assert!(esc_wanted(true, true, true));
         assert!(esc_wanted(false, true, false));
+    }
+
+    #[test]
+    fn esc_in_an_open_focused_sheet_is_the_sheets_but_never_weakens_stop() {
+        assert_eq!(escape_owner(true, true, false), EscapeOwner::Sheet);
+        for (sheet_open, bar_focused, agreement) in [
+            (false, true, false),
+            (true, false, false),
+            (false, false, false),
+            (true, true, true),
+            (true, false, true),
+            (false, true, true),
+            (false, false, true),
+        ] {
+            assert_eq!(
+                escape_owner(sheet_open, bar_focused, agreement),
+                EscapeOwner::Stop,
+                "sheet_open={sheet_open}, bar_focused={bar_focused}, agreement={agreement}"
+            );
+        }
     }
 }

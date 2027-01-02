@@ -22,7 +22,8 @@ const done: OverlayInput = { type: "done", task: "t1", summary: "Sent", steps: 1
 const inPanel: OverlayInput = { type: "ui/open" };
 
 const nameOf = (button: Element): string => button.getAttribute("aria-label") ?? button.firstChild?.textContent ?? "";
-const buttons = (within = "[data-part=pill]"): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>(`${within} button`)];
+const buttons = (within = "[data-part=pill]"): HTMLButtonElement[] =>
+  [...root.querySelectorAll<HTMLButtonElement>(`${within} button`)].filter((each) => each.dataset["part"] !== "confirm-level");
 const button = (name: string, within?: string): HTMLButtonElement => {
   const found = buttons(within).find((each) => nameOf(each) === name);
   if (found === undefined) throw new Error(`no button named ${name}`);

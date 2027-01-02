@@ -41,16 +41,16 @@ it("offers Change to a task that runs once there is something to change", () => 
 
 it("names every icon and mode with its key, which only Stop has printed beside it", () => {
   bar.do({ type: "open" }, { type: "typed", text: "a" });
-  expect(chips()).toEqual(["Run · Enter", "Act · ⌘1", "Background · ⌘2", "Dry run · ⌘3", "Guide · ⌘4", "History · ⌘Y", "Settings · ⌘,", "Collapse · ⌥Space"]);
+  expect(chips()).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Run · Enter", "Act · ⌘1", "Background · ⌘2", "Dry run · ⌘3", "Guide · ⌘4", "History · ⌘Y", "Settings · ⌘,", "Collapse · ⌥Space"]);
   bar.do({ type: "typed", text: "" });
   bar.apply({ type: "ui/micStopped" });
-  expect(chips()[0]).toBe("Talk · ⌘D");
+  expect(chips()[1]).toBe("Talk · ⌘D");
   bar.run();
-  expect(chips()).toEqual(["Not listening", "Stop · Esc Esc", "Expand · ⌥Space"]);
+  expect(chips()).toEqual(["Not listening", "Confirmation level: No extra confirmations. Click to change.", "Stop · Esc Esc", "Expand · ⌥Space"]);
   bar.pause();
-  expect(chips()).toEqual(["Resume", "Stop · Esc Esc", "Expand · ⌥Space"]);
+  expect(chips()).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Resume", "Stop · Esc Esc", "Expand · ⌥Space"]);
   bar.do({ type: "stop" });
-  expect(chips()).toEqual(["Resume", "Dismiss", "Expand · ⌥Space"]);
+  expect(chips()).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Resume", "Dismiss", "Expand · ⌥Space"]);
   expect(bar.root.querySelector("kbd")).toBeNull();
 });
 

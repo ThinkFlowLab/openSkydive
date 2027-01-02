@@ -519,7 +519,7 @@ describe("a spoken yes to a question in the panel", () => {
     block = { top: 0, height: 120 };
     ask({ preview: "data:image/png;base64,iVBORw0KGgo=" });
     controller.handle({ type: "close" });
-    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Review", "Skip", "Stop", "Expand"]);
+    expect([...root.querySelectorAll("[data-part=pill] button")].map((each) => each.getAttribute("aria-label") ?? each.textContent)).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Review", "Skip", "Stop", "Expand"]);
     yes();
     expect([answers(), root.querySelector("[data-part=panel]") === null, current.voiceAlert]).toEqual([[], false, TOO_EARLY]);
     controller.handle({ type: "answer", allow: false });
@@ -580,7 +580,7 @@ describe("a question too long for the pill", () => {
     height(162);
     handle(...working, question);
     await nothing();
-    expect([current.view, allowKey(), names()]).toEqual(["pill", null, ["Review", "Skip", "Stop", "Expand"]]);
+    expect([current.view, allowKey(), names()]).toEqual(["pill", null, ["Confirmation level: No extra confirmations. Click to change.", "Review", "Skip", "Stop", "Expand"]]);
     handle({ type: "ui/open" });
     expect([current.view, allowKey()]).toEqual(["panel", null]);
     handle({ type: "ui/answer", allow: false });
@@ -606,7 +606,7 @@ describe("a question too long for the pill", () => {
     await nothing();
     expect(current.view).toBe("pill");
     expect(allowKey()).toBeNull();
-    expect(names()).toEqual(["Review", "Skip", "Stop", "Expand"]);
+    expect(names()).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Review", "Skip", "Stop", "Expand"]);
     handle({ type: "ui/open" }, { type: "ui/close" });
     await nothing();
     expect([current.view, allowKey()]).toEqual(["pill", null]);

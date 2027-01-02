@@ -62,6 +62,7 @@ const SHOWN_ELSEWHERE: readonly string[] = [
   "cloudVoice.waitsForQuiet", // the controller says it: micHandover.test.ts
   "bar.ask.scroll.", "bar.ask.turnOn.", "bar.ask.showAll", // need a page with a layout: view.test.ts
   "bar.ask.allSteps.one", // the button comes with two steps
+  "bar.confirmLevel.saved", "bar.confirmLevel.saveFailed", // after a save or a failed save: confirmLevel.test.ts
   "settings.unsavedChange", "settings.modes.qwenSetup.unavailable", // a change refused while the page goes: settingsView.test.ts
   "onboarding.keyKeychainNote", "voiceSetup.needsKey", // for a provider without a page for its keys; none is listed now
 ];

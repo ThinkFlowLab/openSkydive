@@ -193,7 +193,7 @@ describe("running", () => {
     it("keeps its place, greyed out, while the task is paused", () => {
       document.documentElement.dataset["platform"] = "linux";
       show(reduce(working({}), asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })));
-      expect(names()).toEqual(["Resume", "Pause", "Stop", "Expand"]);
+      expect(names()).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Resume", "Pause", "Stop", "Expand"]);
       expect(button("Pause").disabled).toBe(true);
     });
   });
@@ -401,7 +401,7 @@ describe("your move", () => {
       state([...working, asBridge({ type: "paused", task: "t1", reason: "Paused", resumable: true })]),
     );
     const names = [...root.querySelectorAll("[data-part=pill] button")].map((b) => b.getAttribute("aria-label") ?? b.firstChild?.textContent);
-    expect(names).toEqual(["Resume", "Stop", "Expand"]);
+    expect(names).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Resume", "Stop", "Expand"]);
     expect(button("Expand").querySelector("kbd")).toBeNull();
     button("Expand").click();
     expect(intents).toEqual([{ type: "open" }]);
@@ -2329,11 +2329,11 @@ describe("how a task ended", () => {
     const titles = (): string[] => [...pill().querySelectorAll("button")].map((b) => b.title);
     const working = state([...started, { type: "step", task: "t1", n: 1, title: "Typing", dry: false }]);
     show({ ...working, mode: "dry" });
-    expect(titles()).toEqual(["Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app.", "Expand: Opens the bar: the steps, the result, and a box for what you ask next."]);
+    expect(titles()).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Pause: Holds the task until you resume it.", "Stop: Ends the task at once. Its key works in any app.", "Expand: Opens the bar: the steps, the result, and a box for what you ask next."]);
     show({ ...working, mode: "dry", uiLocale: "zh-CN" });
-    expect(titles()).toEqual(["暂停：暂停任务，直到你点击继续。", "停止：立即结束任务，快捷键在任何应用中都有效。", "展开：展开操作条：查看步骤和结果，并可继续输入要求。"]);
+    expect(titles()).toEqual(["确认级别：不额外确认。点击更改。", "暂停：暂停任务，直到你点击继续。", "停止：立即结束任务，快捷键在任何应用中都有效。", "展开：展开操作条：查看步骤和结果，并可继续输入要求。"]);
     show({ ...reduce(working, { type: "confirm", task: "t1", id: "c1", question: "Send?", allow: "Send it" }), uiLocale: "zh-CN" });
-    expect(titles().slice(0, 1)).toEqual(["Send it"]);
+    expect(titles().slice(1, 2)).toEqual(["Send it"]);
     show({ ...state([...started, { type: "ui/stop" }, settle]), uiLocale: "zh-CN" });
     expect(text("[data-part=title]")).toBe("已停止");
   });
@@ -2515,12 +2515,12 @@ describe("how a task ended", () => {
 
   it("offers no follow-up where Private mode held the request back: no task ran", () => {
     show({ ...state([...started, failed]), task: null });
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Retry", "Dismiss", "Expand"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Retry", "Dismiss", "Expand"]);
   });
 
   it("offers no follow-up to another agent's stopped task, whose words are not kept", () => {
     show(state([{ type: "ui/open" }, { type: "ui/submit", task: "t1", text: "Export the ledger", at: 0, fromAgent: true }, { type: "ui/stop" }]));
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Dismiss"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Dismiss"]);
   });
 
   it("asks for a follow-up after a stop only once Follow up was pressed", () => {
@@ -2613,7 +2613,7 @@ describe("how a task ended", () => {
     expect(pill().dataset).toMatchObject({ outcome: "stopped", fresh: "true" });
     expect(text("[data-part=title]")).toBe("Stopped");
     expect(root.querySelector(".dot")?.getAttribute("data-tone")).toBe("grey");
-    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Resume", "Dismiss", "Expand"]);
+    expect([...pill().querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Resume", "Dismiss", "Expand"]);
   });
 
   it("marks the panel's result the same way when the panel is open", () => {
@@ -2645,7 +2645,7 @@ describe("what cloud voice does now", () => {
       expect(badge()).toBe(words);
       show(state([...working, activity(now)]));
       expect([badge(), title()]).toEqual([words, "Typing"]);
-      expect(part("cloud-badge").title).toBe("Cloud voice on");
+      expect(part("cloud-badge").title).toBe(`Cloud voice on · ${words}`);
     });
 
   describe("while its connection is not open", () => {
@@ -2658,7 +2658,7 @@ describe("what cloud voice does now", () => {
     it("says that it connects, also while the person speaks", () => {
       show(state([...running, link(false), listens]));
       expect(look()).toEqual(["Connecting…", "connecting", undefined]);
-      expect(part("cloud-badge").title).toBe("Your microphone is on. Qwen is not connected.");
+      expect(part("cloud-badge").title).toBe("Your microphone is on. Qwen is not connected. · Connecting…");
       show(state([...running, link(false), listens, activity("hearing", "open the calc")]));
       expect(look()).toEqual(["Connecting…", "connecting", ""]);
       show(state([{ type: "ui/open" }, link(false), listens, activity("hearing")]));
@@ -2668,7 +2668,7 @@ describe("what cloud voice does now", () => {
     it("says that it hears once the connection is open", () => {
       show(state([...running, link(false), listens, activity("hearing"), link(true)]));
       expect(look()).toEqual(["Hearing you", "hearing", ""]);
-      expect(part("cloud-badge").title).toBe("Cloud voice on");
+      expect(part("cloud-badge").title).toBe("Cloud voice on · Hearing you");
     });
 
     it.each(["listening", "hearing", "thinking", "speaking"] as const)("says that it connects again when the line drops while %s", (now) => {
@@ -2732,7 +2732,7 @@ describe("what cloud voice does now", () => {
       expect(said(link(true), listens, activity("hearing"))).toBe("听到你说话");
       expect(said(link(true), listens, activity("thinking"))).toBe("等待 Qwen 回复…");
       expect(said(link(true), listens, link(false))).toBe("正在重新连接…");
-      expect(part("cloud-badge").title).toBe("麦克风已开启，Qwen 未连接。");
+      expect(part("cloud-badge").title).toBe("麦克风已开启，Qwen 未连接。 · 正在重新连接…");
       expect(said(link(true), listens, link(false, "Voice connection failed. x"))).toBe("语音离线");
       show({ ...state([{ type: "ui/open" }, link(true), listens, activity("listening")]), uiLocale: "zh-CN" });
       expect(badge()).toBe("正在听");

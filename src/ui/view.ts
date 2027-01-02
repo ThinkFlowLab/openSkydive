@@ -53,6 +53,7 @@ import { bridgeTextOf, messageWords, ownWords, questionOf, saidWords, titleOf } 
 import { picturesSeen, TalkLine } from "./talkLine";
 import { CLOUD_SOURCES, makerOf, speechGoes, voiceName, type CloudSource } from "./voiceChecklist";
 import type { VoiceInfo } from "./voice";
+import { ConfirmLevelControl, type SaveConfirmation, type SheetOpenChange } from "./confirmLevel";
 
 export type { Intent };
 
@@ -910,10 +911,15 @@ function badgeOf(state: OverlayState): Badge {
   return { text: doing(provider, activity.state, state), title: text.on, voice: activity.state };
 }
 
+/** A badge cut for room still has all its words on hover: its own state, then what it is doing. */
+function badgeTitle(title: string, text: string): string {
+  return title === text || text === "" ? title : `${title} · ${text}`;
+}
+
 function updateBadge(badge: HTMLElement, state: OverlayState): void {
   const { liveVoice, phase } = state;
   const { text, title, voice } = badgeOf(state);
-  setAttr(badge, "title", title);
+  setAttr(badge, "title", liveVoice.failure === undefined ? badgeTitle(title, text) : title);
   setAttr(badge, "data-voice", voice);
   // The microphone picks up speech, whether or not the provider gets it yet.
   setAttr(badge, "data-sound", (voice === "hearing" || voice === "connecting") && liveVoice.activity?.state === "hearing" ? "" : null);
@@ -1217,6 +1223,7 @@ class Pill {
   private pressedWords = false;
   private redraw: () => void = () => {};
   readonly node: HTMLElement;
+  private readonly confirm: ConfirmLevelControl;
   private readonly row: HTMLElement;
   private readonly dot: HTMLElement;
   private readonly title: HTMLElement;
@@ -1233,19 +1240,24 @@ class Pill {
     private readonly voice: VoiceInfo,
     aim: Aim,
     root: HTMLElement,
+    saveConfirmation?: SaveConfirmation,
+    onConfirmSheet?: SheetOpenChange,
   ) {
+    this.confirm = new ConfirmLevelControl(saveConfirmation, onConfirmSheet);
     this.cloud = cloudBadge();
     this.cloud.setAttribute("role", "status");
     this.dot = el("span", { class: "dot" });
     this.title = el("span", { class: "title", "data-part": "title" });
     this.buttons = new ButtonRow(emit, aim, "right");
     const grip = el("span", { class: "grip", "aria-hidden": "true" });
-    this.row = el("div", { class: "pill-row" }, [grip, this.cloud, this.dot, this.title, this.deaf, this.buttons.node]);
+    this.row = el("div", { class: "pill-row" }, [grip, this.cloud, this.dot, this.title, this.deaf, this.confirm.trigger, this.buttons.node]);
+    this.confirm.mountTrigger(this.row, this.buttons.node);
     this.tag = new Optional(this.row, el("span", { class: "tag", "data-part": "tag" }), () => this.title);
     this.meta = new Optional(this.row, el("span", { class: "meta", "data-part": "meta" }), () => this.deaf);
     this.keys = new Optional(this.row, el("span", { class: "keys", "aria-hidden": "true" }), () => this.deaf);
     this.asked = new Optional(this.row, el("span", { class: "asked", "data-part": "asked" }), () => this.deaf);
     this.node = el("div", { class: "glass pill", "data-part": "pill", role: "status" }, [this.row]);
+    this.confirm.mountSheet(this.node);
     this.node.addEventListener("mouseleave", () => this.redraw());
     root.addEventListener("pointerdown", (event) => (this.pressedWords = event.target === this.title));
     root.addEventListener("click", this.openByWords);
@@ -1279,7 +1291,9 @@ class Pill {
     setAttr(this.title, "title", line.hover || line.title);
     this.tag.update(line.tag);
     setAttr(this.tag.node, "title", line.tag);
-    this.keys.update(pillStopKey(state));
+    const stopKey = pillStopKey(state);
+    this.keys.update(stopKey);
+    setAttr(this.keys.node, "title", stopKey || null);
     this.meta.update(line.meta);
     setAttr(this.meta.node, "title", line.meta || null);
     const asked = askedLine(state);
@@ -1289,6 +1303,12 @@ class Pill {
     this.buttons.look();
     this.showNewest(line.title === quoted(saying));
     this.reportTall(state);
+    this.confirm.update(state);
+  }
+
+  /** Closes the confirmation-level sheet when the bar opens into the panel. */
+  closeConfirm(): void {
+    this.confirm.close(false);
   }
 
   /** Before Dismiss and the arrow, which keep their places. */
@@ -1464,6 +1484,8 @@ function keepKeyboard(event: MouseEvent): void {
 /** The whole task: the input on top, then the conversation so far, the steps and the answer. */
 class Panel {
   readonly node: HTMLElement;
+  private readonly confirm: ConfirmLevelControl;
+  private readonly promptConfirm: HTMLElement;
   private readonly dot: HTMLElement;
   private readonly status: HTMLElement;
   /** Buttons built once, whose keys follow the bindings; each is called by its accessible name. */
@@ -1596,7 +1618,11 @@ class Panel {
     aim: Aim,
     starRow: HTMLElement,
     private readonly firstUse: FirstUse,
+    saveConfirmation?: SaveConfirmation,
+    onConfirmSheet?: SheetOpenChange,
   ) {
+    this.confirm = new ConfirmLevelControl(saveConfirmation, onConfirmSheet);
+    this.promptConfirm = el("div", { class: "panel-confirm", hidden: "" });
     this.dot = el("span", { class: "dot" });
     this.status = el("span", { class: "status", "data-part": "status" });
     const headButton = (spec: ButtonSpec & { key: keyof KeyLabels }): HTMLButtonElement => {
@@ -1611,7 +1637,7 @@ class Panel {
     this.goOn = new ButtonRow(emit, aim, "left");
     this.sound = el("button", { type: "button", class: "btn icon sound", "data-part": "voice-sound" }, [icon("sound"), icon("muted")]);
     this.sound.addEventListener("click", () => emit({ type: "toggleVoiceSound" }));
-    this.head = el("div", { class: "panel-head" }, [this.dot, this.status, this.following, this.goOn.node, this.newTask, this.runMode]);
+    this.head = el("div", { class: "panel-head" }, [this.dot, this.status, this.following, this.goOn.node, this.newTask, this.runMode, this.confirm.trigger]);
 
     this.input = el("textarea", { class: "field", rows: "1", "data-part": "input", autocomplete: "off", spellcheck: "false" });
     this.input.addEventListener("input", () => {
@@ -1746,6 +1772,7 @@ class Panel {
 
     this.node = el("div", { class: "glass panel", "data-part": "panel" }, [
       this.head,
+      this.promptConfirm,
       this.askRow = el("div", { class: "ask-row" }, [el("div", { class: "box" }, [this.input, this.heard]), el("span", { class: "mics" }, [this.mic]), this.run]),
       this.saying,
       this.tools = el("div", { class: "tools" }, [
@@ -1772,6 +1799,7 @@ class Panel {
       this.askFoot,
       this.collapse,
     ]);
+    this.confirm.mountSheet(this.node, this.askRow);
     this.node.addEventListener("mousedown", keepKeyboard);
   }
 
@@ -1834,9 +1862,15 @@ class Panel {
   update(state: OverlayState, labels: KeyLabels): void {
     const as = state.earlier === null ? endingOf(state) ?? state.phase : state.earlier.as; // the line is about the task that ended
     setAttr(this.dot, "data-tone", TONES[as]);
-    setText(this.status, statusText(state, as));
-    // Before a task the box says it all.
-    setShown(this.head, state.phase !== "prompt" || state.earlier !== null);
+    const status = statusText(state, as);
+    setText(this.status, status);
+    setAttr(this.status, "title", status || null);
+    // Before a task the box says it all; the confirmation control still has a small top row of its own.
+    const headShown = state.phase !== "prompt" || state.earlier !== null;
+    setShown(this.head, headShown);
+    setShown(this.promptConfirm, !headShown);
+    this.confirm.mountTrigger(headShown ? this.head : this.promptConfirm);
+    this.confirm.update(state);
     const running = isRunning(state.phase);
     setAttr(this.node, "data-running", running ? "true" : null);
     setShown(this.tools, !running);
@@ -1906,6 +1940,11 @@ class Panel {
 
   focus(): void {
     this.input.focus();
+  }
+
+  /** Closes the confirmation-level sheet when the bar folds back to the pill. */
+  closeConfirm(): void {
+    this.confirm.close(false);
   }
 
   private setInput(text: string): void {
@@ -2241,7 +2280,9 @@ class Panel {
     setShown(this.model, model.text !== "");
     const controls = running ? [...(state.phase === "paused" || guideFinished(state) ? [] : pauseWith(own(state, "pause"))), own(state, "stop")] : [];
     this.nowButtons.update(controls, labels);
-    setText(this.keys, stopKey(state));
+    const stopKeyText = stopKey(state);
+    setText(this.keys, stopKeyText);
+    setAttr(this.keys, "title", stopKeyText || null);
     this.updateSteps(state);
     this.updateAsk(state, labels);
     this.updateResult(state, labels);
@@ -2453,6 +2494,8 @@ export function createView(
   readHistory: ReadHistory,
   seeing: Seeing = PAGE_SEEING,
   openRepository?: () => Promise<void>,
+  saveConfirmation?: SaveConfirmation,
+  onConfirmSheet?: SheetOpenChange,
 ): Show {
   const stars = starPrompt(openRepository);
   const firstUse = new FirstUse(localStorage);
@@ -2476,17 +2519,21 @@ export function createView(
     if (root.dataset["phase"] !== state.phase) root.dataset["phase"] = state.phase;
     if (state.phase === "idle") {
       if (root.firstChild !== null) root.replaceChildren();
+      pill?.closeConfirm();
+      panel?.closeConfirm();
       panel?.dropPreview();
       focused = false;
       return;
     }
     if (state.phase === "prompt" || state.view === "panel") {
-      panel ??= new Panel(emit, info, readHistory, seeing, aim, stars.node, firstUse);
+      panel ??= new Panel(emit, info, readHistory, seeing, aim, stars.node, firstUse, saveConfirmation, onConfirmSheet);
+      pill?.closeConfirm();
       put(panel.node);
       panel.update(state, keys());
       if (state.focused && !focused) panel.focus();
     } else {
-      pill ??= new Pill(emit, info, aim, root);
+      pill ??= new Pill(emit, info, aim, root, saveConfirmation, onConfirmSheet);
+      panel?.closeConfirm();
       put(pill.node);
       pill.update(state, keys());
       panel?.dropPreview();

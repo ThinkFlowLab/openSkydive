@@ -1,5 +1,5 @@
 /** Button icons as SVG paths on a 12 px grid, so they sit centred where a font character would sit on its baseline. */
-export type IconName = "expand" | "collapse" | "dismiss" | "mic" | "wave" | "sound" | "muted" | "pause" | "micOff" | "history" | "settings" | "stop" | "resume" | "retry" | "send" | "act" | "background" | "dry" | "guide";
+export type IconName = "expand" | "collapse" | "dismiss" | "mic" | "wave" | "sound" | "muted" | "pause" | "micOff" | "history" | "settings" | "stop" | "resume" | "retry" | "send" | "act" | "background" | "dry" | "guide" | "shield" | "check";
 
 const PATHS: Record<IconName, string> = {
   expand: "M2.5 4.5 6 8l3.5-3.5",
@@ -21,6 +21,8 @@ const PATHS: Record<IconName, string> = {
   history: "M2.1 4.2A4.3 4.3 0 1 1 1.7 6.6M1.8 2.2v2.2H4M6 3.8V6l1.6 1",
   settings: "M1.5 3.5h5M9.5 3.5h1M1.5 8.5h1M5.5 8.5h5M9.5 3.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0ZM5.5 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Z",
   muted: "M1.5 4.6h1.7L6 2.3v7.4L3.2 7.4H1.5ZM8 4.6l2.8 2.8M10.8 4.6 8 7.4",
+  shield: "M6 1.4 9.7 2.7v3.1c0 2.1-1.4 3.7-3.7 4.8-2.3-1.1-3.7-2.7-3.7-4.8V2.7Z",
+  check: "M2.3 6.2 4.9 8.8 9.7 3.6",
 };
 
 const SVG = "http://www.w3.org/2000/svg";

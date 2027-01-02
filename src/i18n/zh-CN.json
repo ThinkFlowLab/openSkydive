@@ -447,6 +447,41 @@
       "already": "已加星标",
       "hide": "隐藏"
     },
+    "confirmLevel": {
+      "name": "确认级别",
+      "trigger": "确认级别：{level}。点击更改。",
+      "close": "关闭",
+      "change": "改为“{level}”",
+      "note": "更改从下一个任务开始生效。",
+      "levels": {
+        "off": {
+          "label": "不额外确认",
+          "wide": "不额外确认",
+          "short": "关",
+          "help": "直接执行；永久删除前，或付款时没说清金额和收款人，仍会先问"
+        },
+        "risky": {
+          "label": "仅确认风险",
+          "wide": "仅确认风险",
+          "short": "风险",
+          "help": "发送、删除、付款等"
+        },
+        "all": {
+          "label": "全部确认",
+          "wide": "全部确认",
+          "short": "全部",
+          "help": "每次点击或按键前"
+        }
+      },
+      "downgrade": {
+        "title": "降低确认级别？",
+        "body": "从“{from}”改为“{to}”后，将不再按原级别询问，可能直接点击、输入或运行命令。但永久删除前，或付款时没说清金额和收款人，仍会先问。当前任务仍按原级别，新级别从下一个任务生效。",
+        "cancel": "取消"
+      },
+      "saved": "确认级别已改为“{level}”。",
+      "savedNext": "确认级别已改为“{level}”。从下一个任务开始生效。",
+      "saveFailed": "无法保存确认级别：{reason}"
+    },
     "tooltip": "{name}：{help}",
     "keyTrouble": {
       "open": "{keys} 无法打开操作栏，可能已被其他应用占用。",

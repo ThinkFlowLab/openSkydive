@@ -153,7 +153,7 @@ interface Bar {
 
 const bar = ({ inputs = [], start = {}, more = {}, voice = { available: true }, past = HISTORY, readPast = async () => past, keys = KEYS, seeing, after }: Bar): Screen => async (root, tag) => {
   const state = inputs.reduce(reduce, initialState({ ...start, uiLocale: tag }));
-  createView(root, () => {}, () => keys, voice, readPast, seeing, async () => {})({ ...state, ...more });
+  createView(root, () => {}, () => keys, voice, readPast, seeing, async () => {}, async () => {})({ ...state, ...more });
   await flush();
   await after?.(root);
   await flush();
@@ -218,6 +218,23 @@ const pillAndPanel = (name: string, one: Bar): [string, Screen][] => [
 
 const BAR: [string, Screen][] = [
   ["empty box", bar({ inputs: [open] })],
+  ["confirmation level choices", bar({
+    inputs: working,
+    after: (root) => root.querySelector<HTMLButtonElement>('[data-part="confirm-level"]')?.click(),
+  })],
+  ["confirmation level choices, all", bar({
+    inputs: working,
+    start: { confirmRisky: true, confirmAll: true },
+    after: (root) => root.querySelector<HTMLButtonElement>('[data-part="confirm-level"]')?.click(),
+  })],
+  ["confirmation level lowering", bar({
+    inputs: working,
+    start: { confirmRisky: true },
+    after: (root) => {
+      root.querySelector<HTMLButtonElement>('[data-part="confirm-level"]')?.click();
+      root.querySelector<HTMLButtonElement>('[data-level="off"]')?.click();
+    },
+  })],
   ["empty box, microphone off", bar({ inputs: [open, { type: "ui/toggleMic" }] })],
   ["empty box, no voice here", bar({ inputs: [open], voice: { available: false, reason: null } })],
   ["empty box, not listening", bar({ inputs: [open], more: { invited: false, micAtOpen: false, focused: false } })],

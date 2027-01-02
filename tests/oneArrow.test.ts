@@ -189,7 +189,7 @@ it("shows the microphone that listens before the cross and the arrow", () => {
   bar.run();
   bar.done();
   bar.do({ type: "listen" });
-  expect([...bar.root.querySelectorAll(".pill button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Stop listening", "Dismiss", "Expand"]);
+  expect([...bar.root.querySelectorAll(".pill button")].map((each) => each.getAttribute("aria-label"))).toEqual(["Confirmation level: No extra confirmations. Click to change.", "Stop listening", "Dismiss", "Expand"]);
 });
 
 it("starts no listening after the end of a task whose bar was opened and put back", () => {
