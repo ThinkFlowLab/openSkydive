@@ -301,6 +301,12 @@ Each patch's note says what it does in full. In short:
 - `0121-choose-an-item-of-a-context-menu-on-windows.patch`: on Windows an item of a classic context menu can be chosen,
   by its number and by a point, also in a submenu. The driver goes by the running menu loop, since such a menu names no
   owner window, and refuses when it cannot tell whose menu it is. Needs 0090.
+- `0123-right-click-a-row-of-a-list-on-its-name-on-windows.patch`: on Windows one right click on a row of a list goes to the
+  text of the name in it, not to the middle of the row, which a list can count as its empty area. Where the name is not
+  known, not in view or a box of its own, the click is as before.
+- `0125-open-the-menu-of-a-classic-list-on-windows.patch`: on Windows a right click in a classic list control puts press
+  and release into its queue together, as 0051 does for the left button. Before, the list opened no menu while the real
+  mouse was over it, and otherwise the click was reported as not acknowledged. Needs 0051.
 
 ## Adding a patch
 
