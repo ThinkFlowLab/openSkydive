@@ -51,7 +51,9 @@ class Fake:
         return self._front
 
     def path(self, pid):
-        program = next(p.program for p in self._processes if p.pid == pid)
+        program = next((p.program for p in self._processes if p.pid == pid), None)
+        if program is None:  # as Windows: no such process, or one that may not be opened
+            return ""
         path, kind = self._folder / program, self._kinds.get(program, GUI)
         if kind is None:
             return ""

@@ -90,6 +90,36 @@ def normalize_chord(chord: str) -> str:
     return "+".join([m for m in _ORDER if m in names] + [_KEY_NAMES.get(key, key)])
 
 
+# The driver's names of Windows keys, where it has several for one (``_WINDOWS_ALIASES`` in its protocol/validation.py).
+_ON_WINDOWS = {
+    "enter": "return", "esc": "escape", "del": "delete", "ins": "insert", "spacebar": "space", "contextmenu": "apps",
+    "arrowup": "up", "arrowdown": "down", "arrowleft": "left", "arrowright": "right",
+    "pageup": "page_up", "pgup": "page_up", "page up": "page_up",
+    "pagedown": "page_down", "pgdn": "page_down", "pgdown": "page_down", "page down": "page_down",
+    "minus": "-", "equal": "=", "equals": "=", "plus": "+", "win": "super", "windows": "super", "control": "ctrl",
+}
+
+
+def windows_key(chord: str) -> tuple[frozenset[str], str]:
+    """The keys held and the key pressed, by the one name that the driver has for each on Windows, in lower case. It sends no
+    key that it has no name for."""
+    text = chord.strip().lower()
+    if text == "+":
+        return frozenset({"shift"}), "="
+    *held, key = [*text[:-2].split("+"), "+"] if text.endswith("++") else text.split("+")
+    names = [_ON_WINDOWS.get(part.strip(), part.strip()) for part in (*held, key)]
+    more = {"+": "=", "?": "/"}.get(names[-1])
+    return frozenset(names[:-1]) | ({"shift"} if more else frozenset()), more or names[-1]
+
+
+def may_open_menu(chord: str) -> bool:
+    """Whether this key opens a menu on Windows: the menu key, or Alt and a letter, which opens one of a menu bar."""
+    held, key = windows_key(chord)
+    if key in ("apps", "menu", "f10", "alt"):
+        return True
+    return "alt" in held and "ctrl" not in held and (key == "space" or len(key) == 1)  # Ctrl and Alt write a character
+
+
 def is_typing(name: str) -> bool:
     """A printable character, alone or with Shift (`+`, `shift+8`): what typing it would send."""
     key = name.removeprefix("shift+")

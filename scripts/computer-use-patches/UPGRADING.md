@@ -163,3 +163,4 @@ Issue: the upstream issue that reports the problem.
 | `0118-fail-a-call-whose-shortcut-was-not-sent` | all; the refusal in Word on Windows | `test_unsent_keys.py`, `WindowKeyboardTests.cs` (`ShortcutsInADocument`) | Keep: its tests fail without it | TODO |
 | `0119-read-a-chromium-window-with-a-label-on-linux` | Linux | `test_linux_gtk4_windows.py` | Keep: its tests fail without it | TODO |
 | `0120-open-a-browser-tab-by-its-number` | Linux | `test_linux_choose_a_list_item.py` | Keep: its tests fail without it | TODO |
+| `0121-choose-an-item-of-a-context-menu-on-windows` | Windows | `test_windows_context_menu.py` | Keep: its tests fail without it | TODO |

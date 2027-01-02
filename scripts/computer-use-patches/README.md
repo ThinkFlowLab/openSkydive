@@ -298,6 +298,9 @@ Each patch's note says what it does in full. In short:
 - `0119-read-a-chromium-window-with-a-label-on-linux.patch`: on Linux a guest or incognito window of Chromium, and one
   that shares a tab or plays sound, can be read.
 - `0120-open-a-browser-tab-by-its-number.patch`: on Linux a click by number opens a tab of Chrome.
+- `0121-choose-an-item-of-a-context-menu-on-windows.patch`: on Windows an item of a classic context menu can be chosen,
+  by its number and by a point, also in a submenu. The driver goes by the running menu loop, since such a menu names no
+  owner window, and refuses when it cannot tell whose menu it is. Needs 0090.
 
 ## Adding a patch
 

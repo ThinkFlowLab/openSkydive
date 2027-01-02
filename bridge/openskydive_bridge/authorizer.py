@@ -43,7 +43,7 @@ from .gate import (
     used_global_input,
 )
 from .closed_last import ClosedLast
-from .code_apps import App, CodeApps, Reading
+from .code_apps import App, CodeApps, Reading, Site
 from .element_labels import ElementLabels, apps_read, did_nothing, result_text
 from .element_numbers import Numbers, element_numbers
 from .first_look import running_apps
@@ -54,7 +54,7 @@ from .kept_names import KeptNames, StoredStep
 from .task_outcome import TaskOutcome, app_blocker, recovery_dialog
 from .textedit_save import TextEditSave
 from .app_question import LEFT, REPLACE, AppQuestion
-from . import delete_item, delete_worker, replace_question
+from . import classic_menu, delete_item, delete_worker, replace_question
 from .ask_first import AskFirst, Step, described
 from .refused import Refused
 from .plan_steps import WINDOW_GONE, app_handle, read_code
@@ -429,6 +429,7 @@ NOT_RUN_WHY = {
     "steered": STEERED_NOTE, "interrupted": INTERRUPTED, "repeat_ended": REPEAT_ENDED,
     "shortcut_refused": SHORTCUT_REFUSED, "shortcut_withheld": SHORTCUT_WITHHELD, "key_not_written": WRITE_THE_KEY,
     "number_not_written": WRITE_THE_NUMBER, "menu_closes": MENU_CLOSES,
+    "menu_open": classic_menu.MENU_OPEN, "menu_may_open": classic_menu.MENU_MAY_OPEN, "menu_not_read": classic_menu.MENU_NOT_READ,
     "apps_not_read": APPS_NOT_READ, "app_not_read": NOT_READ, "app_not_seen": NOT_SEEN, "app_not_listed": NOT_LISTED,
     "password_not_confirmed": NOT_CONFIRMED, "bridge_only": BRIDGE_ONLY_NOTE, "not_spelled_out": SPELL_OUT_NOTE,
 }
@@ -768,6 +769,8 @@ class Authorizer:
         self._not_run_in_a_row = 0
         self._undone: list[_Undone] = []  # steps not run (``_not_run``)
         self._apps_read_at = 0.0  # when the last read of them began
+        # For a step that may choose in a menu: the menus that were open as it was checked, its title and its reading.
+        self._menus: tuple[frozenset[tuple[int, int]], str, Reading] | None = None
         self._secrets = SecretFields(lambda number: self._labels.words(number))
         self._agreed_paste: tuple[str, str, tuple[int, int]] | None = None  # see ``agreed_paste``
         self._driver_blocks = None if driver_patches.driver_python() else driver_patches.offers_ask_first()
@@ -855,7 +858,7 @@ class Authorizer:
             return None
         if reason := self.desktop_blocker():
             return reason
-        self._agreed_paste = self._shortcut = None
+        self._agreed_paste = self._shortcut = self._menus = None
         self._typed_secrets.drop()
         if self.outcome and (why := self._refused(self.outcome, title, code)):
             return why
@@ -932,6 +935,11 @@ class Authorizer:
             case Decision.REFUSE:
                 self._on_refused(title, code)
                 return NOT_RUN[self._gate.mode]
+        on_menu = await self._on_a_menu(title, code, reading, False)
+        if self.holds != looked_at:
+            return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        if on_menu is not None:
+            return on_menu
         if self._password.unconfirmed and self.counts_as_input(code) and not self._secrets.only_fields(reading, numbers):
             return NOT_CONFIRMED
         if not (as_said or bridge_owned) and await self._deletes_by_key(code, apps):
@@ -1044,6 +1052,11 @@ class Authorizer:
         if keys and not aimed_here and not self._aimed:
             return self._keys_not_run(self._front())
         asked = decision is Decision.CONFIRM
+        on_menu = await self._on_a_menu(title, code, reading, True, asked, asks_about)
+        if self.holds != looked_at:
+            return STEERED_NOTE if self._confirmations.withdrawals != withdrawn else INTERRUPTED
+        if on_menu is not None:
+            return on_menu
         if pressed.unread and not asked and not own_step and self._gate.mode == "act" and not self._gate.safe_mode:
             return WRITE_THE_KEY  # no question is due for it, and this driver does not check the keys it sends
         if asked and _AT_A_POINT.search(code) and not _RIGHT_CLICK.search(code) and self._menu_in & apps_of(code):
@@ -1400,6 +1413,46 @@ class Authorizer:
             return reading, JUST_OPENED.format(app=opened)
         return reading, command
 
+    async def _on_a_menu(self, title: str, code: str, reading: Reading | None, keys: bool, asked: bool = False,
+                         runs: bool = False) -> str | None:
+        """Safe mode: why this step is not run, where it may choose an item of a menu that Windows draws and does not show which
+        (classic_menu.py). ``keys``: whether it is looked at for what it types, too; a key in a step that the user is ``asked``
+        about is in the question. ``runs``: whether that question says what its keys would run. Normal mode asks about no such
+        step, so there nothing is read."""
+        if self._commands is None or not self._commands.knows_menus or self._gate.mode != "act" or not self._gate.safe_mode:
+            return None
+        reading = reading or self._commands.reading(code, self._app_name)
+        if keys and not (asked and runs and classic_menu.only_unshown_keys(reading)) and classic_menu.opens_and_chooses(reading):
+            return self._not_run(title, reading, classic_menu.MENU_MAY_OPEN)
+
+        def unseen(keys: bool) -> list[Site]:
+            return classic_menu.unseen(reading, keys, lambda number: bool(self._labels.words(number)))
+
+        if not unseen(keys):
+            return None
+        looked_at = self.holds
+        try:
+            menus = await self._unless_held(asyncio.to_thread(self._commands.open_menus), READ_APPS_S)
+        except TimeoutError:  # Windows gave no answer
+            menus = None
+        if self.holds != looked_at:  # paused or stopped, which the caller sees
+            return None
+        if menus is None:
+            return self._not_run(title, reading, classic_menu.MENU_NOT_READ)
+        self._menus = (menus.shown, title, reading)
+        if classic_menu.reached(unseen(keys and not asked), reading, menus, self._commands):
+            return self._not_run(title, reading, classic_menu.MENU_OPEN)
+        return None
+
+    def _menu_came(self) -> str | None:
+        """Why this step is not run after all: a menu opened while it waited, whichever app's, and the step may choose in it."""
+        if self._menus is None:
+            return None
+        (before, title, reading), now = self._menus, self._commands.menus_shown()
+        if now is not None and now <= before:
+            return None
+        return self._not_run(title, reading, classic_menu.MENU_NOT_READ if now is None else classic_menu.MENU_OPEN)
+
     async def _may_replace(self, code: str, reading: Reading | None) -> tuple[bool | str, bool | None, str | None]:
         """Whether this step may answer a system window that asks whether to replace a file, where the user did not say
         to, or why that cannot be told, for the model; and whether they surely said to, of the very file that it is
@@ -1602,8 +1655,10 @@ class Authorizer:
         """Check the current step again after the last wait, immediately before sending it."""
         epoch, withdrawn = self._admission
         steered = withdrawn != self._confirmations.withdrawals
+        note = STEERED_NOTE if steered else INTERRUPTED
         if not cancelled and not steered and self._arbiter.free and self.holds == epoch and self.dispatch_allowed() and not self.desktop_blocker():
-            return None
+            if (note := self._menu_came()) is None:
+                return None
         self._password.not_sent()
         # No tool result will arrive to return Esc for a step we never dispatched.
         self._run.step_over()
@@ -1611,7 +1666,7 @@ class Authorizer:
         self._drags.clear()
         if self._give_back_after_step:
             self.give_back()
-        return STEERED_NOTE if steered else INTERRUPTED
+        return note
 
     @property
     def looks_only(self) -> bool:

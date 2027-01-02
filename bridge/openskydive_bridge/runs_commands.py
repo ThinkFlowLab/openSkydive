@@ -43,6 +43,7 @@ from .code_apps import FRONT, HARMLESS, POINTS, TYPES, UNKNOWN, UNNAMED, App, Co
 from .typed_text import as_typed
 
 if TYPE_CHECKING:
+    from .classic_menu import OpenMenus
     from .replace_question import FileWindows
 
 log = logging.getLogger(__name__)
@@ -390,6 +391,28 @@ class CommandInput:
             return read() if read is not None else None
         except Exception:  # noqa: BLE001 - whatever failed, the app's buttons are still known by their names (app_question.py)
             log.warning("Could not read whether a window asks to replace a file", exc_info=True)
+            return None
+
+    # --- the menus that Windows draws (classic_menu.py)
+
+    @property
+    def knows_menus(self) -> bool:
+        return hasattr(self._read, "open_menus")
+
+    def open_menus(self) -> "OpenMenus | None":
+        """Those open now; None where they could not be read. Blocks."""
+        try:
+            return self._read.open_menus()
+        except Exception:  # noqa: BLE001 - whatever failed, it is not known
+            log.warning("Could not read whether a menu is open", exc_info=True)
+            return None
+
+    def menus_shown(self) -> frozenset[tuple[int, int]] | None:
+        """``OpenMenus.shown`` of those open now, and no more, as the last thing before a step is sent; None as above. It waits for no app."""
+        try:
+            return self._read.menus_shown()
+        except Exception:  # noqa: BLE001 - as above
+            log.warning("Could not read whether a menu opened", exc_info=True)
             return None
 
     def targets(self, site: Site, reading: Reading) -> frozenset:

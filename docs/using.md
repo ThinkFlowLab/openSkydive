@@ -189,6 +189,21 @@ openSkydive knows by its role or by where it stands, not by its name. It can mis
 title bar. A step that does not show which action it does, or which button it presses while the app has such a close button,
 asks too, as it may close a window. Whether to save stays your answer in both modes.
 
+On Windows, while a menu that Windows itself draws is open, such as *Show more options* in File Explorer, Safe mode
+does not carry out a step in that app that does not show which item it would choose: a click at a point, a click on
+an element whose text the agent has not read, text, or a key that may choose an item, such as a letter, a digit,
+Enter or Space. The same goes for the command "press Enter". A key in a step that openSkydive asks you about anyway
+still goes after your yes. A click with the real mouse at a point of the screen counts whichever app it is for; one
+on an element that was read goes on. So the agent has to read the menu and click the item by its number, and
+openSkydive then asks when the item is, for example, Delete. In a submenu, such an item may not be carried out at
+all.
+
+A step that may open a menu, by a right click, the menu key or Alt and a letter, has to end there: a click, text or
+such a key after it in the same step is not carried out, in whichever app and also where it would have been
+harmless. The same holds when the step does not show which mouse button or key it uses. If a menu opens just before
+a step is sent, or Windows does not say whether one is open, the step is held back too. Menus that an app draws
+itself are not covered, and neither is one that a left click opens earlier in the same step.
+
 In Safe mode, openSkydive also asks before each step that uses a shortcut in
 [`RISKY_CHORDS`](../bridge/openskydive_bridge/chords.py). Examples include Ctrl+Enter to send, Cmd+W to close a tab,
 Alt+F4 to close a window and Shift+Delete to delete. The question names the shortcut and warns if it may run more than

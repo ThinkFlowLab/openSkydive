@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import Callable, Iterable, Mapping
 
+from .chords import may_open_menu
 from .code_check import MEMBERS
 from .code_check import _NAMES as REFUSED_NAMES
 from .gate import INPUT_METHODS
@@ -40,6 +41,8 @@ MOVES = frozenset({"move_to", "move_and_observe"})
 POINTS = frozenset(INPUT_METHODS) - TYPES - HARMLESS - MOVES
 PRESSES = frozenset({"click", "double_click", "invoke", "perform_action"})  # what presses the element it is done on
 
+# The driver's names of the actions that open no menu, or none that is known before, as a click on a button may.
+_NO_MENU = frozenset({"invoke.invoke", "toggle.toggle", "selectionitem.select", "expandcollapse.collapse", "window.close"})
 # These leave the keys in another place than before, though they send nothing themselves.
 CLOSE_ACTION = "window.close"  # what a window's own element is told to do, in any case
 REFOCUS = frozenset({"focus", "reopen", "close", "close_window"})
@@ -107,6 +110,13 @@ class _ActsByName:
 
 
 @dataclass(frozen=True)
+class _Option:
+    """A ``ClickOption``, by the mouse button it gives; None when the code does not show it."""
+
+    button: str | None
+
+
+@dataclass(frozen=True)
 class _Mark:
     name: str
 
@@ -124,7 +134,8 @@ _COMPUTED = _Mark("a text made as the code runs")
 _OTHER = _Mark("None, a yes or no, or what is not followed here")
 _ITSELF = _Mark("an app, not an element of it")
 _CODE = _Mark("code that may do more than its value shows")  # a function, or what one or an iterator gave
-_MARKS = frozenset({_ITSELF, _CODE})
+_OPENS = _Mark("input that may open a menu")  # a method or a function that does
+_MARKS = frozenset({_ITSELF, _CODE, _OPENS})
 _EMPTY = (ast.List, ast.Tuple, ast.Set, ast.Dict, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Starred)
 _PUT = " put"  # no name in code: what the functions read so far put into lists and objects
 
@@ -173,6 +184,10 @@ class Site:
     aims: Values = _NONE  # each ``Aim`` it may be done on
     may: Values | None = None  # each window it may be in, as ``Closing.may``
     kept: bool = False  # the use of a method or a function that a name holds
+    on_element: bool = False  # surely done on an element, and not at a point
+    # It opens a context menu or one of a menu bar, or the code does not show that it does not. Any other press may open
+    # one, too, where the app has a button for it: that is not known before, and not said here.
+    opens: bool = False
 
     def surely_after(self, other: "Site") -> bool:
         """Whether the other has run whenever this does. Only where the reading is ``ordered``."""
@@ -223,7 +238,9 @@ class CodeApps:
         """``name_of``: the app a number of the driver's stands for, None when no app list showed it."""
         try:
             tree = ast.parse(code)
-            reading = _Reader(self._names, name_of, self._holders, self._carriers, self._functions, self._shared).run(tree, code)
+            # What a function from an earlier call does with names that are given again since is not known.
+            names = {name: held | {_OPENS} if _Input() in held else held for name, held in self._names.items()}
+            reading = _Reader(names, name_of, self._holders, self._carriers, self._functions, self._shared).run(tree, code)
             reading.earlier = self._closed.union(reading.named, *map(_apps, self._names.values()))
             return reading
         except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -456,6 +473,8 @@ class _Reader:
             self.sites = sites
         name = getattr(node, "name", None)
         values = given | (_input_to(inner) if found else _NONE) | {_CODE}
+        if any(site.opens for site in found.values()):
+            values |= {_OPENS}
         if final and name:
             self.bind_name(name, values, False, holds=False)
         return values
@@ -530,7 +549,8 @@ class _Reader:
                     return frozenset({_COMPUTER})
                 values = values if values is not None else _NONE
                 if _Input() in values:  # an input method or a function with input in it, used here
-                    self.site(node, "type_text", _apps(values) | (values & {FRONT}), None, None, aims=_pressed(values), kept=True)
+                    self.site(node, "type_text", _apps(values) | (values & {FRONT}), None, None, aims=_pressed(values), kept=True,
+                              opens=_OPENS in values)
                 return values
             case ast.Attribute(value=inner, attr=attribute):
                 return self.attribute(node, self.value(inner), attribute, inner, None)
@@ -613,6 +633,8 @@ class _Reader:
                 self.take(node, name, base)
             self.input(node, base, name, inner, call)
             acts = {_ActsByName()} if name in ("perform_action", "invoke") else _NONE
+            if call is None and self.may_open(name, None):
+                acts |= {_OPENS}
             if name in PRESSES and _COMPUTER not in base:
                 acts |= {_Press(aim) for aim in _aims(base)}
             return _input_to(_apps(base) | ({FRONT} if _COMPUTER in base and name in TYPES else _NONE)) | acts
@@ -638,7 +660,7 @@ class _Reader:
 
     def input(self, node: ast.expr, base: Values, method: str, inner: ast.expr, call: ast.Call | None) -> None:
         given: Values = _NONE
-        aims = _aims(base)
+        aims, on = _aims(base), base
         text = pointed = None
         if call is not None:
             text = self.text(method, call)
@@ -650,6 +672,7 @@ class _Reader:
                 pointed = _one_element(aimed)
             if _COMPUTER in base:
                 aims |= _aims(aimed)
+                on = self.union(k.value for k in call.keywords if k.arg == "target")  # which may be a point, too
         apps = _apps(base) | given
         if _COMPUTER in base and method in ("drag", "drag_point"):  # from one app to another: both ends count
             apps |= _each_told([self.value(a) for a in _arguments(call)] if call is not None else [])
@@ -663,7 +686,41 @@ class _Reader:
                   self.number(window) if window is not None else None,
                   call is not None and _plain_click(call),
                   call is not None and any(isinstance(a, ast.Constant) and a.value == text for a in _arguments(call)),
-                  aims, may=self.windows(call, window, base))
+                  aims, may=self.windows(call, window, base),
+                  on_element=bool(_aims(on)) and all(isinstance(v, (App, _Element, Aim)) for v in on),
+                  opens=self.may_open(method, call))
+
+    def may_open(self, method: str, call: ast.Call | None) -> bool:
+        """``Site.opens``, of one call, or of a method that is taken without one."""
+        if method in ("open_menu", "right_click"):
+            return True
+        if method not in ("click", "double_click", "press_key", "perform_action"):
+            return False
+        if call is None or any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+            return True
+        if method in ("click", "double_click"):
+            options = [*call.args, *(k.value for k in call.keywords if k.arg not in _NOT_AN_OPTION)]
+            return not all(map(self.no_right_button, options))
+        given = [*call.args[:1], *(k.value for k in call.keywords if k.arg in ("key", "action"))]
+        values = self.union(given)  # with what is no text, such as one made as the code runs, it may be any
+        opens = may_open_menu if method == "press_key" else lambda action: action.casefold() not in _NO_MENU
+        return not values or any(not isinstance(v, Text) or opens(v.value) for v in values)
+
+    def no_right_button(self, given: ast.expr) -> bool:
+        """Whether this is an option of a click with another button, or none: App.click takes a place there, too."""
+        if isinstance(given, ast.Tuple) or isinstance(given, ast.Constant) and given.value is None:
+            return True
+        return all(v.button in ("left", "middle") if isinstance(v, _Option) else v == _ITSELF
+                   or isinstance(v, (App, _Element, Aim, _Number)) for v in self.value(given))
+
+    def option(self, call: ast.Call) -> Values:
+        """What ``ClickOption(...)`` may give."""
+        if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+            return frozenset({_Option(None)})
+        button = [*call.args[:1], *(k.value for k in call.keywords if k.arg == "button")]
+        if not button:
+            return frozenset({_Option("left")})
+        return frozenset(_Option(v.value if isinstance(v, Text) else None) for v in self.union(button))
 
     def closing(self, node: ast.expr, base: Values, window: object, called: bool = True, sure: bool = True,
                 may: Values | None = None, way: str = "unread") -> None:
@@ -736,9 +793,10 @@ class _Reader:
 
     def site(self, node: ast.AST, method: str, apps: Values, text: str | None, element: int | None,
              shared: bool = False, elements: Values = _NONE, window: object = None, plain: bool = False,
-             quoted: bool = False, aims: Values = _NONE, kept: bool = False, may: Values | None = None) -> None:
+             quoted: bool = False, aims: Values = _NONE, kept: bool = False, may: Values | None = None,
+             on_element: bool = False, opens: bool = False) -> None:
         new = Site(method, apps, text, element, _place(node), shared, elements, window, plain, quoted=quoted, aims=aims,
-                   may=may, kept=kept)
+                   may=may, kept=kept, on_element=on_element, opens=opens)
         key = (id(node), method)
         self.sites[key] = _merged(self.sites.get(key), new)
 
@@ -763,7 +821,9 @@ class _Reader:
             self.put(given | (put or _NONE))  # a function of the code's own may put its arguments anywhere
         if _Input() in what and not isinstance(function, ast.Attribute):  # a kept method, or a function with input
             self.site(function, "type_text", _apps(what) | (what & {FRONT}) | _apps(given), None, None,
-                      aims=pressed, kept=True)
+                      aims=pressed, kept=True, opens=_OPENS in what)
+        if isinstance(function, ast.Name) and function.id == "ClickOption" and function.id not in self.env:
+            return self.option(node)
         if _MAKES_APP in what:
             apps = self.app(node) | _apps(what)
             self.opened[id(node)] = self.opened.get(id(node), _NONE) | apps
@@ -829,9 +889,9 @@ class _Reader:
             return self.attribute(node, base, name.value, node.args[0], None)
         self.puts_unseen()
         apps = _apps(frozenset().union(*held)) | ({FRONT} if _COMPUTER in base else _NONE) or frozenset({UNKNOWN})
-        self.site(node, "type_text", apps, None, None)
+        self.site(node, "type_text", apps, None, None, opens=True)
         self.closing(node, apps, UNKNOWN, sure=False)
-        return _input_to(apps) | {_CODE}
+        return _input_to(apps) | {_CODE, _OPENS}
 
     def app(self, node: ast.Call) -> Values:
         """What ``computer.app(...)`` may be."""
@@ -1194,7 +1254,8 @@ def _merged(old: Site | None, new: Site) -> Site:
     window = new.window if old.window == new.window else UNKNOWN
     return Site(new.method, old.apps | new.apps, text, new.element, new.place, new.shared,
                 old.elements | new.elements, window, old.plain and new.plain, quoted=old.quoted and new.quoted,
-                aims=old.aims | new.aims, may=_either(old.may, new.may), kept=new.kept)
+                aims=old.aims | new.aims, may=_either(old.may, new.may), kept=new.kept,
+                on_element=old.on_element and new.on_element, opens=old.opens or new.opens)
 
 
 def _either(one: Values | None, other: Values | None) -> Values | None:
@@ -1216,6 +1277,9 @@ def _is_clear(value: object) -> bool:
 def _only_apps(values: Values) -> bool:
     """Whether these are apps the code names, or elements of them, and nothing else."""
     return bool(_apps(values)) and all(isinstance(v, (App, _Element, Aim)) for v in _told(values))
+
+
+_NOT_AN_OPTION = frozenset({"at", "target", "window", "force_pointer", "settle", "observe"})  # of a click
 
 
 def _plain_click(call: ast.Call) -> bool:
