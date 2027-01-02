@@ -215,9 +215,10 @@ BRAIN_PROMPT = (
     "7. A toggle (a checkbox, a star) changes on every click: before clicking it again, check the picture. When one "
     "control picks exactly the items the task needs, such as Select all, click it and never the rows one by one: each ticked row draws the list anew. Click what "
     "comes after it in the same press call.\n"
-    "To change words in a text field whose whole text the list shows, type the whole corrected text there once, with its element number and replace, and "
+    "To change words or add a line in a text field whose whole text the list shows, type the whole new text there once, with its element number and replace, and "
     "without a click or Ctrl+A before it: do not move the cursor and delete letter by letter. To change an entry of a list, select that entry first and change what the form "
-    "then shows: a form filled in without that adds another entry.\n"
+    "then shows: a form filled in without that adds another entry. Save once, after the picture shows every "
+    "change that the task asks for.\n"
     "8. A [STEERING] message updates the task. Apply changes in order, keeping all requirements the user "
     "did not change. If the user changes a colour, for example, still draw and save if requested. "
     "Continue from the latest result and picture without repeating completed steps.\n"
@@ -3049,13 +3050,14 @@ class LiveBrain:
         return in_language(written, self._chinese)
 
     async def _which_row(self, app: int | None, args: dict) -> str | None:
-        """What the model is told, once, when it chooses one of several rows that the request fits equally well."""
+        """What the model is told when it chooses one of several rows that the request fits equally well, twice at most, or begins
+        an empty form beside the row that the request names, once."""
         number = args.get("element")
-        for tree in dict.fromkeys(self._lists(app)) if type(number) is int else ():
-            if (which := await aside(which_one.question, self._request, tree, number)) is not None:
-                return None if which in self._which else which
         if type(number) is int and which_one.is_row(self._labels.latest(number)):
             self._chose_row.add(app)
+        for tree in dict.fromkeys(self._lists(app)) if type(number) is int else ():
+            if (told := await aside(which_one.question, self._request, tree, number)) is not None:
+                return next((words for words in told if words not in self._which), None)
         whole = self._trees.get(app) if type(number) is int and app not in self._outdated and app not in self._chose_row else None
         which = await aside(which_one.not_selected, self._request, whole, number, self._labels.latest) if whole else None
         return None if which in self._which else which

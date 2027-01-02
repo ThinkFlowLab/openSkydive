@@ -28,6 +28,10 @@ SELECT_IT = ("Not run: the request names {names}, which this window lists, and n
              "that entry, select its row first: the form then shows it. If a new entry is meant, do this step again.")
 
 
+AGAIN = ("Still not run: nothing in the request tells these rows apart: {names}. Do not pick one yourself: call finish with the question. "
+         "Only if the request does say which one is meant, do this step again.")
+
+
 def is_row(label: str) -> bool:
     return _ROW.match(label) is not None
 
@@ -92,8 +96,9 @@ def not_selected(request: str, tree: str, element: int, latest: Callable[[int], 
     return SELECT_IT.format(names="; ".join(f'"{name[:60]}"' for name in named[:5])) if named else None
 
 
-def question(request: str, tree: str, element: int) -> str | None:
-    """What to tell the model that clicks on this element of ``tree``; None when the click may go."""
+def question(request: str, tree: str, element: int) -> tuple[str, str] | None:
+    """What to tell the model that clicks on this element of ``tree``, and what when it does so again; None when the click may go."""
     rows = {number: row["name"].strip('"') for number, words in tree_labels(tree).items() if words and (row := _ROW.match(words[-1]))}
     fit = rows_that_fit(request, rows.values(), rows[element]) if element in rows else []
-    return WHICH.format(count=len(fit), names="; ".join(f'"{row[:60]}"' for row in fit[:5])) if fit else None
+    names = "; ".join(f'"{row[:60]}"' for row in fit[:5])
+    return (WHICH.format(count=len(fit), names=names), AGAIN.format(names=names)) if fit else None

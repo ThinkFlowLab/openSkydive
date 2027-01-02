@@ -6440,14 +6440,14 @@ Tree: full
 
 
 @pytest.mark.parametrize("words, asked", [("Archive the mail from Jo", True), ("Archive the mail from Jo Winter", False)])
-def test_a_row_that_is_one_of_several_the_request_fits_is_sent_back_once(words, asked):
+def test_a_row_that_is_one_of_several_the_request_fits_is_sent_back_twice(words, asked):
     choose = [act(2, "click", app=2, title="Select Jo Winter", element=4)]
-    again = [act(3, "click", app=2, title="Select Jo Winter", element=4)]
-    b = brain([[act(1, "look", app=2)], choose, again, [act(4, "look", app=2)]])
+    again = [[act(n, "click", app=2, title="Select Jo Winter", element=4)] for n in (3, 4)]
+    b = brain([[act(1, "look", app=2)], choose, *again, [act(5, "look", app=2)]])
     history = [SYSTEM, {"role": "user", "content": words}]
     ask(b, history)
     call = ask(b, history + result("c1", PEOPLE, png(100, 50))).calls[0]
-    assert "element(4).click()" in call["args"]["code"] and call["id"] == ("c3" if asked else "c2")
+    assert "element(4).click()" in call["args"]["code"] and call["id"] == ("c4" if asked else "c2")
     assert ("Jo Brandt" in str([item for item in sent() if item[0] == "output" and "Not run" in str(item)])) is asked
 
 
@@ -6797,3 +6797,40 @@ def test_a_long_first_line_of_several_is_not_pasted_over_since_the_selection_is_
     monkeypatch.setattr(live_brain.sys, "platform", "win32")
     b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="one\ntwo", element=4, replace=True, title="Text")], [act(3, "look", app=1)]])
     assert _next_call(b, "Window 0\nTree: full\n4 edit (text-input) Text\n\tValue:\n\t| " + "word " * 20 + "\n\t| second")["id"] == "c3"
+
+
+TWO_LENAS = SIGN_UP.replace("Tom Becker, Pottery", "Lena Braun, Pottery")
+
+
+def _ids_handed(request_, *shown):
+    """The model's calls that were handed out, each answered with the next of ``shown``."""
+    b = brain([[act(1, "look", app=1)], *([act(n, "click", app=1, element=3, title="Select Lena")] for n in (2, 3, 4)),
+               [act(5, "click", app=1, element=6, title="Open courses")]])
+    history, ids, left = [SYSTEM, {"role": "user", "content": request_}], [], list(shown)
+    for _ in range(8):
+        call = ask(b, history).calls[0]["id"]
+        ids += [call] if call.startswith("c") else []
+        if not left:
+            break
+        history += result(call, left.pop(0) if call.startswith("c") else "Window 0\nTree: unchanged", png(100, 50))
+    return ids
+
+
+def test_picking_one_of_two_rows_that_fit_is_held_back_twice_and_then_let_through():
+    assert _ids_handed("Move Lena to pottery", TWO_LENAS) == ["c1", "c4"]
+    told = str(sent())
+    assert "fits 2 rows equally well" in told and "Do not pick one yourself" in told
+    assert _ids_handed("Move Lena Fischer to pottery", TWO_LENAS) == ["c1", "c2"]
+
+
+def test_a_row_chosen_after_that_question_counts_as_chosen():
+    b = brain([[act(1, "look", app=1)], *([act(n, "click", app=1, element=3, title="Select Lena")] for n in (2, 3, 4)),
+               [act(5, "click", app=1, element=6, title="Open courses")]])
+    history = [SYSTEM, {"role": "user", "content": "Move Lena to pottery"}]
+    shown = {"c1": TWO_LENAS, "c4": DONE + "Tree: diff\n~\t2 list (focusable, reports focus) People"}
+    for _ in range(8):
+        call = ask(b, history).calls[0]["id"]
+        if call == "c5":
+            break
+        history += result(call, shown.get(call, "Window 0\nTree: unchanged"), png(100, 50))
+    assert call == "c5" and "no row is selected" not in str(sent())
