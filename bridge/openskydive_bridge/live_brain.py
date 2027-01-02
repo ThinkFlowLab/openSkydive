@@ -1520,7 +1520,7 @@ def _operator(title: str, tree: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-_FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box) \((?:[^)\n]*, )?text-input\b(?![^\n|]*(?:\b[Tt]erminal\b|终端))(?![^)\n]*\) \"?\$?[A-Z]{{1,3}}\$?\d{{1,7}}\b)"
+_FIELD = r"(?:^|\|)[+~\t ]*{} (?:text field|text area|combo box|edit) \((?:[^)\n]*, )?text-input\b(?![^)\n]*\) \"?Page \d)(?![^\n|]*(?:\b[Tt]erminal\b|终端))(?![^)\n]*\) \"?\$?[A-Z]{{1,3}}\$?\d{{1,7}}\b)"
 _NO_TEXT = re.compile(r'[,)] Value: ""(?=,|$)')
 _CONTROL_LINE = re.compile(r"(?:^|\|)[+~\t ]*(\d+) (?:\[[^\]]*\] )?(?:button|tick box|check ?box|radio button|link|tab|menu item|switch|toggle) "
                            r"(?:\([^)\n]*\) )*\"?([^,|(\n\"]+)", re.I | re.M)
@@ -1562,7 +1562,8 @@ def _as_titled(args: dict, tree: str) -> dict:
     """A click's arguments aimed at the one listed control that its title names: a click by a point, and one on a key of
     one letter. Gemini names the right key far more often than it finds its number or its place."""
     title = str(args.get("title") or "").strip()
-    element = _titled_element(title, args.get("element"), tree) or (None if args.get("element") is not None else _number_as_x(title, args.get("at"), tree))
+    element = _titled_element(title, args.get("element"), tree) or (None if args.get("element") is not None else
+                                                                    _number_as_x(title, args.get("at"), tree) or _of_card(title, tree))
     return args if element is None else {**{k: v for k, v in args.items() if k != "at"}, "element": int(element)}
 
 
@@ -1601,6 +1602,23 @@ def _number_as_x(title: str, at: object, tree: str) -> str | None:
     name = dict(_CONTROL_LINE.findall(tree)).get(x)
     begins = name and re.match(rf"(?:{_VERB.pattern})?{re.escape(_said(name))}(?: |$)", _said(title))
     return x if begins and _pressable(tree, name) == [x] else None
+
+
+_HEADING = re.compile(r"[+~\t ]*\d+ heading (?:\([^)\n]*\) )?\"?([^,|(\n\"]+)")
+
+
+def _of_card(title: str, tree: str) -> str | None:
+    """The one button under the heading that the title names beside the button's name: "Add tea towel to cart" is the "Add to cart"
+    under "Tea towel"."""
+    words, heading, found = [w for w in _said(title).split() if w not in ("the", "a", "an")], "", []
+    for line in tree.splitlines():
+        if (head := _HEADING.match(line)) is not None:
+            heading = _said(head[1])
+        elif heading and (button := _CONTROL_LINE.match(line)) is not None and " button " in line:
+            name, of = _said(button[2]).split(), heading.split()
+            if len(name) > 1 and any(words[:i] + words[i + len(of):] == name and words[i:i + len(of)] == of for i in range(1, len(words))):
+                found.append(button[1])
+    return found[0] if len(found) == 1 else None
 
 
 def _as_said(text: str) -> str:
@@ -2644,7 +2662,7 @@ class LiveBrain:
                     self._warned.add(NOT_SCROLLED)
                     refusals.append((c, NOT_SCROLLED))
                     continue
-                if c["name"] == "click" and (which := await self._which_row(app, c["args"])) is not None:
+                if c["name"] in ("click", "type") and (which := await self._which_row(app, c["args"])) is not None:
                     self._which.add(which)
                     refusals.append((c, which))
                     continue
@@ -2986,8 +3004,9 @@ class LiveBrain:
         """What the model is told, once, when it chooses one of several rows that the request fits equally well."""
         number = args.get("element")
         for tree in dict.fromkeys(self._lists(app)) if type(number) is int else ():
-            if (which := await aside(which_one.question, self._request, tree, number)) is not None:
-                return None if which in self._which else which
+            for ask in (which_one.question, which_one.not_selected):
+                if (which := await aside(ask, self._request, tree, number)) is not None:
+                    return None if which in self._which else which
         return None
 
     def _acted_before(self, app: int | None, before: Iterable[dict], skip: Callable[[str | None, dict], bool] = lambda *_: False) -> tuple[str | None, dict]:

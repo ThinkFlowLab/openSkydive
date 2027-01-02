@@ -19,6 +19,12 @@ WHICH = ("Not run: the request fits {count} rows equally well: {names}. If the t
          "call finish with one short question that names them. If it does, do this step again.")
 
 
+_INPUT = re.compile(r"(?:edit|text field|text area|combo box|spinner|radio button|check ?box)\b")
+_EMPTY = re.compile(r'(?:edit|text field) \([^)\n]*text-input[^)\n]*\) [^\n]*Value: ""')
+SELECT_IT = ("Not run: the request names {names}, which this window lists, and no row is selected, so the form adds a new entry. To change "
+             "that entry, select its row first: the form then shows it. If a new entry is meant, do this step again.")
+
+
 def _words(text: str) -> set[str]:
     return {_plain(word) for word in re.findall(r"\w+", text.casefold())}
 
@@ -47,6 +53,19 @@ def rows_that_fit(request: str, rows: Iterable[str], chosen: str) -> list[str]:
     told = _words(chosen) - set.intersection(*map(_words, same)) if same else set()
     exact = _name(chosen) <= asked and any(not _name(row) <= asked for row in same)
     return same if len(same) > 1 and not exact and not told & asked else []
+
+
+def not_selected(request: str, tree: str, element: int) -> str | None:
+    """What to tell the model that fills in an empty form beside a list with the entry that the request names; None when it may."""
+    labels = {number: words[-1] for number, words in tree_labels(tree).items() if words}
+    rows = [(label, row["name"].strip('"')) for label in labels.values() if (row := _ROW.match(label))]
+    if (not _INPUT.match(labels.get(element, "")) or not any(map(_EMPTY.match, labels.values()))
+            or any(re.match(r"[a-z ]+\([^)]*\bselected\b", label) for label, _ in rows)):
+        return None
+    asked = set(re.findall(r"\w+", request.casefold()))
+    named = [name for _, name in rows if len(first := next(iter(re.findall(r"\w+", name.casefold())), "")) > 2
+             and not first.isdigit() and first not in _NO_NAMES and first in asked]
+    return SELECT_IT.format(names="; ".join(f'"{name[:60]}"' for name in named[:5])) if named else None
 
 
 def question(request: str, tree: str, element: int) -> str | None:

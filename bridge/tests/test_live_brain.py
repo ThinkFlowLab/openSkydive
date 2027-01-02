@@ -3558,7 +3558,7 @@ def test_several_lines_that_replace_a_fields_text_are_pasted_over_it_and_nothing
     assert _entered(Field(), text, replace=True) == ["ctrl+a", ("paste", text), "Return"]
 
 
-@pytest.mark.parametrize("platform, key", [("darwin", "cmd+a"), ("win32", "ctrl+a")])
+@pytest.mark.parametrize("platform, key", [("darwin", "cmd+a")])
 def test_where_a_selection_is_not_known_to_hold_the_model_selects_the_old_text_itself(monkeypatch, platform, key):
     monkeypatch.setattr(live_brain.sys, "platform", platform)
     typed = {"app": 1, "title": "Write it", "text": "one\ntwo", "element": 4}
@@ -6641,3 +6641,82 @@ def test_enter_after_the_value_of_a_table_cell_is_not_sent_to_the_cell(monkeypat
     code = ask(b, history + result("c1", TABLE, png(100, 50))).calls[0]["args"]["code"]
     assert 'app.element(3).type_text("B1", replace=True)' in code and "Return" not in code
 
+
+
+CARDS = """Window 0: "Shop", App: "chrome"
+Tree: full
+1 window Shop
+	2 heading (read-only, heading level 3) Tea towel
+		3 text (read-only)
+	4 button (read-only) Add to cart
+	5 button (read-only) Save for later
+	6 heading (read-only, heading level 3) White mug
+	7 button (read-only) Add to cart
+	8 button (read-only) Save for later"""
+
+
+@pytest.mark.parametrize("title, element", [
+    ("Add tea towel to cart", 4), ("Add the White Mug to cart", 7), ("Save white mug for later", 8), ("Add to cart", None),
+    ("Add blue mug to cart", None), ("Add tea towel and white mug to cart", None), ("Open tea towel", None)])
+def test_a_point_at_a_button_of_a_card_goes_to_the_button_under_the_heading_that_the_title_names(title, element):
+    aimed = live_brain._as_titled({"app": 1, "title": title, "at": [588, 418]}, CARDS)
+    assert aimed.get("element") == element and ("at" in aimed) is (element is None)
+    assert live_brain._as_titled({"app": 1, "title": title, "element": 5}, CARDS)["element"] == 5
+
+
+SIGN_UP = """Window 0: "Sign-up", App: "pwsh"
+Tree: full
+1 window Sign-up
+	2 list (focusable) People
+		3 list item (selectable) "Lena Fischer, Watercolour, Friday", Secondary Actions: "Invoke.Invoke"
+		4 list item (selectable) "Tom Becker, Pottery, Monday", Secondary Actions: "Invoke.Invoke"
+	5 edit (text-input) Name, Value: ""
+	6 combo box (text-input, collapsed) Course, Value: "\""""
+
+
+@pytest.mark.parametrize("request_, tree, element, told", [
+    ("Move Lena to pottery", SIGN_UP, 6, True), ("Move Lena to pottery", SIGN_UP, 3, False), ("Sign up Mia", SIGN_UP, 6, False),
+    ("Move Lena to pottery", SIGN_UP.replace("3 list item (selectable)", "3 list item (selected)"), 6, False),
+    ("Move Lena to pottery", SIGN_UP.replace('Name, Value: ""', "Name, Value: Tom Becker"), 6, False)])
+def test_filling_an_empty_form_while_the_entry_it_is_about_is_not_selected_is_questioned_once(request_, tree, element, told):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=element, title="Open it")], [act(3, "click", app=1, element=element, title="Open it")]])
+    history = [SYSTEM, {"role": "user", "content": request_}]
+    ask(b, history)
+    call = ask(b, history + result("c1", tree, png(100, 50))).calls[0]
+    assert call["id"] == ("c3" if told else "c2")
+    assert ("no row is selected" in str(sent())) is told
+
+
+WINDOWS_EDITORS = ("Window 0\nTree: full\n4 edit (text-input) Text, Value: Old\n5 edit (text-input) B12, Value: 5\n6 document (text-input) Page\n"
+                   "7 edit (text-input) Page 1 content\n8 edit (read-only) Total")
+
+
+@pytest.mark.parametrize("element, over", [(4, True), (5, False), (6, False), (7, False), (8, False)])
+def test_several_lines_replace_what_a_text_field_holds_on_windows(monkeypatch, element, over):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="one\ntwo", element=element, replace=True, title="Text")], [act(3, "look", app=1)]])
+    call = _next_call(b, WINDOWS_EDITORS)
+    assert call["id"] == ("c2" if over else "c3")
+    assert (f"Text selection [{element}] (complete" in call["args"]["code"] and 'paste("one\\ntwo")' in call["args"]["code"]) is over
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_on_windows_nothing_is_pasted_unless_the_field_says_that_its_text_is_selected(monkeypatch, selected):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    code = typed_text.entering("app.element(4)", "one\ntwo", True, 4)
+    did = []
+    said = 'Text selection [4] (complete; 1/1 ranges): position unknown; UTF-16; not collapsed; "Old"' if selected else "Tree: unchanged"
+
+    class Field:
+        text, observation = said, None
+        def element(self, number): return self
+        def press_key(self, key): did.append(key); return self
+        def read(self, **_): return self
+        def paste(self, text): did.append(text)
+    Field.observation = Field()
+    if selected:
+        exec(code, {"app": Field()})
+    else:
+        with pytest.raises(Exception):
+            exec(code, {"app": Field(), "ComputerUseError": RuntimeError})
+    assert did == (["ctrl+a", "one\ntwo"] if selected else ["ctrl+a"])

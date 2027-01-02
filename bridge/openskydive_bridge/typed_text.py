@@ -45,7 +45,7 @@ def pastes_slowly(act: str) -> bool:
 
 
 def can_paste_over(replace: bool, field: bool, empty: bool) -> bool:
-    return not replace or empty or field and _on_linux()
+    return not replace or empty or field and (_on_linux() or sys.platform == "win32")
 
 
 def entering(target: str, text: str, replace: bool, element: int | None, field: bool = True, empty: bool = False,
@@ -58,7 +58,7 @@ def entering(target: str, text: str, replace: bool, element: int | None, field: 
                                      target=quote(f"Element {element}" if element is not None else "paste"))
     if replace and not empty:
         pasted = SELECT_ALL.format(target=target, app=target.partition(".")[0], window=window, element=element, said=quote(NOT_SELECTED),
-                                   selected=quote(f"Text selection [{element}] (complete): [0, ")) + pasted
+                                   selected=quote(f"Text selection [{element}] (complete" + ("): [0, " if _on_linux() else "; "))) + pasted
     if LINES.search(text):
         return pasted
     over = may_paste(text) and can_paste_over(replace, field, empty)
