@@ -1,0 +1,290 @@
+What: on Windows a right click in a classic list control (SysListView32) opens its menu and is not reported as failed.
+  While such a list handles the press it reads its own queue and waits for the release. The driver sent the press and
+  waited for its answer before it sent the release, so each waited for the other until the 500 ms were over: "directed
+  input was not acknowledged", and the menu opened after that. While the real mouse was over the list, the list read a
+  move of it first, took the press for the start of a drag and opened no menu, and the click was reported as sent.
+  The press and the release now go into the queue of the list together, as the left button has done since 0051. The list
+  then finds the release, whatever the real mouse does. The bit for a held button is not lent for such a click: with it
+  the list would keep waiting.
+Default behaviour changed: yes, as above, for a right click and two right clicks in a row in this control. A drag, a held
+  button, the middle button and every other control are unchanged. No time limit changed. Nothing is sent twice.
+Known limits: as in 0051, a queue that accepted the two messages does not prove what the list did with them, and the
+  receipt says that the result is not confirmed. Two posts are two calls: a move of the real mouse could still come
+  between them, and the click would then be a drag without a menu, as before.
+Systems: Windows only (C#).
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0123)
+Upstream: TODO
+Remove when: the pinned commit opens the menu of a classic list with a right click while the real mouse is over the list.
+Test: pytest tests/regression/test_windows_list_right_click.py, on Windows, on a desktop nobody sees, with real menus, also
+  of programs that open their menu at the press or at the release. tests/native/windows/DirectedInputTests.cs for which
+  clicks do this.
+
+diff --git a/docs/windows-directed-input.md b/docs/windows-directed-input.md
+index 7125e29..3eb88e1 100644
+--- a/docs/windows-directed-input.md
++++ b/docs/windows-directed-input.md
+@@ -127,7 +127,7 @@ stateDiagram-v2
+ 
+ 原生列表视图（`SysListView32`，例如桌面图标）的左键单击和双击不借用按键高位。它在按下的处理过程中读取该位，若仍为按下就一直等到松开才返回，而松开要等按下得到确认后才发送，两边会互相等到超时。拖动仍借用。
+ 
+-不借用高位时，列表仍可能在按下的处理过程中一直等待松开，或先读到真实光标的移动而当成拖动。因此这类列表的左键单击和双击不再逐条发送并等待确认，而是把按下和松开连续投递到它的队列，前台和后台相同。投递成功不证明列表已处理，回执说明结果未核实。拖动不变。
++不借用高位时，列表仍可能在按下的处理过程中一直等待松开，或先读到真实光标的移动而当成拖动。因此这类列表的左键单击和双击不再逐条发送并等待确认，而是把按下和松开连续投递到它的队列，前台和后台相同。投递成功不证明列表已处理，回执说明结果未核实。拖动不变。右键单击相同：列表先读到真实光标的移动时会当成右键拖动，不显示快捷菜单；一直等待松开时，驱动报告未确认，而菜单随后才出现。右键也不借用按键高位。回执不说明菜单是否已打开。
+ 
+ Shell 图标视图（`SHELLDLL_DefView` 内的 `SysListView32`，例如桌面）中项目的 `Invoke.Invoke` 不使用系统代理。该代理用真实鼠标双击，会移动用户的光标，项目被其他窗口遮挡时以 `E_FAIL` 失败。驱动改为只选中该项目，核对它是唯一选中且有焦点的项目，再向该视图投递 Enter。核对不通过或按着修饰键时不发送。
+ 
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 483ddcd..50d5158 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -705,7 +705,9 @@ namespace ComputerUse.Windows
+             {
+                 // A wheel has no DOWN. A native selection can also own
+                 // its press. Both still need a neutral modifier view.
+-                bool neutral = wheel || SelectionOwnsPress();
++                // Nothing waits for a button that is already released in the
++                // queue: a borrowed bit would only keep the list waiting.
++                bool neutral = wheel || together || SelectionOwnsPress();
+                 if (!neutral || DirectedQueueState.ForegroundModifiers)
+                 {
+                     if (!neutral && !key && captureToken != null) beforeButton(limit);
+diff --git a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+index c3f584d..3f58006 100644
+--- a/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
++++ b/os_adapter/windows/Sources/Control/VirtualInput/PointerDelivery.cs
+@@ -101,7 +101,8 @@ namespace ComputerUse.Windows
+         // edges into the queue in one step, in front or behind.
+         internal static bool PostTogether(uint button, bool held, bool frame, bool prepared, bool listView)
+         {
+-            return (button == 0x201 || button == 0x203) && !held && !frame && !prepared && listView;
++            bool click = button == 0x201 || button == 0x203 || button == 0x204 || button == 0x206; // left, right
++            return click && !held && !frame && !prepared && listView;
+         }
+ 
+         // UP has already been sent. The click may have closed its window, so
+diff --git a/tests/native/windows/DirectedInputTests.cs b/tests/native/windows/DirectedInputTests.cs
+index a6b488a..1193380 100644
+--- a/tests/native/windows/DirectedInputTests.cs
++++ b/tests/native/windows/DirectedInputTests.cs
+@@ -77,15 +77,16 @@ namespace ComputerUse.Windows
+                   !PointerDelivery.ReleaseWithPress(0x201, false, false, false, false) &&
+                   !PointerDelivery.ReleaseWithPress(0x204, false, false, false, true),
+                   "a drag, a prepared queue, a window behind or another button lost its separate UP");
+-            foreach (uint button in new uint[] { 0x201, 0x203 })
++            foreach (uint button in new uint[] { 0x201, 0x203, 0x204, 0x206 })
+                 Check(PointerDelivery.PostTogether(button, false, false, false, true),
+                       "a native list view got DOWN alone and waited inside it for UP");
+             Check(!PointerDelivery.PostTogether(0x201, true, false, false, true) &&
+                   !PointerDelivery.PostTogether(0x201, false, true, false, true) &&
+                   !PointerDelivery.PostTogether(0x201, false, false, true, true) &&
+                   !PointerDelivery.PostTogether(0x201, false, false, false, false) &&
+-                  !PointerDelivery.PostTogether(0x204, false, false, false, true),
+-                  "a drag, a frame, a prepared queue, another control or another button changed its route");
++                  !PointerDelivery.PostTogether(0x204, false, false, false, false) &&
++                  !PointerDelivery.PostTogether(0x207, false, false, false, true),
++                  "a drag, a frame, a prepared queue, another control or the middle button changed its route");
+             var point = new Point();
+             point.After = message => {
+                 point.Delivery.Released = message != 0x202;
+diff --git a/tests/regression/test_windows_list_right_click.py b/tests/regression/test_windows_list_right_click.py
+new file mode 100644
+index 0000000..ead46e8
+--- /dev/null
++++ b/tests/regression/test_windows_list_right_click.py
+@@ -0,0 +1,53 @@
++# coding: utf-8
++"""One right click in a classic list view, on a desktop nobody sees: one menu opens, the right one, and nothing in it is chosen."""
++
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++NATIVE = ROOT / "os_adapter/windows"
++pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows and the Framework compiler")
++
++
++@pytest.fixture(scope="module")
++def fixture(tmp_path_factory):
++    folder = tmp_path_factory.mktemp("list-menu")
++    framework = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319")
++    compiler = framework / "csc.exe"
++    if not compiler.is_file():
++        pytest.skip("needs the .NET Framework 4.8 compiler")
++
++    def run(*command):
++        done = subprocess.run([str(part) for part in command], cwd=NATIVE, capture_output=True, timeout=120)
++        assert done.returncode == 0, (done.stdout + done.stderr).decode(errors="replace")
++
++    run(compiler, "/nologo", "/platform:x64", f"/out:{folder / 'import-uia.exe'}", NATIVE / "Build/ImportUia.cs")
++    run(folder / "import-uia.exe", folder)
++    references = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "System.Windows.Forms"]
++    references += [f"WPF/{name}" for name in ("WindowsBase", "UIAutomationClient", "UIAutomationTypes",
++                                               "UIAutomationProvider", "UIAutomationClientsideProviders")]
++    program = folder / "list-menu.exe"
++    arguments = ["/nologo", "/platform:x64", "/main:ComputerUse.Windows.ListMenuFixture", f"/out:{program}",
++                 *(f"/reference:{framework / name}.dll" for name in references),
++                 f"/reference:{folder / 'Interop.NativeUIA.dll'}",
++                 *sorted((NATIVE / "Sources").rglob("*.cs")), ROOT / "tests/regression/windows_fixtures/list_menu.cs"]
++    (folder / "fixture.rsp").write_text("".join(f'"{argument}"\n' for argument in arguments), encoding="utf-8-sig")
++    run(compiler, f"@{folder / 'fixture.rsp'}")
++    return program
++
++
++@pytest.mark.parametrize("state, menu", [
++    ("row", "the row's menu"), ("selected", "the row's menu"), ("empty", "the menu of the empty area"),
++    # Programs that open their menu themselves. The first one does so inside DOWN: UP is then still to come.
++    ("down", "the program's menu"), ("up", "the program's menu"),
++])
++def test_a_right_click_opens_one_menu_and_is_acknowledged(fixture, tmp_path, state, menu):
++    """Before: the list waited for UP inside DOWN, and the click ended as not acknowledged."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), state, str(result)], check=True, timeout=60)
++    text = result.read_text(encoding="utf-8")
++    print(text)
++    assert text.startswith(f"opened: {menu}; chosen: \nreturned"), text
+diff --git a/tests/regression/windows_fixtures/list_menu.cs b/tests/regression/windows_fixtures/list_menu.cs
+new file mode 100644
+index 0000000..43be846
+--- /dev/null
++++ b/tests/regression/windows_fixtures/list_menu.cs
+@@ -0,0 +1,138 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++// A real list view that handles its clicks itself and opens real menus, on a Win32 desktop of its own that is never
++// shown. The driver's own code sends it one right click. The list writes down every menu that opens and every choice.
++
++using System;
++using System.Collections.Generic;
++using System.ComponentModel;
++using System.Diagnostics;
++using System.Drawing;
++using System.IO;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Threading;
++using System.Windows.Forms;
++
++namespace ComputerUse.Windows
++{
++    internal static class ListMenuFixture
++    {
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct StartInfo
++        {
++            public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags;
++            public short Show, Extra; public IntPtr B, In, Out, Err;
++        }
++        [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateDesktopW(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern bool CreateProcessW(string app, StringBuilder line, IntPtr a, IntPtr b, bool inherit, uint flags,
++                                          IntPtr env, string folder, ref StartInfo info, out Started process);
++        [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
++        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr handle, uint code);
++
++        static readonly List<string> opened = new List<string>(), chosen = new List<string>();
++        static void Note(List<string> notes, string text) { lock (notes) notes.Add(text); }
++        static string Said(List<string> notes) { lock (notes) return String.Join(", ", notes); }
++
++        sealed class Menus : ListView
++        {
++            internal string State, Showing;
++
++            ContextMenu Made(string whose)
++            {
++                Showing = whose;
++                return new ContextMenu(new[] { new MenuItem("First", (s, e) => Note(chosen, "First")),
++                                               new MenuItem("Second", (s, e) => Note(chosen, "Second")) });
++            }
++
++            protected override void WndProc(ref Message message)
++            {
++                if (message.Msg == 0x117) Note(opened, Showing); // WM_INITMENUPOPUP
++                if (State == "down" && message.Msg == 0x204 || State == "up" && message.Msg == 0x205)
++                {
++                    int place = unchecked((int)message.LParam.ToInt64());
++                    Made("the program's menu").Show(this, new Point((short)place, (short)(place >> 16)));
++                    return;
++                }
++                if (State == "up" && message.Msg == 0x204) return;
++                if (message.Msg == 0x7b) // WM_CONTEXTMENU
++                    ContextMenu = Made(SelectedItems.Count > 0 ? "the row's menu" : "the menu of the empty area");
++                base.WndProc(ref message);
++            }
++        }
++
++        static void Show(string state, string output)
++        {
++            var host = new Form { Left = 100, Top = 100, Width = 700, Height = 400, StartPosition = FormStartPosition.Manual };
++            var list = new Menus { Dock = DockStyle.Fill, View = View.Details, State = state };
++            list.Columns.Add("Name", 450);
++            list.Items.Add(new ListViewItem("first"));
++            list.Items.Add(new ListViewItem("a"));
++            host.Controls.Add(list);
++            host.Shown += (sender, e) => {
++                list.Items[1].Selected = state == "selected" || state == "empty";
++                IntPtr root = host.Handle, handle = list.Handle;
++                var box = list.Items[1].GetBounds(ItemBoundsPortion.Label);
++                var place = list.PointToScreen(state == "empty" ? new Point(box.Left + 20, box.Bottom + 100) :
++                                                                  new Point(box.Left + 5, box.Top + box.Height / 2));
++                var worker = new Thread(() => {
++                    string result;
++                    try { result = Act(root, handle, place); }
++                    catch (Exception error) { result = error.GetType().Name + ": " + error.Message; }
++                    Thread.Sleep(700); // Time for a second menu, which would be wrong.
++                    File.WriteAllText(output, "opened: " + Said(opened) + "; chosen: " + Said(chosen) + "\n" + result, new UTF8Encoding(false));
++                    Environment.Exit(0);
++                }) { IsBackground = true };
++                worker.SetApartmentState(ApartmentState.MTA);
++                worker.Start();
++            };
++            Application.Run(host);
++        }
++
++        static string Act(IntPtr root, IntPtr list, Point place)
++        {
++            var watch = Stopwatch.StartNew();
++            string id = Guid.NewGuid().ToString("N");
++            var pair = new DirectedPair(Wire.Obj(
++                "op", "reserve", "id", id, "root", DirectedInputClient.Identity(Bind(root)),
++                "source", DirectedInputClient.Identity(Bind(list)), "kind", "click",
++                "expires", NativeDragSession.Uptime + 3000, "press", 0x204, "x", place.X, "y", place.Y), beforeButton: current => { });
++            var limit = new DirectedDeadline(NativeDragSession.Uptime + 2000, () => true);
++            try
++            {
++                pair.Execute(Wire.Obj("op", "press", "id", id), 500, current => { }, limit);
++                if (!pair.Ended) pair.Execute(Wire.Obj("op", "up", "id", id), 500, current => { }, limit);
++            }
++            finally { if (!pair.Ended) pair.Cancel(false); }
++            return "returned in " + watch.ElapsedMilliseconds + " ms";
++        }
++
++        static Window Bind(IntPtr handle)
++        {
++            uint pid;
++            Native.GetWindowThreadProcessId(handle, out pid);
++            using (var process = Process.GetCurrentProcess())
++                return new Window { Handle = handle, Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Generation = Native.Generation(handle) };
++        }
++
++        [STAThread]
++        static int Main(string[] args)
++        {
++            if (args.Length == 3) { Native.Initialize(false, true); Show(args[0], args[1]); return 0; }
++            string name = "computer-use-list-menu-" + Process.GetCurrentProcess().Id;
++            if (CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero)
++                throw new Win32Exception();
++            var info = new StartInfo { Desktop = "WinSta0\\" + name };
++            info.Size = Marshal.SizeOf(typeof(StartInfo));
++            Started child;
++            var line = new StringBuilder("\"" + typeof(ListMenuFixture).Assembly.Location + "\" " + args[0] + " \"" + args[1] + "\" child");
++            if (!CreateProcessW(null, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref info, out child))
++                throw new Win32Exception();
++            if (WaitForSingleObject(child.Process, 20000) == 0) return 0;
++            TerminateProcess(child.Process, 1);
++            return 1;
++        }
++    }
++}

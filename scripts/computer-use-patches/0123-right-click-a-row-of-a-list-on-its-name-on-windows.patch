@@ -1,0 +1,1249 @@
+What: on Windows a right click on a row of a list goes to the text of the name in it. Before, it went to the middle of
+  the row, or beside its left edge where a cell in the middle counts as a control. In a view with columns the middle is
+  often empty, and a list can count that as its empty area: the menu of the folder can then open instead of the menu of the
+  file. What counts as the row differs between lists and versions of Windows.
+  Text that only shows the name of the row is the safest place in it.
+  1. Only one right click on an element that is a list item or a data item, in the background and with the real mouse.
+  2. The name is the one text or edit cell of the row that shows the row's own name. A cell shows its value, also an
+     empty one, and only a cell without a value shows its name: the name of an empty field is its label. The cell must be
+     as high as the row, so tiles and icons, where the text is elsewhere, are left out.
+  3. The cell must not be a control of its own, which would open a menu of its own: one that takes the keyboard, has a
+     window, or has an action such as Invoke. An edit cell counts as a box, also a read-only one, unless it says that it
+     takes no keyboard and, when asked, has no text pattern. That is so for the name cell of Explorer, which is an edit
+     cell. Only an answer counts: after an error, a timeout, or when the cell is gone, the click stays where it was.
+     A classic list control (SysListView32) draws its cells itself and says of each that it takes the keyboard: there a
+     cell is a control only with a window of its own.
+  4. The place is a quarter of the row's height into the cell from the edge where its text begins, because the cell can be
+     much wider than its text. In a mirrored window that is the right edge. Where the letters are is not known: a cell
+     with a wide margin is clicked beside them.
+  5. The place must be in view: the desktop finds the cell there, or, behind another window, every level of the list does.
+  Without such a cell, or with more than one, the click goes where it went before.
+Default behaviour changed: yes, as above. Left clicks, two right clicks in a row, drags, the wheel and
+  clicks at a point are unchanged.
+Known limits: a text cell with a menu of its own that Windows does not report is clicked, and its menu opens.
+  When a program gives an error instead of its text pattern, Windows says that there is none, like for a cell without one.
+  A classic list control waits for the release of the button inside the press, and the driver puts both into its queue
+  together only for the left button (0051). So a right click in such a list still ends with
+  "directed input was not acknowledged", also when the menu is open. It is now the menu of the row, and was that of the
+  empty area. While the real mouse is over the list, a right click that hits a row selects it and opens no menu, and is
+  reported as sent. Measured on Windows Server 2025. In its Explorer the old place, beside the left edge of the row, opened
+  the menu of the file too: there only the place of the click is different.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0121)
+Upstream: TODO
+Remove when: the pinned commit puts a right click on a row of a list on its name.
+Test: pytest tests/regression/test_windows_row_name.py, on Windows, on a desktop nobody sees. Without this patch the
+  tests in which the click goes to the name fail (`plain`, `editable`, `text`, `covered`, `mirrored`, `whole`, Explorer), and
+  those of a row's cells (`cell-...`, `cells-...`). The tests with a box in the row (`box...`, `whole-box...`) pass without
+  it too: they fail when a box counts as the name. The `whole` tests start the whole driver and show a small window for a
+  moment, because the driver refuses input on a desktop nobody sees. The test of Explorer opens a folder of its own there
+  and sends no click. They run only with COMPUTER_USE_TEST_SEEN_DESKTOP=1.
+
+diff --git a/os_adapter/windows/Sources/Control/NativeElementPointer.cs b/os_adapter/windows/Sources/Control/NativeElementPointer.cs
+index f4e858c..db9083a 100644
+--- a/os_adapter/windows/Sources/Control/NativeElementPointer.cs
++++ b/os_adapter/windows/Sources/Control/NativeElementPointer.cs
+@@ -208,7 +208,7 @@ namespace ComputerUse.Windows
+ 
+         static readonly int[] hitActionProperties = NativeUiaActions.ActivationProperties.Select(property => property.Id).ToArray();
+ 
+-        NativeElementHit ElementHit(NativeNodeRecord node, NativePointerPoint point, Request r)
++        NativeElementHit ElementHit(NativeNodeRecord node, NativePointerPoint point, Request r, string ownCell = null)
+         {
+             try
+             {
+@@ -218,6 +218,8 @@ namespace ComputerUse.Windows
+                     UiaClient.Parent, value => windows.Within(value, node.Window, r),
+                     value =>
+                     {
++                        // A right click on a row: this cell only shows the row's name (NativeRowName).
++                        if (ownCell != null && NativeReadStore.Runtime(value) == ownCell) return false;
+                         var role = NativeUiaBoundary.Property(value, AutomationElement.ControlTypeProperty, r) as ControlType;
+                         return NativeElementHit.IndependentControl(role == null ? null : role.ProgrammaticName, () =>
+                         {
+@@ -386,7 +388,7 @@ namespace ComputerUse.Windows
+             selected.RequiresConfirmedHit |= RequiresEnabledHit(node, r) |
+                 NativePointerClickAdmission.RequiresVisibleHit(Offscreen(node, r)) | selected.Hit.Disputed;
+             selected.Hit = route.Ready || route.NaturalActivation
+-                               ? ElementHit(node, selected.Point, r)
++                               ? ElementHit(node, selected.Point, r, selected.NameCell)
+                                : new NativeElementHit(NativeElementHitKind.NotSampled);
+             bool ready = NativePointerClickAdmission.ElementReady(route, selected.Hit, selected.RequiresConfirmedHit);
+             windows.Node(node.Id, node.Surface, r);
+diff --git a/os_adapter/windows/Sources/Control/NativePointer.cs b/os_adapter/windows/Sources/Control/NativePointer.cs
+index 4c135b0..505e3c8 100644
+--- a/os_adapter/windows/Sources/Control/NativePointer.cs
++++ b/os_adapter/windows/Sources/Control/NativePointer.cs
+@@ -77,6 +77,13 @@ namespace ComputerUse.Windows
+         internal bool RequiresConfirmedHit;
+         internal bool GeometryDeferred;
+         internal bool VisibilityDeferred;
++        internal string NameCell;
++    }
++
++    // Moves a right click on a row of a list to the name in it, if it can.
++    internal interface INativeRowNamePointer
++    {
++        void OnRowName(Dictionary<string, object> target, NativeElementPointerTarget selected, Request r);
+     }
+ 
+     internal interface INativeElementPointerProvider
+@@ -299,6 +306,8 @@ namespace ComputerUse.Windows
+                 string kind = (string)operation.Intent["kind"];
+                 var element = ((INativeElementPointerProvider)provider).Element(target, within, r, exactHit: kind == "scroll");
+                 var options = Wire.Object(operation.Intent["parameters"]);
++                if (kind == "click" && NativeRowName.Asked(options))
++                    OnRowName(target, element, r);
+                 plan = GesturePlan(kind, options, element.Point, element.Point);
+                 plan.Element = element;
+                 state = ((INativeElementPointerProvider)provider).ReadElement(target, within, element, plan.Gesture, r);
+@@ -428,11 +437,19 @@ namespace ComputerUse.Windows
+                        : detail;
+         }
+ 
++        void OnRowName(Dictionary<string, object> target, NativeElementPointerTarget element, Request r)
++        {
++            var rows = provider as INativeRowNamePointer;
++            if (rows != null) rows.OnRowName(target, element, r);
++        }
++
+         internal void RefreshClickPoint(NativeInputContract contract, Request r)
+         {
+             if (contract.Pointer.Element == null)
+                 return; // The capture is immutable; selected dispatch freezes its own projection later.
+             var current = ((INativeElementPointerProvider)provider).Element(contract.Target, contract.Within, r);
++            if (contract.Pointer.Kind == "click" && contract.Pointer.Down == 8u && contract.Pointer.Count == 1)
++                OnRowName(contract.Target, current, r);
+             contract.Pointer.Element = current;
+             contract.Pointer.Points = new[] { current.Point };
+         }
+diff --git a/os_adapter/windows/Sources/Control/NativeRowName.cs b/os_adapter/windows/Sources/Control/NativeRowName.cs
+new file mode 100644
+index 0000000..a04776b
+--- /dev/null
++++ b/os_adapter/windows/Sources/Control/NativeRowName.cs
+@@ -0,0 +1,175 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.Runtime.InteropServices;
++using System.Windows;
++using System.Windows.Automation;
++using UIA = NativeUIA;
++
++namespace ComputerUse.Windows
++{
++    // A place on the name in a row of a list, and the cell that shows it.
++    internal sealed class NativeRowName
++    {
++        internal string Name, Value, Cell;
++        internal bool Offscreen, OwnControl;
++        internal Rect Box;
++        internal NativePointerPoint Point;
++        internal NativeElementHit Hit;
++        internal UiaElement Edit;
++
++        // A right click, once. Everything else stays at the middle of the row.
++        internal static bool Asked(Dictionary<string, object> click)
++        {
++            return click.ContainsKey("button") && Equals(click["button"], "right") &&
++                   (!click.ContainsKey("count") || Convert.ToInt32(click["count"]) == 1);
++        }
++
++        // What a cell shows is its value, also an empty one. Its own name is
++        // then only a label. A cell that has no value shows its name.
++        string Shown { get { return Value ?? Name; } }
++
++        // A control in the row is not the row, also when it shows the same name:
++        // a box to write in, and a read-only one too, opens a menu of its own.
++        // Explorer calls the cells of its rows Edit, but its name cell says that
++        // it takes no keyboard. An Edit that does not say so is taken for a box.
++        internal static bool IsOwnControl(ControlType role, object focusable, object window, bool action)
++        {
++            if (action || window is int && (int)window != 0 || Equals(focusable, true)) return true;
++            return role != ControlType.Text && !Equals(focusable, false);
++        }
++
++        // A box has text to select. Explorer's name cell has none, and never
++        // says so by itself: it has to be asked. Only the answer that there is
++        // none counts. An error or a timeout says nothing and goes up. Windows
++        // also answers "none" for a cell that is gone by then, so the cell must
++        // still give an answer after it.
++        internal static bool HasNoText(UiaElement cell)
++        {
++            object text;
++            return !cell.TryGetCurrentPattern(TextPattern.Pattern, out text) &&
++                   Equals(cell.GetCurrentPropertyValue(AutomationElement.IsKeyboardFocusableProperty, true), false);
++        }
++
++        // The name is the one cell that shows what the row itself is called.
++        // Its rectangle can be far wider than its text, so the place is near
++        // the edge where the text begins. A cell that does not fill the height
++        // of its row belongs to a tile or an icon, where the text is elsewhere.
++        internal static NativeRowName Find(string name, Rect row, IEnumerable<NativeRowName> cells, bool mirrored)
++        {
++            if (String.IsNullOrWhiteSpace(name) || row.IsEmpty || row.Width < 1 || row.Height < 1) return null;
++            var found = cells.Where(cell => cell.Shown == name).ToArray();
++            if (found.Length != 1) return null;
++            var one = found[0];
++            double slack = row.Height / 4;
++            if (one.OwnControl || one.Offscreen || String.IsNullOrEmpty(one.Cell) || one.Box.IsEmpty || one.Box.Width < 2 * slack ||
++                Math.Abs(one.Box.Top - row.Top) > slack || Math.Abs(one.Box.Bottom - row.Bottom) > slack ||
++                one.Box.Left < row.Left - slack || one.Box.Right > row.Right + slack) return null;
++            one.Point = new NativePointerPoint((int)Math.Floor(mirrored ? one.Box.Right - slack : one.Box.Left + slack),
++                                               (int)Math.Floor(one.Box.Top + one.Box.Height / 2));
++            return one;
++        }
++    }
++
++    internal sealed partial class NativeWindowsPointer : INativeRowNamePointer
++    {
++        // A right click on the empty part of a row can open the menu of the
++        // list behind it. What a list counts as the row differs between lists
++        // and versions of Windows. Text that only shows the name of the row is
++        // the safest place in it. Null when there is no such text, or it is not
++        // in view: the click stays where it was.
++        internal NativeRowName RowName(NativeNodeRecord node, Window root, Request r)
++        {
++            return NativePointerProperty.Optional(() => {
++                try
++                {
++                    var role = NativeUiaBoundary.Property(node.Element, AutomationElement.ControlTypeProperty, r) as ControlType;
++                    if (role != ControlType.ListItem && role != ControlType.DataItem) return null;
++                    var cache = UiaClient.Cache(new[] {
++                        AutomationElement.NameProperty.Id, AutomationElement.RuntimeIdProperty.Id,
++                        AutomationElement.BoundingRectangleProperty.Id, AutomationElement.IsOffscreenProperty.Id,
++                        ValuePattern.ValueProperty.Id, AutomationElement.ControlTypeProperty.Id,
++                        AutomationElement.IsKeyboardFocusableProperty.Id, AutomationElement.NativeWindowHandleProperty.Id
++                    }.Concat(hitActionProperties), true);
++                    cache.TreeScope = (UIA.TreeScope)(1 | 2); // Element | Children
++                    var row = node.Element.Snapshot(cache);
++                    r.Check();
++                    var bounds = row.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty, true);
++                    if (!(bounds is Rect)) return null;
++                    var host = Host(node, root, r);
++                    bool mirrored = (Native.GetWindowLongPtr(host, -20).ToInt64() & 0x400000) != 0;
++                    // A classic list control draws its cells itself: they are no controls, whatever they say.
++                    bool drawn = NativeCharacterWin32.ClassEvidence(host, r).ListView;
++                    var name = NativeRowName.Find(
++                        row.GetCachedPropertyValue(AutomationElement.NameProperty, true) as string, (Rect)bounds,
++                        row.CachedChildren.Where(ShowsText).Select(item => Cell(item, drawn ? host : IntPtr.Zero)), mirrored);
++                    if (name == null || name.Edit != null && !NativeRowName.HasNoText(name.Edit)) return null;
++                    return ShowsName(node, root, name, r) ? name : null;
++                }
++                catch (ElementNotAvailableException) { r.Check(); return null; }
++                catch (InvalidOperationException) { r.Check(); return null; }
++            }, r);
++        }
++
++        IntPtr Host(NativeNodeRecord node, Window root, Request r)
++        {
++            var host = windows.NativeHandle(node.Element, r);
++            return host == IntPtr.Zero ? root.Handle : host;
++        }
++
++        // A link or a button in a row has a menu of its own.
++        static bool ShowsText(UiaElement item)
++        {
++            var role = item.GetCachedPropertyValue(AutomationElement.ControlTypeProperty, true) as ControlType;
++            return role == ControlType.Edit || role == ControlType.Text;
++        }
++
++        static NativeRowName Cell(UiaElement item, IntPtr list)
++        {
++            var window = item.GetCachedPropertyValue(AutomationElement.NativeWindowHandleProperty, true);
++            bool drawn = list != IntPtr.Zero && (!(window is int) || (int)window == 0 || new IntPtr((int)window) == list);
++            var id = item.GetCachedPropertyValue(AutomationElement.RuntimeIdProperty) as int[];
++            object box = item.GetCachedPropertyValue(AutomationElement.BoundingRectangleProperty, true);
++            var role = item.GetCachedPropertyValue(AutomationElement.ControlTypeProperty, true) as ControlType;
++            return new NativeRowName {
++                Edit = !drawn && role == ControlType.Edit ? item : null,
++                OwnControl = !drawn && NativeRowName.IsOwnControl(
++                    role, item.GetCachedPropertyValue(AutomationElement.IsKeyboardFocusableProperty, true),
++                    window, NativeUiaActions.HasCachedActivationPattern(item)),
++                Name = item.GetCachedPropertyValue(AutomationElement.NameProperty, true) as string,
++                Value = item.GetCachedPropertyValue(ValuePattern.ValueProperty, true) as string,
++                Cell = id == null ? null : String.Join(".", id),
++                Offscreen = Equals(item.GetCachedPropertyValue(AutomationElement.IsOffscreenProperty, true), true),
++                Box = box is Rect ? (Rect)box : Rect.Empty
++            };
++        }
++
++        // The desktop's own answer is enough. Behind another window, every
++        // level of the original branch must show this place.
++        bool ShowsName(NativeNodeRecord node, Window root, NativeRowName name, Request r)
++        {
++            name.Hit = ElementHit(node, name.Point, r, name.Cell);
++            if (name.Hit.Confirmed) return true;
++            if (name.Hit.Kind == NativeElementHitKind.OtherControl) return false;
++            var screen = new Native.POINT { X = name.Point.X, Y = name.Point.Y };
++            var owner = UiaElement.FromHandle(NativeClientPoint.Receiver(root, screen, r).Handle);
++            bool otherAction;
++            var point = name.Point;
++            return LocalElementHit(node.Element, node.Runtime, owner, ref point, null, r, false, out otherAction,
++                                   name.Cell) == true;
++        }
++
++        public void OnRowName(Dictionary<string, object> target, NativeElementPointerTarget selected, Request r)
++        {
++            if (selected.GeometryDeferred) return;
++            var node = windows.Node((string)target["node"], (string)target["surface"], r);
++            var name = RowName(node, ((NativeWindowRecord)selected.Native).Native, r);
++            if (name == null || !name.Hit.Confirmed) return;
++            selected.Hit = name.Hit;
++            selected.Point = name.Point;
++            selected.NameCell = name.Cell;
++        }
++    }
++}
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs b/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs
+index 5d6cbf7..cefe8ec 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowElementHit.cs
+@@ -316,7 +316,7 @@ namespace ComputerUse.Windows
+ 
+         static bool? LocalElementHit(UiaElement element, string identity, UiaElement owner,
+                                      ref NativePointerPoint point, IEnumerable<NativePointerPoint> alternatives, Request r,
+-                                    bool editorSurface, out bool otherAction)
++                                    bool editorSurface, out bool otherAction, string ownCell = null)
+         {
+             otherAction = false;
+             if (owner == null || String.IsNullOrEmpty(identity)) return null;
+@@ -390,6 +390,7 @@ namespace ComputerUse.Windows
+                         {
+                             r.Check();
+                             if (!candidates.Any(p => Covers(nested, p))) continue;
++                            if (ownCell != null && NativeReadStore.Runtime(nested) == ownCell) continue;
+                             // A text viewport in the raw tree can be layout
+                             // only. Its scrollbars and buttons still own their
+                             // points. Wheel gestures have separate ownership.
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
+index f9cf698..09b6352 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowPointWin32.cs
+@@ -14,7 +14,8 @@ namespace ComputerUse.Windows
+         {
+             object pixel = target["capture"] == null ? null : Wire.Obj("x", parameters["x"], "y", parameters["y"]);
+             bool single = !parameters.ContainsKey("count") || Convert.ToInt32(parameters["count"]) == 1;
+-            return new ClientPoint(this, target, within, pixel, parameters.ContainsKey("direction"), request, single);
++            bool named = pixel == null && NativeRowName.Asked(parameters);
++            return new ClientPoint(this, target, within, pixel, parameters.ContainsKey("direction"), request, single, named);
+         }
+ 
+         internal NativePointerPoint DragOrigin(Dictionary<string, object> target, Request request, out Window receiver)
+@@ -32,7 +33,7 @@ namespace ComputerUse.Windows
+             readonly Dictionary<string, object> target;
+             readonly string[] within;
+             readonly object pixel;
+-            readonly bool wheel, single;
++            readonly bool wheel, single, named;
+             Window root, receiver;
+             DirectedInputClient pair;
+             readonly PointerDelivery delivery = new PointerDelivery();
+@@ -47,7 +48,7 @@ namespace ComputerUse.Windows
+             internal Window Receiver { get { return receiver; } }
+ 
+             internal ClientPoint(NativeWindowsPointer source, Dictionary<string, object> target, string[] within,
+-                                 object pixel, bool wheel, Request r, bool single = true)
++                                 object pixel, bool wheel, Request r, bool single = true, bool named = false)
+             {
+                 this.source = source;
+                 this.target = target;
+@@ -55,6 +56,7 @@ namespace ComputerUse.Windows
+                 this.pixel = pixel;
+                 this.wheel = wheel;
+                 this.single = single;
++                this.named = named;
+                 direct = r.MinimumInput;
+                 Refresh(r);
+             }
+@@ -77,6 +79,9 @@ namespace ComputerUse.Windows
+                 }
+                 var frame = Native.Bounds(window.Handle);
+                 var point = source.Locate(target, pixel, r, directed: true);
++                var name = !named || target["node"] == null ? null : source.RowName(
++                    source.windows.Node((string)target["node"], (string)target["surface"], r), window, r);
++                if (name != null) point = name.Point;
+                 var screen = new Native.POINT { X = point.X, Y = point.Y };
+                 // The element itself can be in the menu bar or title bar.
+                 // Both an image point and a freshly bound UIA point use the
+@@ -91,7 +96,7 @@ namespace ComputerUse.Windows
+                     hit.Generation != receiver.Generation || hit.Pid != receiver.Pid || hit.Started != receiver.Started);
+                 if (changed && !resolveChild)
+                     throw new Failure("input_unavailable", "the client point now belongs to a different control");
+-                if (target["node"] != null && !region.HasValue)
++                if (target["node"] != null && name == null && !region.HasValue)
+                 {
+                     var node = source.windows.Node((string)target["node"], (string)target["surface"], r);
+                     // The client HWND is already checked for real input
+diff --git a/tests/native/windows/PortablePorts.cs b/tests/native/windows/PortablePorts.cs
+index e59851c..118c9f8 100644
+--- a/tests/native/windows/PortablePorts.cs
++++ b/tests/native/windows/PortablePorts.cs
+@@ -47,6 +47,12 @@ namespace ComputerUse.Windows
+ {
+     internal sealed class NativeWindowRecord {}
+ 
++    // NativeRowName.cs reads the cells of a row through UI Automation, so it is
++    // not compiled here. No provider of this runner moves a click to a row's name.
++    internal static class NativeRowName
++    {
++        internal static bool Asked(System.Collections.Generic.Dictionary<string, object> click) { return false; }
++    }
+ }
+ 
+ namespace System.Windows.Automation.Text
+diff --git a/tests/regression/test_windows_row_name.py b/tests/regression/test_windows_row_name.py
+new file mode 100644
+index 0000000..6cbbfb4
+--- /dev/null
++++ b/tests/regression/test_windows_row_name.py
+@@ -0,0 +1,118 @@
++# coding: utf-8
++"""The place of a right click on a row of a list, in a real list on a desktop nobody sees.
++The tests of the whole driver show a window for a moment: the driver refuses input on a desktop nobody sees.
++They run only with COMPUTER_USE_TEST_SEEN_DESKTOP=1."""
++
++import os
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++NATIVE = ROOT / "os_adapter/windows"
++pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows Shell and the Framework compiler")
++
++
++@pytest.fixture(scope="module")
++def fixture(tmp_path_factory):
++    folder = tmp_path_factory.mktemp("row-name")
++    framework = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319")
++    compiler = framework / "csc.exe"
++    if not compiler.is_file():
++        pytest.skip("needs the .NET Framework 4.8 compiler")
++
++    def run(*command):
++        done = subprocess.run([str(part) for part in command], cwd=NATIVE, capture_output=True, timeout=120)
++        assert done.returncode == 0, (done.stdout + done.stderr).decode(errors="replace")
++
++    run(compiler, "/nologo", "/platform:x64", f"/out:{folder / 'import-uia.exe'}", NATIVE / "Build/ImportUia.cs")
++    run(folder / "import-uia.exe", folder)
++    references = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "System.Windows.Forms", "Microsoft.CSharp"]
++    references += [f"WPF/{name}" for name in ("WindowsBase", "UIAutomationClient", "UIAutomationTypes",
++                                               "UIAutomationProvider", "UIAutomationClientsideProviders")]
++    program = folder / "row-name.exe"
++    arguments = ["/nologo", "/platform:x64", "/main:ComputerUse.Windows.RowNameFixture", f"/out:{program}",
++                 *(f"/reference:{framework / name}.dll" for name in references),
++                 f"/reference:{folder / 'Interop.NativeUIA.dll'}",
++                 *sorted((NATIVE / "Sources").rglob("*.cs")), *(ROOT / f"tests/regression/windows_fixtures/{name}.cs" for name in ("row_name", "silent_cell", "driver_client"))]
++    (folder / "fixture.rsp").write_text("".join(f'"{argument}"\n' for argument in arguments), encoding="utf-8-sig")
++    run(compiler, f"@{folder / 'fixture.rsp'}")
++    return program
++
++
++PLACES = {
++    "plain": ("the name: a", "the middle of the row is empty, and the list does not count it as the row"),
++    "editable": ("the name: a", "the same where the names can be changed, and Windows calls the cell a box"),
++    "covered": ("the name: a", "the same behind another window"),
++    "mirrored": ("the name: a", "the name begins at the right edge"),
++    "scrolled": ("the middle", "the name is out of view: the click stays where it was"),
++    "twice": ("the middle", "two cells show the name: the click stays where it was"),
++    "icons": ("the middle", "an icon has no columns: the click stays where it was"),
++    "text": ("the name: the text", "plain text in a WPF row"),
++    "box": ("the middle: the row", "a box to write in has its own menu, also when it says the name of the row"),
++    "box-fixed": ("the middle: the row", "so has a box that can only be read"),
++    "box-both": ("the middle: the row", "plain text and a box both show the name"),
++    "cell-none": ("asked, the name: the box", "the cell of Explorer is called a box, but has no text to select"),
++    "cell-text": ("asked, the middle: the row", "a cell that does have text to select is a box"),
++    "cell-gone": ("asked, the middle: the row", "the cell is gone after the question: the click stays where it was"),
++    "cell-late": ("asked, the middle: the row", "no answer in time: the click stays where it was"),
++}
++
++
++@pytest.mark.parametrize("state", PLACES)
++def test_a_right_click_on_a_row_goes_to_its_name(fixture, tmp_path, state):
++    """Before: it went to the middle of the row, where a list can show the menu of its empty area."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), state, str(result)], check=True, timeout=60)
++    text = result.read_text(encoding="utf-8")
++    expected, why = PLACES[state]
++    print(text)
++    assert text.startswith(expected), f"{why}\n{text}"
++
++
++CELLS = {
++    "cells-label": ("the middle", "the name is only the label of an empty field"),
++    "cells-other": ("the middle", "the name is only the label of a field that shows something else"),
++    "cells-both": ("the middle", "two cells show the name, one as its text and one as its value"),
++    "cells-value": ("cell 2", "the value is the name, and another cell only has the same label"),
++    "cells-shown": ("shown shown own own own own own own", "only plain text, and an Edit that says it takes no input"),
++    "cells-asked": ("none none unsure unsure unsure unsure", "no text only when Windows says so, not after an error"),
++}
++
++
++@pytest.mark.parametrize("state", CELLS)
++def test_what_a_cell_shows_decides(fixture, tmp_path, state):
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), state, str(result)], check=True, timeout=60)
++    expected, why = CELLS[state]
++    assert result.read_text(encoding="utf-8") == expected, why
++
++
++seen = pytest.mark.skipif(os.environ.get("COMPUTER_USE_TEST_SEEN_DESKTOP") != "1",
++                          reason="shows a window on the desktop that the user sees: set COMPUTER_USE_TEST_SEEN_DESKTOP=1")
++
++
++@seen
++def test_the_name_of_a_file_is_found_in_explorer(fixture, tmp_path):
++    """In a folder that this test makes and shows in Details view. No click is sent."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), "explorer", str(result)], check=True, timeout=60)
++    text = result.read_text(encoding="utf-8")
++    print(text)
++    assert text.startswith("the name: System.ItemNameDisplay"), text
++
++
++@seen
++@pytest.mark.parametrize("state, expected", [
++    ("whole", "a | the row's menu"), ("whole-twice", "the empty area, the empty area | "),
++    ("whole-text", " | the row's menu"), ("whole-box", " | the row's menu"), ("whole-box-fixed", " | the row's menu"),
++])
++def test_the_whole_driver_opens_the_menu_of_the_row_once(fixture, tmp_path, state, expected):
++    """One right click opens one menu, the row's, in a list that handles the click itself. Two right clicks stay at
++    the middle of the row, as before; that list keeps them, and opens nothing."""
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), state, str(result)], check=True, timeout=60)
++    text = result.read_text(encoding="utf-8")
++    assert text.split("\n")[0] == expected, text
+diff --git a/tests/regression/windows_fixtures/driver_client.cs b/tests/regression/windows_fixtures/driver_client.cs
+new file mode 100644
+index 0000000..3798ff5
+--- /dev/null
++++ b/tests/regression/windows_fixtures/driver_client.cs
+@@ -0,0 +1,149 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.Diagnostics;
++using System.Linq;
++using System.Reflection;
++using System.Text;
++
++namespace ComputerUse.Windows
++{
++    // The whole driver with all its processes, asked as the Python side asks
++    // it, one line of JSON at a time. It refuses input on any desktop but the
++    // one that the user sees, so the windows of these tests show up there, and
++    // the tests run only when they are asked for (COMPUTER_USE_TEST_SEEN_DESKTOP).
++    internal sealed class DriverClient : IDisposable
++    {
++        readonly Process driver;
++        readonly string session;
++        int id;
++
++        // The driver starts its helpers from its own file, here the fixture.
++        internal static bool Serves(string[] args)
++        {
++            return args.Length > 0 && (args[0] == "driver" || args[0].StartsWith("--"));
++        }
++
++        internal const string Seen = "Default";
++
++        internal static int Serve(string[] args)
++        {
++            var main = typeof(Program).GetMethod("Main", BindingFlags.Static | BindingFlags.NonPublic);
++            return (int)main.Invoke(null, new object[] { args[0] == "driver" ? new string[0] : args });
++        }
++
++        internal DriverClient()
++        {
++            driver = Process.Start(new ProcessStartInfo(typeof(DriverClient).Assembly.Location, "driver") {
++                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true,
++                StandardOutputEncoding = new UTF8Encoding(false)
++            });
++            Say(Wire.Obj("version", 6, "id", 0, "method", "hello", "params", Wire.Obj("globalInputAllowed", false)));
++            session = (string)Answer()["session"];
++        }
++
++        void Say(object message)
++        {
++            var line = Encoding.UTF8.GetBytes(Wire.Json(message) + "\n");
++            driver.StandardInput.BaseStream.Write(line, 0, line.Length);
++            driver.StandardInput.BaseStream.Flush();
++        }
++
++        Dictionary<string, object> Answer()
++        {
++            for (;;)
++            {
++                string line = driver.StandardOutput.ReadLine();
++                if (line == null) throw new Exception("the driver ended");
++                var answer = Wire.Object(Wire.Serializer().DeserializeObject(line));
++                if (!answer.ContainsKey("id") || Convert.ToInt32(answer["id"]) != id) continue;
++                if (!answer.ContainsKey("result")) throw new Exception(line);
++                return answer;
++            }
++        }
++
++        Dictionary<string, object> Ask(string method, Dictionary<string, object> parameters)
++        {
++            id++;
++            Say(Wire.Obj("version", 6, "session", session, "id", id, "method", method, "params", parameters, "timeoutMs", 10000));
++            return Wire.Object(Answer()["result"]);
++        }
++
++        internal Dictionary<string, object> Target(Dictionary<string, object> window, object node = null)
++        {
++            bool none = window == null;
++            return Wire.Obj("session", session, "instance", none ? null : window["instance"], "rootWindow",
++                            none ? null : window["window"], "surface", none ? null : window["surface"], "node", node,
++                            "capture", null);
++        }
++
++        Dictionary<string, object> Begin(string mode, Dictionary<string, object> target, string kind,
++                                         Dictionary<string, object> parameters)
++        {
++            var request = Wire.Obj("mode", mode, "target", target, "intent", Wire.Obj("kind", kind, "parameters", parameters));
++            if (kind == "click") request["clickContract"] = "v3";
++            return Ask("begin", request);
++        }
++
++        Dictionary<string, object> Look(Dictionary<string, object> target, Dictionary<string, object> query)
++        {
++            object operation = Begin("read", target, "read", Wire.Obj())["operation"];
++            try { return Ask("inspect", Wire.Obj("operation", operation, "target", target, "query", query)); }
++            finally { Ask("finish", Wire.Obj("operation", operation)); }
++        }
++
++        // The windows of the program that has a window with this title. Only
++        // the process that this run started may have one: nobody else's gets input.
++        internal Dictionary<string, object>[] Windows(string title, uint process)
++        {
++            int own = 0, others = 0;
++            bool whole = Native.EnumWindows((h, _) => {
++                string caption;
++                uint pid;
++                if (!Native.TryCaption(h, out caption) || caption != title) return true;
++                if (Native.GetWindowThreadProcessId(h, out pid) != 0 && pid == process) own++;
++                else others++;
++                return true;
++            }, IntPtr.Zero);
++            if (!whole || own != 1 || others != 0) throw new Exception("the window " + title + " is not surely of this run");
++            var found = Wire.Array(Look(Target(null), Wire.Obj("kind", "applications", "windowTitle", title))["applications"]);
++            if (found.Length != 1) throw new Exception(found.Length + " programs have the title " + title);
++            return Wire.Array(Look(Target(null), Wire.Obj("kind", "surfaces", "application", Wire.Object(found[0])["id"]))["surfaces"])
++                .Select(Wire.Object).ToArray();
++        }
++
++        // The first element in the window that has this name.
++        internal object Named(Dictionary<string, object> window, string name)
++        {
++            var nodes = Wire.Array(Look(Target(window, window["node"]), Wire.Obj(
++                "kind", "nodes", "fields", new[] { "Name" }, "maxNodes", 100, "maxDepth", 6))["nodes"]).Select(Wire.Object).ToArray();
++            string value = "\"data\":" + Wire.Json(name);
++            var found = nodes.FirstOrDefault(node => node["properties"] != null && Wire.Json(node["properties"]).Contains(value));
++            if (found == null) throw new Exception("no element " + name + " in " + Wire.Json(nodes));
++            return found["id"];
++        }
++
++        internal string Act(Dictionary<string, object> target, string kind, Dictionary<string, object> parameters)
++        {
++            object operation = Begin("write", target, kind, parameters)["operation"];
++            try
++            {
++                var offered = Ask("inspect", Wire.Obj("operation", operation, "target", target, "query",
++                                                      Wire.Obj("kind", "inputContext", "within", new string[0])));
++                var first = Wire.Array(offered["primitives"]).Select(Wire.Object).FirstOrDefault(x => Equals(x["supported"], "yes"));
++                if (first == null) throw new Exception("nothing is offered: " + Wire.Json(offered));
++                return Wire.Json(Ask("execute", Wire.Obj("operation", operation, "step", 1, "command", Wire.Obj(
++                    "kind", first["unit"], "primitiveId", first["id"], "target", target, "foreground", false))));
++            }
++            finally { Ask("finish", Wire.Obj("operation", operation)); }
++        }
++
++        public void Dispose()
++        {
++            driver.StandardInput.Close(); // The driver then ends its helpers and itself.
++            if (!driver.WaitForExit(5000)) driver.Kill();
++            driver.Dispose();
++        }
++    }
++}
+diff --git a/tests/regression/windows_fixtures/row_name.cs b/tests/regression/windows_fixtures/row_name.cs
+new file mode 100644
+index 0000000..e09abd5
+--- /dev/null
++++ b/tests/regression/windows_fixtures/row_name.cs
+@@ -0,0 +1,436 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++// A real list with columns on a Win32 desktop of its own that is never shown. Its name column is much wider than
++// the names, so the middle of a row is empty. The list itself says what is at the place of a right click.
++// The `box` and `text` states show a WPF list instead. Its row is called "a" and holds a real text box, or plain
++// text, that says "a" too. The row and the box each open a menu of their own. The `cell-` states show an edit cell
++// that answers like the one of Explorer, and `explorer` a folder of this run in Explorer itself.
++
++using System;
++using System.Collections.Generic;
++using System.ComponentModel;
++using System.Diagnostics;
++using System.Drawing;
++using System.IO;
++using System.Linq;
++using System.Reflection;
++using System.Runtime.InteropServices;
++using System.Runtime.Remoting.Messaging;
++using System.Runtime.Remoting.Proxies;
++using System.Text;
++using System.Threading;
++using System.Windows.Forms;
++
++namespace ComputerUse.Windows
++{
++    internal static class RowNameFixture
++    {
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct StartInfo
++        {
++            public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags;
++            public short Show, Extra; public IntPtr B, In, Out, Err;
++        }
++        [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateDesktopW(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern bool CreateProcessW(string app, StringBuilder line, IntPtr a, IntPtr b, bool inherit, uint flags,
++                                          IntPtr env, string folder, ref StartInfo info, out Started process);
++        [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
++        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr handle, uint code);
++        [DllImport("user32.dll")] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr value, IntPtr data);
++        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
++
++        // What the button messages met, and every menu that opened, in order.
++        static readonly List<string> pressed = new List<string>(), opened = new List<string>();
++        static void Note(List<string> notes, string text) { lock (notes) notes.Add(text); }
++        static string Said(List<string> notes) { lock (notes) return String.Join(", ", notes); }
++
++        // A list that says what is at the place of each button message. With
++        // Menus it then does what every list does, and has a menu for a
++        // selected row and another one for its empty area. Without, it keeps
++        // the messages from the list itself.
++        sealed class Watched : ListView
++        {
++            internal bool Menus;
++            bool Row { get { return SelectedItems.Count > 0; } }
++
++            protected override void WndProc(ref Message message)
++            {
++                if (message.Msg == 0x204 || message.Msg == 0x205 || message.Msg == 0x206)
++                {
++                    int place = unchecked((int)message.LParam.ToInt64());
++                    var hit = HitTest((short)place, (short)(place >> 16));
++                    if (message.Msg != 0x205) Note(pressed, hit.Item == null ? "the empty area" : hit.Item.Text);
++                    if (!Menus) return;
++                }
++                if (Menus && message.Msg == 0x7b) // WM_CONTEXTMENU
++                    ContextMenu = new ContextMenu(new[] { new MenuItem(Row ? "Rename" : "Refresh") });
++                if (Menus && message.Msg == 0x117) // WM_INITMENUPOPUP
++                    Note(opened, Row ? "the row's menu" : "the menu of the empty area");
++                base.WndProc(ref message);
++            }
++        }
++
++        // WPF by name: with a reference to it, names in the driver's own source would have two meanings.
++        static Type Wpf(string name, string library = "PresentationFramework")
++        {
++            return Assembly.Load(library + ", Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35").GetType(name, true);
++        }
++
++        // Every menu in this process, also the one that a text box brings along.
++        static void MenuOpened(object menu, EventArgs e)
++        {
++            var items = (System.Collections.IList)menu.GetType().GetProperty("Items").GetValue(menu, null);
++            bool row = items.Count == 1 && Equals(items[0].GetType().GetProperty("Header").GetValue(items[0], null), "Rename");
++            Note(opened, row ? "the row's menu" : "the menu of the box");
++        }
++
++        static object Boxes(string state, string title)
++        {
++            // Without a menu of its own, a box that can only be read opens none while nothing in it is selected.
++            bool only = state.EndsWith("fixed");
++            string box = "<TextBox Text='a' Width='150' VerticalContentAlignment='Center' IsReadOnly='" + only + "'>" + (only ?
++                "<TextBox.ContextMenu><ContextMenu><MenuItem Header='Copy'/></ContextMenu></TextBox.ContextMenu>" : "") + "</TextBox>";
++            string text = "<TextBlock Text='a' Width='150'/>";
++            string cells = state.EndsWith("text") ? text : state.EndsWith("both") ? text + box : box;
++            const string row = "<ListBoxItem Padding='0' BorderThickness='0' HorizontalContentAlignment='Stretch' ";
++            var menus = Wpf("System.Windows.Controls.ContextMenu");
++            var routed = Wpf("System.Windows.RoutedEvent", "PresentationCore");
++            Wpf("System.Windows.EventManager", "PresentationCore")
++                .GetMethod("RegisterClassHandler", new[] { typeof(Type), routed, typeof(Delegate) })
++                .Invoke(null, new object[] { menus, menus.GetField("OpenedEvent").GetValue(null), Delegate.CreateDelegate(
++                    Wpf("System.Windows.RoutedEventHandler", "PresentationCore"),
++                    typeof(RowNameFixture).GetMethod("MenuOpened", BindingFlags.Static | BindingFlags.NonPublic)) });
++            return Wpf("System.Windows.Markup.XamlReader").GetMethod("Parse", new[] { typeof(string) }).Invoke(null, new object[] {
++                "<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' Title='" + title +
++                "' Left='100' Top='100' Width='700' Height='300' WindowStartupLocation='Manual'><ListBox>" +
++                row + "AutomationProperties.Name='first' Height='40'/>" + row + "AutomationProperties.Name='a'>" +
++                "<ListBoxItem.ContextMenu><ContextMenu><MenuItem Header='Rename'/></ContextMenu></ListBoxItem.ContextMenu>" +
++                "<DockPanel Height='40' LastChildFill='False'>" + cells + "</DockPanel></ListBoxItem></ListBox></Window>" });
++        }
++
++        static void ShowBoxes(string state, string output, string title)
++        {
++            object window = Boxes(state, title);
++            window.GetType().GetMethod("Show", Type.EmptyTypes).Invoke(window, null);
++            object helper = Activator.CreateInstance(Wpf("System.Windows.Interop.WindowInteropHelper"), window);
++            var root = (IntPtr)helper.GetType().GetProperty("Handle").GetValue(helper, null);
++            // WPF takes a right click only while the real mouse is over its window.
++            if (state.StartsWith("whole")) Arrange(root, 700, 300, true);
++            Work(output, () => state.StartsWith("whole") ? Ask(title, 1) : Act(root, Row(root), Control));
++            Application.Run();
++        }
++
++        static string Control(int x, int y)
++        {
++            int role = UiaElement.FromPoint(new NativePointerPoint(x, y)).Native.CurrentControlType;
++            return role == 50004 ? "the box" : role == 50020 ? "the text" : role == 50007 ? "the row" : "control " + role;
++        }
++
++        static void ShowCell(string state, string output, string title)
++        {
++            var host = new Form { Text = title, Left = 100, Top = 100, Width = 700, Height = 300, StartPosition = FormStartPosition.Manual };
++            var list = new SilentCell(state) { Dock = DockStyle.Fill };
++            host.Controls.Add(list);
++            host.Shown += (sender, e) => {
++                string line = state + " \"" + output + "\" " + host.Handle + " " + list.Handle;
++                Work(output, () => {
++                    // Windows stops waiting for an answer only between two processes.
++                    using (var other = Process.Start(new ProcessStartInfo(typeof(RowNameFixture).Assembly.Location, line) {
++                        UseShellExecute = false, CreateNoWindow = true })) other.WaitForExit();
++                    return (list.Asked > 0 ? "asked, " : "never asked, ") + File.ReadAllText(output);
++                });
++            };
++            Application.Run(host);
++        }
++
++        // A file in a folder of this run, in a window that Explorer opens for it. No other window is touched, and no click is sent.
++        static string Explorer(string title)
++        {
++            string folder = Path.Combine(Path.GetTempPath(), title), file = "file-" + title;
++            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application", true)), window = null;
++            var before = new List<long>();
++            foreach (dynamic one in shell.Windows()) before.Add((long)one.HWND);
++            Directory.CreateDirectory(folder);
++            File.WriteAllText(Path.Combine(folder, file), "a");
++            try
++            {
++                Process.Start("explorer.exe", "\"" + folder + "\"");
++                for (int i = 0; i < 100 && window == null; i++)
++                {
++                    Thread.Sleep(100);
++                    foreach (dynamic one in shell.Windows())
++                        try { if (Path.GetFileName((string)one.Document.Folder.Self.Path) == title) window = one; }
++                        catch (Exception) { } // Another window, or this one before it is ready.
++                }
++                if (window == null) throw new Exception("Explorer did not show the folder");
++                if (before.Contains((long)window.HWND)) { window = null; throw new Exception("Explorer used a window that was there before"); }
++                window.Document.CurrentViewMode = 4; // Details
++                Thread.Sleep(1000);
++                var root = new IntPtr((long)window.HWND);
++                return Act(root, Row(root, file, 16), (x, y) => UiaElement.FromPoint(new NativePointerPoint(x, y)).Native.CurrentAutomationId);
++            }
++            finally
++            {
++                if (window != null) window.Quit();
++                for (int i = 0; i < 20 && Directory.Exists(folder); i++)
++                    try { Directory.Delete(folder, true); }
++                    catch (IOException) { Thread.Sleep(200); }
++            }
++        }
++
++        // Puts the window under the real mouse, above all others, or beside it. The mouse itself is the person's and stays.
++        static void Arrange(IntPtr window, int width, int height, bool under)
++        {
++            var mouse = Cursor.Position;
++            var area = Screen.FromPoint(mouse).WorkingArea;
++            int x = area.Left, y = mouse.Y < area.Top + area.Height / 2 ? area.Bottom - height : area.Top;
++            if (under)
++            {
++                x = Math.Max(area.Left, Math.Min(area.Right - width, mouse.X - width * 2 / 3));
++                y = Math.Max(area.Top, Math.Min(area.Bottom - height, mouse.Y - height * 3 / 4));
++            }
++            SetWindowPos(window, new IntPtr(under ? -1 : 0), x, y, width, height, 0x10); // HWND_TOPMOST or HWND_TOP, SWP_NOACTIVATE
++        }
++
++        static void Work(string output, Func<string> act)
++        {
++            var worker = new Thread(() => {
++                string result;
++                try { result = act(); }
++                catch (Exception error) { result = error.ToString(); }
++                File.WriteAllText(output, result, new UTF8Encoding(false));
++                Environment.Exit(0);
++            }) { IsBackground = true };
++            worker.SetApartmentState(ApartmentState.MTA);
++            worker.Start();
++        }
++
++        // Which cells only show their text. Explorer's name cell is the second one.
++        static string Shown()
++        {
++            var type = typeof(NativeWindowsPointer).Assembly.GetType("ComputerUse.Windows.NativeRowName");
++            var own = type == null ? null : type.GetMethod("IsOwnControl", BindingFlags.Static | BindingFlags.NonPublic);
++            if (own == null) return "every cell is taken for the row";
++            var text = System.Windows.Automation.ControlType.Text;
++            var edit = System.Windows.Automation.ControlType.Edit;
++            var unknown = new object();
++            var cells = new[] {
++                new object[] { text, unknown, unknown, false }, new object[] { edit, false, unknown, false },
++                new object[] { edit, true, 0, false }, new object[] { edit, unknown, 0, false },
++                new object[] { edit, false, 7, false }, new object[] { text, false, 7, false },
++                new object[] { text, true, 0, false }, new object[] { text, false, 0, true }
++            };
++            return String.Join(" ", Array.ConvertAll(cells, cell => (bool)own.Invoke(null, cell) ? "own" : "shown"));
++        }
++
++        // An element of Windows that answers with these results, when it is asked for a pattern and for a property.
++        sealed class Answering : RealProxy
++        {
++            readonly uint pattern, property;
++            internal Answering(uint pattern, uint property) : base(typeof(NativeUIA.IUIAutomationElement))
++            {
++                this.pattern = pattern;
++                this.property = property;
++            }
++
++            public override IMessage Invoke(IMessage message)
++            {
++                var call = (IMethodCallMessage)message;
++                bool asked = call.MethodName == "GetCurrentPattern";
++                uint code = asked ? pattern : property;
++                return code == 0 ? new ReturnMessage(asked ? null : (object)false, null, 0, call.LogicalCallContext, call)
++                    : new ReturnMessage(new COMException("", unchecked((int)code)), call);
++            }
++        }
++
++        // What a cell is by the result of asking it for text: nothing there, not supported, then gone, too late, any
++        // error, and last gone right after it was asked.
++        static string Answers()
++        {
++            var type = typeof(NativeWindowsPointer).Assembly.GetType("ComputerUse.Windows.NativeRowName");
++            var ask = type == null ? null : type.GetMethod("HasNoText", BindingFlags.Static | BindingFlags.NonPublic);
++            if (ask == null) return "the cell is not asked";
++            var results = new[] {
++                new Answering(0, 0), new Answering(0x80040204, 0), new Answering(0x80040201, 0),
++                new Answering(0x80131505, 0), new Answering(0x80004005, 0), new Answering(0, 0x80040201)
++            };
++            return String.Join(" ", Array.ConvertAll(results, result => {
++                var cell = new UiaElement((NativeUIA.IUIAutomationElement)result.GetTransparentProxy());
++                try { return (bool)ask.Invoke(null, new object[] { cell }) ? "none" : "text"; }
++                catch (TargetInvocationException) { return "unsure"; }
++            }));
++        }
++
++        // The place for these cells in a row called "A".
++        static string Found(string state)
++        {
++            var type = typeof(NativeWindowsPointer).Assembly.GetType("ComputerUse.Windows.NativeRowName");
++            if (type == null) return "the names of a row are not looked for";
++            const BindingFlags own = BindingFlags.Static | BindingFlags.Instance | BindingFlags.NonPublic;
++            Func<string, string, string, double, object> cell = (id, name, value, left) => {
++                var made = Activator.CreateInstance(type, true);
++                type.GetField("Cell", own).SetValue(made, id);
++                type.GetField("Name", own).SetValue(made, name);
++                type.GetField("Value", own).SetValue(made, value);
++                type.GetField("Box", own).SetValue(made, new System.Windows.Rect(left, 0, 100, 20));
++                return made;
++            };
++            var two = state == "cells-label" ? new[] { cell("1", "A", "", 0), cell("2", "size", "1 KB", 100) }
++                : state == "cells-other" ? new[] { cell("1", "A", "B", 0), cell("2", "size", "1 KB", 100) }
++                : state == "cells-both" ? new[] { cell("1", "A", null, 0), cell("2", "name", "A", 100) }
++                : new[] { cell("1", "A", "B", 0), cell("2", "name", "A", 100) };
++            var cells = Array.CreateInstance(type, 2);
++            two.CopyTo(cells, 0);
++            var found = type.GetMethod("Find", own).Invoke(null, new object[] { "A", new System.Windows.Rect(0, 0, 400, 20), cells, false });
++            return found == null ? "the middle" : "cell " + type.GetField("Cell", own).GetValue(found);
++        }
++
++        // The same click through the whole driver, to the window that gets it.
++        static string Ask(string title, int count)
++        {
++            string receipt;
++            Thread.Sleep(300); // The window has just moved.
++            using (var driver = new DriverClient())
++            {
++                var window = Array.Find(driver.Windows(title, (uint)Process.GetCurrentProcess().Id), row => Equals(row["title"], title));
++                // A list that waits for UP inside DOWN is reported as not acknowledged, also when its menu opened.
++                try { receipt = driver.Act(driver.Target(window, driver.Named(window, "a")), "click", Wire.Obj("button", "right", "count", count)); }
++                catch (Exception error) { receipt = error.Message; }
++                Thread.Sleep(700); // Time for a second menu, which would be wrong.
++            }
++            return Said(pressed) + " | " + Said(opened) + "\n" + receipt;
++        }
++
++        static UiaElement Row(IntPtr list, string name = "a", int depth = 2)
++        {
++            for (int i = 0; i < 40; i++)
++            {
++                Thread.Sleep(50);
++                var row = Row(UiaElement.FromHandle(list), name, depth);
++                if (row != null) return row;
++            }
++            throw new Exception("the list has no row");
++        }
++
++        static UiaElement Row(UiaElement parent, string name, int depth)
++        {
++            for (var child = UiaClient.FirstChild(parent); child != null; child = UiaClient.NextSibling(child))
++            {
++                if (child.Native.CurrentName == name) return child;
++                var row = depth > 0 ? Row(child, name, depth - 1) : null;
++                if (row != null) return row;
++            }
++            return null;
++        }
++
++        static void Show(string state, string output)
++        {
++            string title = "rows-" + Guid.NewGuid().ToString("N"); // names this run, also for the driver
++            if (state.StartsWith("cell-")) { ShowCell(state, output, title); return; }
++            if (state.Contains("box") || state.Contains("text")) { ShowBoxes(state, output, title); return; }
++            if (state == "explorer") { Work(output, () => Explorer(title)); Application.Run(); return; }
++            var host = new Form { Text = title, Left = 100, Top = 100, Width = 700, Height = state == "whole" ? 300 : 400, StartPosition = FormStartPosition.Manual };
++            var cover = new Form { Left = 0, Top = 0, Width = 1400, Height = 1000, StartPosition = FormStartPosition.Manual,
++                                   TopMost = true };
++            var list = new Watched { Dock = DockStyle.Fill, View = View.Details, Menus = state == "whole", LabelEdit = state == "editable" };
++            if (state == "mirrored") { host.RightToLeft = RightToLeft.Yes; host.RightToLeftLayout = list.RightToLeftLayout = true; }
++            list.Columns.Add("Name", state == "scrolled" ? 1200 : 450);
++            list.Columns.Add("Size", 150);
++            list.Items.Add(new ListViewItem(new[] { "first", "1 KB" }));
++            list.Items.Add(new ListViewItem(new[] { "a", state == "twice" ? "a" : "2 KB" }));
++            if (state == "icons") list.View = View.LargeIcon;
++            host.Controls.Add(list);
++            host.Shown += (sender, e) => {
++                if (state == "covered") cover.Show();
++                if (state == "scrolled") SendMessageW(list.Handle, 0x1014, new IntPtr(300), IntPtr.Zero); // LVM_SCROLL
++                IntPtr root = host.Handle, handle = list.Handle;
++                // With the real mouse over it, a list can take the click for a drag.
++                if (state == "whole") Arrange(root, host.Width, host.Height, false);
++                Work(output, () => state.StartsWith("whole") ? Ask(title, state == "whole" ? 1 : 2) : Act(root, Row(handle), (x, y) => (string)list.Invoke(new Func<string>(() => {
++                    var hit = list.HitTest(list.PointToClient(new Point(x, y)));
++                    return hit.Item == null ? "the empty area" : hit.Item.Text;
++                }))));
++            };
++            Application.Run(host);
++        }
++
++        static string Act(IntPtr root, UiaElement row, Func<int, int, string> at, int patience = 20000)
++        {
++            var window = Bind(root);
++            var store = new NativeReadStore();
++            string runtime = NativeReadStore.Runtime(row);
++            var node = new NativeNodeRecord(new NativeObservationScope(NativeOwnershipState.Confirmed, null), runtime, false) {
++                Runtime = runtime, Element = row, Window = new NativeWindowRecord { Native = window }
++            };
++            var box = row.Native.CurrentBoundingRectangle;
++            int x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2;
++            string place = "the middle";
++            var find = typeof(NativeWindowsPointer).GetMethod("RowName", BindingFlags.Instance | BindingFlags.NonPublic);
++            var watch = Stopwatch.StartNew();
++            if (find != null)
++            {
++                var pointer = new NativeWindowsPointer(store, null);
++                object name = null;
++                using (UiaClient.TransactionBudget(patience))
++                    for (int i = 0; i < 20; i++)
++                    {
++                        if (i == 1) watch.Restart(); // The first read also loads the code.
++                        name = find.Invoke(pointer, new object[] { node, window, new Request(CancellationToken.None, 5000) }) ?? name;
++                    }
++                if (name != null)
++                {
++                    var point = (NativePointerPoint)name.GetType().GetField("Point", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(name);
++                    x = point.X; y = point.Y; place = "the name";
++                }
++            }
++            double took = watch.Elapsed.TotalMilliseconds / 19;
++            var cells = UiaClient.FirstChild(row);
++            return place + ": " + at(x, y) + "\n" + took.ToString("0.0") + " ms, row " + row.Native.CurrentControlType + " cell " +
++                (cells == null ? "none" : cells.Native.CurrentControlType + " " + cells.Native.CurrentName + ", focusable " +
++                    cells.Native.CurrentIsKeyboardFocusable + ", window " + cells.Native.CurrentNativeWindowHandle +
++                    ", patterns " + String.Join(" ", cells.GetSupportedPatterns().Select(pattern => pattern.ProgrammaticName)));
++        }
++
++        static Window Bind(IntPtr handle)
++        {
++            uint pid;
++            Native.GetWindowThreadProcessId(handle, out pid);
++            using (var process = Process.GetProcessById((int)pid))
++                return new Window { Handle = handle, Pid = pid, Started = process.StartTime.ToUniversalTime().Ticks, Generation = Native.Generation(handle) };
++        }
++
++        [STAThread]
++        static int Main(string[] args)
++        {
++            if (DriverClient.Serves(args)) return DriverClient.Serve(args);
++            if (args[0].StartsWith("cells"))
++            {
++                File.WriteAllText(args[1], args[0] == "cells-shown" ? Shown() : args[0] == "cells-asked" ? Answers() : Found(args[0]), new UTF8Encoding(false));
++                return 0;
++            }
++            if (args.Length == 4)
++            {
++                Native.Initialize(false, true);
++                Work(args[1], () => Act(new IntPtr(Int64.Parse(args[2])), Row(new IntPtr(Int64.Parse(args[3]))), Control,
++                                        args[0] == "cell-late" ? 200 : 20000));
++                Thread.Sleep(Timeout.Infinite);
++            }
++            if (args.Length == 3) { Native.Initialize(false, true); Show(args[0], args[1]); return 0; }
++            string name = "computer-use-row-name-" + Process.GetCurrentProcess().Id;
++            if (args[0].StartsWith("whole") || args[0] == "explorer") name = DriverClient.Seen;
++            else if (CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero)
++                throw new Win32Exception();
++            var info = new StartInfo { Desktop = "WinSta0\\" + name };
++            info.Size = Marshal.SizeOf(typeof(StartInfo));
++            Started child;
++            var line = new StringBuilder("\"" + typeof(RowNameFixture).Assembly.Location + "\" " + args[0] + " \"" + args[1] + "\" child");
++            if (!CreateProcessW(null, line, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref info, out child))
++                throw new Win32Exception();
++            if (WaitForSingleObject(child.Process, 40000) == 0) return 0;
++            TerminateProcess(child.Process, 1);
++            return 1;
++        }
++    }
++}
+diff --git a/tests/regression/windows_fixtures/silent_cell.cs b/tests/regression/windows_fixtures/silent_cell.cs
+new file mode 100644
+index 0000000..ae5be37
+--- /dev/null
++++ b/tests/regression/windows_fixtures/silent_cell.cs
+@@ -0,0 +1,125 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++// A list with one row called "a", and in it an edit cell like the name cell of Explorer: it says that it takes no
++// keyboard, and nothing about text to select. Asked for that text, it has none, has some, goes away or is too slow.
++
++using System;
++using System.Threading;
++using System.Windows;
++using System.Windows.Automation;
++using System.Windows.Automation.Provider;
++using System.Windows.Forms;
++
++namespace ComputerUse.Windows
++{
++    internal sealed class SilentCell : Control
++    {
++        readonly Part list;
++        internal readonly string State;
++        internal int Asked;
++        volatile bool gone;
++
++        internal SilentCell(string state)
++        {
++            State = state;
++            list = new Part(this, 0);
++        }
++
++        protected override void WndProc(ref Message message)
++        {
++            if (message.Msg == 0x3d && (int)message.LParam.ToInt64() == AutomationInteropProvider.RootObjectId) // WM_GETOBJECT
++                message.Result = AutomationInteropProvider.ReturnRawElementProvider(Handle, message.WParam, message.LParam, list);
++            else
++                base.WndProc(ref message);
++        }
++
++        object Selectable(Part cell)
++        {
++            Interlocked.Increment(ref Asked);
++            if (State == "cell-gone") gone = true;
++            if (State == "cell-late") Thread.Sleep(600);
++            return State == "cell-text" ? cell : null;
++        }
++
++        // The list (0), its row (1) and the cell in the row (2).
++        sealed class Part : IRawElementProviderFragmentRoot, IValueProvider, ITextProvider
++        {
++            readonly SilentCell owner;
++            readonly int level;
++            readonly Part inner;
++            Part outer;
++
++            internal Part(SilentCell owner, int level)
++            {
++                this.owner = owner;
++                this.level = level;
++                if (level == 2) return;
++                inner = new Part(owner, level + 1) { outer = this };
++            }
++
++            public ProviderOptions ProviderOptions { get { return ProviderOptions.ServerSideProvider; } }
++            public IRawElementProviderSimple HostRawElementProvider
++            {
++                get { return level == 0 ? AutomationInteropProvider.HostProviderFromHandle(owner.Handle) : null; }
++            }
++
++            Part Inner { get { return level == 1 && owner.gone ? null : inner; } }
++
++            public object GetPropertyValue(int property)
++            {
++                if (level == 2 && owner.gone) throw new ElementNotAvailableException();
++                if (property == AutomationElementIdentifiers.ControlTypeProperty.Id)
++                    return (level == 0 ? ControlType.List : level == 1 ? ControlType.ListItem : ControlType.Edit).Id;
++                if (property == AutomationElementIdentifiers.NameProperty.Id) return level == 0 ? "files" : level == 1 ? "a" : "Name";
++                if (property == AutomationElementIdentifiers.IsKeyboardFocusableProperty.Id && level == 2) return false;
++                return null;
++            }
++
++            public object GetPatternProvider(int pattern)
++            {
++                if (level != 2) return null;
++                if (pattern == ValuePatternIdentifiers.Pattern.Id) return this;
++                return pattern == TextPatternIdentifiers.Pattern.Id ? owner.Selectable(this) : null;
++            }
++
++            public Rect BoundingRectangle
++            {
++                get
++                {
++                    Native.RECT box;
++                    Native.GetWindowRect(owner.Handle, out box);
++                    return level == 0 ? new Rect(box.Left, box.Top, box.Right - box.Left, box.Bottom - box.Top)
++                        : new Rect(box.Left, box.Top + 40, level == 1 ? 600 : 200, 24);
++                }
++            }
++
++            public IRawElementProviderFragmentRoot FragmentRoot { get { return owner.list; } }
++            public IRawElementProviderFragment Navigate(NavigateDirection direction)
++            {
++                return direction == NavigateDirection.Parent ? outer
++                    : direction == NavigateDirection.FirstChild || direction == NavigateDirection.LastChild ? Inner : null;
++            }
++
++            public IRawElementProviderFragment ElementProviderFromPoint(double x, double y)
++            {
++                var point = new System.Windows.Point(x, y);
++                return inner.Inner != null && inner.Inner.BoundingRectangle.Contains(point) ? inner.Inner : inner.BoundingRectangle.Contains(point) ? inner : this;
++            }
++
++            public int[] GetRuntimeId() { return level == 0 ? null : new[] { AutomationInteropProvider.AppendRuntimeId, level }; }
++            public IRawElementProviderSimple[] GetEmbeddedFragmentRoots() { return null; }
++            public IRawElementProviderFragment GetFocus() { return null; }
++            public void SetFocus() { }
++
++            public string Value { get { return "a"; } }
++            public bool IsReadOnly { get { return true; } }
++            public void SetValue(string value) { throw new InvalidOperationException(); }
++
++            public ITextRangeProvider DocumentRange { get { return null; } }
++            public SupportedTextSelection SupportedTextSelection { get { return SupportedTextSelection.Single; } }
++            public ITextRangeProvider[] GetSelection() { return new ITextRangeProvider[0]; }
++            public ITextRangeProvider[] GetVisibleRanges() { return new ITextRangeProvider[0]; }
++            public ITextRangeProvider RangeFromChild(IRawElementProviderSimple child) { return null; }
++            public ITextRangeProvider RangeFromPoint(System.Windows.Point point) { return null; }
++        }
++    }
++}
