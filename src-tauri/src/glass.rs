@@ -127,3 +127,25 @@ pub fn round_corners(window: &WebviewWindow) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::overlay_window::tests::{handle, unseen, window};
+
+    #[test]
+    fn the_glass_covers_the_window_and_follows_its_size_and_scale() {
+        unseen("glass", |app| {
+            let bar = window(app, "bar", true);
+            let glass = Glass::new(HWND(handle(&bar) as _)).expect("the glass");
+            assert_eq!(glass._target.Root().expect("what the window shows"), glass.root.cast().unwrap());
+            for (width, height, scale) in [(400.0, 60.0, 1.0), (900.0, 240.0, 1.5)] {
+                glass.fit(Size { Width: width, Height: height }, scale).expect("fitted");
+                let size = Vector2 { x: width, y: height };
+                let radius = (BAR_RADIUS * scale) as f32;
+                assert_eq!((glass.root.Size().unwrap(), glass.clip.Size().unwrap()), (size, size));
+                assert_eq!(glass.clip.CornerRadius().unwrap(), Vector2 { x: radius, y: radius });
+            }
+        });
+    }
+}
