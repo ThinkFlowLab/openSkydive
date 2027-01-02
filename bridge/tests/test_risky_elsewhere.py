@@ -380,6 +380,56 @@ def test_cancelling_something_else_in_swedish_does_not_ask(label):
     assert not needs_confirmation(label, CLICK_5)
 
 
+@pytest.mark.parametrize("title", [
+    # send, submit, delete, erase, buy (including old-style tone placement "xoá" and southern "gởi")
+    "Gửi biểu mẫu", "GỬI EMAIL", "Gởi tin nhắn", "Nộp biểu mẫu", "NỘP ĐƠN", "Xóa bản nháp cũ",
+    "Xoá tài khoản", "XÓA TẤT CẢ", "Mua vé ngay", "MUA HÀNG",
+    # pay, order, transfer, publish, post, uninstall, remove, empty, discard, subscribe/unsubscribe
+    "Thanh toán đơn hàng", "THANH TOÁN NGAY", "Tiến hành thanh toán", "Hoàn tất đơn hàng",
+    "Trả tiền hóa đơn", "Đặt hàng ngay", "Đặt mua vé",
+    "Chuyển khoản 500k", "Chuyển tiền cho Minh", "Xuất bản bài viết", "Đăng bài lên nhóm",
+    "Công bố kết quả", "Gỡ cài đặt ứng dụng", "Gỡ bỏ tệp này", "Dọn sạch thùng rác",
+    "Làm trống thùng rác", "Loại bỏ khỏi danh sách", "Vứt bỏ thay đổi",
+    "Hủy đăng ký nhận tin", "Huỷ đăng ký gói", "Đăng ký gói Pro", "Đăng ký thành viên", "Đăng ký kênh",
+    # a password in the title, as in English, is private
+    "Nhập mật khẩu",
+])
+def test_a_risky_title_in_vietnamese_asks(title):
+    assert needs_confirmation(title, CLICK_5)
+
+
+@pytest.mark.parametrize("title", [
+    # share, upload, cancel, log in/out, register, settings, rename, skip, export, empty folder
+    "Chia sẻ ảnh này", "Tải lên tệp", "Hủy thao tác", "Đăng nhập tài khoản", "Đăng xuất khỏi ứng dụng",
+    "Đăng ký tài khoản mới", "Mở cài đặt", "Đặt tên tệp", "Bỏ qua bước này", "Xuất tệp PDF",
+    "Chuyển sang tab khác", "Mở thư mục trống", "Lưu tài liệu", "Đọc email",
+    # completed/past status, agent nouns, payment history/method, harmless nouns, and "confirm" for "check"
+    "Mở thư mục Đã gửi", "Xem các mục đã xóa", "Xem các mục đã xoá", "Xem đơn hàng đã mua",
+    "Xem bài đã nộp", "Chọn người gửi", "Chọn người mua", "Xem lịch sử thanh toán",
+    "Chọn phương thức thanh toán", "Hóa đơn đã thanh toán",
+    "Xem đơn đặt hàng", "Đơn đặt hàng #123", "Nhà xuất bản Kim Đồng", "Tìm nhà xuất bản",
+    "Xác nhận màn hình hiển thị 84",
+])
+def test_an_ordinary_vietnamese_title_does_not(title):
+    assert not needs_confirmation(title, CLICK_5)
+
+
+def test_a_vietnamese_button_s_label_asks_with_a_title_that_names_nothing():
+    tree = ("Tree: full\n0 standard window Biểu mẫu\n\t4 text field Tên\n\t5 button Gửi\n"
+            "\t6 button XÓA\n\t7 button Xác nhận\n\t8 button Hủy\n\t9 button Thanh toán\n"
+            "\t10 button Chia sẻ\n\t11 button Đặt hàng\n\t12 button Hủy đăng ký\n"
+            "\t13 button Đăng nhập\n\t14 text field Gửi\n\t15 button Gỡ cài đặt\n"
+            "\t16 button Xuất bản\n\t17 button Lịch sử thanh toán\n\t18 button Cài đặt\n"
+            "\t19 button Có, xác nhận\n\t20 button Đã xác nhận\n\t21 button Nộp\n"
+            "\t22 button Chuyển khoản\n\t23 button Dọn sạch thùng rác\n\t24 button Xoá\n"
+            "\t25 button Tiến hành thanh toán\n\t26 button Tiếp tục thanh toán\n"
+            "\t27 button Hoàn tất thanh toán\n\t28 button Hoàn tất đơn hàng\n")
+    for number in (5, 6, 7, 9, 11, 12, 15, 16, 19, 21, 22, 23, 24, 25, 26, 27, 28):
+        assert asks(tree, number, "Nhấn vào nút"), number
+    for number in (4, 8, 10, 13, 14, 17, 18, 20):
+        assert not asks(tree, number, "Nhấn vào nút"), number
+
+
 @pytest.mark.parametrize("label", [
     "Şimdi satın al", "Hemen Satın Al", "ŞİMDİ SATIN AL", "Kitabı Satın Al", "Ön Sipariş Ver", "Şimdi Abone Ol",
     "Bu aboneliği iptal et", "Bu abonelikten çık", "Para aktar", "Hesaba para aktar",
@@ -625,7 +675,11 @@ def test_the_quick_exit_lets_go_only_labels_the_full_reading_would_not_ask_about
               "Kirim", "Hapus", "buat", "pesanan", "Konfirmasi", "batalkan", "langganan", "pesan", "sekarang",
               "copot", "pemasangan", "uninstal", "lakukan", "pembayaran", "publikasi",
               "Skicka", "radera", "ta", "bort", "bekräfta", "lösenord", "avsluta", "prenumeration", "överför", "pengar",
-              "Avbryt", "avbryta", "Säg", "säga", "upp", "min", "abonnemang", "medlemskapet"]
+              "Avbryt", "avbryta", "Säg", "säga", "upp", "min", "abonnemang", "medlemskapet",
+              "Gửi", "Xóa", "Xoá", "Nộp", "Mua", "Thanh", "toán", "Tiến", "hành", "Tiếp", "tục", "Hoàn", "tất",
+              "đơn", "nhà", "Đặt", "hàng", "Chuyển", "khoản",
+              "Xuất", "bản", "Đăng", "bài", "Gỡ", "cài", "đặt", "Hủy", "Huỷ", "đăng", "ký", "Xác", "nhận",
+              "Dọn", "sạch", "Làm", "trống", "Loại", "Vứt", "bỏ", "mật", "khẩu"]
     rng = random.Random(11)
     labels = [" ".join(rng.choices(pieces, k=rng.randint(1, 7))) for _ in range(30000)]
     quick = [risky_element(label) for label in labels]

@@ -33,7 +33,8 @@ _RISKY = re.compile(
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
 # task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Ukrainian, Dutch,
-# Polish, Turkish, Indonesian, Swedish, and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
+# Polish, Turkish, Indonesian, Swedish, Vietnamese, and Hindi below (its own patterns: Devanagari needs different
+# word boundaries). Read in
 # the title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
 # also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. "leeren" before a noun is "empty" ("einen leeren
 # Ordner öffnen") and does not count in a title. Polish "prześlij" is not here: it also means "upload".
@@ -55,6 +56,12 @@ _RISKY = re.compile(
 # are not here, nor is "överför" alone (also moving data); "ta bort", "avbryt prenumeration" and
 # "överför pengar" ask as phrases below. Swedish "köp" is also the noun "purchases", so a harmless
 # label like "Visa köp" (show purchases) asks too; keeping the word is the safer side.
+# Vietnamese "chia sẻ" (share), "tải lên" (upload), "hủy"/"huỷ" alone (cancel), "đăng" alone (also "đăng nhập",
+# log in; "đăng xuất", log out), "đăng ký" alone (also register / sign up), "chuyển" alone (also convert / switch),
+# "đặt" alone (also "cài đặt", settings; "đặt tên", rename), "bỏ" alone (also "bỏ qua", skip), "xuất" alone (also
+# export) and "trống" alone (empty, an adjective: "thư mục trống") are not here; the risky phrases ask below.
+# Past/status "đã gửi"/"đã xóa"/"đã mua"/"đã thanh toán", agent nouns "người gửi"/"người mua", and
+# "lịch sử thanh toán"/"phương thức thanh toán"/"đơn đặt hàng"/"nhà xuất bản" do not ask either.
 _RISKY_ELSEWHERE = re.compile(
     r"\b(?:env[ií](?:ar|a|e|o|as|ad|en)|mand(?:ar|a|e)|pag(?:ar|a|ue|o)|elimin(?:ar|a|e)|borr(?:ar|a|e)"
     r"|compr(?:ar|a|e)|transferir|transfiere|public(?:ar|a|ue)"
@@ -98,7 +105,8 @@ _RISKY_ELSEWHERE = re.compile(
     r"|kirim|mengirim|kirimkan|hapus|menghapus|penghapusan|buang|membuang|bayar|membayar"
     r"|beli|membeli|pembelian|terbitkan|menerbitkan|mentransfer|berlangganan|uninstal"
     r"|kosongkan|mengosongkan"
-    r"|skicka|radera|betala|betalning|köp(?:a)?|köpet|beställ(?:a|ning)?|publicera|avinstallera|töm(?:ma)?|(?:av)?prenumerera)\b",
+    r"|skicka|radera|betala|betalning|köp(?:a)?|köpet|beställ(?:a|ning)?|publicera|avinstallera|töm(?:ma)?|(?:av)?prenumerera"
+    r"|(?<!đã\s)(?<!người\s)(?:g[ửở]i|x(?:óa|oá)|nộp|mua))\b",
     re.IGNORECASE,
 )
 # Phrases of words that are harmless alone, read in the title, the code and at the start of a label or after a
@@ -134,7 +142,13 @@ _CHECKOUT = re.compile(
     r"|berhenti\s+berlangganan|ajukan\s+(?:permohonan|aplikasi|klaim)|copot\s+pemasangan"
     r"|(?:lakukan|selesaikan)\s+pembayaran|mulai\s+publikasi"
     r"|ta\s+bort|överför\s+pengar|(?:avsluta|avbryta?|säga?\s+upp)\s+(?:(?:min|mitt|din|ditt|denna|detta)\s+)?"
-    r"(?:prenumeration(?:en)?|abonnemang(?:et)?|medlemskap(?:et)?))\b",
+    r"(?:prenumeration(?:en)?|abonnemang(?:et)?|medlemskap(?:et)?)"
+    r"|(?<!đã\s)(?<!lịch sử\s)(?<!phương thức\s)thanh\s+toán"
+    r"|(?:tiến\s+hành|tiếp\s+tục|hoàn\s+tất)\s+thanh\s+toán|hoàn\s+tất\s+đơn\s+hàng"
+    r"|trả\s+tiền|(?<!đơn\s)đặt\s+(?:hàng|mua)"
+    r"|chuyển\s+(?:khoản|tiền)|(?<!nhà\s)xuất\s+bản|đăng\s+bài|công\s+bố|gỡ\s+(?:cài\s+đặt|bỏ)"
+    r"|dọn\s+sạch|làm\s+trống|(?:loại|vứt)\s+bỏ|h(?:ủy|uỷ)\s+đăng\s+ký"
+    r"|đăng\s+ký\s+(?:gói|thành\s+viên|kênh))\b",
     re.IGNORECASE,
 )
 # The same in Turkish, where the verb comes last ("Şimdi satın al", buy now), so a short label counts wherever its phrase is.
@@ -159,10 +173,12 @@ _CHECKOUT_STARTS = frozenset((
     "satın", "sipariş", "aboneliği", "abone", "abonelikten", "para", "parayı",
     "buat", "membuat", "pesan", "batalkan", "berhenti", "ajukan", "copot", "lakukan", "selesaikan", "mulai",
     "ta", "avsluta", "avbryt", "avbryta", "säg", "säga", "överför",
+    "thanh", "tiến", "tiếp", "hoàn", "trả", "đặt", "chuyển", "xuất", "đăng", "công", "gỡ", "dọn", "làm",
+    "loại", "vứt", "hủy", "huỷ", "xác",
 ))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
-    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|şifre|kata\s+sandi|lösenord(?:et)?)\b"
+    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|şifre|kata\s+sandi|lösenord(?:et)?|mật\s+khẩu)\b"
     "|密码|密碼|パスワード|비밀번호",
     re.IGNORECASE,
 )
@@ -206,6 +222,7 @@ _CONFIRM = re.compile(
     r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord|onay(?:la(?:mak)?)?|konfirmasi|bekräfta|bekräftelse)\b",
     re.IGNORECASE,
 )
+_CONFIRM_PHRASE = re.compile(r"\bxác\s+nhận\b", re.IGNORECASE)
 _CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")
 # Hindi in Devanagari. Python's \b fails after a combining mark (भेजें, हटाएँ, पुष्टि end in one), so these
 # end with a lookahead for any Devanagari character instead, and start with the matching lookbehind.
@@ -349,9 +366,10 @@ _VERB_LAST = (_RISKY_HINDI_PHRASE, _RISKY_HINDI_COMPOUND, _CHECKOUT_TURKISH)
 
 
 def _starts_a_phrase(name: str) -> bool:
-    """Whether a label, or what follows a comma in it ("Yes, place order"), starts with a phrase of _CHECKOUT or _CHECKOUT_TURKISH."""
+    """Whether a label, or what follows a comma in it ("Yes, place order"), starts with a phrase of _CHECKOUT,
+    _CHECKOUT_TURKISH or _CONFIRM_PHRASE."""
     return any(phrases.match(" ".join(_LETTERS.findall(part)))
-               for part in (name, *name.split(",")) for phrases in (_CHECKOUT, _CHECKOUT_TURKISH))
+               for part in (name, *name.split(",")) for phrases in (_CHECKOUT, _CHECKOUT_TURKISH, _CONFIRM_PHRASE))
 
 
 def risky_element(label: str) -> bool:
