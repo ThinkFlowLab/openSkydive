@@ -37,7 +37,8 @@ mixed: the newest show whole after each update; 7a-7d questions and a failure on
 after a long answer: the whole text and every button are in view, and Cmd+Enter allows the question only after half a
 second there; 9a-9c setup pages taller than their window (`page/setup.ts`): after wheel events sent to the page inside
 the driver's own process, the buttons that lead on are whole inside the window; 10 every screen of `tests/screens.ts`
-(`page/screens.ts`), see below. Steps 0a to 5b also fail if the scroll
+(`page/screens.ts`), see below; 11 the dates of History in English on computers set to other systems, against the table in
+`tests/historyDates.ts` that `tests/format.test.ts` checks in Node. Steps 0a to 5b also fail if the scroll
 hint is shown together with Allow.
 
 Step 10 draws each screen of the bar, Settings and setup at its window's width, in each language of

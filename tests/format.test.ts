@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { alertText, elapsed, historyDate, historyMeta, historyWhen, inSentenceCase } from "../src/core/format";
+import { COMPUTERS, datesOn } from "./historyDates";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
 
@@ -73,21 +74,8 @@ describe("historyWhen", () => {
     expect(at(9, 8)).toBe("Thursday");
   });
 
-  it.each([
-    ["en-US", "Oct 7", "Dec 31, 2025"],
-    ["en-GB", "7 Oct", "31 Dec 2025"],
-    ["de-DE", "7 Oct", "31 Dec 2025"],
-    ["de", "7 Oct", "31 Dec 2025"],
-    ["ja-JP", "Oct 7", "Dec 31, 2025"],
-    ["xx", "Oct 7", "Dec 31, 2025"], // no region is known for it
-  ])("writes an older date in English, in the order of a computer set to %s", (system, thisYear, before) => {
-    const options = new Intl.DateTimeFormat().resolvedOptions();
-    const computer = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...options, locale: system });
-    try {
-      expect([at(9, 7), at(11, 31, 2025)]).toEqual([thisYear, before]);
-    } finally {
-      computer.mockRestore();
-    }
+  it.each(COMPUTERS)("writes the time and the date in English on a computer set to %s", (system, ...dates) => {
+    expect(datesOn(system)).toEqual(dates);
   });
 
   it("writes an older date in Chinese in a Chinese interface", () => {
@@ -104,8 +92,7 @@ describe("a date in the history", () => {
     expect(historyWhen(at.getTime(), at.getTime(), "zh-CN")).toBe(at.toLocaleTimeString("zh-CN", { hour: "numeric", minute: "2-digit" }));
   });
 
-  it("follows the computer in English", () => {
+  it("follows the computer in English, in full", () => {
     expect(historyDate(at.getTime(), "en")).toBe(at.toLocaleString());
-    expect(historyWhen(at.getTime(), at.getTime(), "en")).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   });
 });
