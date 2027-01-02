@@ -6522,19 +6522,23 @@ def test_the_start_reads_the_window_in_front_when_no_other_app_is_named(words):
     assert "computer.app(3)" in first_after(words, WINDOWS_OPEN)["args"]["code"]
 
 
+@pytest.mark.parametrize("action", [act(2, "click", app=1, title="Open", element=3),
+                                    steps(2, 1, {"do": "click", "title": "Open", "element": 3}, {"do": "click", "title": "Again", "element": 4})])
 @pytest.mark.parametrize("said", ["", "[STEERING] And then close it"])
-def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_window(said):
-    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Open", element=3)], [act(3, "apps")], [act(4, "look", app=2)]])
+def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_window(said, action):
+    b = brain([[act(1, "look", app=1)], [action], [act(3, "apps")], [act(4, "look", app=2)]])
     b.front_title = lambda: "Letter"
     history = [SYSTEM, {"role": "user", "content": "Save this"}]
     ask(b, history)
-    history += result("c1", "Window 0\n3 button Open", png(100, 50))
-    ask(b, history)
-    history += result("c2", DONE + "Tree: unchanged", png(100, 50))
-    history += [{"role": "user", "content": said}] if said else []
-    ask(b, history)
+    history += result("c1", "Window 0\n3 button Open\n4 button Again", png(100, 50))
+    call = ask(b, history).calls[0]
+    while b.calls < 3:  # until the model asks for the list of apps
+        history += result(call["id"], DONE + "Tree: unchanged", png(100, 50))
+        history += [{"role": "user", "content": said}] if said and b.calls == 2 and not b._queue else []
+        call = ask(b, history).calls[0]
+    assert call["id"] == "c3"
     ask(b, history + result("c3", THREE_APPS))
-    assert "In front now" not in str(sent())
+    assert b.calls == 4 and "app=2" in str(sent()) and "In front now" not in str(sent())
 
 
 @pytest.mark.parametrize("title", ["John's notes", 'The "new" one', "It's \"new\"", "C:\\work"])

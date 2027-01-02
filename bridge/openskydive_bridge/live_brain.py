@@ -460,7 +460,8 @@ _MAKERS = {" microsoft ", " google ", " mozilla ", " adobe ", " apple "}
 
 def _spaced(text: str) -> str:
     """The words of this text in lower case, each between spaces; Chinese, Japanese and Korean apart from other scripts."""
-    return f" {' '.join(re.findall(r'[^\W_]+', _UNSPACED.sub(r' \g<0> ', text.casefold())))} "
+    words = re.findall(r"[^\W_]+", _UNSPACED.sub(r" \g<0> ", text.casefold()))
+    return f" {' '.join(words)} "
 
 
 _QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
@@ -2505,7 +2506,8 @@ class LiveBrain:
     def _acted_in_task(self) -> bool:
         """Whether the agent did anything since the person's request; what they said on the way does not count as one."""
         for m in reversed(self._rest):
-            if m.get("role") == "tool" and self._names.get(str(m.get("tool_call_id"))) in ACTIONS | {"open", *HANDED_ON}:
+            call_id = str(m.get("tool_call_id"))
+            if m.get("role") == "tool" and (call_id in self._fused or self._names.get(call_id) in ACTIONS | {"open", *HANDED_ON}):
                 return True
             if (words := _person_said(m)) is not None and not words.startswith(STEERING):
                 return False
