@@ -215,8 +215,8 @@ BRAIN_PROMPT = (
     "7. A toggle (a checkbox, a star) changes on every click: before clicking it again, check the picture. When one "
     "control picks exactly the items the task needs, such as Select all, click it and never the rows one by one: each ticked row draws the list anew. Click what "
     "comes after it in the same press call.\n"
-    "To change words in a text field whose whole text the list shows, type the whole corrected text there once with replace: do not "
-    "move the cursor and delete letter by letter. To change an entry of a list, select that entry first and change what the form "
+    "To change words in a text field whose whole text the list shows, type the whole corrected text there once, with its element number and replace, and "
+    "without a click or Ctrl+A before it: do not move the cursor and delete letter by letter. To change an entry of a list, select that entry first and change what the form "
     "then shows: a form filled in without that adds another entry.\n"
     "8. A [STEERING] message updates the task. Apply changes in order, keeping all requirements the user "
     "did not change. If the user changes a colour, for example, still draw and save if requested. "
@@ -794,7 +794,23 @@ def _leave_out(text: str) -> str:
     if _NO_SUCH_APP.match(text) and "Tree:" not in text:
         text = _APPS_IN_CODE.sub("apps", text).replace("computer.app(number)", "the number")
     lines = _without_notes(text.splitlines())
-    return "\n".join(line for tree in _by_tree(lines) for line in _tree_lines(_without_a_menu_twice(tree)) if line.strip())
+    return "\n".join(_as_written(line) for tree in _by_tree(lines) for line in _tree_lines(_without_a_menu_twice(tree)) if line.strip())
+
+
+_QUOTED_LINE = re.compile(r'([+~\t ]*\| )("(?:[^"\\]|\\.)*")')
+
+
+def _as_written(line: str) -> str:
+    """A line of a field's text without the quotation marks that the driver puts around one with a comma: the model copied them into
+    the text. They stay where the line could be read as something else."""
+    if (quoted := _QUOTED_LINE.fullmatch(line)) is None:
+        return line
+    try:
+        text = json.loads(quoted[2])
+    except ValueError:
+        return line
+    plain = text[:1].isalpha() and text == text.strip() and text.isprintable() and "|" not in text
+    return quoted[1] + text if plain else line
 
 
 def _without_a_menu_twice(lines: list[str]) -> list[str]:
@@ -1605,7 +1621,8 @@ def _number_as_x(title: str, at: object, tree: str) -> str | None:
     return x if begins and _pressable(tree, name) == [x] else None
 
 
-_VALUE = r'(?:^|\|)[+~\t ]*{} [^\n|]*?(?:\bValue: |\n[+~\t ]*Value:[ \t]*\n[+~\t ]*\| )("(?:[^"\\\n]|\\.)*"|[^,|\n]+)(\n[+~\t ]*\| )?'
+_VALUE = (r'(?:^|\|)[+~\t ]*{} [^\n|]*?(?:\bValue: (?P<one>"(?:[^"\\\n]|\\.)*"|[^,|\n]+)|'
+          r'\n[+~\t ]*Value:[ \t]*\n[+~\t ]*\| (?P<first>[^\n]*)(?P<more>\n[+~\t ]*\| )?)')
 
 
 def _begins(tree: str, element: object) -> str | None:
@@ -1613,12 +1630,17 @@ def _begins(tree: str, element: object) -> str | None:
     smaller selection differs. None when the text is not known."""
     if (found := re.search(_VALUE.format(element), tree, re.M)) is None:
         return None
+    text = (found["one"] or found["first"]).strip()
     try:
-        text = json.loads(found[1]) if found[1][0] == '"' else found[1].strip()
+        text = json.loads(text) if text.startswith('"') else text
     except ValueError:
-        return None
+        if found["one"]:
+            return None
     first, *more = re.split(r"\r\n?|\n|…", text, maxsplit=1)
-    ends = "" if len(first) > 60 or "…" in text[:len(first) + 1] else "\\" if more or found[2] else '"'
+    more = bool(more or found["more"])
+    if more and len(first) > 60:  # the driver quotes about 70 characters of a selection, too few to show that it goes on
+        return None
+    ends = "" if len(first) > 60 or "…" in text[:len(first) + 1] else "\\" if more else '"'
     return json.dumps(first[:60], ensure_ascii=False)[1:-1] + ends if first.strip() and first != "<unavailable>" else None
 
 
@@ -1856,6 +1878,7 @@ class LiveBrain:
         self._compared = False
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
+        self._chose_row: set[int | None] = set()  # apps in which this task clicked a row
         self._which: set[str] = set()  # rows that the model was asked to tell apart in this task
         self._objected: list[str] = []  # why a finish was sent back so far in this task
         self._told_before: set[object] = set()
@@ -2531,7 +2554,7 @@ class LiveBrain:
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._missed_points, self._banned, self._told, self._outcomes, self._sequence,
-                     self._failed, self._objected, self._told_before, self._no_such, self._which):
+                     self._failed, self._objected, self._told_before, self._no_such, self._which, self._chose_row):
             kept.clear()
         self._missed, self._again, self._acted = False, None, False
 
@@ -3031,7 +3054,9 @@ class LiveBrain:
         for tree in dict.fromkeys(self._lists(app)) if type(number) is int else ():
             if (which := await aside(which_one.question, self._request, tree, number)) is not None:
                 return None if which in self._which else which
-        whole = self._trees.get(app) if type(number) is int and app not in self._outdated else None
+        if type(number) is int and which_one.is_row(self._labels.latest(number)):
+            self._chose_row.add(app)
+        whole = self._trees.get(app) if type(number) is int and app not in self._outdated and app not in self._chose_row else None
         which = await aside(which_one.not_selected, self._request, whole, number, self._labels.latest) if whole else None
         return None if which in self._which else which
 

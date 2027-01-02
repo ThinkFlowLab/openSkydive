@@ -28,6 +28,10 @@ SELECT_IT = ("Not run: the request names {names}, which this window lists, and n
              "that entry, select its row first: the form then shows it. If a new entry is meant, do this step again.")
 
 
+def is_row(label: str) -> bool:
+    return _ROW.match(label) is not None
+
+
 def _words(text: str) -> set[str]:
     return {_plain(word) for word in re.findall(r"\w+", text.casefold())}
 

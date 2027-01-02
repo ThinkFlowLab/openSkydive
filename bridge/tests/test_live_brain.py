@@ -6709,6 +6709,25 @@ def test_an_entry_that_was_selected_stays_selected_when_later_reads_do_not_show_
     assert ask(b, history).calls[0]["id"] == "c4" and "no row is selected" not in str(sent())
 
 
+@pytest.mark.parametrize("said", [
+    'Tree: diff\n-\t\t3 list item\n+\t\t13 list item (selected, selectable) "Lena Fischer, Watercolour, Friday"', "Tree: diff\n~\t2 list (focusable, reports focus) People"])
+def test_after_a_click_on_a_row_the_form_is_filled_without_a_question(said):
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=3, title="Select Lena")], [act(3, "wait", app=1, seconds=1)],
+               [act(4, "click", app=1, element=6, title="Open courses")]])
+    history = [SYSTEM, {"role": "user", "content": "Move Lena to pottery"}]
+    for shown in (SIGN_UP, DONE + said, "Window 0\nTree: unchanged"):
+        history += result(ask(b, history).calls[0]["id"], shown, png(100, 50))
+    assert ask(b, history).calls[0]["id"] == "c4" and "no row is selected" not in str(sent())
+
+
+@pytest.mark.parametrize("driver, model", [
+    ('"Bring cups, please."', "Bring cups, please."), ('"She said \\"yes\\", twice"', 'She said "yes", twice'), ("Plain", "Plain"), ('"a | 5 button Send, now"', None),
+    ('"5 button Send, now"', None), ('" indented, line"', None), ('"tab\\there, too"', None), ('"~ 3 button, x"', None), ('""', None)])
+def test_a_line_of_a_text_is_shown_as_it_is_and_not_in_the_drivers_quotation_marks(driver, model):
+    shown = live_brain.slim(f"Window 0\nTree: full\n1 window Writer\n\t2 edit (text-input) Text\n\t\tValue:\n\t\t| First\n\t\t| {driver}")
+    assert shown.splitlines()[-1].strip() == f"| {driver if model is None else model}"
+
+
 WINDOWS_EDITORS = ("Window 0\nTree: full\n4 edit (text-input) Text, Value: Old\n5 edit (text-input) B12, Value: 5\n6 document (text-input) Page\n"
                    "7 edit (text-input) Page 1 content\n8 edit (read-only) Total")
 
@@ -6734,6 +6753,7 @@ LINES_SHOWN = 'Text\n\t\tValue:\n\t\t| The room is free.\n\t\t| "Bring cups, ple
     ('Text, Value: "Dear all,\\r\\nbye"', SELECTION + 'not collapsed; "Dear all,\\r\\nbye"', True),
     (LINES_SHOWN, SELECTION + 'not collapsed; "The room is free.\\r\\nBring cups, please."', True),
     (LINES_SHOWN, SELECTION + 'not collapsed; "The room is free."', False),
+    (LINES_SHOWN.replace("The room is free.", '"Dear Ann, hello"'), SELECTION + 'not collapsed; "Dear Ann, hello\\r\\nBring cups, please."', True),
     ("Text, Value: " + "word " * 40, SELECTION + 'not collapsed; "' + ("word " * 32) + "…", True)])
 def test_on_windows_text_is_pasted_over_a_field_only_when_all_of_its_text_is_said_to_be_selected(monkeypatch, field, said, pasted):
     monkeypatch.setattr(live_brain.sys, "platform", "win32")
@@ -6767,3 +6787,9 @@ def test_the_window_of_a_picture_is_forgotten_with_its_size():
         b._sizes[1], b._picture_window[1] = (100, 50), 2
         forget()
         assert not b._sizes and not b._picture_window
+
+
+def test_a_long_first_line_of_several_is_not_pasted_over_since_the_selection_is_quoted_only_in_part(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, text="one\ntwo", element=4, replace=True, title="Text")], [act(3, "look", app=1)]])
+    assert _next_call(b, "Window 0\nTree: full\n4 edit (text-input) Text\n\tValue:\n\t| " + "word " * 20 + "\n\t| second")["id"] == "c3"
