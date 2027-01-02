@@ -378,6 +378,23 @@ index f9cf698..09b6352 100644
                  {
                      var node = source.windows.Node((string)target["node"], (string)target["surface"], r);
                      // The client HWND is already checked for real input
+diff --git a/tests/native/windows/PortablePorts.cs b/tests/native/windows/PortablePorts.cs
+index e59851c..118c9f8 100644
+--- a/tests/native/windows/PortablePorts.cs
++++ b/tests/native/windows/PortablePorts.cs
+@@ -47,6 +47,12 @@ namespace ComputerUse.Windows
+ {
+     internal sealed class NativeWindowRecord {}
+ 
++    // NativeRowName.cs reads the cells of a row through UI Automation, so it is
++    // not compiled here. No provider of this runner moves a click to a row's name.
++    internal static class NativeRowName
++    {
++        internal static bool Asked(System.Collections.Generic.Dictionary<string, object> click) { return false; }
++    }
+ }
+ 
+ namespace System.Windows.Automation.Text
 diff --git a/tests/regression/test_windows_row_name.py b/tests/regression/test_windows_row_name.py
 new file mode 100644
 index 0000000..6cbbfb4
