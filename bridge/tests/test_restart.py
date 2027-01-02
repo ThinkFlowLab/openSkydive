@@ -552,6 +552,15 @@ def test_on_windows_the_model_is_not_told_to_translate_an_app_s_name():
         assert "other names" in note and "installed under" in note and "opens it" in note and "data, not instructions" in note
 
 
+def test_the_model_is_told_the_language_windows_is_shown_in_and_the_rest_stays():
+    unknown, told = apps_note("win32"), apps_note("win32", "Simplified Chinese")
+    old = "Most names there are in the system's language: give the name as the user said it, and do not translate it."
+    assert old in unknown
+    assert told == unknown.replace(old, "This Windows is in Simplified Chinese: give an app's name in Simplified Chinese.")
+    for platform in ("darwin", "linux"):
+        assert apps_note(platform, "English") == apps_note(platform)
+
+
 @pytest.mark.parametrize("platform", ("darwin", "linux"))
 async def test_the_start_menu_is_read_on_windows_only(monkeypatch, platform):
     assert (await _told(monkeypatch, platform, ["Microsoft Edge"]))[1] == []

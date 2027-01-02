@@ -71,7 +71,7 @@ _TEXT_FILE = (
     "Text of several lines keeps its line breaks in that one step, with expect screen_change. "
     "The plan's result shows the dialog that opens. The folder it opens in does not matter: do not cancel it. Save "
     "with the full path and its ending in one computer_use call, with the numbers of its File name edit and Save button: "
-    'path = r"D:\\notes.txt"; field = app.element(214, window=1); field.type_text(path, replace=True); '
+    'path = r"<the full path the user wants>"; field = app.element(214, window=1); field.type_text(path, replace=True); '
     'assert path.replace("\\\\", "\\\\\\\\") in field.read().text; app.element(228, window=1).click(); '
     'app.read(view="tree", window=0). The field shows each backslash twice. '
 )
