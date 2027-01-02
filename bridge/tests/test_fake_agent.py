@@ -66,7 +66,9 @@ async def test_the_answer_says_when_steps_were_left_out():
 async def test_each_step_takes_the_step_delay():
     started = time.monotonic()
     await play(FakeAgent(SCRIPT, step_delay=0.05))
-    assert time.monotonic() - started >= 0.1
+    # The loop counts a timer due one clock tick early (15.6 ms on Windows, next to nothing elsewhere). There each 50 ms
+    # step is still at least three ticks, so the two measure six: one tick under 0.1 is enough, a missing step is not.
+    assert time.monotonic() - started >= 0.1 - time.get_clock_info("monotonic").resolution
 
 
 async def test_cancelling_the_task_stops_the_script():

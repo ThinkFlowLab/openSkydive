@@ -3,6 +3,8 @@
 run against a real X server."""
 
 import ctypes
+import math
+import time
 
 import pytest
 
@@ -185,7 +187,8 @@ def test_active_window_notifications(monkeypatch, changed: str) -> None:
 
     def wait(read, write, errors, remaining):
         calls.append(read)
-        assert read == [27] and 0 < remaining <= 0.2
+        # While a coarse clock has not ticked, (now + 0.2) - now can round to one float step above 0.2.
+        assert read == [27] and 0 < remaining <= 0.2 + math.ulp(time.monotonic() + 0.2)
         if changed == "lost":
             raise x11.X11Error("lost display")
         if changed == "timeout":

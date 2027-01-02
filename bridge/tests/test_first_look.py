@@ -6,9 +6,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge import driver_patches
 from openskydive_bridge.first_look import choose_app, exchange, look_code, running_apps
 from openskydive_bridge.preamble import with_preamble
 from openskydive_bridge.restart import with_apps
+
+
+@pytest.fixture(autouse=True)
+def _a_driver_without_a_read_limit(monkeypatch):
+    """Whatever driver is installed: on Windows the patched one (0072) adds ``_read_within`` to the first look's call."""
+    monkeypatch.setattr(driver_patches, "offers_read_within", lambda: False)
 
 
 def act(text):

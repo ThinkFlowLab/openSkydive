@@ -2,6 +2,7 @@
 
 import http
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -412,7 +413,8 @@ def test_selected_browser_uses_the_same_isolated_profile_in_both_windows(monkeyp
     chrome = FakeChrome()
     browser, _ = opened(monkeypatch, chrome)
     try:
-        assert [command[0] for command in chrome.starts] == [str(program)] * 2
+        # normcase: on Windows the program found on PATH carries PATHEXT's capitals (.EXE), the same file.
+        assert [os.path.normcase(command[0]) for command in chrome.starts] == [os.path.normcase(str(program))] * 2
         assert all(f"--user-data-dir={chrome.profile}" in command for command in chrome.starts)
     finally:
         browser.close()

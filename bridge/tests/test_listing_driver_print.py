@@ -11,11 +11,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from openskydive_bridge import driver_patches
 from openskydive_bridge.first_look import look_code, running_apps
 from openskydive_bridge.open_first import CLOSED_MARK
 from openskydive_bridge.restart import APPS_NOTE, LISTING_CAP, MORE_APPS, Refresher, with_apps
 
 from .test_first_look import Toolkit, agent_with, run_asked
+
+
+@pytest.fixture(autouse=True)
+def _a_driver_without_a_read_limit(monkeypatch):
+    """Whatever driver is installed: on Windows the patched one (0072) adds ``_read_within`` to the first look's call."""
+    monkeypatch.setattr(driver_patches, "offers_read_within", lambda: False)
 
 
 def _choice(n: int, running: bool) -> str:
