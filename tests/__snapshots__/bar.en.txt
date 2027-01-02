@@ -8368,9 +8368,14 @@ data-chip: Collapse · K1
 - Created “E1” in Downloads.
 + Opening “E1”.
 
-## done.zipSelected
+## done.placeOpened
 (as before, but)
 - Opening “E1”.
++ Opened “E1”.
+
+## done.zipSelected
+(as before, but)
+- Opened “E1”.
 + Created a ZIP in Downloads.
 
 ## done.verifiedFile
@@ -8448,9 +8453,109 @@ data-chip: Collapse · K1
 - Opening “Music”.
 + Opening “Videos”.
 
-## undo.putBack
+## folder.applications
 (as before, but)
 - Opening “Videos”.
++ Opening “Applications”.
+
+## place.settings-wifi
+(as before, but)
+- Opening “Applications”.
++ Opened “Wi-Fi settings”.
+
+## place.settings-network
+(as before, but)
+- Opened “Wi-Fi settings”.
++ Opened “network settings”.
+
+## place.settings-vpn
+(as before, but)
+- Opened “network settings”.
++ Opened “VPN settings”.
+
+## place.settings-bluetooth
+(as before, but)
+- Opened “VPN settings”.
++ Opened “Bluetooth settings”.
+
+## place.settings-printers
+(as before, but)
+- Opened “Bluetooth settings”.
++ Opened “printer settings”.
+
+## place.settings-mouse
+(as before, but)
+- Opened “printer settings”.
++ Opened “mouse settings”.
+
+## place.settings-display
+(as before, but)
+- Opened “mouse settings”.
++ Opened “display settings”.
+
+## place.settings-sound
+(as before, but)
+- Opened “display settings”.
++ Opened “sound settings”.
+
+## place.settings-notifications
+(as before, but)
+- Opened “sound settings”.
++ Opened “notification settings”.
+
+## place.settings-power
+(as before, but)
+- Opened “notification settings”.
++ Opened “battery settings”.
+
+## place.settings-storage
+(as before, but)
+- Opened “battery settings”.
++ Opened “storage settings”.
+
+## place.settings-background
+(as before, but)
+- Opened “storage settings”.
++ Opened “wallpaper settings”.
+
+## place.settings-startup-apps
+(as before, but)
+- Opened “wallpaper settings”.
++ Opened “login items settings”.
+
+## place.settings-date-time
+(as before, but)
+- Opened “login items settings”.
++ Opened “date and time settings”.
+
+## place.settings-language
+(as before, but)
+- Opened “date and time settings”.
++ Opened “language and region settings”.
+
+## place.settings-microphone
+(as before, but)
+- Opened “language and region settings”.
++ Opened “microphone privacy settings”.
+
+## place.settings-camera
+(as before, but)
+- Opened “microphone privacy settings”.
++ Opened “camera privacy settings”.
+
+## place.settings-update
+(as before, but)
+- Opened “camera privacy settings”.
++ Opened “software update settings”.
+
+## place.settings-about
+(as before, but)
+- Opened “software update settings”.
++ Opened “About settings”.
+
+## undo.putBack
+(as before, but)
+- Opened “About settings”.
 + Put back the text in E1.
 
 ## undo.already

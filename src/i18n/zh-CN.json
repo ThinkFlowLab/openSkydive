@@ -1321,7 +1321,29 @@
       "documents": "“文档”文件夹",
       "pictures": "“图片”文件夹",
       "music": "“音乐”文件夹",
-      "videos": "“视频”文件夹"
+      "videos": "“视频”文件夹",
+      "applications": "“应用程序”文件夹"
+    },
+    "place": {
+      "settings-wifi": "Wi-Fi 设置",
+      "settings-network": "网络设置",
+      "settings-vpn": "VPN 设置",
+      "settings-bluetooth": "蓝牙设置",
+      "settings-printers": "打印机与扫描仪设置",
+      "settings-mouse": "鼠标设置",
+      "settings-display": "显示器设置",
+      "settings-sound": "声音设置",
+      "settings-notifications": "通知设置",
+      "settings-power": "电池设置",
+      "settings-storage": "储存空间设置",
+      "settings-background": "墙纸设置",
+      "settings-startup-apps": "登录项设置",
+      "settings-date-time": "日期与时间设置",
+      "settings-language": "语言与地区设置",
+      "settings-microphone": "麦克风隐私设置",
+      "settings-camera": "摄像头隐私设置",
+      "settings-update": "软件更新设置",
+      "settings-about": "“关于本机”设置"
     },
     "step": {
       "working": "正在操作",
@@ -1601,6 +1623,7 @@
       "hiddenApp": "已隐藏“{app}”。",
       "folderCreated": "已在下载文件夹里新建“{name}”。",
       "folderOpened": "正在打开{folder}。",
+      "placeOpened": "已打开{folder}。",
       "zipSelected": "已在下载文件夹中创建 ZIP 文件。",
       "verifiedFile": "已核实桌面新文件，未检查正文。",
       "verifiedText": "已核实桌面新文件，正文与要求完全一致。",

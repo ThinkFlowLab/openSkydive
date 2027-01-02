@@ -1493,14 +1493,14 @@ def test_other_typed_words_name_no_place(places, words):
 
 
 def test_no_two_places_have_one_typed_name_and_each_opens_by_both_its_names(places):
-    from openskydive_bridge.open_first import PLACES, _name_and_kind, _typed_places
+    from openskydive_bridge.open_first import PLACES, name_and_kind, _typed_places
 
     seen = {}
     for key, place in PLACES.items():
         for name, word in ((place.english, " settings"), (place.chinese, "设置")):
-            if key.startswith("settings") and not _name_and_kind(name)[1]:
+            if key.startswith("settings") and not name_and_kind(name)[1]:
                 name += word
-            assert seen.setdefault(_name_and_kind(name), key) == key
+            assert seen.setdefault(name_and_kind(name), key) == key
     # A folder that is called by one bare word needs "folder" too.
     for key in ("downloads", "documents", "pictures", "music", "videos"):
         for words in (f"open {PLACES[key].english} folder", f"打开{PLACES[key].chinese}"):

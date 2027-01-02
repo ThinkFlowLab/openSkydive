@@ -254,6 +254,12 @@ On macOS and Linux, a local folder command checks the location of a standard dir
 In Act mode it sends the directory path to Finder or the Linux file manager. The file manager may record the folder in its history.
 Opening a folder does not list the files inside it.
 
+On macOS, in Act mode, the same goes for the Applications folder, and a Settings command asks macOS to open that page of
+System Settings; no setting is changed. To see that it shows, the computer-use driver compares the title of the front
+Finder or System Settings window with the names of that folder or page and answers only yes or no. The names it compares
+with, your home folder's name among them when you ask for that folder, are part of the code kept in the driver's own log,
+described below. When the answer is not yes, the request goes to the task model's provider as any other task does.
+
 In Act mode, the local folder creation command writes one new directory under Downloads.
 It displays the requested name and leaves existing files and folders untouched. Guide and Dry run skip the write.
 

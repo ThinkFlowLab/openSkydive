@@ -22,7 +22,7 @@ from .arbiter import (VOICE, VOICE_HOLDS, VOICE_SOFT, Arbiter, new_instruction, 
                       voice_resume, voice_resume_after_hands, voice_soft_hold)
 from .app_notes import with_app_notes
 from .ask_first import EARLIER, AskFirst
-from . import app_hide, app_switch, close_app, desktop_move, driver_patches, lost_words, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
+from . import app_hide, app_switch, close_app, desktop_move, driver_patches, lost_words, mac_places, mac_player, named_here, open_first, saved_text, typed_close, window_pair, window_size
 from .authorizer import YOU_MOVED, Authorizer
 from .confirmation import PLAIN_ALLOW, Confirmations, question_for
 from .driver import NO_TASK, Driver, Driving
@@ -394,6 +394,7 @@ class Session:
         self._zip: FolderOpener | None = None
         self._create_folder: FolderOpener | None = None
         self._open_folder: FolderOpener | None = None
+        self._mac_places: mac_places.Places | None = None
         self._downloads: FolderOpener | None = None
         self._open_page: Callable[[str], bool] | None = None
         self._weather: weather.Weather | None = None
@@ -908,6 +909,10 @@ class Session:
         if self._answers:
             self._open_folder = opener
 
+    def use_mac_places(self, places: mac_places.Places | None) -> None:
+        if self._answers:
+            self._mac_places = places
+
     def use_rename(self, rename: FolderOpener | None) -> None:
         if self._answers:
             self._rename = rename
@@ -986,6 +991,8 @@ class Session:
         chinese = instant_mod.answer_in_chinese(command.text, _language_name(command))
         if self._downloads is not None and (recent := open_first.recent_item(command.text)):
             return await self._send_destination(command, _recent_page(recent, chinese), self._downloads)
+        if await self._mac_place(command, chinese):
+            return True
         opener = self._open_folder
         if opener is None:
             return False
@@ -999,6 +1006,20 @@ class Session:
         if chinese:
             title, result = title.worded(f"打开{place.chinese}"), result.worded(f"正在打开{place.chinese}。")
         return await self._send_destination(command, Page(key, title, result, chinese), opener)
+
+    async def _mac_place(self, command: Command, chinese: bool) -> bool:
+        """macOS: a folder or Settings page by its name. It is said to be open only once the driver has seen its window."""
+        if self._mac_places is None or self._driving is None:
+            return False
+        key = mac_places.asked(command.text, first=self._first_task == command.task)
+        if key is None or not await asyncio.to_thread(self._mac_places.has_page, key) or not self._remote_request_allowed(command):
+            return False
+        hand_over = partial(self._hand_over, command, note=mac_places.brain_note(key))
+        access = replace(self._local_access(command), hand_over=hand_over)
+        agent = mac_places.PlaceAgent(key, chinese, access, self._preview(), self._mac_places, self._ask_driver)
+        self._last_without_model, self._last_answered = command.task, None
+        await self._run_local(command, agent)
+        return True
 
     async def _send_destination(self, command: Command, destination: Page, opener: FolderOpener) -> bool:
         return await self._send_through(partial(BrowserAgent, destination), command, opener)
@@ -1231,7 +1252,8 @@ class Session:
             raise AgentFailed(BRAIN_PRIVATE)
         return Message("done.privateNow") if self._private else None
 
-    async def _hand_over(self, command: Command, conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+    async def _hand_over(self, command: Command, conversation_id: str, on_event: OnEvent, authorize: Authorizer,
+                         note: str = "") -> str:
         if blocked := await self._handoff_block():
             return blocked
         if self._mode == "act" and not self._background:
@@ -1241,7 +1263,7 @@ class Session:
         if authorize.ask_first is not None:
             authorize.ask_first.begin()
         authorize.undo = self._undo_for(self._agent)  # from here it is the agent's request
-        return await self._agent.run(self._request(command, self._with_recaps(command)), conversation_id, on_event, authorize)
+        return await self._agent.run(self._request(command, self._with_recaps(command)) + note, conversation_id, on_event, authorize)
 
     async def _run_instant(
         self,
