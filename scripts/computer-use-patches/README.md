@@ -306,6 +306,8 @@ Each patch's note says what it does in full. In short:
   page take text by element. Needs 0093 and 0121.
 - `0123-select-all-in-a-multi-line-text-box-on-windows.patch`: on Windows Ctrl+A selects everything in a text box with several
   lines while its window is behind, so that new text replaces the old.
+- `0124-report-typing-that-stopped-before-its-first-character-on-windows.patch`: typing that a program cut off by moving the
+  focus on the first key is reported as such, and the session goes on. Needs 0091.
 
 ## Adding a patch
 

@@ -6546,3 +6546,98 @@ def test_a_title_in_any_form_that_the_list_writes_is_found(title):
     b = brain([])
     b.front_title = lambda: title
     assert b._in_front(f"[app=1 'a' (running) · 1 window 'A',\n app=2 'b' (running) · 2 windows 'B', {title!r}]") == (2, title)
+
+
+BROWSER = """Window 0: "Shop", App: "chrome"
+Tree: full
+1 window Shop
+	2 button (reported disabled) Back, Click: deferred
+	3 button (reported disabled) Click: deferred
+		4 alert (reported disabled) Click: deferred
+	5 region
+		6 text (read-only) ""
+		7 heading (read-only, heading level 3) Blue mug
+			8 text (read-only)
+		9 text (read-only) 8.50
+		10 button
+	11 button (reported disabled) Place order, Click: deferred
+	12 check box (reported disabled) Click: deferred"""
+
+
+def test_what_has_no_name_and_cannot_be_used_is_left_out_of_a_windows_tree():
+    shown = live_brain.slim(BROWSER)
+    assert [n for n in range(1, 13) if re.search(rf"^\t*{n} ", shown, re.M)] == [1, 2, 7, 9, 10, 11]
+
+
+def test_a_long_toolbar_without_names_does_not_push_the_page_into_a_second_part():
+    bar = "\n".join(f"\t{n} button (reported disabled) Click: deferred\n\t\t{n + 1} alert (reported disabled) Click: deferred" for n in range(100, 400, 2))
+    assert "Accept" in live_brain.slim(BROWSER + "\n" + bar + "\n\t500 button Accept")
+
+
+def of_windows(*shown):
+    """What the agent hands back after an action that left several windows open: each window's picture, by its number."""
+    words = "\n".join(f"{k}. Image 2.{k}\nImage: window {w}x{h} px\nWindow reference: {n}" for k, (n, w, h) in enumerate(shown, 1))
+    images = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + png(w, h)}} for _, w, h in shown]
+    return {"role": "user", "content": [{"type": "text", "text": "Images loaded by tool results:\n" + words}, *images]}
+
+
+def test_a_point_belongs_to_the_window_of_the_picture_it_was_aimed_at():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Open", element=3)], [act(3, "click", app=1, title="Kitchen", at=[500, 500])],
+               [act(4, "click", app=1, title="Sort", at=[500, 500])], [act(5, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Show the kitchen things"}]
+    ask(b, history)
+    history += result("c1", 'Window 0: "Shop"\nTree: full\n1 window Shop\n\t3 combo box Category', png(1001, 801))
+    ask(b, history)
+    history += [*result("c2", 'Action [dispatched]: #1\nTree: diff\nWindow 0: "Shop" (main, current); window=0\nWindow 2: "" (parent=0); window=2'),
+                of_windows((0, 1001, 801), (2, 301, 201))]
+    call = ask(b, history).calls[0]
+    assert call["id"] == "c3" and "app.click(at=app.point((150, 100), window=2))" in call["args"]["code"]
+    history += [*result("c3", 'Action [dispatched]: #1\nWindow 0: "Shop"\nTree: diff\n~\t3 combo box Category, Value: Kitchen'), of_windows((0, 1001, 801))]
+    assert "app.click(at=app.point((500, 400), window=0))" in ask(b, history).calls[0]["args"]["code"]
+
+
+TABLE = """Window 0: "Stock", App: "pwsh"
+Tree: full
+1 window Stock
+	2 data grid (focusable) Stock
+		3 item (replace-only, focusable) Shelf Row 1, Row: 1, Column: 2, Value: A3, Secondary Actions: "Invoke.Invoke"
+	4 edit (text-input) Note, Value: a"""
+
+
+@pytest.mark.parametrize("did, typed", [
+    ([{"do": "type", "text": "B1", "element": 3}], 'app.element(3).type_text("B1", replace=True)'),
+    ([{"do": "click", "element": 3}, {"do": "type", "text": "B1"}], 'app.element(3).type_text("B1", replace=True)'),
+    ([{"do": "click", "element": 3}, {"do": "key", "key": "BackSpace"}, {"do": "type", "text": "B1"}], 'app.element(3).type_text("B1", replace=True)'),
+    ([{"do": "click", "element": 4}, {"do": "key", "key": "BackSpace"}, {"do": "type", "text": "B1"}], 'app.type_text("B1")'),
+    ([{"do": "type", "text": "B1", "element": 4}], 'app.element(4).type_text("B1")'),
+])
+@pytest.mark.parametrize("single", [False, True])
+def test_typing_into_a_table_cell_that_only_takes_a_whole_value_sets_it(monkeypatch, did, typed, single):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    did = [{"title": f"Step {k}", **step} for k, step in enumerate(did)]
+    acts = [[act(n, step["do"], app=1, **{k: v for k, v in step.items() if k != "do"})] for n, step in enumerate(did, 2)] if single else [[steps(2, 1, *did)]]
+    b = brain([[act(1, "look", app=1)], *acts, [act(9, "apps")]])
+    history = [SYSTEM, {"role": "user", "content": "Put B1 there"}]
+    ask(b, history)
+    history += result("c1", TABLE, png(100, 50))
+    code = ""
+    for _ in range(12):
+        call = ask(b, history).calls[0]
+        if call["id"] == "c9":
+            break
+        code += call["args"]["code"] + "\n"
+        history += result(call["id"], DONE + "Tree: unchanged", png(100, 50))
+    lines = code.split("\n")
+    assert typed in lines
+    if "replace" in typed and not single and any(step["do"] == "key" for step in did):  # the table opens the editor first
+        assert lines[lines.index(typed) - 1].startswith("time.sleep(")
+
+
+def test_enter_after_the_value_of_a_table_cell_is_not_sent_to_the_cell(monkeypatch):
+    monkeypatch.setattr(live_brain.sys, "platform", "win32")
+    b = brain([[act(1, "look", app=1)], [act(2, "type", app=1, title="Shelf", text="B1", element=3, enter=True)]])
+    history = [SYSTEM, {"role": "user", "content": "Put B1 there"}]
+    ask(b, history)
+    code = ask(b, history + result("c1", TABLE, png(100, 50))).calls[0]["args"]["code"]
+    assert 'app.element(3).type_text("B1", replace=True)' in code and "Return" not in code
+
