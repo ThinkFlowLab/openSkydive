@@ -20,7 +20,6 @@ from openskydive_bridge.authorizer import NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.delete_worker import Lost
 from openskydive_bridge.gate import Gate
-from openskydive_bridge.jiuwen_tools import DeleteItemTool
 from openskydive_bridge.kept_names import StoredStep
 from openskydive_bridge.scope import EveryApp, OneApp
 from openskydive_bridge.session import Session
@@ -1665,6 +1664,9 @@ async def test_several_items_wait_out_a_pause():
     (["a.txt", "b.txt"], ["a.txt", "b.txt"]), ("a.txt", ["a.txt"]),
     ([], None), (None, None), ([""], None), (["a.txt", 3], None), ([f"{n}.txt" for n in range(delete_item.MOST + 1)], None)])
 async def test_the_tool_takes_a_list_of_names(names, given):
+    pytest.importorskip("openjiuwen", reason="the jiuwen agent needs openJiuwen; CI installs only .[dev,mcp]")
+    from openskydive_bridge.jiuwen_tools import DeleteItemTool
+
     got = []
 
     async def delete(names, for_good):
