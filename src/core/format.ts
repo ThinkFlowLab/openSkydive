@@ -50,17 +50,22 @@ function duration(ms: number, locale: UiLocale): string {
 const DAY_MS = 86_400_000;
 const dayStart = (ms: number): number => Date.parse(new Date(ms).toDateString());
 
+/** English for the region this computer is set to, which decides the order of day and month. */
+function regionalEnglish(): string {
+  const { region } = new Intl.Locale(new Intl.DateTimeFormat().resolvedOptions().locale).maximize();
+  return region === undefined ? "en" : `en-${region}`;
+}
+
 /** When a task ended, as short as it can be said: the time today, then the day, then the date. */
 export function historyWhen(atMs: number, now: number, locale: UiLocale): string {
   const at = new Date(atMs);
   // Rounded: a day with a clock change is 23 or 25 hours long.
   const days = Math.round((dayStart(now) - dayStart(atMs)) / DAY_MS);
-  const dateLocale = locale === "en" ? [] : locale;
-  if (days <= 0) return at.toLocaleTimeString(dateLocale, { hour: "numeric", minute: "2-digit" });
+  if (days <= 0) return at.toLocaleTimeString(locale === "en" ? [] : locale, { hour: "numeric", minute: "2-digit" });
   if (days === 1) return textIn(locale).history.yesterday;
   if (days < 7) return at.toLocaleDateString(locale, { weekday: "long" });
   const year = at.getFullYear() === new Date(now).getFullYear() ? {} : { year: "numeric" as const };
-  return at.toLocaleDateString(dateLocale, { month: "short", day: "numeric", ...year });
+  return at.toLocaleDateString(locale === "en" ? regionalEnglish() : locale, { month: "short", day: "numeric", ...year });
 }
 
 /** The quiet detail under a History entry. Entries written before durations were kept have none to show. */

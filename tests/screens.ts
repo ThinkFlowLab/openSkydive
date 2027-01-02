@@ -254,7 +254,7 @@ const BAR: [string, Screen][] = [
     inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }],
     after: (root) => {
       root.querySelectorAll<HTMLElement>(".past-body").forEach((body) => (body.hidden = false));
-      [...root.querySelectorAll(".past-when")].at(-1)!.lastChild!.textContent = "a date"; // in the computer's own format
+      [...root.querySelectorAll(".past-when")].at(-1)!.lastChild!.textContent = "30 September 2025"; // in the computer's own format, and as long as it gets
     },
   })],
   ["history, unread", bar({ inputs: [open, { type: "ui/toggleDrawer", drawer: "history" }], readPast: async () => { throw new Error("E1"); } })],

@@ -71,8 +71,28 @@ describe("historyWhen", () => {
     expect(at(9, 13)).toBe("Yesterday");
     expect(at(9, 12)).toBe("Monday");
     expect(at(9, 8)).toBe("Thursday");
-    expect(at(9, 7)).toBe(new Date(2026, 9, 7).toLocaleDateString([], { month: "short", day: "numeric" }));
-    expect(at(11, 31, 2025)).toBe(new Date(2025, 11, 31).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }));
+  });
+
+  it.each([
+    ["en-US", "Oct 7", "Dec 31, 2025"],
+    ["en-GB", "7 Oct", "31 Dec 2025"],
+    ["de-DE", "7 Oct", "31 Dec 2025"],
+    ["de", "7 Oct", "31 Dec 2025"],
+    ["ja-JP", "Oct 7", "Dec 31, 2025"],
+    ["xx", "Oct 7", "Dec 31, 2025"], // no region is known for it
+  ])("writes an older date in English, in the order of a computer set to %s", (system, thisYear, before) => {
+    const options = new Intl.DateTimeFormat().resolvedOptions();
+    const computer = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...options, locale: system });
+    try {
+      expect([at(9, 7), at(11, 31, 2025)]).toEqual([thisYear, before]);
+    } finally {
+      computer.mockRestore();
+    }
+  });
+
+  it("writes an older date in Chinese in a Chinese interface", () => {
+    const chinese = (year: number, month: number, day: number): string => historyWhen(new Date(year, month, day, 23, 5).getTime(), now, "zh-CN");
+    expect([chinese(2026, 9, 7), chinese(2025, 11, 31)]).toEqual(["10月7日", "2025年12月31日"]);
   });
 });
 
@@ -87,15 +107,5 @@ describe("a date in the history", () => {
   it("follows the computer in English", () => {
     expect(historyDate(at.getTime(), "en")).toBe(at.toLocaleString());
     expect(historyWhen(at.getTime(), at.getTime(), "en")).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
-  });
-
-  it("uses the system locale for older dates in English", () => {
-    const format = vi.spyOn(Date.prototype, "toLocaleDateString");
-    try {
-      historyWhen(at.getTime(), new Date(2026, 9, 22).getTime(), "en");
-      expect(format).toHaveBeenCalledWith([], { month: "short", day: "numeric" });
-    } finally {
-      format.mockRestore();
-    }
   });
 });

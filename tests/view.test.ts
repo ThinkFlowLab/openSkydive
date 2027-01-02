@@ -3310,6 +3310,13 @@ describe("the History drawer", () => {
     expect(JSON.stringify(intents.at(-1))).toContain("GO TO MY CALENDAR");
   });
 
+  it("shows when an older task ended", async () => {
+    read.mockResolvedValue([entry({ atMs: new Date(2020, 0, 2, 12).getTime() })]);
+    show({ ...state(open), uiLocale: "zh-CN" });
+    await settle();
+    expect(root.querySelector(".past-when")?.textContent).toBe("2020年1月2日");
+  });
+
   it("reads the finished tasks each time it opens, not while it stays open", async () => {
     show(state([{ type: "ui/open" }]));
     expect(read).not.toHaveBeenCalled();
