@@ -259,14 +259,16 @@ System Settings; no setting is changed. Opening a folder this way reads no windo
 computer-use driver lists the System Settings windows on your screen until one has the page's title, for up to about
 three seconds. The driver keeps each of these lists in its own log, described below, with the title of each of those
 windows. The titles they are compared with are in the same log as part of the code that ran. The bridge takes from the
-answer only whether a window has the page's title, and the lists are not sent to a model. No list is asked for once that
-time is over or you stop, pause or start to speak, also while the driver is still starting. The titles are known in
-English and Chinese, and some, such as Wi-Fi and VPN, are the same in other languages. When no window with a matching
-title is seen in time, also because the list could not be read, or when macOS does not take the request for a folder or
-a page, the request goes to the task model's provider as any other task does, with a line saying that macOS was or may
-have been asked to open the place. Before it opens the Mouse page,
-openSkydive also reads this Mac's list of input devices once (`ioreg`), to see whether a mouse is connected, and keeps
-nothing of it. Guide and Dry run read neither the windows nor the devices.
+answer only whether a window has the page's title, and the lists are not sent to a model. openSkydive checks just before
+it hands each request for a list to the driver, also after it waited for the driver to start: once that time is over or
+you stop, pause or start to speak, it hands over no further one. A request that was handed over before, or is being
+handed over at that very moment, can still be carried out: the driver then lists and logs those window titles once more,
+and nothing is clicked or opened. The titles are known in English and Chinese, and some, such as Wi-Fi and VPN, are the
+same in other languages. When no window with a matching title is seen in time, also because the list could not be read,
+or when macOS does not take the request for a folder or a page, the request goes to the task model's provider as any
+other task does, with a line saying that macOS was or may have been asked to open the place. Before it opens the Mouse
+page, openSkydive also reads this Mac's list of input devices once (`ioreg`), to see whether a mouse is connected, and
+keeps nothing of it. Guide and Dry run read neither the windows nor the devices.
 
 In Act mode, the local folder creation command writes one new directory under Downloads.
 It displays the requested name and leaves existing files and folders untouched. Guide and Dry run skip the write.
