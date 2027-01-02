@@ -6715,9 +6715,13 @@ def test_after_a_click_on_a_row_the_form_is_filled_without_a_question(said):
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, element=3, title="Select Lena")], [act(3, "wait", app=1, seconds=1)],
                [act(4, "click", app=1, element=6, title="Open courses")]])
     history = [SYSTEM, {"role": "user", "content": "Move Lena to pottery"}]
-    for shown in (SIGN_UP, DONE + said, "Window 0\nTree: unchanged"):
-        history += result(ask(b, history).calls[0]["id"], shown, png(100, 50))
-    assert ask(b, history).calls[0]["id"] == "c4" and "no row is selected" not in str(sent())
+    shown = {"c1": SIGN_UP, "c2": DONE + said}
+    for _ in range(8):  # it may look again by itself, since the pictures are alike
+        call = ask(b, history).calls[0]["id"]
+        if call == "c4":
+            break
+        history += result(call, shown.get(call, "Window 0\nTree: unchanged"), png(100, 50))
+    assert call == "c4" and "no row is selected" not in str(sent())
 
 
 @pytest.mark.parametrize("driver, model", [
