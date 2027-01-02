@@ -1008,15 +1008,23 @@ class Session:
         return await self._send_destination(command, Page(key, title, result, chinese), opener)
 
     async def _mac_place(self, command: Command, chinese: bool) -> bool:
-        """macOS: a folder or Settings page by its name. It is said to be open only once the driver has seen its window."""
+        """macOS: a folder or Settings page by its name. It is said to be open only once the driver has seen its window
+        (``mac_places``). When the model gets the request after all, that turn counts as the model's."""
         if self._mac_places is None or self._driving is None:
             return False
         key = mac_places.asked(command.text, first=self._first_task == command.task)
-        if key is None or not await asyncio.to_thread(self._mac_places.has_page, key) or not self._remote_request_allowed(command):
+        if key is None:
             return False
-        hand_over = partial(self._hand_over, command, note=mac_places.brain_note(key))
-        access = replace(self._local_access(command), hand_over=hand_over)
-        agent = mac_places.PlaceAgent(key, chinese, access, self._preview(), self._mac_places, self._ask_driver)
+
+        def noted(note: str) -> mac_places.Hand:
+            async def hand_over(conversation_id: str, on_event: OnEvent, authorize: Authorizer) -> str:
+                self._last_without_model = None  # a later request follows the model
+                return await self._hand_over(command, conversation_id, on_event, authorize, note)
+
+            return hand_over
+
+        access = replace(self._local_access(command), hand_over=noted(""))
+        agent = mac_places.PlaceAgent(key, chinese, access, self._preview(), self._mac_places, self._ask_driver, noted)
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True

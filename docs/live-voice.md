@@ -272,8 +272,10 @@ Every change to cloud voice is checked against this rule.
   your home, Documents, Pictures, Music and Videos folders, and the Settings pages that other apps have as well (accounts,
   display, privacy, notifications and others). Later "打开账户设置" may mean the app you work in, and "打开图片文件夹" a folder in
   the one that is open.
-  On macOS such a command opens your folders, Applications and pages of System Settings, under the same rules; it is said
-  to be open only once its window is in front ([using](using.md)).
+  On macOS such a command opens your folders, Applications and pages of System Settings under the same rules, but for one
+  thing: the folders that a Mac already opened by name (Downloads, Desktop, Documents, Pictures, Music, Videos and your
+  home folder) are still opened later in a conversation, "打开图片文件夹" too. "打开文稿文件夹", "打开影片文件夹" and Applications open
+  only as the first task. It is said to be open only once its window is seen in front ([using](using.md)).
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an

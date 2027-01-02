@@ -255,10 +255,16 @@ In Act mode it sends the directory path to Finder or the Linux file manager. The
 Opening a folder does not list the files inside it.
 
 On macOS, in Act mode, the same goes for the Applications folder, and a Settings command asks macOS to open that page of
-System Settings; no setting is changed. To see that it shows, the computer-use driver compares the title of the front
-Finder or System Settings window with the names of that folder or page and answers only yes or no. The names it compares
-with, your home folder's name among them when you ask for that folder, are part of the code kept in the driver's own log,
-described below. When the answer is not yes, the request goes to the task model's provider as any other task does.
+System Settings; no setting is changed. To see that it shows, the computer-use driver lists the Finder or System Settings
+windows on your screen: once before the folder or page is opened, then until it shows, for up to three seconds. The
+driver keeps each of these lists in its own log, described below, with the title of every window of that app on your
+screen, not only the one asked for; a title can name you, a folder or a project. The names the titles are compared with,
+your home folder's name among them when you ask for that folder, are in the same log as part of the code that ran. The
+bridge takes from the answer only which windows already had that name and whether the app is in front with it, and the
+lists are not sent to a model. When it cannot be confirmed, the request goes to the task model's provider as any other
+task does, with a line saying that macOS may have been asked to open the place. Before it opens the Mouse page,
+openSkydive also reads this Mac's list of input devices once (`ioreg`), to see whether a mouse is connected, and keeps
+nothing of it. Guide and Dry run read neither the windows nor the devices.
 
 In Act mode, the local folder creation command writes one new directory under Downloads.
 It displays the requested name and leaves existing files and folders untouched. Guide and Dry run skip the write.

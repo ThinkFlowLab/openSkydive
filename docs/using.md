@@ -523,8 +523,12 @@ On macOS this also opens the Applications folder and pages of System Settings, a
 `打开声音设置`: Wi-Fi, network, VPN, Bluetooth, printers, mouse, display, sound, notifications, battery, storage,
 wallpaper, login items, date and time, language and region, microphone and camera privacy, software update and About.
 A page takes the word `settings` or `设置`, so `打开蓝牙` still goes to the model. A name that an app may have too, such
-as `display settings`, opens a page only as the first task of a conversation. openSkydive says a folder or page is open
-only once its window is in front with its title. If it cannot tell within a few seconds, the model gets the request.
+as `display settings`, opens a page only as the first task of a conversation, and so do `打开文稿文件夹`, `打开影片文件夹`,
+`open the Movies folder` and the Applications folder.
+
+openSkydive says a folder or page is open only once it sees its window in front with its title. When a window already
+had that title before, it cannot tell whether that one is the place you asked for, and says only that it is opening it.
+If the window is not seen within about three seconds, or macOS does not take the request, the model gets the request.
 While no mouse is connected, macOS hides the Mouse page, and the model gets that request at once.
 
 Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
