@@ -3,14 +3,16 @@ import json
 import logging
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge.failure import reason_for
-from openskydive_bridge.given_password import kept_from_the_log
+from openskydive_bridge.given_password import kept_from_the_log, without_passwords
 from openskydive_bridge.mapping import EventMapper
-from openskydive_bridge.protocol import Event, StepAnswer, encode_event, encode_reply
+from openskydive_bridge.protocol import Command, Event, StepAnswer, encode_event, encode_reply
 from openskydive_bridge.redact import GIVEN, REDACTED, Redactor, scrub_stderr
+from openskydive_bridge.session import Session
 
 # Matches no generic pattern: only knowing it as the value of a key variable can catch it.
 KEY = "or-v1-3f9c2a7be41d90"
@@ -287,3 +289,236 @@ def test_many_backslashes_take_no_time(scrubbed_stderr):
 def test_the_app_still_gets_it(scrubbed_stderr):
     _logged(scrubbed_stderr, "", "Blue-Fox7")
     assert sent(Event("step", {"title": "Blue-Fox7"}), Redactor(()))["title"] == "Blue-Fox7"
+
+
+# --- the independent review's examples: each line that the log gets, whole ----------------------------------------------
+
+def _arrived(*requests):
+    for words in requests:
+        Session.arrived(SimpleNamespace(_as_read={}), Command("start", {"task": "t1", "text": words, "mode": "act"}))
+
+
+def _lines(start, words, *lines):
+    stderr = start(Redactor(()))
+    _arrived(*([words] if isinstance(words, str) else words))
+    for line in lines:
+        logging.getLogger("openskydive").info("%s", line)
+    return stderr.getvalue().removesuffix("\n").removeprefix("INFO openskydive: ").split("\nINFO openskydive: ")
+
+
+@pytest.mark.parametrize("words, password, logged", [
+    ("密码\n芝麻开门", "芝麻开门", f"密码\n{REDACTED}"),
+    ("密碼\n芝麻開門", "芝麻開門", f"密碼\n{REDACTED}"),
+    ("password\n芝麻开门", "芝麻开门", f"password\n{REDACTED}"),
+    ("密码\n１２３４５６", "１２３４５６", f"密码\n{REDACTED}"),
+    ("密码芝麻开门", "芝麻开门", f"密码{REDACTED}"),
+    ("密码 蓝天成海9，然后登录", "蓝天成海9", f"密码 {REDACTED}"),
+    ("密码 蓝=Moon9", "蓝=Moon9", f"密码 {REDACTED}"),
+    ('the password for Chat is "Blue, Moon9"', "Blue, Moon9", f'the password for Chat is "{REDACTED}"'),
+    ('password for Chat is "Blue and Moon9", again Blue and Moon9', "Blue and Moon9",
+     f'password for Chat is "{REDACTED}", again {REDACTED}'),
+    ('password is "Blue9="', 'Blue9="', f'password is "{REDACTED}'),  # the quote goes too, as on main
+])
+def test_what_the_review_found_is_hidden_in_every_line(scrubbed_stderr, words, password, logged):
+    other = '{"a":"b"} go to settings for Chat'
+    assert _lines(scrubbed_stderr, words, words, f'type_text("{password}")', json.dumps(words), json.dumps(password), other) == [
+        logged, f'type_text("{REDACTED}")', json.dumps(logged), f'"{REDACTED}"', other]
+
+
+@pytest.mark.parametrize("words", ["set " + " " * 3200 + "x", "密码改成" * 160 + "7", "把" * 3200, "密码" + " " * 3200 + "是"])
+def test_a_long_request_is_read_at_once(words):
+    began = time.perf_counter()
+    _arrived(words)
+    assert time.perf_counter() - began < 0.5  # far above what it takes: the commands behind it wait for this one
+
+
+def test_a_long_line_is_written_at_once_after_a_long_password(scrubbed_stderr):
+    stderr = scrubbed_stderr(Redactor(()))
+    _arrived("password is " + "a" * 800)
+    began = time.perf_counter()
+    logging.getLogger("openskydive").info("a" * 100_000)
+    assert time.perf_counter() - began < 0.5  # far above what it takes: a look at every character took seconds
+    assert REDACTED in stderr.getvalue()
+
+
+# --- what only the log reads is looked for apart, so it never takes the place of what main hides ---------------------------
+
+@pytest.mark.parametrize("requests", [
+    ["密码是 蓝月亮", "密码改成 \\u84dd"],  # the second is six characters: how JSON writes the first of the first
+    ['密码是 蓝月亮，口令是 "\\u84dd"'],
+    ["密码改成 \\u84dd", "密码是 蓝月亮"],
+])
+def test_one_that_is_how_another_starts_in_json_leaves_none_of_it(scrubbed_stderr, requests):
+    assert _lines(scrubbed_stderr, requests, json.dumps("蓝月亮"), "蓝月亮", r"\u84dd") == [
+        f'"{REDACTED}"', REDACTED, REDACTED]
+
+
+@pytest.mark.parametrize("requests", [
+    ["密码是 Fake", "密码改成 Fake-Pw9"],  # the longer one is the log's own
+    ["密码是 Fake-Pw9", "密码改成 Fake"],  # the shorter one is
+    ["密码是 蓝天", "口令是 蓝天-Pw9"],
+])
+def test_of_two_that_start_alike_the_longer_goes_whole(scrubbed_stderr, requests):
+    long = max((words.split()[-1] for words in requests), key=len)
+    assert _lines(scrubbed_stderr, requests, f"<{long}>", json.dumps(long)) == [f"<{REDACTED}>", f'"{REDACTED}"']
+
+
+def test_one_of_each_that_overlap_are_hidden_as_one(scrubbed_stderr):
+    stderr = scrubbed_stderr(Redactor(()))
+    GIVEN.add(["ab cd"])
+    GIVEN.beside.add(["cd ef"])
+    logging.getLogger("openskydive").info("see ab cd ef ab cd.")
+    assert stderr.getvalue() == f"INFO openskydive: see {REDACTED} {REDACTED}.\n"
+
+
+@pytest.mark.parametrize("words, password, logged", [  # "用" counts only right after the name
+    ("打开密码管理器并用 Safari 登录", "Safari", "打开密码~ Safari 登录"),
+    ("密码 用 Fake-Pw9 登录", "Fake-Pw9", "密码 ~ ~ 登录"),
+    ("口令用 Fake-Pw9，打开设置", "Fake-Pw9", "口令用 ~，打开设置"),
+])
+def test_what_is_used_is_a_password_only_right_after_its_name(scrubbed_stderr, words, password, logged):
+    assert _lines(scrubbed_stderr, words, words) == [logged.replace("~", REDACTED)]
+
+
+def test_marks_alone_are_not_taken_for_a_password(scrubbed_stderr):
+    other = '{"a":"b"} = "c"'
+    assert _lines(scrubbed_stderr, '把 "口令是" 设为密码', other) == [other]
+
+
+# --- what main hides stays hidden -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("words, on_main", [
+    ("密码\n芝麻开门", ["芝麻开门"]),
+    ("password\n芝麻开门", ["芝麻开门"]),
+    ("密码\n１２３４５６", ["１２３４５６"]),
+    ("密码为１２３４，然后登录", ["１２３４", "１２３４，然后登录"]),
+    ("密碼是 舊值5", ["舊值5"]),
+    ("登录密码为 é=猫", ["é=猫"]),
+    ("密码 蓝天成海9，然后登录", ["蓝天成海9", "蓝天成海9，然后登录"]),
+    ("密码 蓝=Moon9", ["Moon9", "蓝=Moon9"]),
+    ("密码改成“蓝色 月亮”", ["改成“蓝色"]),
+    ("密码是Fake-Pw9然后打开计算器", ["Fake-Pw9", "Fake-Pw9然后打开计算器"]),
+    ('the password for Chat is "Blue, Moon9"', ["Blue", "Blue,", "Blue, Moon9"]),
+    ('password is "Blue9="', ["Blue9=", 'Blue9="']),
+    ("密码是 秋风，密码是 云海", ["秋风", "秋风，密码是"]),
+    ("password is Blue9 and password is Red9", ["Blue9", "Red9"]),
+    ("打开密码设置页，把字体调大", ["设置页", "设置页，把字体调大"]),
+])
+def test_the_main_table_has_just_what_main_hides(words, on_main):
+    _arrived(words)
+    assert kept_from_the_log(words) == GIVEN._texts == set(on_main)
+
+
+def test_a_word_of_the_screen_does_not_let_a_later_password_show_its_end(scrubbed_stderr):
+    line = "设置页面蓝月亮"
+    assert _lines(scrubbed_stderr, ["打开密码设置页", "密码 页面蓝", "密码 蓝月亮"], line, json.dumps(line)) == [
+        f"{REDACTED}面{REDACTED}", f'"{REDACTED}\\u9762{REDACTED}"']
+
+
+# --- what is in the main table is not looked for again beside it -------------------------------------------------------------
+
+def test_a_value_that_main_holds_is_not_held_beside_it_too(scrubbed_stderr):
+    stderr = scrubbed_stderr(Redactor(()))
+    _arrived("密码 " + "a" * 800, "密码是 " + "a" * 399 + "b")
+    assert not GIVEN.beside._texts
+    began = time.perf_counter()
+    logging.getLogger("openskydive").info("a" * 100_000)
+    assert time.perf_counter() - began < 0.5  # far above what it takes: looking for the second one again took most of a second
+    assert REDACTED in stderr.getvalue()
+
+
+@pytest.mark.parametrize("requests", [
+    ["密码改成 Fake-Pw9", "密码是 Fake-Pw9"],  # only the log's first, then main's too: it stays in both
+    ["密码是 Fake-Pw9", "密码改成 Fake-Pw9"],  # main's first: not held again
+])
+def test_said_both_ways_in_either_order_it_is_hidden(scrubbed_stderr, requests):
+    assert _lines(scrubbed_stderr, requests, "<Fake-Pw9>", json.dumps("Fake-Pw9")) == [f"<{REDACTED}>", f'"{REDACTED}"']
+    assert ("Fake-Pw9" in GIVEN.beside._texts) == (requests[0] == "密码改成 Fake-Pw9")
+
+
+def test_a_value_beside_takes_as_long_as_the_same_one_in_the_main_table():
+    value, line = "a" * 399 + "b", "a" * 20_000
+
+    def taken(texts_of):
+        GIVEN.clear()
+        texts_of.add([value])
+        times = []
+        for _ in range(3):
+            began = time.perf_counter()
+            assert GIVEN.scrub(line) == line
+            times.append(time.perf_counter() - began)
+        return min(times)
+
+    assert taken(GIVEN.beside) < 3 * taken(GIVEN) + 0.05
+
+
+@pytest.mark.parametrize("unreadable", ["口令是 Test\ud800", "密码是 Test\ud800"])  # half of a pair, read by the log alone and by main
+def test_half_a_pair_does_not_keep_the_next_text_from_being_hidden(scrubbed_stderr, unreadable):
+    stderr = scrubbed_stderr(Redactor(()))
+    Session.arrived(SimpleNamespace(_as_read={}), Command("follow_up", {"task": "t1", "text": unreadable,
+                                                                         "previous_request": "密码是 Moon9"}))
+    _arrived("密码是 Fake-Pw9")
+    logging.getLogger("openskydive").info("Moon9 Fake-Pw9")
+    assert stderr.getvalue() == f"INFO openskydive: {REDACTED} {REDACTED}\n"
+
+
+# --- more ways to say it ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("words, logged", [  # main leaves the password in each; a verb main takes for it stays hidden
+    ("密码改成 Fake-Pw9", "密码~ ~"),
+    ("密码设成“Fake Pw 9”，然后打开计算器", "密码~”，然后打开计算器"),
+    ("密码换成 Fake Pw 9 然后打开计算器", "密码~ ~ 然后打开计算器"),
+    ("密码是 Fake Pw 9，再打开记事本", "密码是 ~，再打开记事本"),
+    ("密码用 Fake-Pw9 登录", "密码~ ~ 登录"),
+    ("密码帮我改成Fake!P,w9。再打开记事本", "密码~"),
+    ("密码改成 芝麻开门，然后打开记事本", "密码~ ~，然后打开记事本"),
+    ("密 码是 Fake-Pw9，打开设置", "密 码是 ~，打开设置"),
+    ("口令是 Fake-Pw9，打开设置", "口令是 ~，打开设置"),
+    ("验证码是 739104，点确定", "验证码是 ~，点确定"),
+    ("验证码 739104 填进去", "验证码 ~ 填进去"),
+    ("把 Fake-Pw9 设为密码，然后打开设置", "把 ~ 设为密码，然后打开设置"),
+    ("把“Fake Pw 9”改成新密码", "把“~”改成新密码"),
+    ("change the password to Fake-Pw9 and open Notes", "change the password ~ ~ and open Notes"),
+    ("set the password as 'Fake Pw 9', then open Notes", "set the password ~ '~', then open Notes"),
+    ("password: Fake Pw 9, then open Notes", "password: ~ then open Notes"),
+    ("the passcode is 739104, then press OK", "the passcode is ~ then press OK"),
+    ("password to Chat is “Fake Pw 9”", "password to Chat is “~”"),
+])
+def test_a_password_said_another_way_is_not_logged(scrubbed_stderr, words, logged):
+    assert _lines(scrubbed_stderr, words, words) == [logged.replace("~", REDACTED)]
+
+
+@pytest.mark.parametrize("words, password", [
+    ("密码改成 Fake-Pw9 打开设置", "Fake-Pw9"),
+    ("密码是 Fake Pw 9 打开设置", "Fake Pw 9"),
+    ("密码改成“蓝色 月亮”", "蓝色 月亮"),
+])
+def test_it_is_hidden_where_it_stands_without_the_words_around_it(scrubbed_stderr, words, password):
+    assert _lines(scrubbed_stderr, words, f'type_text("{password}")', json.dumps(password)) == [
+        f'type_text("{REDACTED}")', f'"{REDACTED}"']
+
+
+@pytest.mark.parametrize("words, logged", [  # as on main, which takes a word of the screen for a password here
+    ("打开密码设置页", "打开密码~"), ("打开密码设置页面", "打开密码~"), ("打开密码设置", "打开密码~"), ("打开密码管理器", "打开密码~"),
+    ("打开密码框", "打开密码~"), ("忘记密码了", "忘记密码~"), ("密码忘记了", "密码~"),
+])
+def test_words_of_the_screen_are_logged_as_on_main(scrubbed_stderr, words, logged):
+    assert _lines(scrubbed_stderr, words, words) == [logged.replace("~", REDACTED)]
+
+
+@pytest.mark.parametrize("words", [
+    "password: Fake-Pw9", "password = Fake-Pw9", "password is Fake-Pw9", "密码是：", "验证码页面 5 秒后刷新",
+])
+def test_the_words_that_lead_to_it_are_not_hidden_in_other_lines(scrubbed_stderr, words):
+    line = "step 5: it is done = as before：秒"
+    assert _lines(scrubbed_stderr, words, line) == [line]
+
+
+@pytest.mark.parametrize("words, told", [  # what main tells a model of these: only the log reads them another way
+    ("密码改成 Fake-Pw9", "密码[hidden] Fake-Pw9"),
+    ("把 Fake-Pw9 设为密码", "把 Fake-Pw9 设为密码"),
+    ("打开密码设置页", "打开密码[hidden]"),
+    ("the passcode is 739104", "the passcode is 739104"),
+])
+def test_what_a_model_is_told_is_as_before(words, told):
+    assert without_passwords(words) == told

@@ -8,7 +8,7 @@ from .element_labels import tree_labels
 _ROW = re.compile(r'(?:list item|data item|tree item|row)(?: \([^()\n]*\))? (?P<name>"(?:[^"\\]|\\.)*"|[^\n]*?(?=, Secondary Actions: |$))')
 # Words that say which of them, or that it is about all.
 _SAYS = frozenset("""all every each both everyone everything any other another first second third last latest newest oldest next previous top bottom
-newer older bigger smaller larger largest smallest biggest
+newer older upper lower either whichever bigger smaller larger largest smallest biggest
 alle alles beide jede jeden jedes andere anderen erste ersten letzte letzten neueste neuesten todos todas ambos otro otra primero primera
 último última tous toutes tout toute chaque autre premier première dernier dernière tutti tutte все всех всем каждый каждое каждую оба обе
 другой другую другое первый первую первое последний последнюю последнее""".split())
@@ -96,9 +96,10 @@ def not_selected(request: str, tree: str, element: int, latest: Callable[[int], 
     return SELECT_IT.format(names="; ".join(f'"{name[:60]}"' for name in named[:5])) if named else None
 
 
-def question(request: str, tree: str, element: int) -> tuple[str, str] | None:
-    """What to tell the model that clicks on this element of ``tree``, and what when it does so again; None when the click may go."""
+def question(request: str, tree: str, element: int) -> tuple[str, str, str] | None:
+    """The name that several rows begin with, what to tell the model that clicks on this one of them, and what when it does so again;
+    None when the click may go."""
     rows = {number: row["name"].strip('"') for number, words in tree_labels(tree).items() if words and (row := _ROW.match(words[-1]))}
     fit = rows_that_fit(request, rows.values(), rows[element]) if element in rows else []
     names = "; ".join(f'"{row[:60]}"' for row in fit[:5])
-    return (WHICH.format(count=len(fit), names=names), AGAIN.format(names=names)) if fit else None
+    return (re.findall(r"\w+", fit[0].casefold())[0], WHICH.format(count=len(fit), names=names), AGAIN.format(names=names)) if fit else None

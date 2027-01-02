@@ -8,7 +8,7 @@ Default behaviour changed: yes, as above.
 Systems: Windows.
 Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2
 Upstream: TODO
-Needs: 0093 and 0121.
+Needs: 0093 and 0126.
 Remove when: the pinned commit gives a named spin button the focus before it types.
 Test: tests/regression/test_windows_form_choices.py (test_each_part_of_a_web_date_takes_its_digits; needs a desktop and
   Chrome or Edge)

@@ -73,7 +73,7 @@ _SHORT = 3  # a password this short is often part of a word too: it is hidden wh
 
 def _written(char: str) -> str:
     """The pattern of a character by its code, as JSON or Python code may write it."""
-    code, pair = ord(char), char.encode("utf-16-be").hex()
+    code, pair = ord(char), char.encode("utf-16-be", "surrogatepass").hex()  # half a pair must not stop the next text
     forms = ["".join(rf"{_ESCAPES}u{pair[at:at + 4]}" for at in range(0, len(pair), 4)), rf"{_ESCAPES}U{code:08x}"]
     if code < 256:
         forms.append(rf"{_ESCAPES}x{code:02x}")
@@ -104,7 +104,8 @@ class Hidden:
     """Texts that only the log goes without, in memory alone. What the app, the driver and the model get has them: a
     password must reach the field as it was given."""
 
-    def __init__(self) -> None:
+    def __init__(self, beside: "Hidden | None" = None) -> None:
+        self.beside = beside
         self._texts: set[str] = set()
         self._pattern: re.Pattern[str] | None = None
 
@@ -114,16 +115,28 @@ class Hidden:
             # Longest first, so that one that starts with another goes whole.
             self._pattern = re.compile("|".join(map(_in_any_form, sorted(self._texts, key=len, reverse=True))))
 
+    def add_beside(self, texts: Iterable[str]) -> None:
+        self.beside.add(set(texts) - self._texts)  # one that is here already would only be looked for twice
+
     def clear(self) -> None:
         self._texts, self._pattern = set(), None
+        if self.beside:
+            self.beside.clear()
 
     def scrub(self, text: str) -> str:
-        return text if self._pattern is None else self._pattern.sub(REDACTED, text)
+        """What this table and the one beside it find, each in the text as it came: neither costs the other a match."""
+        tables = [table for table in (self, self.beside) if table and table._pattern]
+        parts, done = [], 0
+        for start, end in sorted(match.span() for table in tables for match in table._pattern.finditer(text)):
+            if start >= done:
+                parts += [text[done:start], REDACTED]
+            done = max(done, end)
+        return "".join(parts) + text[done:]
 
 
 # The passwords in the user's requests (``Session.arrived``). They stay for as long as this process: the agent keeps its
 # conversations as long, and its library logs a whole conversation again with each later request in it.
-GIVEN = Hidden()
+GIVEN = Hidden(beside=Hidden())  # beside: what only the log takes for a password
 
 
 class ScrubbedStream(io.TextIOBase):

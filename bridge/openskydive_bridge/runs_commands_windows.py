@@ -45,6 +45,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
+from .classic_menu import MENU_WINDOW, OpenMenus
 from .foreground import OWN_PROGRAM, PROCESS_QUERY_LIMITED_INFORMATION
 from .replace_question import FileWindows
 from .replace_question_windows import Dialogs, file_windows
@@ -183,18 +184,42 @@ class WindowsApps:
     def file_windows(self) -> FileWindows:
         """The open windows that ask whether to replace a file, and those that save one."""
         system, windows = self._system, self._system.windows()
-
-        def named(pid: int) -> frozenset[str]:
-            path = system.path(pid)
-            program = path.replace("\\", "/").rsplit("/", 1)[-1]
-            return names([program, stem(program), path, _process(Process(pid, 0, program)), system.app_id(pid)],
-                         self._file(system.about, path) or (),
-                         (name for name, started, _ in self._shortcuts if started.casefold() == path.casefold()),
-                         _titles(window for window in windows if window.pid == pid))
-
         front = system.front()
         own = front is None or stem(system.path(front.pid)) == OWN_PROGRAM  # keys go to the app that openSkydive gives way to
-        return file_windows(windows, None if own else front.pid, self._dialogs, named)
+        return file_windows(windows, None if own else front.pid, self._dialogs, lambda pid: self._called(pid, windows))
+
+    def open_menus(self) -> OpenMenus:
+        """The apps with a menu of Windows' own open. With none, which is nearly always so, no program is looked at."""
+        windows = self._system.windows()
+        shown = self._menus(windows)
+        if not shown:
+            return OpenMenus()
+        called = {pid: self._called(pid, windows) for pid in {window.pid for window in windows}}
+        open_in = {pid for _, pid in shown}
+        return OpenMenus(frozenset().union(*(called[pid] for pid in open_in)),
+                         frozenset().union(*(called[pid] for pid in called.keys() - open_in)), shown)
+
+    def menus_shown(self) -> frozenset[tuple[int, int]]:
+        return self._menus(self._system.windows())
+
+    def _menus(self, windows: list[Window]) -> frozenset[tuple[int, int]]:
+        """``OpenMenus.shown``. A window whose class could not be read may be a menu, and one whose program could not be read may
+        be any app's: then it is not known."""
+        if not all(window.kind for window in windows):
+            raise OSError("Windows did not say what each window is")
+        shown = frozenset((window.handle, window.pid) for window in windows if window.kind == MENU_WINDOW)
+        if not all(pid and self._system.path(pid) for pid in {pid for _, pid in shown}):
+            raise OSError("Windows did not say whose a menu is")
+        return shown
+
+    def _called(self, pid: int, windows: list[Window]) -> frozenset[str]:
+        """Every name of an open app."""
+        path = self._system.path(pid)
+        program = path.replace("\\", "/").rsplit("/", 1)[-1]
+        return names([program, stem(program), path, _process(Process(pid, 0, program)), self._system.app_id(pid)],
+                     self._file(self._system.about, path) or (),
+                     (name for name, started, _ in self._shortcuts if started.casefold() == path.casefold()),
+                     _titles(window for window in windows if window.pid == pid))
 
     def _read_behind(self) -> None:
         """Get to know the other programs with a window, and the Start menu, with no step waiting."""
@@ -527,7 +552,9 @@ class System:
 
         if not self._user.EnumWindows(self._Each(each), 0):
             raise ctypes.WinError(ctypes.get_last_error())
-        return [self._window(handle) for handle in handles if self._user.IsWindowVisible(handle)]
+        found = [self._window(handle) for handle in handles if self._user.IsWindowVisible(handle)]
+        # One without a class or a process is gone since; or it is still there and could not be read, and is kept as it is.
+        return [window for window in found if window.kind and window.pid or self._user.IsWindowVisible(window.handle)]
 
     def front(self) -> Window | None:
         handle = self._user.GetForegroundWindow()

@@ -29,8 +29,8 @@ _NOWHERE: Fields = frozenset()  # the site names no element: its keys go where t
 _WINDOW = re.compile(r"^Window (\d+)", re.MULTILINE)
 _WHOLE = re.compile(r"^Tree: full\b", re.MULTILINE)
 # Keys that put no character into a field; another name may, as "numpad1" does.
-_NO_CHARACTER = re.compile(r"return|tab|escape|delete|backspace|forward_?delete|insert|home|end|(?:page|pg)_?(?:up|down|dn)|"
-                           r"(?:arrow_?)?(?:up|down|left|right)(?:_?arrow)?|f\d{1,2}|caps_?lock|menu")
+NO_CHARACTER = re.compile(r"return|tab|escape|delete|backspace|forward_?delete|insert|home|end|(?:page|pg)_?(?:up|down|dn)|"
+                          r"(?:arrow_?)?(?:up|down|left|right)(?:_?arrow)?|f\d{1,2}|caps_?lock|menu")
 # What an element that takes typing is called: a click on it leaves the focus there. One on anything else may open a page
 # or a form that puts the focus in a field of its own.
 _FIELD = ("text field", "textfield", "text area", "text box", "textbox", "text entry", "entry", "edit", "search field",
@@ -275,7 +275,7 @@ def _key(site: Site) -> str | None:
     if not site.quoted or not site.text or unreadable_chord(site.text):
         return None
     name = normalize_chord(site.text).removeprefix("shift+")
-    told = "+" in name or len(name) == 1 or _NO_CHARACTER.fullmatch(name) is not None
+    told = "+" in name or len(name) == 1 or NO_CHARACTER.fullmatch(name) is not None
     return site.text if told else None
 
 

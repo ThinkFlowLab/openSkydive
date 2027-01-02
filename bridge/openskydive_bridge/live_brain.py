@@ -47,6 +47,7 @@ import struct
 import sys
 import time
 from bisect import bisect
+from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -1012,6 +1013,8 @@ HAS_CLOSED = "Window {window} is not a window of this app now, so the whole app 
 _HAS_CLOSED = re.compile(r"^Window \d+ is not a window of this app now, so the whole app is read\.$", re.M)
 _GONE_WORDS = ("Window identity no longer exists", "working window lifetime ended", "window does not belong to this App",
                "working window is not present in the current observed catalogue", "working window is missing from the current directory")
+# Written out, without a loop: the gate has to see that this read runs once and types nothing.
+_STILL_THERE = " and ".join(f'"{words}" not in str(gone)' for words in _GONE_WORDS)
 _WINDOW_GONE = re.compile(rf"^ComputerUseError: [^\n]*(?:{'|'.join(_GONE_WORDS)})", re.M)
 
 _APP_CLOSED = re.compile(r"^ComputerUseError: (?:inspect|read) \[[^\]\n]*\]: [^\n]*(?:application is no longer (?:in the directory|running)|"
@@ -1030,7 +1033,7 @@ def _read(window: int | None = 0, *, full: bool = False) -> str:
     if window is None:
         return LOOK
     return (f'try:\n    app.read(view="both", window={window}{", full=True" if full else ""})\nexcept ComputerUseError as gone:\n'
-            f'    if not any(words in str(gone) for words in {_GONE_WORDS}):\n'
+            f'    if {_STILL_THERE}:\n'
             f'        raise\n    print("{HAS_CLOSED.format(window=window)}")\n    app.read(view="both", full=True)')
 
 
@@ -1880,7 +1883,7 @@ class LiveBrain:
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
         self._chose_row: set[int | None] = set()  # apps in which this task clicked a row
-        self._which: set[str] = set()  # rows that the model was asked to tell apart in this task
+        self._held: Counter[tuple[int | None, str]] = Counter()  # how often this task held a click back, by app and the rows' name, "" for a form
         self._objected: list[str] = []  # why a finish was sent back so far in this task
         self._told_before: set[object] = set()
         self._request = ""  # all that the person said in this task
@@ -2555,7 +2558,7 @@ class LiveBrain:
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._missed_points, self._banned, self._told, self._outcomes, self._sequence,
-                     self._failed, self._objected, self._told_before, self._no_such, self._which, self._chose_row):
+                     self._failed, self._objected, self._told_before, self._no_such, self._held, self._chose_row):
             kept.clear()
         self._missed, self._again, self._acted = False, None, False
 
@@ -2709,7 +2712,6 @@ class LiveBrain:
                     refusals.append((c, NOT_SCROLLED))
                     continue
                 if c["name"] in ("click", "type") and (which := await self._which_row(app, c["args"])) is not None:
-                    self._which.add(which)
                     refusals.append((c, which))
                     continue
                 failed = self._failed.get(_action_key(c))
@@ -3057,10 +3059,13 @@ class LiveBrain:
             self._chose_row.add(app)
         for tree in dict.fromkeys(self._lists(app)) if type(number) is int else ():
             if (told := await aside(which_one.question, self._request, tree, number)) is not None:
-                return next((words for words in told if words not in self._which), None)
-        whole = self._trees.get(app) if type(number) is int and app not in self._outdated and app not in self._chose_row else None
+                name, *words = told  # by name: the rest of a row may change at every look
+                self._held[app, name] += 1
+                return dict(enumerate(words, 1)).get(self._held[app, name])
+        whole = self._trees.get(app) if type(number) is int and app not in self._outdated and app not in self._chose_row and not self._held[app, ""] else None
         which = await aside(which_one.not_selected, self._request, whole, number, self._labels.latest) if whole else None
-        return None if which in self._which else which
+        self._held[app, ""] += which is not None
+        return which
 
     def _acted_before(self, app: int | None, before: Iterable[dict], skip: Callable[[str | None, dict], bool] = lambda *_: False) -> tuple[str | None, dict]:
         """The name and arguments of the action before this one in the same app, without those to ``skip``: of its group, or else the

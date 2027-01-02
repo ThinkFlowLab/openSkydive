@@ -1285,7 +1285,7 @@ async def test_once_the_run_has_read_its_last_instruction_it_takes_no_more(monke
     agent._agent = object()  # built
     turns, late = [], []
 
-    async def turn(self, query, conversation_id, on_event, authorize):
+    async def turn(self, query, conversation_id, on_event, authorize, held=None):
         turns.append(query)
         if len(turns) == 1:
             assert agent.steer("make it 20 instead")  # after the last model call: run as the next turn

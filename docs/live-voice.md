@@ -241,6 +241,19 @@ Every change to cloud voice is checked against this rule.
   ends with "Opened Calculator." and no model call; a follow-up is told what was done. When the ear quotes only part of the
   sentence, the agent goes on after the opening, for the rest of it not to be lost. With no app named, a name two
   apps share, or an app already running, the task goes to the agent as before.
+  On macOS the task ends without the agent only when all your words are the command to open that one app, whatever the
+  ear said: "打开计算器", "把计算器打开", "再打开计算器", "open the calculator". With any more words ("在后台打开计算器", "打开计算器，然后算
+  12×7"), also one after the name that may be a part of it ("open the Calculator app"), the agent gets
+  the whole request, and when your name for the app is also another app's, neither is opened first. Words like "一下" or "the"
+  can be part of a name ("看一下", "The Sims") or of the command: when your words fit two apps that way, the agent gets them too. The opened app is also
+  brought to the front, and the task ends this way only when its window was then on top; if not, the agent goes on and is told so. An app already running with a window on the screen is brought forward and ends the task by the
+  same check; a minimized or hidden one is the agent's, and so is an app of which macOS
+  knows two copies, as their name does not say which one you mean. openSkydive's own bar and what macOS keeps over everything (the menu bar,
+  the Dock, a notification, a permission dialog) do not count as covering it; any other program's window does. When the
+  ear's name fits no app, the name in your command is used instead. After a pause, a stop or a new instruction since the request began, also one that is over, or when another
+  process took the app's place, the bridge moves no window and the agent goes on. In Background mode nothing is brought
+  forward: a closed app opens behind the others and the task ends with "Opened Calculator." without a look at which window
+  is in front, and a running app goes to the agent.
   Listing the apps, opening and the first read may take 8 s together, without the time you take for a pause or a
   question. After that the bridge cuts the read, resets the driver's session and asks the agent, which is told that the
   app may still be opening; the bridge does not open it again.
@@ -259,6 +272,10 @@ Every change to cloud voice is checked against this rule.
   your home, Documents, Pictures, Music and Videos folders, and the Settings pages that other apps have as well (accounts,
   display, privacy, notifications and others). Later "打开账户设置" may mean the app you work in, and "打开图片文件夹" a folder in
   the one that is open.
+  On macOS such a command opens your folders, Applications and pages of System Settings under the same rules, but for one
+  thing: the folders that a Mac already opened by name (Downloads, Desktop, Documents, Pictures, Music, Videos and your
+  home folder) are still opened later in a conversation, "打开图片文件夹" too. "打开文稿文件夹", "打开影片文件夹" and Applications open
+  only as the first task. openSkydive says that it is opening the place ([using](using.md)).
   The classic agent and the live brains never open. How an app is known to
   be closed: on macOS by its system identity, and nothing is opened while a window app runs without one. On Linux by
   the programs that run (their files, names and the menu entry they were started from) and the windows' own names; an

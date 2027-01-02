@@ -174,6 +174,8 @@ async def test_a_payment_the_user_refused_was_not_made():
     assert await run.authorize("Go on", PAY) is not None and len(asked) == 1
     run.authorize._ask = ask  # noqa: SLF001
     shows(run, bank())
+    assert not await ran(run, "Go on", PAY)
+    run.authorize.new_app_request(SAID)
     assert await ran(run, "Go on", PAY) and run.questions == []
 
 

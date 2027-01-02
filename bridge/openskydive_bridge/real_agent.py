@@ -48,6 +48,7 @@ from .plan_runner import behind_note
 from .window_frames import app_of
 from .openjiuwen_shapes import AgentFailed, Call, answer_text, argument_names, as_sent, read_call
 from .first_look import exchange, look_code, named_apps, running_apps
+from .foreground import while_wanted
 from . import open_first
 from .read_ahead import aside, read_ahead, read_answers_ahead
 from .restart import Refresher, with_apps
@@ -173,8 +174,12 @@ class RealAgent:
         self._driver: int | None = None  # the identity of the driver connection's session, as last seen
         self._self_reset = False  # whether the connection was last seen about to reset its worker by itself
 
-    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize) -> str:
+    async def run(self, query: str, conversation_id: str, on_event: OnEvent, authorize: Authorize,
+                  held: int | None = None) -> str:
+        """``held``: the run's ``holds`` as the request began, from a caller that has waited for something since."""
         self._runs += 1
+        if held is None:
+            held = getattr(authorize, "holds", 0)  # a pause since then, one that is over too, counts
         try:
             agent = await self._built()
             self._screenshots.begin(conversation_id)
@@ -221,7 +226,7 @@ class RealAgent:
                     self.ledger.know_apps(running_apps(listing) if listing else [])
                     old_numbers = sys.platform == "win32" and self.ledger.only_old_numbers()  # before the look adds new ones
                     if self._offers_look:
-                        self._look = await self._take_first_look(listing, hint, named)
+                        self._look = await self._take_first_look(listing, hint, named, held)
                     query = with_apps(query, listing, self._refresher.default_browser())
                     names_gone = self._worker.names_gone()
                     if old_numbers and not self.ledger.has_read():
@@ -286,7 +291,7 @@ class RealAgent:
 
     async def _take_first_look(self, listing: str | None,
                                hint: "open_first.Hint | None" = None,
-                               hinted: str = "none") -> tuple[dict, dict] | None:
+                               hinted: str = "none", held: int = 0) -> tuple[dict, dict] | None:
         """The bridge's read of the one running app the request names (first_look.py), as the model's own call and
         that call's reply, or None. Checked and run as the model's own computer_use call would be, so the overlay shows
         it, the run's limits, pause and stop apply, and its element numbers count as the model's.
@@ -296,29 +301,58 @@ class RealAgent:
         given: the run ends with no model call (``_opened_only``).
 
         The run log's ``first_look`` line says what was chosen from, in counts and fixed words only, never a name or
-        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, the words alone did, or this run
-        does not use it),
+        the user's words: ``hint`` (``hinted``: the ear named an app to open or not, the words alone did, the
+        ear's name fitted no app and the words' own is used ("words"), or this run does not use it),
         ``windowed`` and ``named`` (the running apps with a window, and those the request
         names as they are written), ``closed`` and
         ``open`` (with a hint: the closed apps listed, those of a longer name included, and what
         open_first.open_or_why said), ``list_ms`` (the listing, the closed app's lookup included) and,
-        for a read that was made, ``ms`` (the open included) and ``cut`` (it reached the limit on getting ready, code_loop.PREPARE_LIMIT)."""
+        for a read that was made, ``ms`` (the open included) and ``cut`` (it reached the limit on getting ready, code_loop.PREPARE_LIMIT).
+
+        On macOS the driver opens an app behind the others, so there an app that is to be opened and nothing more is
+        brought forward after the read, and the run ends with no model call only when its window was seen in front
+        (``open_shown``). An app that runs already is only brought forward, and not read (``why``: "shown", or "not_shown"
+        when it has no window on the screen or that could not be confirmed, and the brain goes on). Both only when the whole of
+        the user's words is the command to open that one app (``open_first.asked_app``), whatever the ear said, and nothing
+        has held the run since it began (``held``): after a pause, a stop or a new instruction the bridge moves no window
+        for it any more, and the brain goes on (``why``: "held")."""
         request = self._asked_for()
         apps = running_apps(listing) if listing else []
         closed = getattr(self._refresher, "closed_apps", [])
+        only, target = hint is not None and hint.only, None
+        mac = sys.platform == "darwin" and hint is not None and not open_first.is_place(hint.app)
+        asked, why = open_first.asked_app(request, apps, closed) if mac else (None, "")
         if hint is not None and open_first.is_place(hint.app):
             opening, verdict = hint.app, "place"  # one of a fixed list, so there is no name to look for in the words
         else:
-            opening, verdict = (open_first.open_or_why(hint.app, request, apps, closed)
-                                if hint is not None and request else (None, "not_asked"))
-        named = named_apps(apps, request) if request else []
+            # What was typed is told from the apps here, as a part of the name may look like the command's ("打开看一下").
+            name = asked if asked is not None and hinted == "typed" else hint.app if hint is not None else ""
+            opening, verdict = open_first.open_or_why(name, request, apps, closed) if name and request else (None, "not_asked")
+        if mac:
+            if why == "several":
+                opening, verdict = None, why
+            elif verdict == "unknown" and asked is not None:
+                hinted = "words" if hinted == "given" else hinted  # the ear's name fits no app, and the words' own does
+                opening, verdict = open_first.open_or_why(asked, request or "", apps, closed)
+            only = only and asked is not None and opening in (asked, None)
+            if only and opening is None and self._brings_forward() and asked in {name for name, *_ in apps}:
+                # None when macOS knows two processes of that name, or only one without windows of its own (a menu bar app),
+                # or two copies of the app.
+                target = await asyncio.to_thread(open_first.process_of, asked)
+
+        def wanted() -> bool:
+            """Whether nothing has held the run or told it something new since the request began."""
+            return (getattr(self._authorize, "free", True) and self._holds() == held
+                    and not getattr(self, "steered", bool)())
+
+        named = named_apps(apps, request) if request and verdict != "several" else []
         app = opening or (named[0] if len(named) == 1 else None)
-        if app is None and not named and hint is not None and request:
+        if app is None and not named and hint is not None and request and verdict != "several":
             app = open_first.running_named(hint.app, request, apps, closed)
         windowed = sum(1 for _, windows, _ in apps if windows > 0)
         seen = {"hint": hinted, "windowed": windowed, "named": len(named), "closed": len(closed), "open": verdict,
                 "list_ms": getattr(self._refresher, "listing_ms", None)}
-        if app is None or self._toolkit is None:
+        if app is None and target is None or self._toolkit is None:
             why = ("no_words" if request is None else "no_toolkit" if app is not None else "not_listed" if not apps
                    else "several_named" if named else "none_named" if windowed else "no_window")
             self._mark("first_look", ok=None, why=why, request=request is not None, **seen)
@@ -332,6 +366,15 @@ class RealAgent:
         if left <= 0:
             self._mark("first_look", ok=None, why="no_time", request=True, **seen)
             return None
+        if target is not None:
+            shown = wanted() and await self._shown(asked, wanted, _Preparing(left), target)
+            self._mark("first_look", ok=None, why="shown" if shown else "not_shown", request=True, **seen)
+            self._opened_only = asked if shown else None
+            return None
+        ends_here = mac and only and opening is not None  # only such a request ends without the brain
+        if ends_here and not wanted():
+            self._mark("first_look", ok=None, why="held", request=True, **seen)
+            return None
         self.ledger.new_task()
         code, title = look_code(app), f"{'Open' if opening else 'Read'} {open_first.called(app)}"
         started = time.monotonic()
@@ -340,9 +383,12 @@ class RealAgent:
         if not isinstance(call, Call):
             self._mark("first_look", ok=False, refused=True, **seen)
             return None
+        if ends_here and not wanted():  # held while it was asked about, and let go on since
+            self._mark("first_look", ok=None, why="held", request=True, **seen)
+            return None
         # An open that is the whole request is given to no model when it works (``_opened_only``): its read may not
         # become what the driver compares an element with (patch 0009). One that fails is given unmarked.
-        token = _FOR_THE_BRIDGE.set(bool(opening and hint is not None and hint.only))
+        token = _FOR_THE_BRIDGE.set(bool(opening and only))
         preparing = _Preparing(left)
         prepared = _PREPARING.set(preparing)
         try:
@@ -361,11 +407,39 @@ class RealAgent:
             note = (open_first.BEHIND_NOTE if behind else open_first.OPENED_NOTE if opened else
                     open_first.NO_WINDOW_NOTE if ok else open_first.UNFINISHED_NOTE)
             content += open_first.noted(note, app)
-        if opening and opened and not behind and hint.only:
+        done = only and bool(opening) and opened and not behind
+        if done and ends_here:
+            done = wanted()
+            # The driver opens an app by its name: only the process of the app that was listed as closed is shown.
+            target = await asyncio.to_thread(open_first.process_of, app, self._refresher.closed_ids) if (
+                done and self._brings_forward()) else None
+            if self._brings_forward() and (target is None or not await self._shown(app, wanted, preparing, target)):
+                done, content = False, content + open_first.NOT_IN_FRONT_NOTE.format(app=app)
+        if done:
             self._opened_only = app  # the run ends with no model call; the exchange is kept for a follow-up
         # Given even when the read failed: the model sees the failure and the toolkit's notes, as for its own read.
         # A reply with nothing in it is not given: some providers refuse an empty tool result.
         return exchange(call.code, call.title, content) if content.strip() else None
+
+    def _brings_forward(self) -> bool:
+        """Whether this run brings the apps it works in forward on macOS: in Act mode, not in Background mode."""
+        return sys.platform == "darwin" and getattr(self._authorize, "_show", None) is not None
+
+    async def _shown(self, app: str, wanted: Callable[[], bool], preparing: _Preparing,
+                     target: "app_switch.MacTarget") -> bool:
+        """Whether the person sees the window of this process of the app on top now, brought there if needed while it is
+        ``wanted``."""
+        left = preparing.until - time.monotonic()
+        if preparing.cut or left <= 0 or await self._may_look(look_code(app)) is not None or not wanted():
+            return False
+        started, shown = time.monotonic(), False
+        try:
+            async with asyncio.timeout(left):
+                shown = await while_wanted(lambda still: open_first.shown_in_front(app, still, target), wanted)
+        except Exception:  # noqa: BLE001 - as Authorizer's _bring_forward: not shown, and the brain goes on with what was read
+            _LOG.warning("Could not confirm the opened app in front", exc_info=True)
+        self._mark("open_shown", in_front=shown, ms=round((time.monotonic() - started) * 1000, 1))
+        return shown and wanted()
 
     async def _opened_after_read(self, ok: bool, content: str, opening: str | None, hinted: str, preparing: _Preparing) -> bool:
         if ok:

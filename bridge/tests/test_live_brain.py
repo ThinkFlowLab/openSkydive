@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 from openskydive_bridge.code_loop import clicks_repeatedly
 
-from openskydive_bridge import code_check, code_loop, gate, live_brain, live_qwen, typed_text
+from openskydive_bridge import code_check, code_loop, gate, live_brain, live_qwen, typed_text, which_one
 from openskydive_bridge.authorizer import INTERRUPTED, NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.id_ledger import RENUMBERED_SAID, STALE_IDS
@@ -6834,3 +6834,21 @@ def test_a_row_chosen_after_that_question_counts_as_chosen():
             break
         history += result(call, shown.get(call, "Window 0\nTree: unchanged"), png(100, 50))
     assert call == "c5" and "no row is selected" not in str(sent())
+
+
+@pytest.mark.parametrize("request_, tree, element, lets", [("Move Lena to pottery", TWO_LENAS, 3, 3), ("Move Lena to pottery", SIGN_UP, 6, 2)])
+def test_a_step_is_held_back_no_longer_when_the_rows_change_their_words_at_every_look(request_, tree, element, lets):
+    b = brain([[act(1, "look", app=1)], *([c] for n in range(2, 12, 2) for c in (
+        act(n, "click", app=1, element=element, title="Select it"), act(n + 1, "look", app=1)))])
+    history, clicks = [SYSTEM, {"role": "user", "content": request_}], 0
+    for minute in range(12):
+        call = ask(b, history).calls[0]
+        if "click" in call["args"]["code"]:
+            break
+        history += result(call["id"], tree.replace("Lena Fischer, Watercolour", f"Lena Fischer, {minute} min ago"), png(100, 50 + minute))
+    assert call["id"] == f"c{2 * lets}"
+
+
+@pytest.mark.parametrize("words", ["the upper one", "either is fine"])
+def test_an_answer_that_settles_which_row_is_meant_is_not_questioned(words):
+    assert which_one.question(f"Move Lena to pottery, {words}", TWO_LENAS, 3) is None

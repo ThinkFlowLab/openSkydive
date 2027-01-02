@@ -33,6 +33,7 @@ class SaidNo(NamedTuple):
     names: str = ""
     path: str = ""  # of an item not to delete: never sent, only compared
     over: str | None = None  # the file not to replace, "" when it is not known which: never sent either
+    step: int | None = None  # the hash of its code: only compared, and the code cannot be read back from it
 
 
 def _may_be_one_file(one: str, other: str) -> bool:
@@ -61,8 +62,8 @@ class Refused:
     def __iter__(self) -> Iterator[SaidNo]:
         return iter(self._steps)
 
-    def add(self, title: str = "", names: str = "", path: str = "", over: str | None = None) -> None:
-        self._steps.append(SaidNo(title, names, path, over))
+    def add(self, title: str = "", names: str = "", path: str = "", over: str | None = None, step: int | None = None) -> None:
+        self._steps.append(SaidNo(title, names, path, over, step))
 
     def clear(self) -> None:
         self._steps.clear()
@@ -76,6 +77,10 @@ class Refused:
     def file(self, over: str) -> bool:
         """Whether they said no to replacing this file, or that cannot be told of one. It may look at the disk."""
         return any(one.over is not None and _may_be_one_file(one.over, over) for one in self._steps)
+
+    def step(self, code: str) -> bool:
+        """Whether they said no to this very code, whatever it would act on by now."""
+        return any(one.step == hash(code) for one in self._steps)
 
     def told(self) -> tuple[SaidNo, ...]:
         """What a later step can be compared with."""

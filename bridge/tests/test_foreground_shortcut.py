@@ -1,4 +1,4 @@
-"""One foreground shortcut per confirmation."""
+"""One foreground shortcut per permission, after one question in Safe mode and none in Normal mode."""
 
 import re
 import time
@@ -46,22 +46,23 @@ def windows(monkeypatch):
     ('app = computer.app(2)\napp.press_key("alt+shift+f8")', "alt+shift+f8", "Alt+Shift+F8"),
 ])
 @pytest.mark.parametrize("confirm", [False, True])
-async def test_one_question_names_the_key_and_app_even_with_confirmations_off(windows, code, chord, shown, confirm):
+async def test_one_question_names_the_key_and_app_where_one_is_due(windows, code, chord, shown, confirm):
     allow, _, questions = authorizer_for(confirm=confirm)
     allow.app_is(2, "Chrome")
     assert await allow("Continue", code) is None
-    [question] = questions
-    assert "chrome" in question and shown in question and "keyboard" in question
+    assert len(questions) == (confirm or chord == "Ctrl+Enter")
+    assert all("chrome" in question and shown in question and "keyboard" in question for question in questions)
     assert _key_options(allow, code)["front_keys"] == {"chord": chord, "window": "17:33"}
     assert "front_keys" not in _key_options(allow, code)
 
 
+@pytest.mark.parametrize("confirm", [False, True])
 @pytest.mark.parametrize("last", [None, ("chrome", "17:34"), ("chrome", "18:33")])
-async def test_a_change_of_focus_refuses_the_shortcut(windows, last):
+async def test_a_change_of_focus_refuses_the_shortcut(windows, last, confirm):
     windows.side_effect = [FRONT, last]
-    allow, _, questions = authorizer_for()
-    assert await allow("Continue", CODE)
-    assert len(questions) == 1
+    allow, _, questions = authorizer_for(confirm=confirm)
+    assert await allow("Continue", CODE) == authorizer.SHORTCUT_REFUSED and "No shortcut was sent" in authorizer.SHORTCUT_REFUSED
+    assert len(questions) == confirm
     assert "front_keys" not in _key_options(allow, CODE)
 
 
@@ -74,7 +75,7 @@ async def test_unknown_focus_refuses_without_a_question(windows):
 
 
 async def test_refusal_never_grants_keyboard_access(windows, monkeypatch):
-    allow, _, questions = authorizer_for()
+    allow, _, questions = authorizer_for(confirm=True)
     answer = allow._confirmations.answer
     monkeypatch.setattr(allow._confirmations, "answer", lambda name, yes: answer(name, False))
     assert await allow("Continue", CODE)
@@ -117,11 +118,12 @@ async def test_the_bridge_and_background_mode_never_ask_for_a_foreground_shortcu
     windows.assert_not_called()
 
 
-async def test_checked_plan_save_still_needs_its_own_permission(windows):
-    allow, _, questions = authorizer_for()
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_checked_plan_save_still_needs_its_own_permission(windows, confirm):
+    allow, _, questions = authorizer_for(confirm=confirm)
     code = 'computer.app("Notes").press_key("ctrl+s", window=0, observe="none")'
     assert await allow("Save", code, quick=True) is None
-    assert len(questions) == 1 and "Ctrl+S" in questions[0]
+    assert len(questions) == confirm and all("Ctrl+S" in question for question in questions)
     assert allow.front_keys(code) == {"chord": "ctrl+s", "window": "17:33"}
 
 
@@ -140,7 +142,8 @@ def breaks_allowed(monkeypatch):
     monkeypatch.setattr("openskydive_bridge.plan_steps.sys.platform", "win32")
 
 
-async def test_the_plan_for_a_new_text_file_can_get_each_of_its_shortcuts_approved(windows, breaks_allowed):
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_the_plan_for_a_new_text_file_can_get_each_of_its_shortcuts_approved(windows, breaks_allowed, confirm):
     """(Windows 12-28) In one call Ctrl+N, the text and Ctrl+S get no permission: the driver refused them, and the file took 74 s."""
     windows.return_value = ("notepad", "17:33")
     tree = ('Window 0: "Untitled - Notepad", App: "Notepad"; window=0\nTree: full\n0 window Untitled - Notepad\n'
@@ -151,14 +154,14 @@ async def test_the_plan_for_a_new_text_file_can_get_each_of_its_shortcuts_approv
         {"kind": "type", "title": "Type the text", "text": "hello world", "window": 0, "expect": {"kind": "none"}},
         {"kind": "key", "title": "Save the file", "text": "ctrl+s", "window": 0, "expect": changes}]}, tree)
     assert not plan.cut and [step.risk() for step in plan.steps] == [None, None, None]
-    allow, _, questions = authorizer_for()
+    allow, _, questions = authorizer_for(confirm=confirm)
     granted = []
     for step in plan.steps:
         code = step_code("Notepad", step)
         assert await allow(step.title, code) is None
         granted.append(_key_options(allow, code).get("front_keys"))
     assert granted == [{"chord": "ctrl+n", "window": "17:33"}, None, {"chord": "ctrl+s", "window": "17:33"}]
-    assert len(questions) == 2 and "Ctrl+N" in questions[0] and "Ctrl+S" in questions[1]
+    assert len(questions) == 2 * confirm and all(key in question for key, question in zip(("Ctrl+N", "Ctrl+S"), questions))
     lines = read_plan({"app": "Notepad", "steps": [
         {"kind": "key", "title": "Open a new tab", "text": "ctrl+n", "window": 0, "expect": changes},
         {"kind": "type", "title": "Type the text", "text": "\n".join(f"line {n}" for n in range(20)), "window": 0,
@@ -167,7 +170,7 @@ async def test_the_plan_for_a_new_text_file_can_get_each_of_its_shortcuts_approv
     assert not lines.cut and [step.risk() for step in lines.steps] == [None, None, None]
     together = "\n".join(step_code("Notepad", step) for step in plan.steps)
     assert await allow("Create the file", together) is None
-    assert not isinstance(_key_options(allow, together).get("front_keys"), dict) and len(questions) == 2
+    assert not isinstance(_key_options(allow, together).get("front_keys"), dict) and len(questions) == 2 * confirm
 
 
 @pytest.mark.parametrize("where", ["act", "one app", "background input", "asks only to take over", "macOS"])
@@ -188,11 +191,12 @@ async def test_a_refused_shortcut_is_offered_again_only_where_the_user_can_be_as
     assert allow.shortcut_refused('import time\ncomputer.app("Chrome").element(5).press_key("ctrl+s")', said) is None
 
 
-async def test_a_bar_that_keeps_focus_prevents_input(windows, monkeypatch):
-    allow, _, questions = authorizer_for()
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_a_bar_that_keeps_focus_prevents_input(windows, monkeypatch, confirm):
+    allow, _, questions = authorizer_for(confirm=confirm)
     monkeypatch.setattr(allow, "_bar_let_go", AsyncMock(side_effect=[True, False]))
     assert await allow("Continue", CODE)
-    assert len(questions) == 1 and not allow.front_keys(CODE)
+    assert len(questions) == confirm and not allow.front_keys(CODE)
 
 
 def test_a_caller_with_no_keyboard_authority_never_gets_a_permission():
@@ -221,8 +225,9 @@ async def test_restricted_input_never_reads_the_foreground(windows, monkeypatch,
     assert not allow.front_keys(CODE)
 
 
-async def test_pause_after_permission_cancels_the_press(windows, monkeypatch):
-    allow, arbiter, questions = authorizer_for()
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_pause_after_permission_cancels_the_press(windows, monkeypatch, confirm):
+    allow, arbiter, questions = authorizer_for(confirm=confirm)
 
     async def pause_and_resume():
         arbiter.signal(pause_button("Paused"))
@@ -230,7 +235,7 @@ async def test_pause_after_permission_cancels_the_press(windows, monkeypatch):
 
     monkeypatch.setattr(allow, "_hands_off_first", pause_and_resume)
     assert await allow("Continue", CODE) == authorizer.INTERRUPTED
-    assert len(questions) == 1
+    assert len(questions) == confirm
     assert not allow.front_keys(CODE)
 
 
@@ -265,20 +270,26 @@ def test_the_driver_withholds_shortcuts_from_the_same_programs():
     assert WINDOWS_TERMINAL_WINDOWS <= driver["WithheldClasses"]
 
 
+@pytest.mark.parametrize("confirm", [False, True])
 @pytest.mark.parametrize("program", ["notepad", "Code", "explorer"])
-async def test_other_programs_still_get_one_after_a_yes(windows, program):
+async def test_other_programs_still_get_one(windows, program, confirm):
     windows.return_value = (program, "17:33")
-    allow, _, questions = authorizer_for()
+    allow, _, questions = authorizer_for(confirm=confirm)
     assert await allow("Save", CODE) is None
-    assert len(questions) == 1 and _key_options(allow, CODE)["front_keys"] == {"chord": "ctrl+a", "window": "17:33"}
+    assert len(questions) == confirm and _key_options(allow, CODE)["front_keys"] == {"chord": "ctrl+a", "window": "17:33"}
 
 
-async def test_a_terminal_pane_that_opens_while_the_question_waits_stops_the_shortcut(windows):
+@pytest.mark.parametrize("confirm", [False, True])
+async def test_a_terminal_pane_that_opens_before_it_is_sent_stops_the_shortcut(windows, monkeypatch, confirm):
     windows.return_value = ("Code", "17:33")
-    states = [KNOWN, Apps(commands=frozenset({"code"}), front=Kind.COMMANDS)]
-    allow, _, questions = authorizer_for(runs_commands=lambda: states[min(len(questions), 1)])
+    states = [KNOWN]
+    allow, _, questions = authorizer_for(confirm=confirm, runs_commands=lambda: states[-1])
+
+    async def opens():
+        states.append(Apps(commands=frozenset({"code"}), front=Kind.COMMANDS))
+    monkeypatch.setattr(allow, "_hands_off_first", opens)  # once the question, where one was due, has its answer
     assert await allow("Save", CODE) is not None
-    assert len(questions) == 1 and not allow.front_keys(CODE)
+    assert len(questions) == confirm and not allow.front_keys(CODE)
 
 
 async def test_a_program_that_cannot_be_told_in_time_gets_none(windows, monkeypatch):

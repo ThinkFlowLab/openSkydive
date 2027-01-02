@@ -2,6 +2,7 @@
 
 import os
 import struct
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -35,6 +36,7 @@ class Fake:
     def __init__(self, folder, processes, windows, front=None, lines=None, kinds=None, about=None,
                  open_lines=(), answers=()):
         self._folder, self._processes, self._windows, self._front = folder, processes, windows, front
+        self._writing = threading.Lock()  # paths are asked from the thread that reads ahead too
         self.naming = []  # those with a file's name open for typing
         self._answers = answers
         self._open_lines = open_lines  # Explorer's windows with a field open for a line
@@ -51,11 +53,15 @@ class Fake:
         return self._front
 
     def path(self, pid):
-        program = next(p.program for p in self._processes if p.pid == pid)
+        program = next((p.program for p in self._processes if p.pid == pid), None)
+        if program is None:  # as Windows: no such process, or one that may not be opened
+            return ""
         path, kind = self._folder / program, self._kinds.get(program, GUI)
         if kind is None:
             return ""
-        path.write_bytes(header(kind))
+        with self._writing:  # written once: asking for a path changes no program's file, which may be being read
+            if not (path.exists() and path.read_bytes().startswith(header(kind))):
+                path.write_bytes(header(kind))
         return str(path)
 
     def field(self, window):

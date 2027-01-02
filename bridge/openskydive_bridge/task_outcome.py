@@ -205,6 +205,10 @@ _WRITE_CHECKS = (
 )
 
 
+# Words that say nothing is left undone, as in "无未保存标记".
+_NONE_LEFT = r"(?<!无)(?<!没有)(?<!无任何)(?<!没有任何)(?<!不再有)"
+
+
 def reported_write_failure(request: str, summary: str) -> bool:
     """Look for an explicit failure of a requested operation, ignoring quoted example text."""
     if not summary or re.match(r"只读|查看|解释|explain\b", request.strip(), re.I):
@@ -213,7 +217,7 @@ def reported_write_failure(request: str, summary: str) -> bool:
     for verb, english, noun, success, missing in _WRITE_CHECKS:
         if not re.search(verb, request, re.I) or re.search(rf"{_NEGATIVE}(?:{verb})", request, re.I):
             continue
-        failed = (rf"(?:未能?|没有|无法|不能|没能)(?:成功)?(?:{verb})(?!的)|(?:{verb})(?:失败|未成功)"
+        failed = (rf"(?:{_NONE_LEFT}未能?|没有|无法|不能|没能)(?:成功)?(?:{verb})(?!的)|(?:{verb})(?:失败|未成功)"
                   rf"|\b(?:not|couldn['’]t|didn['’]t|unable to|failed to) (?:successfully )?(?:{english})\b"
                   rf"|\b(?:{noun}) failed\b|{missing}")
         recovered = (rf"(?:重试后?|再试后?|重新|随后|最终)[，, ]*(?:已成功|成功|已)(?:{verb})"

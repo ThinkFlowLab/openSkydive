@@ -1,0 +1,729 @@
+What: on Windows an item of a classic context menu can be chosen, by its number and by a point. This is the menu that
+  Explorer shows behind "Show more options", that the edit field of Notepad shows, and that most older programs show.
+  Every such click was refused with "the target queue already owns another pointer interaction", and nothing was sent.
+  The driver asked the menu's first popup for its owner window to find the window that runs the menu. Windows gives that
+  popup none, whether a top-level window or a child shows the menu. Only the menus of a menu bar, and submenus, have one.
+  The driver now takes the window from the running menu loop itself (GetGUIThreadInfo), and goes on as with a menu bar:
+  the same reservation, the same keys to the same window, and the same checks before each. All of these must hold:
+  1. The popup is a visible menu window of the process that was read, and shows the menu that was read.
+  2. Its thread reports a menu loop, and the window that runs it belongs to the same thread and process.
+  3. The top-level window above that one is visible, and the click is for that window or for the popup itself.
+  4. The popup has no owner window, or that top-level window.
+  5. At most one popup of the thread has no owner window. Where Windows does not list every window, or does not tell
+     whose a visible one is, this is not known.
+  6. The popup is that one, or a submenu that is open below it, step by step. Without one, it is owned as in a menu bar.
+  7. The mouse capture, while the menu is open, is held by nobody or by the window that runs the loop.
+  Otherwise the click is refused as before. So nothing is chosen while one context menu is open inside another.
+  A submenu of a context menu now stays above every window, as its parent does. The driver used to lower it, as it does
+  for a menu bar that it opened in the background, and then refused it for being behind its parent.
+  A key for the window whose child shows the menu goes to the menu, as for a menu that the window shows itself. The child
+  must belong to the thread and process of that window.
+Default behaviour changed: yes, as above. Menus of a menu bar, and menus that a program draws itself, are as before. The
+  rule that a mouse button is not pressed while a menu is open in the window is unchanged.
+Systems: Windows. The macOS and Linux drivers are unchanged.
+Driver commit: 0f3daaae03bba12aac3d78c89679f51e3bdda9b2 (after patches 0002-0120)
+Upstream: TODO
+Needs: 0090, which leaves a menu loop that a child of the window runs.
+Remove when: the pinned commit chooses an item of a context menu whose popup has no owner window.
+Test: pytest tests/regression/test_windows_context_menu.py, on Windows, on a desktop nobody sees. Without this patch 17
+  of its 25 tests fail. The other 8 are the refusals and the menu bar.
+
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs b/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs
+index b273dd4..fece3a5 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedMenu.cs
+@@ -24,32 +24,81 @@ namespace ComputerUse.Windows
+         readonly List<Window> popups = new List<Window>();
+         readonly List<IntPtr> menus = new List<IntPtr>();
+         bool started, awaitingEntry;
++        // The window that runs the menu loop. For a context menu it is often
++        // a child of the frame, and it holds the mouse capture as well.
++        readonly IntPtr loop;
++
+         // A popup can be represented by the frame's UIA tree or by its
+         // own surface. In both cases navigation belongs to the live
+         // owner of that exact popup, never an inferred foreground window.
+         internal static Window ExistingOwner(Window scope, IntPtr site, IntPtr menu)
+         {
++            IntPtr loop;
++            return ExistingOwner(scope, site, menu, out loop);
++        }
++
++        internal static Window ExistingOwner(Window scope, IntPtr site, IntPtr menu, out IntPtr loop)
++        {
++            loop = IntPtr.Zero;
+             uint pid;
+             var thread = Native.GetWindowThreadProcessId(site, out pid);
+             if (thread == 0 || pid != scope.Pid || !Native.IsWindowVisible(site) ||
+                 Native.Class(site) != "#32768" || menu == IntPtr.Zero || NativeMenuItem.PopupMenu(site) != menu)
+                 return null;
+-            var owner = Native.GetWindow(site, 4);
+-            if (owner == IntPtr.Zero || scope.Handle != site && scope.Handle != owner ||
+-                Native.GetWindowThreadProcessId(owner, out pid) != thread || pid != scope.Pid) return null;
++            // The popup need not name its window. The running loop does.
+             var q = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
+-            if (Native.GetGUIThreadInfo(thread, ref q) && q.MenuOwner != owner) return null;
+-            return scope.Handle == owner ? scope : new Window {
+-                Handle = owner, Pid = pid, Started = scope.Started, Generation = Native.Generation(owner)
++            if (!Native.GetGUIThreadInfo(thread, ref q) || q.MenuOwner == IntPtr.Zero ||
++                Native.GetWindowThreadProcessId(q.MenuOwner, out pid) != thread || pid != scope.Pid) return null;
++            var frame = Native.GetAncestor(q.MenuOwner, 2);
++            if (frame == IntPtr.Zero || !Native.IsWindowVisible(frame) ||
++                scope.Handle != site && scope.Handle != frame || !InLoop(site, thread, frame)) return null;
++            loop = q.MenuOwner;
++            return scope.Handle == frame ? scope : new Window {
++                Handle = frame, Pid = pid, Started = scope.Started, Generation = Native.Generation(frame)
+             };
+         }
+ 
++        // USER gives the first popup of a context menu no owner window. The
++        // popups below it, and those of a menu bar, are owned by the frame.
++        // A thread can run one context menu inside another loop, and its keys
++        // then go to the inner one: an ownerless popup must be the only one,
++        // and every other popup must hang from it. Without the whole list of
++        // windows, none of this is known.
++        static bool InLoop(IntPtr site, uint thread, IntPtr frame)
++        {
++            var owner = Native.GetWindow(site, 4);
++            if (owner != IntPtr.Zero && owner != frame) return false;
++            var first = new List<IntPtr>();
++            bool whole = Native.EnumWindows((h, _) => {
++                uint pid;
++                uint of = Native.GetWindowThreadProcessId(h, out pid);
++                if (of == 0 && Native.IsWindowVisible(h)) return false; // there, and not known whose
++                if (of != thread || !Native.IsWindowVisible(h)) return true;
++                string kind = Native.Class(h);
++                if (kind.Length == 0 && Native.IsWindowVisible(h)) return false; // there, and not read
++                if (kind == "#32768" && Native.GetWindow(h, 4) == IntPtr.Zero) first.Add(h);
++                return true;
++            }, IntPtr.Zero);
++            if (!whole) return false;
++            if (first.Count == 0) return owner == frame;
++            if (first.Count > 1) return false;
++            var at = first[0];
++            for (int depth = 0; depth < 32 && at != IntPtr.Zero; depth++)
++            {
++                if (at == site) return true;
++                at = NativeMenuItem.OpenChild(at, NativeMenuItem.PopupMenu(at));
++            }
++            return false;
++        }
++
+         internal bool Continuing { get { return !started && popups.Count > 0; } }
+ 
+-        internal DirectedMenu(Window root, uint thread, IntPtr site = default(IntPtr), IntPtr menu = default(IntPtr))
++        internal DirectedMenu(Window root, uint thread, IntPtr site = default(IntPtr), IntPtr menu = default(IntPtr),
++                              IntPtr loop = default(IntPtr))
+         {
+             this.root = root;
+             this.thread = thread;
++            this.loop = loop == IntPtr.Zero ? root.Handle : loop;
+             bar = NativeMenuItem.GetMenu(root.Handle);
+             if (site != IntPtr.Zero) Remember(site, menu, root.Handle);
+             else if (bar == IntPtr.Zero) throw new Failure("input_unavailable", "the original menu bar is unavailable");
+@@ -67,7 +116,7 @@ namespace ComputerUse.Windows
+         {
+             uint pid;
+             return h != IntPtr.Zero && Native.GetWindowThreadProcessId(h, out pid) == thread && pid == root.Pid &&
+-                   Native.Class(h) == "#32768" && Native.GetWindow(h, 4) == root.Handle;
++                   Native.Class(h) == "#32768" && InLoop(h, thread, root.Handle);
+         }
+ 
+         bool Owns(IntPtr h, IntPtr menu)
+@@ -91,15 +140,15 @@ namespace ComputerUse.Windows
+             {
+                 if (!started) return false;
+                 Native.GUI q = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
+-                return Native.GetGUIThreadInfo(thread, ref q) && q.MenuOwner != root.Handle;
++                return Native.GetGUIThreadInfo(thread, ref q) && q.MenuOwner != loop;
+             }
+         }
+ 
+         void CheckLoop()
+         {
+             var q = Queue();
+-            if (!started || q.MenuOwner != root.Handle || q.Active != IntPtr.Zero && q.Active != root.Handle ||
+-                q.Capture != IntPtr.Zero && q.Capture != root.Handle || q.MoveSize != IntPtr.Zero ||
++            if (!started || q.MenuOwner != loop || q.Active != IntPtr.Zero && q.Active != root.Handle ||
++                q.Capture != IntPtr.Zero && q.Capture != loop || q.MoveSize != IntPtr.Zero ||
+                 NativeMenuItem.GetMenu(root.Handle) != bar)
+                 throw new Failure("input_unavailable", "the original menu loop ended");
+             for (int i = 0; i < popups.Count; i++)
+@@ -313,7 +362,7 @@ namespace ComputerUse.Windows
+             if (!item.Opens || item.Disabled)
+             {
+                 Key(13);
+-                Wait(() => Queue().MenuOwner != root.Handle, check);
++                Wait(() => Queue().MenuOwner != loop, check);
+                 return IntPtr.Zero;
+             }
+             Key(item.Top ? 40 : 39);
+@@ -327,14 +376,17 @@ namespace ComputerUse.Windows
+                 opened = h;
+                 return true;
+             }, check, opening: true);
+-            Place(opened, anchor ?? front);
++            // The application showed its own menu above every window. Lowering
++            // only the submenu would put it behind the menu it belongs to.
++            bool raised = !item.Top && (Native.GetWindowLongPtr(item.Site, -20).ToInt64() & 8) != 0;
++            if (!raised) Place(opened, anchor ?? front);
+             Wait(() => Native.IsWindowVisible(opened), check, opening: true);
+             Remember(opened, item.Sub, item.Site);
+             check();
+             CheckLoop();
+             // Dropping WS_EX_TOPMOST may leave the popup at the very
+             // front of the normal band. Check the actual order as well.
+-            if (!Placed(opened, item.Site, front))
++            if (!raised && !Placed(opened, item.Site, front))
+             {
+                 Place(opened, anchor ?? front);
+                 if (!Placed(opened, item.Site, front))
+@@ -389,7 +441,7 @@ namespace ComputerUse.Windows
+                         root.Validate();
+                     }
+                 }
+-                if (NativeMenuItem.GetMenu(root.Handle) != bar || Queue().MenuOwner != root.Handle) return;
++                if (NativeMenuItem.GetMenu(root.Handle) != bar || Queue().MenuOwner != loop) return;
+                 // Do not dismiss a new user-owned menu that happens to
+                 // be running on the same thread as the old one.
+                 // Escape can have closed our popup and left the menu bar
+diff --git a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+index 483ddcd..277c746 100644
+--- a/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
++++ b/os_adapter/windows/Sources/Control/Directed/DirectedPair.cs
+@@ -87,10 +87,11 @@ namespace ComputerUse.Windows
+                     Wire.Keys(popup, "site,menu");
+                     var site = new IntPtr(Int64.Parse(Wire.Str(popup, "site")));
+                     var menu = new IntPtr(Int64.Parse(Wire.Str(popup, "menu")));
+-                    var frame = DirectedMenu.ExistingOwner(root, site, menu);
++                    IntPtr loop;
++                    var frame = DirectedMenu.ExistingOwner(root, site, menu, out loop);
+                     if (frame == null) throw new Failure("input_unavailable", "the original menu loop is no longer active");
+                     root = original = frame;
+-                    Menu = new DirectedMenu(root, thread, site, menu);
++                    Menu = new DirectedMenu(root, thread, site, menu, loop);
+                 }
+                 else Menu = new DirectedMenu(root, thread);
+                 activation = new DirectedActivation(root, thread, menu: true);
+diff --git a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+index 6b7c87b..02e5e30 100644
+--- a/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
++++ b/os_adapter/windows/Sources/Control/NativeWindowKeyboardWin32.cs
+@@ -100,13 +100,17 @@ namespace ComputerUse.Windows
+ 
+         // A USER menu loop consumes keys while the editor underneath can
+         // retain both focus and caret. It does not need editor preparation.
++        // A context menu is often run by a child of the addressed window.
+         static bool? OwnsMenu(IntPtr handle)
+         {
+             uint pid;
+             uint thread = Native.GetWindowThreadProcessId(handle, out pid);
+             var gui = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
+             if (thread == 0 || !Native.GetGUIThreadInfo(thread, ref gui)) return null;
+-            return gui.MenuOwner == handle;
++            // A child of another thread or process runs a loop of its own.
++            uint owner;
++            return gui.MenuOwner != IntPtr.Zero && Native.GetWindowThreadProcessId(gui.MenuOwner, out owner) == thread &&
++                   owner == pid && Native.Inside(handle, gui.MenuOwner);
+         }
+ 
+         DirectedReceiver MenuQueue(Dictionary<string, object> binding, string[] within, Window root)
+diff --git a/tests/regression/test_windows_context_menu.py b/tests/regression/test_windows_context_menu.py
+new file mode 100644
+index 0000000..59191c9
+--- /dev/null
++++ b/tests/regression/test_windows_context_menu.py
+@@ -0,0 +1,72 @@
++# coding: utf-8
++"""Windows context menus of USER in the background, by element and by point, on a desktop nobody sees."""
++
++import subprocess
++import sys
++from pathlib import Path
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[2]
++NATIVE = ROOT / "os_adapter/windows"
++pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="needs Windows and the Framework compiler")
++
++
++@pytest.fixture(scope="module")
++def fixture(tmp_path_factory):
++    folder = tmp_path_factory.mktemp("context-menu")
++    framework = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319")
++    compiler = framework / "csc.exe"
++    if not compiler.is_file():
++        pytest.skip("needs the .NET Framework 4.8 compiler")
++
++    def run(*command):
++        done = subprocess.run([str(part) for part in command], cwd=NATIVE, capture_output=True, timeout=120)
++        assert done.returncode == 0, (done.stdout + done.stderr).decode(errors="replace")
++
++    run(compiler, "/nologo", "/platform:x64", f"/out:{folder / 'import-uia.exe'}", NATIVE / "Build/ImportUia.cs")
++    run(folder / "import-uia.exe", folder)
++    references = ["System", "System.Core", "System.Web.Extensions", "System.Drawing", "System.Windows.Forms"]
++    references += [f"WPF/{name}" for name in ("WindowsBase", "UIAutomationClient", "UIAutomationTypes",
++                                               "UIAutomationProvider", "UIAutomationClientsideProviders")]
++    program = folder / "context-menu.exe"
++    arguments = ["/nologo", "/platform:x64", "/main:ComputerUse.Windows.ContextMenuFixture", f"/out:{program}",
++                 *(f"/reference:{framework / name}.dll" for name in references),
++                 f"/reference:{folder / 'Interop.NativeUIA.dll'}",
++                 *sorted((NATIVE / "Sources").rglob("*.cs")), ROOT / "tests/regression/windows_fixtures/context_menu.cs"]
++    (folder / "fixture.rsp").write_text("".join(f'"{argument}"\n' for argument in arguments), encoding="utf-8-sig")
++    run(compiler, f"@{folder / 'fixture.rsp'}")
++    return program
++
++
++CASES = {
++    "window": "the item of a menu that a top-level window shows",
++    "view": "the same when a child of it shows the menu, as in Explorer",
++    "view-bar": "the same when the window also has a menu bar",
++    "frame-scope": "the same item, addressed through the window instead of the menu",
++    "submenu": "an item in a submenu that the driver opened",
++    "submenu-open": "an item in a submenu that was already open",
++    "returned": "the driver closes the menu it was given, without a command",
++    "grey": "an unavailable item does nothing",
++    "two": "nothing is chosen while one context menu is open inside another",
++    "other": "another window of the same thread cannot use the menu",
++    "bar": "a menu of the menu bar works as it did",
++    "bar-submenu": "a submenu of it too, and both stay behind the window in front",
++}
++
++
++def run(fixture, tmp_path, case, path):
++    result = tmp_path / "result.txt"
++    subprocess.run([str(fixture), case, path, str(result)], check=True, timeout=60)
++    return result.read_text(encoding="utf-8")
++
++
++@pytest.mark.parametrize("path", ["element", "point"])
++@pytest.mark.parametrize("case", CASES)
++def test_a_context_menu_runs_the_chosen_command_once(fixture, tmp_path, case, path):
++    """Before: every item was refused, because the first popup of a context menu names no owner window."""
++    assert run(fixture, tmp_path, case, path) == "", CASES[case]
++
++
++def test_keys_for_the_window_go_to_the_menu_that_its_child_shows(fixture, tmp_path):
++    assert run(fixture, tmp_path, "keys", "keys") == ""
+diff --git a/tests/regression/windows_fixtures/context_menu.cs b/tests/regression/windows_fixtures/context_menu.cs
+new file mode 100644
+index 0000000..60460b3
+--- /dev/null
++++ b/tests/regression/windows_fixtures/context_menu.cs
+@@ -0,0 +1,415 @@
++// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
++
++using System;
++using System.Collections.Generic;
++using System.ComponentModel;
++using System.Diagnostics;
++using System.IO;
++using System.Reflection;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Threading;
++
++namespace ComputerUse.Windows
++{
++    // An ordinary window that shows a context menu, in a process of its own on
++    // a desktop nobody sees, and the driver's own choice of an item in it.
++    static class ContextMenuFixture
++    {
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct StartInfo
++        {
++            public int Size; public string A, Desktop, Title; public int X, Y, W, H, CX, CY, Fill, Flags;
++            public short Show, B; public IntPtr C, In, Out, Error;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
++
++        delegate IntPtr Procedure(IntPtr window, uint message, IntPtr first, IntPtr second);
++
++        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
++        struct WindowClass
++        {
++            public uint Style; public Procedure Call; public int ClassExtra, WindowExtra;
++            public IntPtr Instance, Icon, Cursor, Background; public string Menu, Name;
++        }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Message { public IntPtr Window; public uint Id; public IntPtr First, Second; public uint Time; public int X, Y, Z; }
++
++        [StructLayout(LayoutKind.Sequential)]
++        struct Bar { public int Size; public Native.RECT Bounds; public IntPtr Menu, Popup; public uint Flags; }
++
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateDesktopW(string name, IntPtr a, IntPtr b, int flags, uint access, IntPtr security);
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern bool CreateProcessW(string name, StringBuilder line, IntPtr a, IntPtr b, bool inherit, int flags,
++                                          IntPtr environment, string folder, ref StartInfo info, out Started started);
++        [DllImport("kernel32.dll")] static extern int WaitForSingleObject(IntPtr handle, int milliseconds);
++        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr handle, int code);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassW(ref WindowClass type);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr first, IntPtr second);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        static extern IntPtr CreateWindowExW(int extended, string type, string title, uint style, int x, int y, int width,
++                                             int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string type, string title);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SetWindowTextW(IntPtr window, string text);
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
++        [DllImport("user32.dll")] static extern IntPtr CreateMenu();
++        [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
++        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
++        static extern bool AppendMenuW(IntPtr menu, uint flags, IntPtr id, string text);
++        [DllImport("user32.dll")]
++        static extern bool TrackPopupMenu(IntPtr menu, uint flags, int x, int y, int zero, IntPtr window, IntPtr none);
++        [DllImport("user32.dll")] static extern IntPtr SetTimer(IntPtr window, IntPtr id, uint milliseconds, IntPtr call);
++        [DllImport("user32.dll")] static extern bool KillTimer(IntPtr window, IntPtr id);
++        [DllImport("user32.dll")] static extern bool GetMenuBarInfo(IntPtr window, int kind, int item, ref Bar bar);
++        [DllImport("user32.dll")] static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
++        [DllImport("user32.dll")] static extern bool TranslateMessage(ref Message message);
++        [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref Message message);
++        [DllImport("user32.dll", EntryPoint = "PostMessageW")]
++        static extern bool Post(IntPtr window, uint message, IntPtr first, IntPtr second);
++
++        const string Frame = "ContextMenuApp", Child = "ContextMenuView";
++        const int First = 501, Second = 502, Grey = 503, Inner = 504;
++        static readonly string Program = typeof(ContextMenuFixture).Assembly.Location;
++        static readonly StringBuilder Failures = new StringBuilder();
++
++        // The application: every command it receives is added to the title.
++        static IntPtr frame;
++        static string commands = "app";
++
++        static IntPtr Items()
++        {
++            IntPtr menu = CreatePopupMenu(), more = CreatePopupMenu();
++            AppendMenuW(more, 0, new IntPtr(Inner), "Inner");
++            AppendMenuW(menu, 0, new IntPtr(First), "First");
++            AppendMenuW(menu, 0x800, IntPtr.Zero, null);
++            AppendMenuW(menu, 0, new IntPtr(Second), "Second");
++            AppendMenuW(menu, 1, new IntPtr(Grey), "Grey");
++            AppendMenuW(menu, 16, more, "More");
++            return menu;
++        }
++
++        static readonly Procedure Answer = (window, message, first, second) => {
++            if (message == 0x111)
++            {
++                commands += " " + (first.ToInt64() & 0xffff);
++                SetWindowTextW(frame, commands);
++                return IntPtr.Zero;
++            }
++            if (message == 0x8001) // The menu of this window, with a second one inside it.
++            {
++                if (first != IntPtr.Zero) SetTimer(window, new IntPtr(1), 300, IntPtr.Zero);
++                TrackPopupMenu(Items(), 0, 120, 120, 0, window, IntPtr.Zero);
++                return IntPtr.Zero;
++            }
++            if (message == 0x113)
++            {
++                KillTimer(window, first);
++                TrackPopupMenu(Items(), 1, 420, 120, 0, window, IntPtr.Zero);
++                return IntPtr.Zero;
++            }
++            return DefWindowProcW(window, message, first, second);
++        };
++
++        static void App(string bar)
++        {
++            foreach (string name in new[] { Frame, Child })
++            {
++                var type = new WindowClass { Call = Answer, Name = name };
++                RegisterClassW(ref type);
++            }
++            var menu = IntPtr.Zero;
++            if (bar == "bar") AppendMenuW(menu = CreateMenu(), 16, Items(), "&File");
++            CreateWindowExW(0, Frame, "other", 0x10CF0000, 500, 50, 300, 300, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
++            frame = CreateWindowExW(0, Frame, commands, 0x00CF0000, 50, 50, 400, 300, IntPtr.Zero, menu, IntPtr.Zero, IntPtr.Zero);
++            CreateWindowExW(0, Child, "view", 0x50000000, 0, 0, 380, 200, frame, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
++            Native.ShowWindow(frame, 5);
++            Message message;
++            while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0)
++            {
++                TranslateMessage(ref message);
++                DispatchMessageW(ref message);
++            }
++        }
++
++        static void Check(bool condition, string message) { if (!condition) Failures.AppendLine(message); }
++
++        static bool Until(Func<bool> condition, int milliseconds = 2000)
++        {
++            for (int i = 0; i < milliseconds / 20; i++)
++            {
++                if (condition()) return true;
++                Thread.Sleep(20);
++            }
++            return condition();
++        }
++
++        static IntPtr MenuOwner(IntPtr window)
++        {
++            uint pid;
++            var queue = new Native.GUI { Size = Marshal.SizeOf(typeof(Native.GUI)) };
++            Native.GetGUIThreadInfo(Native.GetWindowThreadProcessId(window, out pid), ref queue);
++            return queue.MenuOwner;
++        }
++
++        static string Title(IntPtr window)
++        {
++            var text = new StringBuilder(200);
++            GetWindowTextW(window, text, text.Capacity);
++            return text.ToString();
++        }
++
++        static List<IntPtr> Popups()
++        {
++            var found = new List<IntPtr>();
++            for (var at = IntPtr.Zero; (at = FindWindowExW(IntPtr.Zero, at, "#32768", null)) != IntPtr.Zero;)
++                if (Native.IsWindowVisible(at)) found.Add(at);
++            return found;
++        }
++
++        static Window Bind(IntPtr window, Window like)
++        {
++            return new Window { Handle = window, Pid = like.Pid, Started = like.Started, Generation = Native.Generation(window) };
++        }
++
++        static IntPtr Open(IntPtr window, bool twice = false)
++        {
++            Post(window, 0x8001, new IntPtr(twice ? 1 : 0), IntPtr.Zero);
++            Check(Until(() => Popups().Count == (twice ? 2 : 1)), "the menu did not open");
++            // A menu can still be fading in.
++            Thread.Sleep(300);
++            Check(MenuOwner(window) == window, "the menu is run by another window");
++            return Popups()[0];
++        }
++
++        static IntPtr OpenBar(Window root)
++        {
++            UIntPtr ignored;
++            // Nothing has the focus on this desktop until a window is told so.
++            Native.SendMessageTimeoutRaw(root.Handle, 6, new IntPtr(1), IntPtr.Zero, 35, 500, out ignored);
++            Native.SendMessageTimeoutRaw(root.Handle, 7, IntPtr.Zero, IntPtr.Zero, 35, 500, out ignored);
++            uint pid;
++            var menu = new DirectedMenu(root, Native.GetWindowThreadProcessId(root.Handle, out pid));
++            var command = NativeMenuItem.Find(root.Handle, true, Bounds(root.Handle, 0, true)).Command();
++            command["id"] = 1;
++            double stop = NativeDragSession.Uptime + 3000;
++            menu.Send(command, () => { if (NativeDragSession.Uptime > stop) throw new Failure("timeout", "menu"); });
++            Check(Until(() => Popups().Count == 1), "the menu did not open");
++            Thread.Sleep(300);
++            return Popups()[0];
++        }
++
++        static readonly DirectedInputChannel Channel = new DirectedInputChannel();
++        static readonly NativeUiaObjects Objects = new NativeUiaObjects(new NativeReadStore(), Channel.Call);
++
++        static Native.RECT Bounds(IntPtr site, int index, bool top)
++        {
++            var bar = new Bar { Size = Marshal.SizeOf(typeof(Bar)) };
++            if (!GetMenuBarInfo(site, top ? -3 : -4, index + 1, ref bar)) throw new Exception("no such item");
++            return bar.Bounds;
++        }
++
++        // What the driver would do with this item, or nothing when it refuses.
++        static Action<NativeWriteOperation, Request, Dictionary<string, object>> Offer(
++            bool point, Window scope, IntPtr site, int index, Request request)
++        {
++            var bounds = Bounds(site, index, false);
++            if (point)
++            {
++                var item = NativeMenuItem.At(site, false, new Native.POINT { X = (bounds.Left + bounds.Right) / 2,
++                                                                           Y = (bounds.Top + bounds.Bottom) / 2 });
++                var action = Objects.CapturedMenu(scope, null, item, request);
++                return action == null ? null : action.DispatchMenu;
++            }
++            var root = UiaElement.FromHandle(site);
++            var pending = new Queue<UiaElement>();
++            for (var child = UiaClient.FirstChild(root); child != null; child = UiaClient.NextSibling(child)) pending.Enqueue(child);
++            while (pending.Count > 0)
++            {
++                var at = pending.Dequeue();
++                var b = at.Native.CurrentBoundingRectangle;
++                if (b.left == bounds.Left && b.top == bounds.Top && b.right == bounds.Right && b.bottom == bounds.Bottom &&
++                    at.Native.CurrentControlType == 50011)
++                {
++                    var node = new NativeNodeRecord(new NativeObservationScope(NativeOwnershipState.Confirmed, null), "item", false) {
++                        Element = at, Window = new NativeWindowRecord { Native = scope }
++                    };
++                    var state = new NativeObjectState { Native = node };
++                    var offer = typeof(NativeUiaObjects).GetMethod("OfferMenu", BindingFlags.Instance | BindingFlags.NonPublic);
++                    return (bool)offer.Invoke(Objects, new object[] { state, node, request }) ? state.DispatchMenu : null;
++                }
++                for (var child = UiaClient.FirstChild(at); child != null; child = UiaClient.NextSibling(child)) pending.Enqueue(child);
++            }
++            throw new Exception("no element for the item");
++        }
++
++        static bool Pick(bool point, Window scope, IntPtr site, int index)
++        {
++            var request = new Request(CancellationToken.None, 8000);
++            var action = Offer(point, scope, site, index, request);
++            if (action == null) return false;
++            action(new NativeWriteOperation(Wire.Obj("surface", null), Wire.Obj("kind", "click", "parameters", Wire.Obj())),
++                   request, new Dictionary<string, object>());
++            return true;
++        }
++
++        static void Received(IntPtr window, string expected)
++        {
++            Until(() => Title(window) == expected);
++            Thread.Sleep(300); // A second copy of the command would arrive by now.
++            Check(Title(window) == expected, "the application received: " + Title(window));
++            Check(Until(() => MenuOwner(window) == IntPtr.Zero && Popups().Count == 0), "the menu is still open");
++        }
++
++        static void Case(string name, bool point, Window root)
++        {
++            var window = root.Handle;
++            var view = FindWindowExW(window, IntPtr.Zero, Child, null);
++            IntPtr site, inner;
++            switch (name)
++            {
++            case "window":
++            case "view":
++            case "view-bar":
++                site = Open(name == "window" ? window : view);
++                Check(Pick(point, Bind(site, root), site, 2), "the driver refused the item");
++                Received(window, "app 502");
++                break;
++            case "frame-scope":
++                site = Open(view);
++                Check(Pick(point, root, site, 0), "the driver refused the item");
++                Received(window, "app 501");
++                break;
++            case "submenu":
++                site = Open(view);
++                Check(Pick(point, Bind(site, root), site, 4), "the driver refused the submenu");
++                Check(Until(() => Popups().Count == 2), "the submenu did not open");
++                inner = Popups().Find(h => h != site);
++                Check(Pick(point, Bind(inner, root), inner, 0), "the driver refused the item in the submenu");
++                Received(window, "app 504");
++                break;
++            case "submenu-open": // The application, or a key, opened it. The driver did not.
++                site = Open(view);
++                foreach (int key in new[] { 38, 39 })
++                {
++                    Post(window, 0x100, new IntPtr(key), new IntPtr(0x1000001));
++                    Post(window, 0x101, new IntPtr(key), new IntPtr(unchecked((int)0xc1000001)));
++                }
++                Check(Until(() => Popups().Count == 2), "the submenu did not open");
++                Thread.Sleep(300);
++                inner = Popups().Find(h => h != site);
++                Check(Pick(point, Bind(inner, root), inner, 0), "the driver refused the item in the submenu");
++                Received(window, "app 504");
++                break;
++            case "returned":
++                site = Open(view);
++                Check(Pick(point, Bind(site, root), site, 4), "the driver refused the submenu");
++                Channel.EndMenu();
++                Received(window, "app");
++                break;
++            case "grey":
++                site = Open(view);
++                Check(Pick(point, Bind(site, root), site, 3), "the driver refused the item");
++                Received(window, "app");
++                break;
++            case "two":
++                Open(view, true);
++                foreach (var popup in Popups())
++                    Check(!Pick(point, Bind(popup, root), popup, 0), "an item was chosen while two menus are open");
++                Check(Title(window) == "app" && Popups().Count == 2, "a refused item changed something");
++                break;
++            case "other":
++                site = Open(view);
++                var other = FindWindowExW(IntPtr.Zero, IntPtr.Zero, Frame, "other");
++                Check(!Pick(point, Bind(other, root), site, 0), "another window used this menu");
++                Check(Title(window) == "app" && Popups().Count == 1, "a refused item changed something");
++                break;
++            case "bar":
++            case "bar-submenu":
++                site = OpenBar(root);
++                Check((Native.GetWindowLongPtr(site, -20).ToInt64() & 8) == 0, "the menu is above every window");
++                if (name == "bar")
++                {
++                    Check(Pick(point, root, site, 2), "the driver refused the item");
++                    Received(window, "app 502");
++                    break;
++                }
++                Check(Pick(point, root, site, 4), "the driver refused the submenu");
++                Check(Until(() => Popups().Count == 2), "the submenu did not open");
++                inner = Popups().Find(h => h != site);
++                Check((Native.GetWindowLongPtr(inner, -20).ToInt64() & 8) == 0, "the submenu is above every window");
++                Check(Pick(point, root, inner, 0), "the driver refused the item in the submenu");
++                Received(window, "app 504");
++                break;
++            case "keys":
++                var owns = typeof(NativeUiaKeyboard).GetMethod("OwnsMenu", BindingFlags.Static | BindingFlags.NonPublic);
++                Check(Equals(owns.Invoke(null, new object[] { window }), false), "a closed menu takes the keys");
++                Open(view);
++                Check(Equals(owns.Invoke(null, new object[] { window }), true), "the keys do not go to the menu of the view");
++                other = FindWindowExW(IntPtr.Zero, IntPtr.Zero, Frame, "other");
++                Check(Equals(owns.Invoke(null, new object[] { other }), false), "the keys of another window go to this menu");
++                break;
++            default: throw new Exception(name);
++            }
++        }
++
++        static Started Start(string arguments, string desktop)
++        {
++            var info = new StartInfo { Desktop = "WinSta0\\" + desktop };
++            info.Size = Marshal.SizeOf(typeof(StartInfo));
++            Started child;
++            if (!CreateProcessW(null, new StringBuilder("\"" + Program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false,
++                                0x08000000, IntPtr.Zero, null, ref info, out child)) throw new Win32Exception();
++            return child;
++        }
++
++        static void Run(string name, bool point, string desktop)
++        {
++            var app = Start("app " + (name.Contains("bar") ? "bar" : "plain"), desktop);
++            try
++            {
++                var window = IntPtr.Zero;
++                Until(() => (window = FindWindowExW(IntPtr.Zero, IntPtr.Zero, Frame, "app")) != IntPtr.Zero &&
++                            Native.IsWindowVisible(window), 5000);
++                Case(name, point, new Window {
++                    Handle = window, Pid = (uint)app.Pid, Generation = Native.Generation(window),
++                    Started = Process.GetProcessById(app.Pid).StartTime.ToUniversalTime().Ticks
++                });
++            }
++            finally
++            {
++                Channel.Dispose();
++                TerminateProcess(app.Process, 1);
++            }
++        }
++
++        [MTAThread]
++        static int Main(string[] args)
++        {
++            if (args[0] == "app") { App(args[1]); return 0; }
++            if (args.Length == 3)
++            {
++                string desktop = "computer-use-context-menu-" + Process.GetCurrentProcess().Id;
++                if (CreateDesktopW(desktop, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero) == IntPtr.Zero)
++                    throw new Win32Exception();
++                var child = Start(args[0] + " " + args[1] + " \"" + args[2] + "\" " + desktop, desktop);
++                if (WaitForSingleObject(child.Process, 40000) == 0) return 0;
++                TerminateProcess(child.Process, 1);
++                return 1;
++            }
++            Native.Initialize(false);
++            // The separate process that sends the input, as in the driver.
++            if (args[0] == "--directed-input-owner") return new DirectedInputHost().Run(Int32.Parse(args[1]));
++            try { Run(args[0], args[1] == "point", args[3]); }
++            catch (Exception error) { Failures.AppendLine(error.ToString()); }
++            File.WriteAllText(args[2], Failures.ToString());
++            return 0;
++        }
++    }
++}

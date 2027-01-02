@@ -404,7 +404,7 @@ much the agent may do.
 | Models | Any: OpenRouter, Anthropic, OpenAI, a ChatGPT plan, Google, DeepSeek, Ollama, LM Studio or an OpenAI-compatible server | OpenAI's models |
 | Source code | Open. You can read it, change it and fork it. | Closed |
 | What the model gets | Your task, and the accessibility text and screenshots of the apps the agent works in, or of one app in [Private mode](docs/private-mode.md). With Cloud voice on, the voice provider gets your speech. | Live video of your screen and audio from your microphone in voice mode |
-| Before risky steps | In Normal mode, the default, it runs commands directly and tries to ask only before deleting for good, paying when you did not say how much and to whom, or, on Windows, pressing a shortcut on your keyboard. In Safe mode it also tries to ask before sending, deleting, paying or running a command that is not harmless. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
+| Before risky steps | In Normal mode, the default, it runs commands directly and tries to ask only before deleting for good, paying when you did not say how much and to whom, or, on Windows, pressing [a few shortcuts](docs/using.md#normal-and-safe-mode), such as one that sends, discards, quits, closes a document or pastes a command. In Safe mode it also tries to ask before sending, deleting, paying or running a command that is not harmless. Dry run, Guide and *Ask before every click or keystroke* limit it further. | Asks before it sends a message or shares sensitive information |
 
 Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgpt.com/docs/features/skydive),
 [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) and
@@ -422,7 +422,7 @@ Details for OpenAI Skydive are from OpenAI's [access guide](https://learn.chatgp
   the app to the front. Dry run shows each step and clicks nothing, then offers to run it for real. Guide shows you each step to do yourself.
 - **Normal and Safe mode.** [Normal mode](docs/using.md#normal-and-safe-mode), the default, does what you asked without
   asking again, and that includes running commands in a terminal. It tries to ask only before deleting for good,
-  paying when you did not say how much and to whom, or, on Windows, pressing a shortcut on your keyboard. In Safe mode the agent also tries to ask before sending, deleting,
+  paying when you did not say how much and to whom, or, on Windows, pressing a few shortcuts, such as one that sends, discards, quits, closes a document or pastes a command. In Safe mode the agent also tries to ask before sending, deleting,
   paying or running a command, and waits for you. Both miss some. For a hard guarantee, turn on *Ask before every click
   or keystroke*.
   [How sure is "asks first"?](docs/using.md#how-sure-is-asks-first)
