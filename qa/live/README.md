@@ -259,8 +259,8 @@ with it.
 **Use a disposable Windows VM with no personal accounts, apps or files.** The agent can switch to other windows, change system
 settings and send desktop content to the selected model. `--isolated-desktop` acknowledges that you have provided isolation.
 It does not create it. Before each live goal the adapter checks that the first window belongs to the supplied process and is
-in front. When Windows refuses to bring it forward, the adapter clicks a free spot of that window's title bar. It tries four
-times, and stops if it cannot verify either. This check does not confine later steps.
+in front. When Windows refuses to bring it forward, the adapter raises that window above the others and clicks a free spot of its
+title bar. It tries four times, and stops if it cannot verify either. This check does not confine later steps.
 
 ```sh
 bridge/.venv/bin/python qa/live/job_lines.py --isolated-desktop --agent one --out DIR                       # one Gemini Live session

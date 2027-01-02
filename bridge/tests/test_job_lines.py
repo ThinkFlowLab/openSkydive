@@ -638,6 +638,12 @@ class Screen:
     def SetForegroundWindow(self, window) -> int:
         return 0
 
+    def SetWindowPos(self, window, after, x: int, y: int, wide: int, high: int, flags: int) -> int:
+        self.raised.append((window.value, after.value))
+        assert flags == 0x13  # it does not move, size or activate the window
+        self.on_top = window.value if self.can_rise else self.on_top
+        return 1
+
     def GetClassNameW(self, window, name, size: int) -> int:
         name.value = "LockScreen"
         return len(name.value)
@@ -654,7 +660,7 @@ def screen(monkeypatch):
     monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=made), raising=False)
     monkeypatch.setattr(job_lines, "WindowsShow", lambda: WindowsShow(made, SimpleNamespace(), list, lambda *args: made.new_process(*args)))
     monkeypatch.setattr(job_lines.sys, "platform", "win32")
-    made.waits = []
+    made.waits, made.raised, made.can_rise = [], [], False
     monkeypatch.setattr(job_lines.time, "sleep", made.waits.append)
     return made
 
@@ -688,6 +694,15 @@ def test_a_title_bar_that_is_covered_or_full_is_never_clicked(screen, monkeypatc
         monkeypatch.setattr(screen, name, value)
     assert job_lines.window_to_front(7, 42) is False
     assert (screen.clicks, screen.scaling[-1]) == ([], -4)
+
+
+def test_a_window_under_others_is_raised_first_and_not_kept_above_them(screen, monkeypatch):
+    monkeypatch.setattr(screen, "new_process", lambda *args: True)
+    screen.on_top, screen.can_rise = 5, True
+    assert job_lines.window_to_front(7, 42) is True
+    assert len(screen.clicks) == 2
+    below, above = ctypes.c_void_p(-2).value, ctypes.c_void_p(-1).value
+    assert screen.raised == [(7, above), (7, below)]
 
 
 def test_a_window_that_stays_behind_or_changes_its_owner_is_not_confirmed(screen, monkeypatch):
