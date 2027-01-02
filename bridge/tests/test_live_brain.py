@@ -6387,3 +6387,60 @@ def test_a_list_the_model_asked_for_says_what_is_in_front_too():
     ask(b, history)
     ask(b, history + result("c1", THREE_APPS))
     assert live_brain.IN_FRONT.format(app=2, title="Letter") in next(item[2] for item in sent() if item[0] == "output")
+
+
+PEOPLE = """Window 0: "Mail", App: "mail"
+Tree: full
+1 window Mail
+	2 list (focusable) Mails
+		3 list item (selectable) "Jo Brandt, Lunch, 3 mails"
+		4 list item (selectable) "Jo Winter, Holiday, 1 mail"
+	5 button Archive"""
+
+
+@pytest.mark.parametrize("words, asked", [("Archive the mail from Jo", True), ("Archive the mail from Jo Winter", False)])
+def test_a_row_that_is_one_of_several_the_request_fits_is_sent_back_once(words, asked):
+    choose = [act(2, "click", app=2, title="Select Jo Winter", element=4)]
+    again = [act(3, "click", app=2, title="Select Jo Winter", element=4)]
+    b = brain([[act(1, "look", app=2)], choose, again, [act(4, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": words}]
+    ask(b, history)
+    call = ask(b, history + result("c1", PEOPLE, png(100, 50))).calls[0]
+    assert "element(4).click()" in call["args"]["code"] and call["id"] == ("c3" if asked else "c2")
+    assert ("Jo Brandt" in str([item for item in sent() if item[0] == "output" and "Not run" in str(item)])) is asked
+
+
+DATE = """Window 0: "Trip", App: "chrome"
+Tree: full
+1 window Trip
+	2 date picker (text-input) Leaving, Value: ""
+		3 spin button (clickable, text-input) Month Leaving, Minimum: 1, Maximum: 12, Value: 0 | 4 spin button (clickable, text-input) Day Leaving, Value: 0
+	5 edit (text-input) Town, Value: Rome
+	6 button Save"""
+
+
+def typed_after(*actions):
+    b = brain([[act(1, "look", app=2)], [steps(2, 2, *actions)], [act(3, "look", app=2)]])
+    history = [SYSTEM, {"role": "user", "content": "I leave on the 3rd of May"}]
+    ask(b, history)
+    return ask(b, history + result("c1", DATE, png(100, 50))).calls[0]["args"]["code"]
+
+
+def test_text_after_a_click_on_a_part_of_a_date_goes_to_that_part():
+    code = typed_after({"do": "click", "title": "Month", "element": 3}, {"do": "type", "title": "May", "text": "5"},
+                       {"do": "click", "title": "Day", "element": 4}, {"do": "type", "title": "3rd", "text": "3"})
+    assert 'app.element(3).type_text("5")' in code and 'app.element(4).type_text("3")' in code
+
+
+def test_text_after_a_click_elsewhere_or_a_key_goes_where_it_went():
+    code = typed_after({"do": "click", "title": "Town", "element": 5}, {"do": "type", "title": "Add", "text": "x"})
+    assert 'app.type_text("x")' in code
+    code = typed_after({"do": "click", "title": "Month", "element": 3}, {"do": "key", "title": "Five", "key": "5"},
+                       {"do": "type", "title": "3rd", "text": "3"})
+    assert 'app.type_text("3")' in code
+
+
+def test_a_click_after_text_that_named_no_field_waits_for_a_picture():
+    code = typed_after({"do": "click", "title": "Date", "at": [300, 300]}, {"do": "type", "title": "Date", "text": "0503"},
+                       {"do": "click", "title": "Save", "element": 6})
+    assert 'app.type_text("0503")' in code and "element(6)" not in code and "app.read(" in code

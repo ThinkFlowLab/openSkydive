@@ -301,6 +301,8 @@ Each patch's note says what it does in full. In short:
   alone: a program that does something more on Enter there does it.
 - `0120-type-into-the-parts-of-a-web-date-on-windows.patch`: on Windows the month, day and year of a date field on a web
   page take text by element. Needs 0093 and 0119.
+- `0121-select-all-in-a-multi-line-text-box-on-windows.patch`: on Windows Ctrl+A selects everything in a text box with several
+  lines while its window is behind, so that new text replaces the old.
 
 ## Adding a patch
 

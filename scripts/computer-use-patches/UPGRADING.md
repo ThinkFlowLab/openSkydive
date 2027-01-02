@@ -163,3 +163,4 @@ Issue: the upstream issue that reports the problem.
 | `0118-fail-a-call-whose-shortcut-was-not-sent` | all; the refusal in Word on Windows | `test_unsent_keys.py`, `WindowKeyboardTests.cs` (`ShortcutsInADocument`) | Keep: its tests fail without it | TODO |
 | `0119-choose-in-a-windows-forms-window` | Windows | `test_windows_form_choices.py`, `IntentTests.cs`, `DropdownRowsTests.cs` | Keep: its tests fail without it | TODO |
 | `0120-type-into-the-parts-of-a-web-date-on-windows` | Windows | `test_windows_form_choices.py` (`test_each_part_of_a_web_date_takes_its_digits`) | Keep: its test fails without it | TODO |
+| `0121-select-all-in-a-multi-line-text-box-on-windows` | Windows | `WindowKeyboardTests.cs` | Keep: its test fails without it | TODO |

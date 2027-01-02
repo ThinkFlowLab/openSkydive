@@ -53,7 +53,7 @@ from functools import lru_cache
 from pathlib import PurePath
 from typing import Any, Callable, Iterable, Iterator, Mapping, NamedTuple
 
-from . import also_changed, code_loop, first_look, foreground, live_gemini, live_qwen, preamble
+from . import also_changed, code_loop, first_look, foreground, live_gemini, live_qwen, preamble, which_one
 from .agent_choice import BRAIN_VARIABLE
 from .authorizer import INTERRUPTED
 from .brain_port import BrainWire, Reply
@@ -1794,6 +1794,7 @@ class LiveBrain:
         self._compared = False
         self._picked = 0  # clicks run so far (rows picked in a list, among others)
         self._failed: dict[str, str] = {}  # an action that failed (as the model wrote it) -> its error, until a picture
+        self._which: set[str] = set()  # rows that the model was asked to tell apart in this task
         self._objected: list[str] = []  # why a finish was sent back so far in this task
         self._told_before: set[object] = set()
         self._request = ""  # all that the person said in this task
@@ -2461,7 +2462,7 @@ class LiveBrain:
     def _forget_tries(self) -> None:
         """What an earlier task tried, and what came of it, says nothing about this one."""
         for kept in (self._missed_points, self._banned, self._told, self._outcomes, self._sequence,
-                     self._failed, self._objected, self._told_before, self._no_such):
+                     self._failed, self._objected, self._told_before, self._no_such, self._which):
             kept.clear()
         self._missed, self._again, self._acted = False, None, False
 
@@ -2551,6 +2552,8 @@ class LiveBrain:
                 if group and asks:
                     held = c
                     break
+                if group and c["name"] == "click" and self._typed_blind(group):
+                    break
                 group.append(c)
                 self._asked.update([c["id"]] if asks else [])
                 if asks or ends_group(c["name"], c["args"]) or self._windows.get(self._app_of(c), 0) is None:
@@ -2582,6 +2585,10 @@ class LiveBrain:
                         and not (i == 0 and self._in_open_menu(c))):
                     self._warned.add(NOT_SCROLLED)
                     refusals.append((c, NOT_SCROLLED))
+                    continue
+                if c["name"] == "click" and (which := await aside(self._which_row, app, c["args"])) is not None:
+                    self._which.add(which)
+                    refusals.append((c, which))
                     continue
                 failed = self._failed.get(_action_key(c))
                 if failed is not None:
@@ -2879,6 +2886,8 @@ class LiveBrain:
     async def _translated(self, call: dict, app: int | None, read: bool, before: Iterable[dict] = ()) -> dict:
         if self._unlisted and self._shared_name(app) is None:
             raise Refused(NO_LIST)
+        if call["name"] == "type" and (part := self._date_part(call, before)) is not None:
+            call["args"] = {**call["args"], "element": part}
         args, was = call["args"], call["args"]
         if call["name"] == "click":
             args = await self._click_args(app, args)
@@ -2908,6 +2917,39 @@ class LiveBrain:
         if self._unlisted and call["name"] == "open":  # it is the look at a running app too: the whole tree
             written["code"] = translate("look", call["args"], None)["code"]
         return in_language(written, self._chinese)
+
+    def _which_row(self, app: int | None, args: dict) -> str | None:
+        """What the model is told, once, when it chooses one of several rows that the request fits equally well."""
+        number = args.get("element")
+        found = (which_one.question(self._request, tree, number) for tree in self._lists(app)) if type(number) is int else ()
+        which = next(filter(None, found), None)
+        return None if which in self._which else which
+
+    def _acted_before(self, before: Iterable[dict]) -> tuple[str | None, dict]:
+        """The name and arguments of the action before this one: of its group, or else the last one that was carried out."""
+        last = next((c for c in reversed(list(before)) if c["name"] in ACTIONS), None)
+        if last is not None:
+            return last["name"], last["args"]
+        call_id = next(iter(self._actions_done()), ("", ""))[0]
+        done = self._groups.get(call_id, [call_id])[-1]
+        return self._names.get(done), self._args.get(done, {})
+
+    def _date_part(self, call: dict, before: Iterable[dict]) -> int | None:
+        """The part of a date that the action before this typing clicked, when the typing names no field: a browser behind
+        the app in front gives keys without an element to nothing."""
+        name, args = self._acted_before(before)
+        number = args.get("element")
+        clicked = call["args"].get("element") is None and name == "click" and type(number) is int
+        return number if clicked and self._labels.latest(number).startswith("spin button") else None
+
+    def _typed_blind(self, group: list[dict]) -> bool:
+        """Whether the group's last action typed after a click at a point, and named no field: only a picture shows where
+        that text went."""
+        last = group[-1]
+        if last["name"] != "type" or last["args"].get("element") is not None:
+            return False
+        name, args = self._acted_before(group[:-1])
+        return name == "click" and args.get("element") is None
 
     async def _click_args(self, app: int | None, args: dict) -> dict:
         """A click's arguments, by the control its title names in the app's latest read, else in its latest whole one.
