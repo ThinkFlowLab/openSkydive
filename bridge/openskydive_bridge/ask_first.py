@@ -774,10 +774,10 @@ class AskFirst:
         answers = await self._answers(questions, "Whether a password is meant for a field")
         return None if answers is None else [_json(answer) for answer in answers]
 
-    async def about_delete(self, questions: tuple[str, ...]) -> list[str | None]:
+    async def about_delete(self, questions: tuple[str, ...], came: list[str | None]) -> list[str | None]:
         """The answers to what the user asked to delete (delete_item.py), None for each that did not come: one that says to keep the
-        item counts also when another about it failed."""
-        return await self._came(questions, "What the user asked to delete", asyncio.ALL_COMPLETED)
+        item counts also when another about it failed. ``came`` is given those of this time, also when it is let go before the others come."""
+        return await self._came(questions, "What the user asked to delete", asyncio.ALL_COMPLETED, came)
 
     async def about_replace(self, questions: tuple[str, ...]) -> list[str] | None:
         """The answers to whether the user asked for a file to be replaced (replace_question.py). None: there are none."""
@@ -788,7 +788,7 @@ class AskFirst:
         answers = await self._came(questions, what, asyncio.FIRST_EXCEPTION)
         return None if None in answers else answers
 
-    async def _came(self, questions: tuple[str, ...], what: str, until: str) -> list[str | None]:
+    async def _came(self, questions: tuple[str, ...], what: str, until: str, came: list[str | None] | None = None) -> list[str | None]:
         """What the model says to each, asked at the same time; None where no answer came. Only when all came are they kept for the next time."""
         none = [None] * len(questions)
         if self.judge is None or self.private:
@@ -802,19 +802,18 @@ class AskFirst:
         for asked in asking:
             asked.add_done_callback(lambda done: done.cancelled() or done.exception())  # also of one that nobody waits for any more
         self._at_once.update(asking)
+        answers, failed = [] if came is None else came, set()
         try:
             await asyncio.wait(asking, timeout=STEP_S, return_when=until)
         finally:
             self._at_once.difference_update(asking)
             for asked in asking:
+                ended = asked.done() and not asked.cancelled()
+                error = asked.exception() if ended else None
+                answers.append(asked.result() if ended and error is None else None)
+                if answers[-1] is None:
+                    failed.add(type(error).__name__ if error else "not in time, or taken back")
                 asked.cancel()
-        answers, failed = [], set()
-        for asked in asking:
-            ended = asked.done() and not asked.cancelled()
-            error = asked.exception() if ended else None
-            answers.append(asked.result() if ended and error is None else None)
-            if answers[-1] is None:
-                failed.add(type(error).__name__ if error else "not in time, or taken back")
         if failed:
             log.warning("%s was not judged: %s", what, ", ".join(sorted(failed)))
         else:

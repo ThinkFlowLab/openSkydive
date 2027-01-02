@@ -786,7 +786,7 @@ class Authorizer:
         self._sent_input = False  # whether a step of this task went that clicks or types: what is selected may be its doing
         self.refused = Refused()
         self._not_where_said: dict[str, list[str]] = {}  # items in another folder than the user said, by path, with the words said until then
-        self._against: dict[tuple[str, ...], list[str | None]] = {}  # answers that keep an item where another about it did not come, by what was asked
+        self._against: dict[tuple[str, ...], list[str | None]] = {}  # answers of which one keeps an item, by what was asked
         self._not_there: list[str] = []  # names it was asked to delete that no open folder has
         self.offers_delete = False  # whether the agent has the tool that deletes in File Explorer (``delete_item``)
         self.looks_in_explorer = sys.platform == "win32"  # whether a delete key there has its items looked at (``_past_the_bin``)
@@ -2535,15 +2535,17 @@ class Authorizer:
     async def _about_delete(self, target: "delete_item.Target", sent: list[str] | None, questions: tuple[str, ...],
                             asks: int) -> tuple[list[str] | None, str | None, bool]:
         """The model's answers, when every one came. When not: None, as with no model, and what those that came say against it
-        (``delete_item.against``). That is kept: the next time it may be the one that does not come."""
+        (``delete_item.against``). That is kept, also when a pause lets this go: the next time it may be the one that does not come."""
         if not questions:
             return None, None, False
-        answers = self._against.get(questions) or await self.ask_first.about_delete(questions)
-        if None not in answers:
-            return answers, None, False
-        if any(against := delete_item.against(target, answers, asks, sent)):
-            self._against[questions] = answers
-        return None, *against
+        if (answers := self._against.get(questions)) is None:
+            came: list[str | None] = []
+            try:
+                answers = await self.ask_first.about_delete(questions, came)
+            finally:
+                if came and any(delete_item.against(target, came, asks, sent)):
+                    self._against[questions] = answers = came
+        return (answers, None, False) if None not in answers else (None, *delete_item.against(target, answers, asks, sent))
 
     async def _deleted(self, worker: delete_worker.DeleteWorker, names: list[str], for_good: bool, withdrawn: int) -> tuple[bool, str]:
         plans = await self._plans_to_delete(worker, names, for_good, withdrawn)

@@ -1457,6 +1457,102 @@ async def test_with_an_answer_missing_the_rule_without_a_model_holds(missing):
     assert asked == ["ask.deletesToBin"] and deleted
 
 
+@pytest.mark.parametrize("names", [["b.txt"], ["a.txt", "b.txt"]], ids=["one item", "two items"])
+@pytest.mark.parametrize("kind", ["pause", "private", "steer"])
+@pytest.mark.parametrize("came, why", [("intent", "do not ask to delete it"), ("place", "another folder")])
+async def test_an_answer_that_keeps_an_item_counts_after_a_pause_took_the_others_back(monkeypatch, came, why, kind, names):
+    """The next time the answer that came does not. Only new words of the user are judged anew."""
+    files, known, told, again = Disk("a.txt", "b.txt"), asyncio.Event(), [], asyncio.Event()
+    if kind == "steer":  # it waits for the answers that are under way
+        monkeypatch.setattr("openskydive_bridge.ask_first.STEP_S", 0.2)
+
+    class Agent:
+        def steer(self, text):
+            return True
+
+        async def judge(self, question):
+            where = place_answer(question, "none")
+            if kind == "steer" and told or '"b.txt"' not in question:
+                return where or "delete"
+            if (where is not None) is (came == "place"):
+                if told:
+                    raise OSError("busy")
+                known.set()
+                return "other" if where else "keep"
+            if told:
+                return where or "delete"
+            await asyncio.sleep(5)
+
+        async def run(self, query, conversation_id, emit, authorize):
+            authorize.delete_worker = lambda: files
+            for _ in range(2):
+                told.append(await authorize.delete_item(names, False))
+                await again.wait()
+            return "Finished"
+
+        async def close(self):
+            pass
+    session = Session(Agent(), lambda event: None, scope=EveryApp(), confirm=False)
+
+    async def send(what, **fields):
+        session.arrived(said := command(what, task="t1", **fields))
+        await session.handle(said)
+
+    async def tries(number):
+        async with asyncio.timeout(1):  # a pause takes effect at once
+            while len(told) < number:
+                await asyncio.sleep(0.005)
+    try:
+        await send("start", text="Delete a.txt and b.txt. Wait, keep b.txt", mode="act", by_user=True)
+        await asyncio.wait_for(known.wait(), 1)
+        await asyncio.sleep(0.01)
+        if kind == "private":
+            session._authorize.ask_first.private = True
+            session._authorize.ask_first.without_model()
+        else:
+            await (send("follow_up", text="No, delete b.txt too", steer=True, by_user=True) if kind == "steer" else send("pause"))
+        await tries(1)
+        assert not told[0][0] and not files.deleted
+        if kind == "pause":
+            await send("resume")
+        again.set()
+        await tries(2)
+        if kind == "steer":
+            assert told[1][0] and [name for name, _ in files.deleted] == names
+        else:
+            assert not told[1][0] and not files.deleted and why in told[1][1]
+    finally:
+        await session.close()
+
+
+async def test_answers_for_it_before_and_after_a_pause_do_not_make_one():
+    run, came = desk(files := Disk("a.txt", selected=[DOCS + "\\a.txt"]), "Delete it, in Docs", says(), yes=False), asyncio.Event()
+
+    async def first(question):
+        heard.append(question)
+        if place_answer(question, "marked") is None:
+            came.set()
+            return "no" if "refer to" in question else "yes"
+        await asyncio.sleep(5)
+
+    async def then(question):
+        heard.append(question)
+        return await partly(place="marked", longer="whole")(question)
+    for judge in (first, then):
+        heard, run.authorize.ask_first.judge = [], judge
+        trying = asyncio.ensure_future(run.authorize.delete_item(["a.txt"], False))
+        if judge is first:
+            await came.wait()
+            await asyncio.sleep(0.01)
+            run.authorize._arbiter.signal(pause())
+            assert not (await asyncio.wait_for(trying, 1))[0] and not run.asked
+            run.authorize._arbiter.signal(resume_button())
+        else:
+            assert not (await trying)[0]
+        assert len(heard) == 4
+    assert len(run.asked) == 1 and not files.deleted
+
+
 def partly(asks=None, names=None, place=None, longer=None):
     """A model of which these answers come, and no others."""
     async def judge(question):
@@ -1542,7 +1638,7 @@ async def test_no_question_goes_on_or_fails_unheard_after_the_check_ended(let_go
     ask_first = AskFirst(judge, "Delete a.txt")
     questions = ("first", "second", "third")
     if let_go:
-        checking = asyncio.ensure_future(ask_first.about_delete(questions))
+        checking = asyncio.ensure_future(ask_first.about_delete(questions, []))
         await asyncio.sleep(0.02)
         checking.cancel()
         with pytest.raises(asyncio.CancelledError):
