@@ -6481,3 +6481,46 @@ def test_a_click_after_text_that_named_no_field_waits_for_a_picture():
     code = typed_after({"do": "click", "title": "Date", "at": [300, 300]}, {"do": "type", "title": "Date", "text": "0503"},
                        {"do": "click", "title": "Save", "element": 6})
     assert 'app.type_text("0503")' in code and "element(6)" not in code and "app.read(" in code
+
+
+def test_text_for_another_app_does_not_go_to_the_part_of_a_date_clicked_before():
+    b = brain([[act(1, "look", app=2)], [act(2, "click", app=2, title="Month", element=3)], [act(3, "type", app=1, title="Hi", text="hi")]])
+    history = [SYSTEM, {"role": "user", "content": "Say hi"}]
+    ask(b, history)
+    history += result("c1", DATE, png(100, 50))
+    ask(b, history)
+    call = {"id": "c2"}
+    while "type_text" not in str(call) and b.calls < 4:
+        history += result(call["id"], DONE + "Tree: unchanged", png(100, 50))
+        call = ask(b, history).calls[0]
+    assert 'app.type_text("hi")' in call["args"]["code"] and "element(3)" not in call["args"]["code"]
+
+
+@pytest.mark.parametrize("words", ["Add 2 and 3 in Editor", "Put this in notepad", "Look it up in my contacts"])
+def test_the_start_reads_no_window_in_front_when_the_request_names_another_app(words):
+    listing = THREE_APPS[:-1] + ",\n app=3 'keys' (running) · 1 window 'Passwords']"
+    b = brain([[act(1, "look", app=2)]], start=True)
+    b.front_title = lambda: "Passwords"
+    history = [SYSTEM, {"role": "user", "content": words}]
+    reply = ask(b, history + result(ask(b, history).calls[0]["id"], listing))
+    assert reply.calls[0]["id"] == "c1" and b.calls == 1
+
+
+def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_window():
+    b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Open", element=3)], [act(3, "apps")], [act(4, "look", app=2)]])
+    b.front_title = lambda: "Letter"
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    ask(b, history)
+    history += result("c1", "Window 0\n3 button Open", png(100, 50))
+    ask(b, history)
+    history += result("c2", DONE + "Tree: unchanged", png(100, 50))
+    ask(b, history)
+    ask(b, history + result("c3", THREE_APPS))
+    assert "In front now" not in str(sent())
+
+
+@pytest.mark.parametrize("title", ["John's notes", 'The "new" one', "It's \"new\"", "C:\\work"])
+def test_a_title_in_any_form_that_the_list_writes_is_found(title):
+    b = brain([])
+    b.front_title = lambda: title
+    assert b._in_front(f"[app=1 'a' (running) · 1 window 'A',\n app=2 'b' (running) · 2 windows 'B', {title!r}]") == (2, title)
