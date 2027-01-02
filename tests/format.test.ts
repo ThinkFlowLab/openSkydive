@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { alertText, elapsed, historyDate, historyMeta, historyWhen, inSentenceCase } from "../src/core/format";
 
 new Date(0).toLocaleString(); // The first call loads the locale's data: on a slow Windows runner that is longer than a test may take.
@@ -71,8 +71,8 @@ describe("historyWhen", () => {
     expect(at(9, 13)).toBe("Yesterday");
     expect(at(9, 12)).toBe("Monday");
     expect(at(9, 8)).toBe("Thursday");
-    expect(at(9, 7)).toBe("Oct 7");
-    expect(at(11, 31, 2025)).toBe("Dec 31, 2025");
+    expect(at(9, 7)).toBe(new Date(2026, 9, 7).toLocaleDateString([], { month: "short", day: "numeric" }));
+    expect(at(11, 31, 2025)).toBe(new Date(2025, 11, 31).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }));
   });
 });
 
@@ -87,5 +87,15 @@ describe("a date in the history", () => {
   it("follows the computer in English", () => {
     expect(historyDate(at.getTime(), "en")).toBe(at.toLocaleString());
     expect(historyWhen(at.getTime(), at.getTime(), "en")).toBe(at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+  });
+
+  it("uses the system locale for older dates in English", () => {
+    const format = vi.spyOn(Date.prototype, "toLocaleDateString");
+    try {
+      historyWhen(at.getTime(), new Date(2026, 9, 22).getTime(), "en");
+      expect(format).toHaveBeenCalledWith([], { month: "short", day: "numeric" });
+    } finally {
+      format.mockRestore();
+    }
   });
 });
