@@ -6496,7 +6496,7 @@ def test_text_for_another_app_does_not_go_to_the_part_of_a_date_clicked_before()
     assert 'app.type_text("hi")' in call["args"]["code"] and "element(3)" not in call["args"]["code"]
 
 
-NAMED = """[app=1 'notepad' (running) · 1 window '无标题 - 记事本',
+WINDOWS_OPEN = """[app=1 'notepad' (running) · 1 window '无标题 - 记事本',
  app=2 'msedge' (running) · 1 window 'Trains and more - Personal - Microsoft\u200b Edge',
  app=3 'keys' (running) · 1 window 'Passwords',
  app=4 'gnome-contacts' (running) · 1 window 'Ann',
@@ -6514,12 +6514,12 @@ def first_after(words, listing):
 @pytest.mark.parametrize("words", ["Open the news in Edge", "Put this in notepad", "Look it up in my contacts", "在记事本里写你好",
                                    "给小王发微信", "Excelで5を入力", "在Excel里写 5", "Use Microsoft Edge"])
 def test_the_start_reads_no_window_in_front_when_the_request_names_another_app(words):
-    assert first_after(words, NAMED)["id"] == "c1"
+    assert first_after(words, WINDOWS_OPEN)["id"] == "c1"
 
 
 @pytest.mark.parametrize("words", ["Add a login for the shop", "Microsoft sent me a new password, save it", "写一个新密码"])
 def test_the_start_reads_the_window_in_front_when_no_other_app_is_named(words):
-    assert "computer.app(3)" in first_after(words, NAMED)["args"]["code"]
+    assert "computer.app(3)" in first_after(words, WINDOWS_OPEN)["args"]["code"]
 
 
 @pytest.mark.parametrize("said", ["", "[STEERING] And then close it"])
