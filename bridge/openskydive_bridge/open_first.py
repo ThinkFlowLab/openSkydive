@@ -381,7 +381,7 @@ _SETTINGS, _FOLDER = "settings", "folder"
 _KIND = re.compile(r"(.+?)(?:(settings|设置)(?:page|页面?)?|(folder|文件夹))")
 
 
-def _name_and_kind(name: str) -> tuple[str, str]:
+def name_and_kind(name: str) -> tuple[str, str]:
     """A place's name without the word for what it is, and that word's kind. Case, spaces, hyphens and quotation marks
     do not count, and the two parts may be in two languages: "Wi-Fi 设置", "wifi settings". "设置页" and "settings page" are
     "设置" and "settings"."""
@@ -395,7 +395,7 @@ def _typed_places() -> dict[tuple[str, str], str]:
     Windows leaves it out ("打开 Windows 更新" may ask to turn updates on); a folder does where one of its names has it."""
     out = {}
     for key, place in PLACES.items():
-        names = [_name_and_kind(name) for name in (place.english, place.chinese)]
+        names = [name_and_kind(name) for name in (place.english, place.chinese)]
         kind = _SETTINGS if key.startswith("settings") else max(kind for _, kind in names)
         out.update({(name, kind): key for name, _ in names})
     return out
@@ -436,23 +436,27 @@ def recent_item(words: str) -> str | None:
     return None
 
 
-def known_folder(words: str) -> str | None:
+def opened_name(words: str) -> str | None:
+    """The name in words that are only a command to open something, as the places are asked for."""
     said = _OPEN.fullmatch(whole_command(words) or "")
-    if not said:
+    return (said[1] or said[2]) if said else None
+
+
+def known_folder(words: str) -> str | None:
+    if (name := opened_name(words)) is None:
         return None
-    name = said[1] or said[2]
     if name.casefold() == "downloads":
         return "downloads"
-    label, kind = _name_and_kind(name)
+    label, kind = name_and_kind(name)
     return _TYPED_PLACES.get((label, kind)) if kind == _FOLDER else None
 
 
 def _typed_place(command: str, name: str, first: bool) -> str | None:
     from . import driver_patches
 
-    key = _TYPED_PLACES.get(_name_and_kind(name))
+    key = _TYPED_PLACES.get(name_and_kind(name))
     # "启动应用设置" is a command to open one page, and the name of another one.
-    if key is None or _name_and_kind(command) in _TYPED_PLACES or not driver_patches.offers_places():
+    if key is None or name_and_kind(command) in _TYPED_PLACES or not driver_patches.offers_places():
         return None
     return _PLACE + key if first or PLACES[key].only_windows else None
 

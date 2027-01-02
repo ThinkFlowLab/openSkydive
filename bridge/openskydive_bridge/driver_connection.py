@@ -16,7 +16,7 @@ import logging
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import replace
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Callable
 from uuid import uuid4
 
 from . import driver_leftovers
@@ -33,6 +33,7 @@ NOTICE_S = 0.2  # after a call failed, how long the connection may take to show 
 BEGAN_ANEW = ("Not run: the computer-use driver ended just before this call. Names and element numbers from before are gone. "
               "Read the app again, then go on.")
 NOTHING_RUNS = "The driver's server had ended, and its worker with it."
+NOT_SENT = "Not sent: this call was no longer wanted, or the driver was not ready for it."
 
 _numbers = itertools.count(1)
 
@@ -115,7 +116,9 @@ class DriverConnection:
         async with self._lock:
             await self._started()
 
-    async def call(self, name: str, arguments: Any, **allowed: Any) -> Any:
+    async def call(self, name: str, arguments: Any, *, may: Callable[[], bool] | None = None, **allowed: Any) -> Any:
+        """``may``: asked at the last moment before the call is sent. So that the library has nothing to wait for after
+        that, a reset it owes is done first, and nothing is sent while the end of an activity turn is still going."""
         turn = self._turn.get()
         async with self._lock:
             if turn is not None and turn.ended:
@@ -129,6 +132,12 @@ class DriverConnection:
             elif self._told.get() not in (None, self._number):
                 return _result(BEGAN_ANEW, error=True)
             await self._started()
+            if may is not None:
+                if getattr(self._inner, "_needs_reset", False):
+                    await self._inner.call(RESET_TOOL, {})
+                lock = getattr(self._inner, "_lock", None)
+                if getattr(self._inner, "_needs_reset", False) or lock is not None and lock.locked() or not may():
+                    return _result(NOT_SENT, error=True)
             try:
                 return await self._inner.call(name, arguments, **allowed)
             except Exception as error:

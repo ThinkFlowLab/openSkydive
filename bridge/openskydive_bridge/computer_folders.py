@@ -13,8 +13,8 @@ from . import computer_capture, windows_folders
 from .computer_browser import launch
 
 FolderOpener = Callable[[str, Callable[[], bool]], bool]
-_MAC = {"downloads": "Downloads", "desktop-folder": "Desktop", "documents": "Documents", "music": "Music",
-        "pictures": "Pictures", "videos": "Movies"}
+MAC_FOLDERS = {"downloads": "Downloads", "desktop-folder": "Desktop", "documents": "Documents", "music": "Music",
+               "pictures": "Pictures", "videos": "Movies"}
 _XDG = {"downloads": "DOWNLOAD", "desktop-folder": "DESKTOP", "documents": "DOCUMENTS", "music": "MUSIC",
         "pictures": "PICTURES", "videos": "VIDEOS"}
 
@@ -24,7 +24,7 @@ def _directory(platform: str, key: str) -> Path | None:
     if key == "home-folder":
         return home
     if platform == "darwin":
-        return home / _MAC[key]
+        return home / MAC_FOLDERS[key]
     try:
         raw = subprocess.check_output(["xdg-user-dir", _XDG[key]], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1)
         name = raw.decode().removesuffix("\n")

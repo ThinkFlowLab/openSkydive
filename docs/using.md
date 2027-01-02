@@ -519,6 +519,20 @@ Use the word `folder` for Home, Desktop, Documents, Music, Pictures and Videos. 
 Linux needs `xdg-user-dir` and `xdg-open`. The local command skips symbolic links and locations outside your home folder.
 Guide and Dry run preview the command without opening a folder.
 
+On macOS this also opens the Applications folder and pages of System Settings, as in `open Wi-Fi settings` or
+`打开声音设置`: Wi-Fi, network, VPN, Bluetooth, printers, mouse, display, sound, notifications, battery, storage,
+wallpaper, login items, date and time, language and region, microphone and camera privacy, software update and About.
+A page takes the word `settings` or `设置`, so `打开蓝牙` still goes to the model. A name that an app may have too, such
+as `display settings`, opens a page only as the first task of a conversation, and so do `打开文稿文件夹`, `打开影片文件夹`,
+`open the Movies folder` and the Applications folder.
+
+openSkydive then says that it is opening the folder or page, not that it is open: it does not check that the window is
+in front. For a page it does check that a System Settings window gets the page's title within about three seconds, since
+an update of macOS may move a page. It knows the titles in English and in Chinese. With macOS in another language, a
+page whose title differs from both goes to the model after that time. The model also gets the request when macOS does not
+take it for a folder or a page. While no mouse is connected, macOS hides the Mouse page, and the model gets that request
+at once.
+
 Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
 Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
 underscores and hyphens. It leaves existing files and folders untouched. Guide and Dry run show a preview.

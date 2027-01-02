@@ -8448,9 +8448,109 @@ data-chip: Collapse · K1
 - Opening “Music”.
 + Opening “Videos”.
 
-## undo.putBack
+## folder.applications
 (as before, but)
 - Opening “Videos”.
++ Opening “Applications”.
+
+## place.settings-wifi
+(as before, but)
+- Opening “Applications”.
++ Opening “Wi-Fi settings”.
+
+## place.settings-network
+(as before, but)
+- Opening “Wi-Fi settings”.
++ Opening “network settings”.
+
+## place.settings-vpn
+(as before, but)
+- Opening “network settings”.
++ Opening “VPN settings”.
+
+## place.settings-bluetooth
+(as before, but)
+- Opening “VPN settings”.
++ Opening “Bluetooth settings”.
+
+## place.settings-printers
+(as before, but)
+- Opening “Bluetooth settings”.
++ Opening “printer settings”.
+
+## place.settings-mouse
+(as before, but)
+- Opening “printer settings”.
++ Opening “mouse settings”.
+
+## place.settings-display
+(as before, but)
+- Opening “mouse settings”.
++ Opening “display settings”.
+
+## place.settings-sound
+(as before, but)
+- Opening “display settings”.
++ Opening “sound settings”.
+
+## place.settings-notifications
+(as before, but)
+- Opening “sound settings”.
++ Opening “notification settings”.
+
+## place.settings-power
+(as before, but)
+- Opening “notification settings”.
++ Opening “battery settings”.
+
+## place.settings-storage
+(as before, but)
+- Opening “battery settings”.
++ Opening “storage settings”.
+
+## place.settings-background
+(as before, but)
+- Opening “storage settings”.
++ Opening “wallpaper settings”.
+
+## place.settings-startup-apps
+(as before, but)
+- Opening “wallpaper settings”.
++ Opening “login items settings”.
+
+## place.settings-date-time
+(as before, but)
+- Opening “login items settings”.
++ Opening “date and time settings”.
+
+## place.settings-language
+(as before, but)
+- Opening “date and time settings”.
++ Opening “language and region settings”.
+
+## place.settings-microphone
+(as before, but)
+- Opening “language and region settings”.
++ Opening “microphone privacy settings”.
+
+## place.settings-camera
+(as before, but)
+- Opening “microphone privacy settings”.
++ Opening “camera privacy settings”.
+
+## place.settings-update
+(as before, but)
+- Opening “camera privacy settings”.
++ Opening “software update settings”.
+
+## place.settings-about
+(as before, but)
+- Opening “software update settings”.
++ Opening “About settings”.
+
+## undo.putBack
+(as before, but)
+- Opening “About settings”.
 + Put back the text in E1.
 
 ## undo.already

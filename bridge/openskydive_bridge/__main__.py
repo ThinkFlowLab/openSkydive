@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
 
-from . import instant, weather
+from . import instant, mac_places, weather
 from .agent_choice import BRAIN_VARIABLE
 from .agent_port import AgentPort
 from .area_stream import own_app_pid
@@ -316,6 +316,7 @@ async def _run(args, redactor: Redactor) -> None:
     session.use_media(computer_media(sys.platform))
     session.use_mac_music(sys.platform)
     session.use_folders(folder_opener(sys.platform))
+    session.use_mac_places(mac_places.for_platform(sys.platform))
     session.use_rename(rename_for(sys.platform))
     session.use_zip(zip_for(sys.platform))
     session.use_create_folder(folder_creator(sys.platform))

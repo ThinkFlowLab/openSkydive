@@ -372,7 +372,29 @@
     "documents": "Documents",
     "pictures": "Pictures",
     "music": "Music",
-    "videos": "Videos"
+    "videos": "Videos",
+    "applications": "Applications"
+  },
+  "place": {
+    "settings-wifi": "Wi-Fi settings",
+    "settings-network": "network settings",
+    "settings-vpn": "VPN settings",
+    "settings-bluetooth": "Bluetooth settings",
+    "settings-printers": "printer settings",
+    "settings-mouse": "mouse settings",
+    "settings-display": "display settings",
+    "settings-sound": "sound settings",
+    "settings-notifications": "notification settings",
+    "settings-power": "battery settings",
+    "settings-storage": "storage settings",
+    "settings-background": "wallpaper settings",
+    "settings-startup-apps": "login items settings",
+    "settings-date-time": "date and time settings",
+    "settings-language": "language and region settings",
+    "settings-microphone": "microphone privacy settings",
+    "settings-camera": "camera privacy settings",
+    "settings-update": "software update settings",
+    "settings-about": "About settings"
   },
   "step": {
     "working": "Working",
