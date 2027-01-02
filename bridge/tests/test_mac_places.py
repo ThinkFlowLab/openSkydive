@@ -6,15 +6,17 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import pytest
 
 from openskydive_bridge import local_agent, mac_places
 from openskydive_bridge.arbiter import voice_soft_hold
+from openskydive_bridge.driver_connection import RESET_TOOL, DriverConnection
 from openskydive_bridge.open_first import PLACES
 from openskydive_bridge.protocol import Command
+from openskydive_bridge.real_desktop import ComputerUseDesktop
 from openskydive_bridge.scope import OneApp
 from tests.test_instant import FakeDesktop
 from tests.test_local_answers import Told, _wait_for
@@ -241,6 +243,161 @@ async def test_a_read_waiting_for_the_driver_is_not_sent_once_the_task_is_halted
     await asyncio.wait_for(app.session._own_call, 2)
     await app.session.close()
     assert places.opened == ["settings-wifi"] and not driver.calls and not app.planner.queries
+
+
+# What the third review found: a read that the desktop already has, while the driver is still starting, went late.
+
+
+@dataclass(frozen=True)
+class _Config:
+    env: dict
+
+
+class Starting:
+    """The library's connection, its server still starting: ``ready`` ends that, ``answer`` lets a sent call return and
+    ``sent`` is what reached the server. ``ComputerUseDesktop`` and ``DriverConnection``, the real ones, stand before it."""
+
+    def __init__(self) -> None:
+        self.config = _Config({})
+        self._task = None
+        self.starting, self.ready, self.answer = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        self.resetting, self.reset_done = asyncio.Event(), asyncio.Event()
+        self.sent: list[str] = []
+        self.answered = 0
+
+    async def start(self) -> None:
+        self.starting.set()
+        await self.ready.wait()
+
+    async def call(self, name: str, arguments: dict, **_: object) -> object:
+        from mcp.types import CallToolResult, TextContent
+
+        if name == RESET_TOOL:
+            self.resetting.set()
+            await self.reset_done.wait()
+            self._needs_reset = False
+            return CallToolResult(content=[])
+        self.sent.append(arguments["code"])
+        await self.answer.wait()
+        self.answered += 1
+        return CallToolResult(content=[TextContent(type="text", text="page shown: True")])
+
+
+def _starting(app: Told) -> Starting:
+    pytest.importorskip("mcp")
+    inner, desktop = Starting(), ComputerUseDesktop()
+    desktop._connection = DriverConnection(inner)
+    app.session._driving = replace(app.session._driving, desktop=desktop)
+    return inner
+
+
+async def _over(app: Told) -> None:
+    await asyncio.wait_for(app.session._own_call, 2)
+    if worker := app.session._worker:
+        await asyncio.wait_for(asyncio.gather(worker, return_exceptions=True), 2)
+
+
+def _command(session: object, action: str) -> Command:
+    command = Command(action, {"task": "t", "mode": "act"})
+    session.arrived(command)
+    return command
+
+
+HALTS = ["pause", "stop", "speaking"]
+
+
+async def _halt(app: Told, how: str) -> None:
+    if how == "speaking":
+        assert app.session._voice_hands().soft_hold()
+    else:
+        await app.session.handle(_command(app.session, how))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["time limit", *HALTS])
+async def test_a_read_is_not_sent_when_the_driver_is_ready_only_after_it_may_go(how: str,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mac_places, "SHOWS_WITHIN_S", 0.1 if how == "time limit" else 5.0)
+    app = told(Places(), Driver("Wi-Fi"))
+    inner = _starting(app)
+    inner.answer.set()
+    await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+    await asyncio.wait_for(inner.starting.wait(), 2)
+    if how == "time limit":
+        await _wait_for(app._events, "done", "failed", "incomplete")
+    else:
+        await _halt(app, how)
+    inner.ready.set()
+    await _over(app)
+    await app.session.close()
+    assert inner.sent == [] and len(app.planner.queries) == (1 if how == "time limit" else 0)
+
+
+@pytest.mark.asyncio
+async def test_a_read_is_sent_once_the_driver_is_ready_in_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mac_places, "SHOWS_WITHIN_S", 5.0)
+    app = told(Places(), Driver("Wi-Fi"))
+    inner = _starting(app)
+    inner.answer.set()
+    await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+    await asyncio.wait_for(inner.starting.wait(), 2)
+    inner.ready.set()
+    ended = await _wait_for(app._events, "done", "failed", "incomplete")
+    await app.session.close()
+    assert len(inner.sent) == 1 and ended.fields["summary"] == "正在打开Wi-Fi 设置。" and not app.planner.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", HALTS)
+async def test_a_read_already_sent_ends_as_any_other(how: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mac_places, "SHOWS_WITHIN_S", 5.0)
+    app = told(Places(), Driver("Wi-Fi"))
+    inner = _starting(app)
+    inner.ready.set()
+    await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+    async with asyncio.timeout(2):
+        while not inner.sent:
+            await asyncio.sleep(0.01)
+    await _halt(app, how)
+    inner.answer.set()
+    await _over(app)
+    await app.session.close()
+    assert (len(inner.sent), inner.answered, app.session._own_call.exception()) == (1, 1, None)
+    assert not app.planner.queries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["in time", "stop"])
+async def test_a_reset_the_library_owes_is_done_before_the_read_is_asked_about(how: str,
+                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mac_places, "SHOWS_WITHIN_S", 5.0)
+    app = told(Places(), Driver("Wi-Fi"))
+    inner = _starting(app)
+    inner._needs_reset = True
+    inner.ready.set()
+    inner.answer.set()
+    await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+    await asyncio.wait_for(inner.resetting.wait(), 2)
+    if how == "stop":
+        await _halt(app, how)
+    inner.reset_done.set()
+    await _over(app)
+    await app.session.close()
+    assert not inner._needs_reset and len(inner.sent) == (how == "in time") and not app.planner.queries
+
+
+@pytest.mark.asyncio
+async def test_a_read_is_not_sent_while_an_activity_turn_is_still_ending() -> None:
+    app = told(Places(), Driver("Wi-Fi"))
+    inner = _starting(app)
+    inner.ready.set()
+    inner.answer.set()
+    inner._lock = asyncio.Lock()  # the library's own, which the end of a turn holds
+    async with inner._lock:
+        await app.session.handle(Command("start", {"task": "t", "text": "打开 Wi-Fi 设置", "mode": "act"}))
+        await _wait_for(app._events, "done", "failed", "incomplete")
+    await app.session.close()
+    assert inner.sent == [] and len(app.planner.queries) == 1
 
 
 @pytest.mark.asyncio

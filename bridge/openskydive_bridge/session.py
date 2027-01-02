@@ -1024,7 +1024,8 @@ class Session:
             return hand_over
 
         access = replace(self._local_access(command), hand_over=noted(""))
-        agent = mac_places.PlaceAgent(key, chinese, access, self._preview(), self._mac_places, self._ask_driver, noted)
+        read = partial(self._ask_driver, at_send=True)
+        agent = mac_places.PlaceAgent(key, chinese, access, self._preview(), self._mac_places, read, noted)
         self._last_without_model, self._last_answered = command.task, None
         await self._run_local(command, agent)
         return True
@@ -1933,13 +1934,16 @@ class Session:
                     self._authorize.resumed()
         return came
 
-    async def _ask_driver(self, title: str, code: str, timeout: float, may: Callable[[], bool]) -> dict | None:
+    async def _ask_driver(self, title: str, code: str, timeout: float, may: Callable[[], bool], *,
+                          at_send: bool = False) -> dict | None:
         """One call to the driver on the session's own account, or None: it may not go now, it failed or it is not back
-        in time. Asked at the last moment, after the call before it. Never cancelled: see ``_voice_picture``."""
+        in time. Asked at the last moment, after the call before it. Never cancelled: see ``_voice_picture``.
+        ``at_send``: the driver's connection asks ``may`` again right before it sends."""
+        again = {"may": may} if at_send else {}
 
         async def call() -> dict | None:
             async with self._own_calls:
-                return await self._driving.desktop.call(title, code) if may() else None
+                return await self._driving.desktop.call(title, code, **again) if may() else None
 
         calling = self._own_call = asyncio.ensure_future(call())
         done, _ = await asyncio.wait({calling}, timeout=timeout)

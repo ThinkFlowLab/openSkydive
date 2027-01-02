@@ -528,9 +528,10 @@ as `display settings`, opens a page only as the first task of a conversation, an
 
 openSkydive then says that it is opening the folder or page, not that it is open: it does not check that the window is
 in front. For a page it does check that a System Settings window gets the page's title within about three seconds, since
-an update of macOS may move a page. It knows the titles in English and in Chinese, so with macOS in another language the
-model gets the request after that time. The model also gets it when macOS does not take the request for a folder or a
-page. While no mouse is connected, macOS hides the Mouse page, and the model gets that request at once.
+an update of macOS may move a page. It knows the titles in English and in Chinese. With macOS in another language, a
+page whose title differs from both goes to the model after that time. The model also gets the request when macOS does not
+take it for a folder or a page. While no mouse is connected, macOS hides the Mouse page, and the model gets that request
+at once.
 
 Say `make a folder named "Travel Plans" in Downloads` or `在下载里新建名为照片的文件夹` to create one folder.
 Put English names with spaces in double quotes. The local command accepts up to 80 letters, numbers, spaces,
