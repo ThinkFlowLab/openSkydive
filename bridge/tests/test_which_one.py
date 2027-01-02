@@ -21,6 +21,7 @@ MAIL = ["Jo Brandt, Lunch, 3 mails", "Jo Winter, Holiday, 1 mail", "Mara Lind, L
     ("Open the documents folder", ["Documents", "Documents Backup"], 0, 0),
     ("Open the first invoice", FILES, 0, 0),
     ("Open the latest invoice", FILES, 0, 0),
+    ("Open the bigger invoice", FILES, 0, 0),
     ("Delete Invoice March.pdf\nNow open the other invoice", FILES, 1, 0),
     ("Delete the three invoices", FILES, 0, 0),
     ("Give Jo three days", MAIL, 0, 2),  # a number of something else

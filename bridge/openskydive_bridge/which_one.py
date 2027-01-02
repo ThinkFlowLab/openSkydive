@@ -8,6 +8,7 @@ from .element_labels import tree_labels
 _ROW = re.compile(r'(?:list item|data item|tree item|row)(?: \([^()\n]*\))? (?P<name>"(?:[^"\\]|\\.)*"|[^\n]*?(?=, Secondary Actions: |$))')
 # Words that say which of them, or that it is about all.
 _SAYS = frozenset("""all every each both everyone everything any other another first second third last latest newest oldest next previous top bottom
+newer older bigger smaller larger largest smallest biggest
 alle alles beide jede jeden jedes andere anderen erste ersten letzte letzten neueste neuesten todos todas ambos otro otra primero primera
 último última tous toutes tout toute chaque autre premier première dernier dernière tutti tutte все всех всем каждый каждое каждую оба обе
 другой другую другое первый первую первое последний последнюю последнее""".split())

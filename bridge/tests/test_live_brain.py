@@ -6496,17 +6496,34 @@ def test_text_for_another_app_does_not_go_to_the_part_of_a_date_clicked_before()
     assert 'app.type_text("hi")' in call["args"]["code"] and "element(3)" not in call["args"]["code"]
 
 
-@pytest.mark.parametrize("words", ["Add 2 and 3 in Editor", "Put this in notepad", "Look it up in my contacts"])
-def test_the_start_reads_no_window_in_front_when_the_request_names_another_app(words):
-    listing = THREE_APPS[:-1] + ",\n app=3 'keys' (running) · 1 window 'Passwords']"
+NAMED = """[app=1 'notepad' (running) · 1 window '无标题 - 记事本',
+ app=2 'msedge' (running) · 1 window 'Trains and more - Personal - Microsoft\u200b Edge',
+ app=3 'keys' (running) · 1 window 'Passwords',
+ app=4 'gnome-contacts' (running) · 1 window 'Ann',
+ app=5 'Weixin' (running) · 1 window '微信',
+ app=6 'EXCEL' (running) · 1 window 'Costs - Excel']"""
+
+
+def first_after(words, listing):
     b = brain([[act(1, "look", app=2)]], start=True)
     b.front_title = lambda: "Passwords"
     history = [SYSTEM, {"role": "user", "content": words}]
-    reply = ask(b, history + result(ask(b, history).calls[0]["id"], listing))
-    assert reply.calls[0]["id"] == "c1" and b.calls == 1
+    return ask(b, history + result(ask(b, history).calls[0]["id"], listing)).calls[0]
 
 
-def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_window():
+@pytest.mark.parametrize("words", ["Open the news in Edge", "Put this in notepad", "Look it up in my contacts", "在记事本里写你好",
+                                   "给小王发微信", "Excelで5を入力", "在Excel里写 5", "Use Microsoft Edge"])
+def test_the_start_reads_no_window_in_front_when_the_request_names_another_app(words):
+    assert first_after(words, NAMED)["id"] == "c1"
+
+
+@pytest.mark.parametrize("words", ["Add a login for the shop", "Microsoft sent me a new password, save it", "写一个新密码"])
+def test_the_start_reads_the_window_in_front_when_no_other_app_is_named(words):
+    assert "computer.app(3)" in first_after(words, NAMED)["args"]["code"]
+
+
+@pytest.mark.parametrize("said", ["", "[STEERING] And then close it"])
+def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_window(said):
     b = brain([[act(1, "look", app=1)], [act(2, "click", app=1, title="Open", element=3)], [act(3, "apps")], [act(4, "look", app=2)]])
     b.front_title = lambda: "Letter"
     history = [SYSTEM, {"role": "user", "content": "Save this"}]
@@ -6514,6 +6531,7 @@ def test_what_is_in_front_after_the_agent_acted_is_not_said_to_be_the_persons_wi
     history += result("c1", "Window 0\n3 button Open", png(100, 50))
     ask(b, history)
     history += result("c2", DONE + "Tree: unchanged", png(100, 50))
+    history += [{"role": "user", "content": said}] if said else []
     ask(b, history)
     ask(b, history + result("c3", THREE_APPS))
     assert "In front now" not in str(sent())

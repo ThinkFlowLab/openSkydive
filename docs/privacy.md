@@ -144,7 +144,7 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   the app hands `GEMINI_API_KEY` from your environment, login shell or keychain to the bridge it starts, for typed tasks
   too and whichever voice you use. A key you paste there is kept in the system keychain. A bridge run on its own (QA) is
   turned on by `OPENSKYDIVE_BRAIN=gemini-live` instead. The session that Cloud voice opens with Google then also chooses
-  the desktop actions. When a task starts, Google gets the list of running apps with their window titles and, on Windows, which window is in front. The window in front is then read and shown to the model at once, unless the request names another running app. For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
+  the desktop actions. When a task starts, Google gets the list of running apps with their window titles and, on Windows, which window is in front. The window in front is then read and shown to the model at once, unless the request names another running app by its own name ("Edge", not "my browser"). For each action it gets the request, the window tree of the task's app as text and a screenshot of that window, beside your speech. The two
   picture switches of Cloud voice do not limit these screenshots. A long task goes on in a new session, which is given a record
   of this conversation again: your requests, the steps with the text they typed, the start of each result, the last window with its picture and
   the controls of other windows it has read. A typed task opens the session too, without microphone
