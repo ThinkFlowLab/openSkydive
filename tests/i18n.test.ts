@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { counted, fill, fillParts, listed, LOCALES, overEnglish, resolveUiLocale, textIn, type UiLocale } from "../src/i18n";
 import untranslated from "../src/i18n/untranslated.json";
 
@@ -140,5 +140,33 @@ describe("filling a text", () => {
     expect(fill("Step {current} of {toString}", { current: 1 })).toBe("Step 1 of {toString}");
     expect(logged).toHaveBeenCalledOnce();
     logged.mockRestore();
+  });
+});
+
+describe("the interface's language", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+  const onSystem = (tag: string) => vi.stubGlobal("openSkydiveSystemLanguage", tag);
+
+  it("is the one picked in Settings, whatever the system's", () => {
+    onSystem("zh-CN");
+    expect(resolveUiLocale("en")).toBe("en");
+    onSystem("en");
+    expect(resolveUiLocale("zh-CN")).toBe("zh-CN");
+  });
+
+  it("is the system's while none is picked, and with one this version does not know", () => {
+    for (const none of ["system", undefined, null, "tlh"]) {
+      onSystem("zh-CN");
+      expect(resolveUiLocale(none)).toBe("zh-CN");
+      onSystem("en");
+      expect(resolveUiLocale(none)).toBe("en");
+    }
+  });
+
+  it("is English where the page is told of no system language it has", () => {
+    onSystem("fr");
+    expect(resolveUiLocale("system")).toBe("en");
+    vi.unstubAllGlobals();
+    expect(resolveUiLocale("system")).toBe("en");
   });
 });

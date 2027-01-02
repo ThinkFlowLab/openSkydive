@@ -329,9 +329,9 @@ async def test_a_pause_during_the_task_s_listing_is_heard():
     watched = []
     original = real_agent.reset_when_held
 
-    def watch(a, w):  # called where the watch is made, before anything of the run awaits
+    def watch(a, w, kept=None):  # called where the watch is made, before anything of the run awaits
         watched.append(len(order))
-        return original(a, w)
+        return original(a, w, kept)
 
     real_agent.reset_when_held = watch
     try:

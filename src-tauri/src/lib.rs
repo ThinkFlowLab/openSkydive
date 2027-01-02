@@ -31,6 +31,7 @@ pub mod native_text;
 pub mod notes;
 pub mod one_copy;
 mod overlay_window;
+mod page_zoom;
 #[cfg(target_os = "macos")]
 mod pointer;
 pub mod model_ref;

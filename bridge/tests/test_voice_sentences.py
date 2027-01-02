@@ -67,3 +67,32 @@ async def test_what_was_not_done_says_so_with_a_code():
     done, note = await live._answer_question(turn, True)
     assert (done, note.code) == (False, "voiceSaid.questionChanged")
     await app.session.close()
+
+
+async def test_words_heard_with_no_call_are_not_said_to_be_unheard_while_a_task_runs():
+    app = App()
+    await app.voice_on()
+    await app.start()
+    await app.speak("open Notepad and write 456")
+    await app.backend.says(LiveEvent("turn_done"))
+    alert = app.of("voice_alert")[-1]
+    assert app.session._arbiter.holder == "voice"
+    assert said(alert, "text") == {"code": "voiceSaid.undeliveredWords", "values": {"words": "open Notepad and write 456"}}
+    shown = live_voice.Message("voiceSaid.undeliveredWords", words="open Notepad")
+    assert shown == "Heard “open Notepad” but it was not carried out. Paused: repeat it or press Resume."
+    await app.session.close()
+
+
+@pytest.mark.parametrize(("app_said", "told"), [
+    ("请告诉我名字或位置", {"code": "voiceSaid.sayAgain", "values": {}}),
+    ("", {"code": "voiceSaid.sayAgainWords", "values": {"words": "名字或位置"}}),
+])
+async def test_the_apps_own_words_are_not_quoted_as_the_users(app_said, told):
+    app = App()
+    await app.voice_on()
+    await app.speak()
+    turn = app.live._pending[0]
+    app.live._app_said, turn.near_playback, turn.overlapped = {1: app_said}, True, True
+    await app.backend.says(LiveEvent("heard", text="名字或位置"), LiveEvent("turn_done"))
+    assert said(app.of("voice_alert")[-1], "text") == told
+    await app.session.close()

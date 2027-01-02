@@ -18,7 +18,7 @@ begun again, to tell an idle-only failure from an app that takes no task at all.
 - the app wrote no Rust panic to its output;
 - no X error other than a window closing while it was read (linux_ring_check.X records them instead of exiting);
 - the bar is less than 150 px tall, and sized to its 48 px pill at both 1.3 and 1.0 text scaling
-  (GDK_DPI_SCALE).
+  (GDK_DPI_SCALE). window_sizes.py checks the mascot and the reminder.
 
 Exits 0 when every check passes, 1 when one fails. The app's output is left in --out for the CI artifact.
 """
@@ -46,9 +46,9 @@ TEXT_SCALES = (1.3, 1.0)  # GDK_DPI_SCALE values: GNOME text scaling, and unscal
 BAR_PILL_PX = 48  # the bar's pill while a task acts, in CSS pixels
 
 
-def bar_height(text_scale: float) -> int:
-    """The bar window's height in physical pixels at this text scale."""
-    return math.ceil(BAR_PILL_PX * text_scale)
+def scaled(css_px: int, text_scale: float) -> int:
+    """The physical pixels of a window for this many CSS pixels at this text scale."""
+    return math.ceil(css_px * text_scale)
 
 
 def wait_for(what, seconds: float, every: float = 0.25):
@@ -138,7 +138,7 @@ def through(x: "ring.X", before: list[int], width: int, height: int) -> list[tup
 def checks(windows: list[dict], text_scale: float) -> list[tuple[bool, str]]:
     """linux_ring_check's verdict, with the strips' exact thickness and the bar's text-scaled height added."""
     out = list(ring.verdict(windows))
-    want = bar_height(text_scale)
+    want = scaled(BAR_PILL_PX, text_scale)
     for w in windows:
         if w["title"] == ring.TITLES[0] and w["viewable"]:
             thin = min(w["width"], w["height"])

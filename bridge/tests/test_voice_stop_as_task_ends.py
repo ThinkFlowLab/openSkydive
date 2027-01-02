@@ -53,9 +53,9 @@ async def test_a_stop_said_as_a_task_ends_holds_the_next_one(heard, kind):
     assert not requests(app)  # it waits for the sentence
     await app.live.speech_end()
     await app.backend.says(ear(kind, heard), DONE)
-    assert requests(app) == [NEXT] and "下一个任务先暂停" in alerts(app)[-1]
+    assert requests(app) == [NEXT] and not alerts(app)  # said once it begins held (#1158)
     await begins(app)
-    assert app.session._arbiter.holder == "voice"
+    assert app.session._arbiter.holder == "voice" and "下一个任务先暂停" in alerts(app)[-1]
     await app.speak("继续")
     await app.backend.says(ear("resume", "继续"), DONE)
     assert not app.session._arbiter.paused
@@ -68,9 +68,9 @@ async def test_a_stop_beside_an_ack_in_one_sentence_holds_the_next_one_too(kind)
     app = await speaking(words)
     await app.live.speech_end()
     await app.backend.says(ear("ack", "好的"), ear(kind, "那个先别做了"), DONE)
-    assert requests(app) == [NEXT] and "下一个任务先暂停" in alerts(app)[-1]
+    assert requests(app) == [NEXT] and not alerts(app)
     await begins(app)
-    assert app.session._arbiter.holder == "voice"
+    assert app.session._arbiter.holder == "voice" and "下一个任务先暂停" in alerts(app)[-1]
     await app.session.close()
 
 
@@ -106,12 +106,12 @@ async def test_a_stop_for_a_task_that_ended_with_nothing_queued_holds_nothing_as
 async def test_a_stop_heard_on_this_computer_needs_no_model():
     app = await speaking(spotter=FakeSpotter("停"))
     await app.live.speech_end()
-    assert requests(app) == [NEXT] and "下一个任务先暂停" in alerts(app)[-1]
+    assert requests(app) == [NEXT] and not alerts(app)
     told = app.of("voice_intent")[-1].fields
     assert (told["intent"], told["done"]) == ("pause", True)
     assert ("speech_end",) not in app.backend.sent
     await begins(app)
-    assert app.session._arbiter.holder == "voice"
+    assert app.session._arbiter.holder == "voice" and "下一个任务先暂停" in alerts(app)[-1]
     await app.session.close()
 
 
@@ -214,9 +214,9 @@ async def test_only_a_pause_the_user_asked_for_leaves_the_next_one_paused(by, he
 async def test_a_holding_word_in_a_request_holds_the_next_one_too(words):
     app = await speaking(spotter=FakeSpotter(words))
     await app.live.speech_end()
-    assert requests(app) == [NEXT] and "下一个任务先暂停" in alerts(app)[-1]
+    assert requests(app) == [NEXT] and not alerts(app)
     await begins(app)
-    assert app.session._arbiter.holder == "voice"
+    assert app.session._arbiter.holder == "voice" and "下一个任务先暂停" in alerts(app)[-1]
     await app.session.close()
 
 

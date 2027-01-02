@@ -1,5 +1,5 @@
 import { LOCALES } from "../src/i18n";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultBindings } from "../src/core/shortcuts";
 import type { BrainId, BrainStatus, Install, UpdateStatus } from "../src/settings/api";
 import type { VoiceSource } from "../src/ui/voiceChecklist";
@@ -2283,12 +2283,13 @@ it("shows Chinese Windows settings, optional billing and voice controls without 
   expect(text()).toContain("暂无任务");
 });
 
-it("defaults to English independently of speech, switches immediately and keeps the choice", async () => {
+it("follows the system independently of speech, switches immediately and keeps the choice", async () => {
   api.settings.language = "zh-CN";
+  api.settings.uiLanguage = "system";
   await open("appearance");
   const pick = () => root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
-  expect(pick().value).toBe("en");
-  expect([...pick().options].map((option) => [option.value, option.textContent])).toEqual(LOCALES);
+  expect(pick().value).toBe("system");
+  expect([...pick().options].map((option) => [option.value, option.textContent])).toEqual([["system", "Same as the system"], ...LOCALES]);
   expect(text()).toContain("Show mascot");
   pick().value = "zh-CN";
   pick().dispatchEvent(new Event("change"));
@@ -2304,7 +2305,34 @@ it("defaults to English independently of speech, switches immediately and keeps 
   expect(root.querySelector("h1")?.textContent).toBe("Voice");
 });
 
+it("goes back to the system's language, also where that is the one shown", async () => {
+  vi.stubGlobal("openSkydiveSystemLanguage", "zh-CN");
+  try {
+    api.settings.uiLanguage = "en";
+    await open("appearance");
+    const pick = () => root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;
+    const choose = async (tag: string): Promise<void> => {
+      pick().value = tag;
+      pick().dispatchEvent(new Event("change"));
+      await flush();
+    };
+    expect(pick().value).toBe("en");
+    await choose("system");
+    expect(api.saved.at(-1)).toMatchObject({ uiLanguage: "system" });
+    expect(text()).toContain("显示吉祥物");
+    expect([pick().value, pick().selectedOptions[0]?.textContent]).toEqual(["system", "跟随系统"]);
+    await choose("zh-CN");
+    expect([api.saved.at(-1)?.uiLanguage, pick().value]).toEqual(["zh-CN", "zh-CN"]);
+    view.update({ ...api.settings, uiLanguage: "system" });
+    await flush();
+    expect(pick().value).toBe("system");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps English when saving the interface language fails", async () => {
+  api.settings.uiLanguage = "en";
   await open("appearance");
   api.rejectWith = "Could not save";
   const pick = root.querySelector<HTMLSelectElement>("nav select[name=uiLanguage]")!;

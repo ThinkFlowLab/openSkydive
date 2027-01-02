@@ -662,6 +662,7 @@
   "settings": {
     "title": "Settings",
     "uiLanguage": "Interface language",
+    "uiLanguageSystem": "Same as the system",
     "save": "Save",
     "checking": "Checking…",
     "unsaved": "Your choice was not saved: {reason}",

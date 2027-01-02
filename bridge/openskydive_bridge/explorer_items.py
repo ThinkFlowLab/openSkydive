@@ -88,6 +88,9 @@ def called(items: Iterable[dict], wanted: str) -> list[dict]:
 # Chinese, Japanese and Korean are written without spaces: a name may stand right beside another word.
 _LETTER = r"[^\W\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
 _LOST = "[ \\t\\u00a0\\u3000\"'`\u2018-\u201f\u00ab\u00bb\u2039\u203a\u300c-\u300f]*"  # what ``loose`` leaves out
+_DESKTOP, _DISPATCH = 8, 1  # SWC_DESKTOP, SWFO_NEEDDISPATCH: the desktop, as a window of File Explorer
+_ICON = re.compile(r"::\{[^\\]*\}")  # This PC or the Recycle Bin itself, as on the desktop: no file goes with it
+_IN_BIN = re.compile(r"^.:\\\$recycle\.bin\\", re.IGNORECASE)
 
 
 def plain(words: str) -> str:
@@ -247,6 +250,46 @@ def _told(item: dict, selected: list[str]) -> dict | None:
 def selected_most(app) -> int:
     """How many items the window with the largest selection has, up to two."""
     return max((len(paths) for _, paths in _views(app)), default=0)
+
+
+def keys_bin(app, moves: bool) -> bool | None:
+    """Whether the Recycle Bin takes all that a delete key may delete in File Explorer or on the desktop: what is selected, in
+    whichever window gets the key. A folder with nothing selected counts by its drive: the key may delete a folder of the
+    tree beside it, which cannot be read. ``moves``: the step does more than press it, so it may select other items first, and
+    each folder counts so too. None: not told."""
+    items, folders, told = [], [], True
+    windows = app.Windows()
+    for window in (*windows, None):
+        try:
+            window = window or windows.FindWindowSW(0, 0, _DESKTOP, 0, _DISPATCH)
+            if ntpath.basename(window.FullName).casefold() != "explorer.exe":
+                continue
+            view = window.Document
+            selected = view.SelectedItems()
+            items += [path for i in range(selected.Count) if not _ICON.fullmatch(path := selected.Item(i).Path)]
+            if moves or not selected.Count:
+                folders.append(view.Folder.Self.Path)
+        except (pywintypes.com_error, AttributeError):  # it closed meanwhile, or shows no folder
+            told = None
+    takes = {_takes(path, probe=n == 0) for n, path in enumerate(items)}
+    takes |= {bool(_room(folder)) if ntpath.isabs(folder) else None for folder in folders}
+    return False if False in takes else None if None in takes else told
+
+
+def _takes(path: str, probe: bool) -> bool | None:
+    """``has_bin`` of a selected item. ``probe``: Windows is asked as well, which takes longer."""
+    if not ntpath.isabs(path):
+        return None  # on a phone, for one
+    if _IN_BIN.search(path):
+        return False  # it is in the Recycle Bin already
+    try:
+        if not probe:
+            return _bin_takes(path)
+        with _opened(path, _READ_ATTRIBUTES, _SHARE_ALL) as handle:
+            identity = _identity(handle)
+        return has_bin(path, identity)
+    except (Blocked, OSError):
+        return None
 
 
 # ---- one item on disk --------------------------------------------------------------------------------------------
@@ -424,15 +467,20 @@ def _bin_takes(path: str) -> bool:
     """Whether the drive's Recycle Bin is on and has room for this. Windows deletes what is larger for good, and with its
     own question turned off it would do so without a word. Settings that cannot be read are no yes: what Windows says right
     before does not count the size."""
+    room = _room(path)
+    return room is not None and _size(path, room) <= room
+
+
+def _room(path: str) -> int | None:
+    """The bytes that the Recycle Bin of this path's drive holds; None where it is off, or not known to be on."""
     try:
         volume = win32file.GetVolumeNameForVolumeMountPoint(win32file.GetVolumePathName(path))
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _BIN_SETTINGS + volume[volume.index("{"):volume.index("}") + 1]) as key:
             if winreg.QueryValueEx(key, "NukeOnDelete")[0]:
-                return False
-            room = winreg.QueryValueEx(key, "MaxCapacity")[0] << 20
+                return None
+            return winreg.QueryValueEx(key, "MaxCapacity")[0] << 20
     except (OSError, ValueError, pywintypes.error):
-        return False
-    return _size(path, room) <= room
+        return None
 
 
 def _size(path: str, enough: int) -> int:
@@ -524,6 +572,8 @@ def answer(app, request: dict, ready: Callable[[], None]) -> dict:
             return {"rivals": above(folder, path, words, missed)}
         case {"do": "selected"}:
             return {"selected": selected_most(app)}
+        case {"do": "keys_bin", "moves": bool(moves)}:
+            return {"bin": keys_bin(app, moves)}
         case {"do": "has_bin", "path": str(path), "id": list(identity)}:
             try:
                 return {"bin": has_bin(path, identity)}

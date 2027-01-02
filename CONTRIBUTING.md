@@ -162,6 +162,8 @@ deleting, paying, buying, publishing.
    German *zahlen* and Russian *перевести*.
 3. Add cases to `bridge/tests/test_risky_elsewhere.py`: titles and labels that must ask, and harmless ones that
    must not.
+4. Add the words for "cancel", "decline", "skip" and "not" to `_READS_AS_NO` in
+   `bridge/openskydive_bridge/confirmation.py`. The button that approves a step then says "Allow" in their place.
 
 [#41](https://github.com/ThinkFlowLab/openSkydive/pull/41) added Russian this way. Say on
 [#83](https://github.com/ThinkFlowLab/openSkydive/issues/83) which language you are taking.
@@ -182,8 +184,9 @@ The interface's words are in `src/i18n`: one JSON file per language, with the sa
    A spoken “continue” in Latin letters counts when all of it is in `bridge/openskydive_bridge/spoken_go_on.json`. Leave
    out what could also be English (French “continue”).
 2. Add the tag and the language's own name to `src/i18n/locales.json`, and the file to `TEXT` in `src/i18n/index.ts`.
-3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs` and to `native_text` in `src-tauri/src/native_text.rs`,
-   for the menus and window titles.
+3. Add the language to `UiLanguage` in `src-tauri/src/settings.rs`, to `shown` and `interface_for` in
+   `src-tauri/src/language.rs`, which take it for a system in that language, and to `native_text` in
+   `src-tauri/src/native_text.rs`, for the menus and window titles.
 4. Run `npx vitest run tests/i18n.test.ts` and `cargo test --lib` in `src-tauri`: they name each text or plural
    form that is missing or still English. `SCREENS_TO=<a folder> npx vitest run tests/screens.test.ts` then writes what every
    screen says in your language to that folder, to read through. On a Mac, `qa/overlay-webkit/run.sh dist/screens --no-window --gallery`

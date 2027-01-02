@@ -83,6 +83,11 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   pictures only with audio; no microphone audio is sent by the brain. Every action still runs through the jiuwen
   agent's computer-use tool and asks first as any model's would. Spending stops at `OPENSKYDIVE_BRAIN_CAP_USD`
   (3 dollars by default) per bridge run.
+- **A spoken sentence that the voice model did nothing with** goes as text to the task model's provider when Cloud voice only
+  wrote it down ([when](live-voice.md)). This may be something you said to another person, or a TV. Sent with it are your words
+  for the running task and for the requests that wait, up to 1,000 characters of each, and nothing from the screen. A
+  password that openSkydive recognizes in them is taken out first. The answer only says what kind of thing the sentence is.
+  The run log gets that kind and the time it took, no words. Nothing is sent in Private mode, or while another agent drives the task.
 - **The check for deleting and paying** asks the task model's provider beside the work, in both modes. It sends your
   words for the task and the last ones before it in the conversation, and for a step that clicks or types also its
   title, its code, the code of earlier steps that it uses, the text of the app it works in and what was typed just
@@ -104,7 +109,8 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   password. Before it deletes an item in File Explorer on Windows, it asks the same provider whether you asked to
   delete it and in which folder you say it is, with your words for the task, without the passwords it recognizes in them, and, only when
   your words have it, the item's name. In those words it marks each name of a folder that the item is in, and whether a drive
-  letter is the item's own. The task's own model is told the paths of the items when several fit, without the name of your
+  letter is the item's own. When Windows asks whether to replace a file and your words speak of replacing something, it asks the same
+  provider in the same way whether you mean that file, and where you say it is. The file's name is told only when your words have it. The task's own model is told the paths of the items when several fit, without the name of your
   user folder; up to five names
   close to one that no open folder has; and the name of the item it chose when your words call it by another.
   After you say no to a step, it also asks the same provider about each later step of the task that clicks or types,
@@ -128,7 +134,9 @@ This page describes what openSkydive sends, to whom, and what it keeps on your c
   keep it out of all of these, do not give it: type it yourself.
 - **My language**, when you pick one in Settings → Appearance, goes only to providers you already use: its name with
   each request to the task model's provider (and to the Qwen brain), and a language hint to GPT Realtime, OpenRouter
-  or Gemini when you turn Cloud voice on. On Automatic nothing is sent. A task another agent starts through MCP goes
+  or Gemini when you turn Cloud voice on. On Automatic nothing is sent, but
+  a Chinese request in an English interface asks for English step titles. Cloud voice is told the interface's language
+  with each question it reads out. A task another agent starts through MCP goes
   without it. The choice is kept in `settings.json`.
 - **Streaming: one Gemini Live session for the voice and the actions** (experimental) is off by default. Only
   **Settings → Models → How tasks run → Streaming** turns it on in the app, never another agent, a shortcut or something
@@ -707,8 +715,8 @@ openSkydive's own files are in its application data, a folder named `dev.thinkfl
     counts its audio alone. What it spent is kept on
     your computer, amounts and times only, in `live-voice-spend.jsonl` in openSkydive's application data
     (`~/Library/Application Support/dev.thinkflowlab.openskydive/` on macOS), so a restart does not reset it.
-  - Run logs record that a sentence was heard and what was done, with text lengths and how loud it was,
-    never your words. When two hearings of a number differ, they record how many numbers each had, which one
+  - Run logs record that a sentence was heard and what was done, with text lengths, how loud it was and
+    the code Google gives for why a Gemini reply ended, never your words. When two hearings of a number differ, they record how many numbers each had, which one
     differed and how (a sign, a digit), never the numbers. When a request is not run because the words the voice
     model quotes are not in the transcript, they record the quote's length, how many characters differ and what
     kind of difference it is (nothing quoted, a number, words, a sign, a negation).

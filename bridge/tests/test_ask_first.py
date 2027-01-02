@@ -118,6 +118,75 @@ async def test_a_task_that_was_not_judged_has_each_step_judged(answer, monkeypat
     assert len(run.questions) == 1 and len(judge.steps) == 1
 
 
+async def test_a_model_that_loads_for_long_before_the_first_step_still_judges_the_task(monkeypatch):
+    monkeypatch.setattr(ask_first, "TASK_S", 0.05)
+
+    async def loads_first():
+        await asyncio.sleep(0.2)
+        return "never"
+
+    judge = Judge(DELETES, task=loads_first)
+    run = judged(judge)
+    run.authorize.ask_first.begin()
+    await asyncio.sleep(0.3)  # the agent loads too, so no step waits yet
+    assert await ran(run, "Go on", EMPTY)
+    assert run.questions == [] and judge.steps == []
+
+
+async def test_the_time_limit_counts_from_the_step_that_waits(monkeypatch):
+    monkeypatch.setattr(ask_first, "TASK_S", 0.2)
+    loaded = asyncio.Event()
+
+    async def judge(_question):
+        await loaded.wait()
+        return "never"
+
+    one = AskFirst(judge, "Open the folder")
+    one.begin()
+    await asyncio.sleep(0.3)  # longer than the limit, and no answer yet
+    step = asyncio.ensure_future(one.might())
+    await asyncio.sleep(0.02)
+    loaded.set()
+    assert not await step
+
+
+async def test_a_step_that_waits_while_the_user_changes_the_task_gets_the_new_answer():
+    asked = []
+
+    async def judge(question):
+        asked.append(question)
+        if len(asked) == 1:
+            await asyncio.sleep(60)
+        return "never"
+
+    one = AskFirst(judge, "Open the folder")
+    step = asyncio.ensure_future(one.might())
+    await asyncio.sleep(0.02)
+    one.heard("Only read it")
+    assert not await step and "Only read it" in asked[1]
+
+
+async def test_only_the_first_step_waits_for_a_task_that_is_not_judged(monkeypatch):
+    monkeypatch.setattr(ask_first, "TASK_S", 0.05)
+    given_up = []
+
+    async def never_answers():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            given_up.append(True)
+            raise
+
+    judge = Judge(NOTHING, task=never_answers)
+    run = judged(judge)
+    assert await ran(run, "Go on", EMPTY)
+    assert given_up == [True] and len(judge.steps) == 1
+    monkeypatch.setattr(ask_first, "TASK_S", 60)
+    async with asyncio.timeout(5):
+        assert await ran(run, "Go on", PAY.replace("Notes", "Explorer"))
+    assert len(judge.tasks) == 1
+
+
 @pytest.mark.parametrize("apps, app", [(MAC, "Terminal"), (WINDOWS, "Run")])
 async def test_the_question_about_a_command_shows_the_command(apps, app):
     run = steps(apps=apps)

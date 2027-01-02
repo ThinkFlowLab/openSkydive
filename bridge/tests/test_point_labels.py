@@ -14,6 +14,7 @@ import pytest
 from PIL import Image
 
 from openskydive_bridge import point_labels, real_agent
+from openskydive_bridge.after_pause import UNSEEN
 from openskydive_bridge.app_bindings import Aim, Place, resolve
 from openskydive_bridge.arbiter import pause_button
 from openskydive_bridge.live_brain import translate
@@ -416,6 +417,9 @@ class LiveAgent(PageAgent):
         self.brain = brain([[reply] for reply in replies])
         self.brain.opened = self._pictures.also
 
+    def _rereads(self):
+        return False  # as JiuwenAgent answers for a live brain, whose worker is reset at a pause
+
     async def run(self, query, conversation_id, on_event, authorize):
         self._on_event, self._authorize = on_event, authorize
         history = [SYSTEM, {"role": "user", "content": query}]
@@ -619,7 +623,8 @@ class SlowDriver(Page):
 @pytest.mark.parametrize("paused_at", [1, 3])
 async def test_a_long_pause_before_the_read_is_no_slow_read(pass_time, paused_at):
     page = Page("+ 1", "Rush +$30")
-    agent = PageAgent(page, LOOK, CLICK, LOOK, CLICK, between=lambda number: number == paused_at and
+    # The click right after the pause is refused, as the page may have changed: the model looks again and clicks.
+    agent = PageAgent(page, *[LOOK, CLICK] * 3, between=lambda number: number == paused_at and
                       agent._authorize._arbiter.signal(pause_button("you")))  # noqa: SLF001
     overlay = Overlay(agent)
     await overlay.start()
@@ -629,7 +634,7 @@ async def test_a_long_pause_before_the_read_is_no_slow_read(pass_time, paused_at
     await overlay.quiet()
     await overlay.send("resume", task="t1")
     await overlay.until("confirm")
-    assert page.pressed == ["+ 1"]
+    assert page.pressed == ["+ 1"] and [note.startswith(UNSEEN) for note in agent.notes] == [True]
 
 
 async def test_after_a_read_cut_short_the_clicks_of_the_task_land_and_the_next_task_is_checked_again(monkeypatch):

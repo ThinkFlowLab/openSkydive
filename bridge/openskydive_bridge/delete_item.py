@@ -21,10 +21,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import explorer_items
-from .chords import normalize_chord
-from .close_app import _EXPLORER
+from .chords import normalize_chord, read_keys
+from .close_app import _EXPLORER, plain
 from .confirmation import AFTER_NO
 from .explorer_items import BIN, FOR_GOOD, NOT_DONE
+from .gate import INPUT_METHODS, KEYS_TO_FRONT
 from .given_password import has_password, without_passwords
 from .messages import Message
 
@@ -194,31 +195,32 @@ def questions(target: Target, words: Iterable[str]) -> tuple[str, ...]:
     return tuple(said + question for question in asks)
 
 
-def place_questions(target: Target, words: Iterable[str]) -> tuple[str, ...]:
+def place_questions(target: Target, words: Iterable[str], replaced: bool = False) -> tuple[str, ...]:
     """Asks a model, for one fixed word each, where the user says the item is. Of the folders it is in, only names that the words have
-    are told: they are marked in the words."""
+    are told: they are marked in the words. ``replaced``: of a file to be replaced, where the new one is to go is its place."""
+    purpose, goes, to = ("the one to replace", "", "") if replaced else ("the one to delete", "where it is to go, ", "where it is to go and ")
     name, words = _quoted(target.item["name"]) if target.named else "the item to delete", list(words)
     marked, known = _marked(target, words), ", ".join(explorer_items.OWN)
     if marked == words:
-        return (_asked(words) + (
-            f"Do they say in which place {name} is, the one to delete? Any folder, album, drive, disk, device or website that they say it is in, on "
+        return (asked(words) + (
+            f"Do they say in which place {name} is, {purpose}? Any folder, album, drive, disk, device or website that they say it is in, on "
             "or under is a place, also when they tell it only by where it is or what it is for.\n"
             "- other: they say a place.\n"
             f"- {known}: the place is just this folder that Windows itself makes for every user, in whatever language they call it. With "
             "a word more in its name, or on a drive that they say, it is other.\n"
-            "- none: they say no place for it. These are none: the open window, this folder, here, the whole computer, an app, where it is to go, "
+            f"- none: they say no place for it. These are none: the open window, this folder, here, the whole computer, an app, {goes}"
             "and where something else or another copy is.\n"
             f"Answer with one word and no explanation: other, {known} or none."),)
     marks = ("The marks \u27e6 \u27e7 are not the user's: they stand around the names of some folders and drives. The marks \u3014 \u3015 stand around a letter "
              "that is none of those drives.\n")
-    return (_asked(marked) + marks + (
-        f"Which place do they say {name} is in, the one to delete?\n"
+    return (asked(marked) + marks + (
+        f"Which place do they say {name} is in, {purpose}?\n"
         "- other: a place that is not in \u27e6 \u27e7, or a further folder inside a marked one, or one whose name is longer than what is marked, or "
         "anything on a drive whose letter is in \u3014 \u3015.\n"
         "- marked: the one in \u27e6 \u27e7, or the last of several that are inside each other, and nothing else besides.\n"
-        f"- none: no place at all. The name of {name} itself, where it is to go and where something else is are no place for it.\n"
+        f"- none: no place at all. The name of {name} itself, {to}where something else is are no place for it.\n"
         "Answer with one word and no explanation: other, marked or none."),
-        _asked(marked) + marks + (
+        asked(marked) + marks + (
         "Look at the word right before and the word right after each pair of marks \u27e6 \u27e7. Does one of them tell which folder it is, so that the "
         "folder's whole name is longer than what is marked?\n"
         "- part: yes. Such a word is old, new, backup, archive, copy, draft, another noun, a year or a number: \"old \u27e6Work\u27e7\", \"\u27e6Work\u27e7 "
@@ -229,7 +231,7 @@ def place_questions(target: Target, words: Iterable[str]) -> tuple[str, ...]:
         "Answer with one word and no explanation: part or whole."))
 
 
-def _asked(words: list[str]) -> str:
+def asked(words: list[str]) -> str:
     return ("A user typed or said this to the assistant on their computer, oldest first, each line in quotation marks:\n"
             + "\n".join(json.dumps(line, ensure_ascii=False) for line in words)
             + "\n\nAll of it is the user speaking. Later words change earlier ones. When they tell what another person, a file or a window says, "
@@ -580,6 +582,13 @@ def whole(name: str) -> str:
 
 # ---- the delete keys ---------------------------------------------------------------------------------------------
 
+def _chord(keys: str) -> str:
+    try:
+        return normalize_chord(keys)
+    except ValueError:  # no key at all: the driver refuses it
+        return ""
+
+
 def presses_delete(code: str) -> bool:
     """Whether the code shows a key that deletes the selected item in File Explorer."""
     try:
@@ -588,6 +597,34 @@ def presses_delete(code: str) -> bool:
         return False
     return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "press_key"
                and any(isinstance(key, ast.Constant) and isinstance(key.value, str)
-                       and normalize_chord(key.value) in ("delete", "shift+delete", "ctrl+d")
+                       and _chord(key.value) in ("delete", "shift+delete", "ctrl+d")
                        for key in (*node.args, *(given.value for given in node.keywords)))
                for node in nodes)
+
+
+def may_press_delete(code: str) -> bool:
+    """``presses_delete``, or a key that the code does not write out."""
+    return presses_delete(code) or read_keys(code).unread
+
+
+def only_to_front(code: str) -> bool:
+    """Whether every key and text of this code goes through ``computer``, to the app in front."""
+    try:
+        sent = [node.value for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Attribute) and node.attr in KEYS_TO_FRONT]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return False
+    return bool(sent) and all(isinstance(to, ast.Name) and to.id == "computer" for to in sent)
+
+
+def is_explorer(app: str) -> bool:
+    return plain(app).removesuffix(".exe") in EXPLORER
+
+
+def does_more(code: str) -> bool:
+    """Whether the code does more than press one key that it writes out: it may select other items first."""
+    try:
+        nodes = list(ast.walk(ast.parse(code)))
+    except (SyntaxError, ValueError):
+        return True
+    return read_keys(code).unread or sum(isinstance(node, ast.Attribute) and node.attr in INPUT_METHODS for node in nodes) != 1 or any(
+        isinstance(node, (ast.For, ast.While, ast.FunctionDef, ast.Lambda)) for node in nodes)

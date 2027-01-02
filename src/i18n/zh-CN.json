@@ -659,6 +659,7 @@
   "settings": {
     "title": "设置",
     "uiLanguage": "界面语言",
+    "uiLanguageSystem": "跟随系统",
     "save": "保存",
     "checking": "检查中…",
     "unsaved": "你的选择未能保存：{reason}",
@@ -1255,6 +1256,8 @@
       "deletesToBin": "把{item}移到回收站吗？它在 {folder} 里。",
       "deletesForGood": "永久删除{item}吗？它在 {folder} 里，删除后无法恢复。",
       "deletesNoBin": "永久删除{item}吗？它在 {folder} 里，可能进不了回收站，删除后无法恢复。",
+      "keysNoBin": "{step}。回收站不收，会永久删除，无法恢复。仍要执行",
+      "keysMaybeNoBin": "{step}。查不到回收站收不收，可能会永久删除，无法恢复。仍要执行",
       "deletedFile": "文件“{name}”",
       "deletedFolder": "文件夹“{name}”和里面的所有内容",
       "deletedLink": "链接“{name}”（不包括它指向的内容）",

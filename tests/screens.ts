@@ -1,5 +1,5 @@
 import messages from "../bridge/openskydive_bridge/messages.json";
-import { fill, LOCALES, textIn } from "../src/i18n";
+import { fill, LOCALES, textIn, type UiLocale } from "../src/i18n";
 import { initialState, isRunning, reduce, type OverlayInput, type OverlayState, type Phase, type Preferences } from "../src/core/overlayState";
 import type { Say, VoiceProvider, VoiceSource } from "../src/core/protocol";
 import { readable, wordsOf, type Said } from "../src/core/said";
@@ -18,7 +18,7 @@ import { FakeVoiceSetup } from "./fakeVoiceSetup";
 import { FakeWelcomeApi } from "./fakeWelcomeApi";
 
 /** The languages with text of their own; a screen is drawn in one of them. */
-export type Tag = NonNullable<Settings["uiLanguage"]>;
+export type Tag = UiLocale;
 export type Screen = (root: HTMLElement, tag: Tag) => Promise<void> | void;
 
 /** Noon where the computer is, so that the days of the history are the same in every time zone. */
@@ -445,7 +445,7 @@ const page = ({ pane, set, voice = true, onDevice = false, after }: Page): Scree
   for (let i = 0; i < 4; i++) await flush();
   root.querySelectorAll("details").forEach((each) => (each.open = true));
   // A language added later is no change to a screen in this one.
-  root.querySelectorAll("select[name=uiLanguage] option:not(:checked)").forEach((other) => other.remove());
+  root.querySelectorAll("select[name=uiLanguage] option:not(:checked, [value=system])").forEach((other) => other.remove());
 };
 const unset = (api: FakeSettingsApi): void => void (api.brains = {
   "qwen-omni": { available: false, missing: ["DASHSCOPE_API_KEY"], capUsd: 3 }, "gemini-live": { available: false, missing: ["GEMINI_API_KEY"], capUsd: 3 },
@@ -707,6 +707,15 @@ const answers = (status: LocalModelStatus["status"], set: (api: FakeWelcomeApi) 
   api.checkSetup = async () => [row("model_reply", status, "R1")];
   set(api);
 };
+const keyRefused = (...first: LocalModelStatus[]) => (api: FakeWelcomeApi): void => {
+  windows(api);
+  api.checkSetup = async () => [...first, row("model_reply", "missing", asCore("core.setup.model.problem", { model: "m1", problem: { text: "R1", say: { code: "failed.keyRefused", values: {} } } }))];
+};
+const connectsWithKey = async (root: HTMLElement): Promise<void> => {
+  await go(CLOUD)(root);
+  typeIn(root, "fieldset input[type=password]", "k");
+  await go(CONNECT)(root);
+};
 const connects = (...then: string[]) => async (root: HTMLElement): Promise<void> => {
   await go(OWN, offered("ollama"))(root);
   typeIn(root, "[data-part=model-choice] + label input", "m1");
@@ -741,11 +750,8 @@ const WIZARD: [string, Screen][] = [
   ["connected", wizard(answers("ok"), connects())],
   ["not connected", wizard(answers("missing"), connects())],
   ["not connected, no such model", wizard(answers("missing", (api) => (api.checkSetup = async () => [row("model_reply", "missing", "404")])), connects())],
-  ["not connected, key refused", wizard((api) => { windows(api); api.checkSetup = async () => [row("model_reply", "missing", asCore("core.setup.model.problem", { model: "m1", problem: { text: "R1", say: { code: "failed.keyRefused", values: {} } } }))]; }, async (root) => {
-    await go(CLOUD)(root);
-    typeIn(root, "fieldset input[type=password]", "k");
-    await go(CONNECT)(root);
-  })],
+  ["not connected, key refused", wizard(keyRefused(), connectsWithKey)],
+  ["not connected, key refused and a Linux package missing", wizard(keyRefused({ ...row("linux_packages", "missing", { text: fill(messages.setup.mayNotPause, { names: "E1" }), say: { code: "setup.mayNotPause", values: { names: "E1" } } }), fix: asCore("core.setup.packages.fix", { guide: "docs/linux.md" }) }), connectsWithKey)],
   ["not tested", wizard(answers("warn"), connects())],
   ["the test failed", wizard(answers("ok", (api) => (api.checkSetup = async () => { throw new Error("E1"); })), connects())],
   ["connected, another model runs", wizard(answers("ok", (api) => (api.taskModel = "gemini-live")), connects())],

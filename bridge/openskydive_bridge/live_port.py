@@ -121,7 +121,8 @@ class LiveEvent:
 
     kind: ``heard`` (text: a transcript of the user's speech; reason: ``ONE_HEARING`` or empty), ``said`` (text: what the model said),
     ``audio`` (data: PCM it spoke), ``call`` (call_id, name, args), ``turn_done`` (the model finished
-    a reply; text: what the user is told when the provider refused it, reason: its kind for the log), ``usage`` (usd: the cost of the reply just billed, tokens: its token counts),
+    a reply; text: what the user is told when the provider refused it, reason: its kind for the log, end_code: the
+    server's own code for why the reply ended, for the log alone), ``usage`` (usd: the cost of the reply just billed, tokens: its token counts),
     ``going_away`` (the server will close soon), ``closed`` (reason; text: what the user is told of it, if anything), ``progress`` (text: ``hearing`` while the
     model takes in the user's speech, ``committed`` once it has all of a sentence: the wait for a reply counts from
     there).
@@ -136,6 +137,7 @@ class LiveEvent:
     usd: float = 0.0
     tokens: dict[str, Any] = field(default_factory=dict)
     reason: str = ""
+    end_code: str = ""
     tool: str = ""  # a call handled as another tool (``as_legacy``): the name its result is sent back under
 
 

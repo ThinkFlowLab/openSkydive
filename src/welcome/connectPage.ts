@@ -42,8 +42,10 @@ const isUnknownModel = ({ name, text }: LocalModelStatus): boolean =>
   name === "model_reply" && (codesOf(text).some((code) => NO_SUCH_MODEL.includes(code)) || /\b404\b|not found/i.test(englishOf(text)));
 
 const KEY_REFUSED: readonly string[] = ["failed.keyRefused", "failed.keyRefusedMac"];
-/** The rows about this computer (`desktop_lines` in src-tauri/src/doctor.rs), which no key changes. */
-const ABOUT_COMPUTER: readonly string[] = ["accessibility_permission", "screen_recording_permission", "permissions", "desktop_session"];
+/** The rows about this computer (`desktop_lines` and `packages_line` in src-tauri/src/doctor.rs), which no key changes. */
+const ON_LATER_PAGE: readonly string[] = ["accessibility_permission", "screen_recording_permission", "permissions"];
+const ON_NO_OTHER_PAGE: readonly string[] = ["desktop_session", "linux_packages"];
+const ABOUT_COMPUTER: readonly string[] = [...ON_LATER_PAGE, ...ON_NO_OTHER_PAGE];
 /** Whether the key is all that is wrong with the model: its own field can say that. */
 function onlyKeyRefused(found: LocalModelStatus[]): boolean {
   const wrong = found.filter(({ name = "", status }) => status !== "ok" && !ABOUT_COMPUTER.includes(name));
@@ -73,14 +75,16 @@ function refusalAt(field: HTMLInputElement, locale: UiLocale) {
 /** What came of Connect, between the fields and the buttons. */
 function resultBox({ copy, locale }: ConnectOptions) {
   const status = el("p", { role: "status", "data-part": "verify-status" });
-  const rows = el("div", { class: "verify-rows" });
+  const rows = el("div", { role: "status", class: "verify-rows" });
   const otherRuns = el("p", { class: "hint warn", "data-part": "active-task-model-note" });
   const node = el("div", { class: "verify-box", hidden: "", "data-part": "model-verify" }, [status, rows, otherRuns]);
   const say = (kind: string, text: string, lines: HTMLElement[]): void => {
     status.className = kind;
     setText(status, text);
+    setShown(status, text !== "");
     rows.replaceChildren(...lines);
   };
+  const problem = (line: LocalModelStatus): HTMLElement => el("p", { class: "warn" }, [wordsOf(line.text, locale) + modelCheckHint(line, locale)]);
   const verdicts: Record<ModelConnectionState, [kind: string, text: string]> = {
     verified: ["ok", copy.connectionVerifiedFor],
     failed: ["warn", copy.connectionFailedFor],
@@ -100,20 +104,28 @@ function resultBox({ copy, locale }: ConnectOptions) {
       const [kind, text] = verdicts[verdict];
       const wrong = found.filter((line) => line.status !== "ok");
       say(kind, fill(text, { model: formatModelRef(model) }), [
-        ...wrong.map((line) => el("p", { class: "warn" }, [wordsOf(line.text, locale) + modelCheckHint(line, locale)])),
+        ...wrong.map(problem),
         ...(model.provider === "ollama" && wrong.some(isUnknownModel) ? [el("p", {}, fillParts(copy.ollamaPull, { command: el("code", {}, [`ollama pull ${model.model}`]) }))] : []),
       ]);
+    },
+    /** What is wrong with this computer and no other page of the setup says; nothing of the model. */
+    besideRefusedKey(found: LocalModelStatus[]): void {
+      const wrong = found.filter(({ name = "", status }) => status !== "ok" && ON_NO_OTHER_PAGE.includes(name));
+      say("", "", wrong.map(problem));
+      setShown(otherRuns, false);
+      setShown(node, wrong.length > 0);
     },
     refused: ({ model }: TaskChoice, reason: string): void =>
       say("warn", fill(copy.uncheckedModel, { model: formatModelRef(model) }), [el("p", { class: "warn" }, [reason])]),
   };
 }
 
-/** At the key's field if only the key is wrong and another can be pasted, or else in the box. */
+/** A refused key at its field if the rest of the model is fine and another can be pasted, or else all in the box. */
 function showAnswer(box: ReturnType<typeof resultBox>, refusal: ReturnType<typeof refusalAt>, asked: TaskChoice, verdict: ModelConnectionState, found: LocalModelStatus[]): void {
   if (!onlyKeyRefused(found) || !refusal.takesKey()) return box.answered(asked, verdict, found);
-  setShown(box.node, false);
+  box.besideRefusedKey(found);
   refusal.show(PROVIDER_LIST.find(({ id }) => id === asked.model.provider) as ProviderInfo);
+  if (!box.node.hidden) box.node.scrollIntoView({ block: "nearest" });
 }
 
 const headings = (copy: OnboardingText): Record<ModelRoute, [title: string, lead: string]> => ({

@@ -101,6 +101,12 @@ keyboard or the mouse, and checks that it is gone.
 - **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
   disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
   stays, until you say something new, such as that the Recycle Bin is fine.
+- **Several items at once** go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
+  because a drive has no Recycle Bin, as a USB stick or a network drive may not: what it deletes there by key is gone for good.
+- In **Safe mode** it asks Windows first whether the Recycle Bin takes what is selected. Where it does not, or where that cannot be
+  told, the question before the key says that it is, or may be, deleted for good. With nothing selected it goes by the drive of the
+  open folder. There are exceptions: this check can miss a step that does more than press Delete, and it does not cover
+  Delete in a right-click menu.
 - In **Safe mode** it also asks once before it moves an item to the Recycle Bin.
 - In both modes nothing is deleted when several items fit the name and your words do not tell which, when none has the name you said (the agent asks which one),
   or when the item changed after it was checked. The same goes when your words name the item but do not ask to delete it: the
@@ -157,8 +163,11 @@ Private mode those steps are not sent to your model, and openSkydive asks as in 
 
 When an app itself asks whether to save your changes or replace a file, and you did not say which, the agent is told to
 leave that window to you, in both modes. openSkydive also refuses a press on such a button when it recognizes the
-question on screen. It does not recognize one answered with a key or by a click at a point, and does not check the steps of a task that
-another agent drives.
+question on screen. It does not recognize one answered with a key or by a click at a point, with one exception: when Windows itself asks
+whether to replace a file, as it does when you save under a name that is taken or copy files, openSkydive can know the window by how
+it is built. When it does, it leaves the window to you, or asks you in Safe mode. When
+you asked for that very file to be replaced, by its name, Normal mode does not ask you again. It may not recognize a window that an app draws
+itself or one that is slow to appear, and does not check the steps of a task that another agent drives.
 
 In Normal mode, if a step may have clicked something that was not planned, the task goes on and says so at the end. In
 Safe mode it pauses. In both modes, touching the mouse or keyboard pauses as [Modes](#modes) says, Esc Esc stops, and
@@ -373,6 +382,17 @@ keeps the language the interface had when the task ended. **Edit and
 run again** puts the request back in the box and turns dictation off, so that it does not replace the request. Turn it
 on again with the microphone button: it listens once the box has no text you typed or put back. If it was on before, it is on again the next
 time you open the bar. Cloud voice stays on, and a task you say to it still starts.
+
+### Interface language
+
+The windows, the menus and the questions openSkydive asks, on screen and read aloud, are in one language: your system's, or
+English where openSkydive has no text in it (Traditional Chinese included). Pick another at the bottom of the list in
+Settings; **Same as the system** goes back. Only the screen changes at once: a question read aloud follows with your next request. What the
+agent answers stays in the language you use with it. Its step titles, which questions quote, are in that
+language too; for a Chinese request in an English interface the model is asked to write them in English.
+
+If you used version 0.4.0 or earlier, your settings may name English although you never picked it, and it stays English
+until you pick another.
 
 ### My language
 

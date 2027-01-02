@@ -2,7 +2,7 @@
 one), kept by the agent, not by the brain.
 
 The driver numbers a window's elements per driver session, starting from 0 at a session's first read, and never anew
-within one. A reset of its worker (a pause, a stop, a call cut at its limit) or a new connection starts a new session:
+within one. A reset of its worker (a stop, a call cut by a pause or at its limit) or a new connection starts a new session:
 the next read numbers the elements again, and an old number then names a live, different element (the v5 voice test:
 after a pause mid-sum every key was two buttons off). The driver itself refuses only a number used before any read in
 the new session.
@@ -21,8 +21,9 @@ read's header gives, so a read by number and a click by name (or the other way r
 import ast
 import builtins
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from .after_pause import Seen, whole_window
 from .app_bindings import App, Element, bound_apps
 from .app_names import AppNames
 from .element_labels import ElementLabels
@@ -70,10 +71,13 @@ _ELEMENT_NUMBER = re.compile(r"\.element\(\s*\d+\s*[,)]")
 _APP = re.compile(r"computer\.app\(\s*(?:(\d+)|\"([^\"\n]*)\"|'([^'\n]*)')")
 _ANY_APP = re.compile(r"computer\.app\b")
 _TREE_WHOLE = re.compile(r"^Tree: full\b", re.M)
+_TREE_OTHER = re.compile(r"^Tree: (?!unchanged\b)", re.M)  # a tree that says anything but that nothing changed
+_ONE_ELEMENT = re.compile(r"^Element \d+:", re.M)
 _WINDOW_LINE = re.compile(r"^Window \d+\b", re.M)
 _KEPT_BEHIND = re.compile(r"^Observation preparation: activation=\w+; window raise=unknown; foreground=false\.", re.M)
 _ERROR_LINE = re.compile(r"^ComputerUseError", re.M)  # the driver's error, not a window's text in the tree
 _HEADER_ID = re.compile(r"""Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: "(?:[^"\\]|\\.)*"(?: \([^()]*\))?; computer\.app\('([^'\\\n]+)'\)""")
+_HEADED = re.compile(r"^Window \d+.*$", re.M)
 _OTHER_PART = re.compile(r"""App: |Action \[|Element \d+:|Captured text |Scope: application menu|Window \d+(?:: "(?:[^"\\]|\\.)*")?, App: """)
 # A page of ``read_details()``, how the driver gives a tree it deferred: it names its app itself.
 _DETAILS = re.compile(r'Captured interface metadata: \{"application":"((?:[^"\\]|\\.)*)"')
@@ -192,6 +196,7 @@ def plan_app(app: object) -> set:
 class Planned:
     session: int
     read: frozenset  # the apps the model had been given a read of in that session
+    seen: dict = field(default_factory=dict)  # what the model had been given of each app (``IdLedger._seen``)
 
 
 @dataclass
@@ -203,6 +208,9 @@ class IdLedger:
     _notice_due: bool = False
     _reread: bool = False  # a new read was due, for a refused call of this reply
     _superseded: bool = False  # and was begun: the reply's other calls were written before it
+    _name_of_id: dict = field(default_factory=dict)  # ("id", an app's id in the driver) -> its name, as a read's header gave both
+    _seen: dict = field(default_factory=dict)  # an app's key -> after_pause.Seen, for the first step after a pause
+    _paused: bool = False  # the run was paused in this session, and the driver kept its numbers
     _shown: bool = False  # the model was given a result in this session, which may hold app and window numbers
     _outdated: bool = False  # and in one that ended
     _alias: dict = field(default_factory=dict)  # ("s", a name of an app) -> ("s", the name it is listed under)
@@ -231,11 +239,12 @@ class IdLedger:
         self.labels.renumbered(self.working)
         self.app_names.renumbered(self.working)
         self._read, self._names = set(), {}  # app numbers are the session's too
+        self._seen, self._name_of_id, self._paused = {}, {}, False
         self._notice_due = self._notice_due or notice
 
     def plan(self) -> None:
         """A model call starts: what it is given is what its calls are planned on."""
-        self._planned = Planned(self.session, frozenset(self._read))
+        self._planned = Planned(self.session, frozenset(self._read), dict(self._seen))
         self._reread = self._superseded = False
 
     def reread(self) -> bool:
@@ -249,6 +258,10 @@ class IdLedger:
         """The new read is sent, whether or not the model gets its text. In the driver it lifts the refusal of input to an app not read yet, so
         the reply's other calls, written before it, are not run (``superseded``)."""
         self._superseded = True
+
+    def reread_undone(self) -> None:
+        """The read found the app as the model was given it: the reply goes on, and one of its calls may need a read yet."""
+        self._reread = False
 
     def new_task(self) -> None:
         """The last task may have ended in a reply that was held back; this one's first look is before its first
@@ -272,7 +285,7 @@ class IdLedger:
         though the driver still has the numbers."""
         self._outdated = self._shown = False
         self.app_names.new_conversation()
-        self._read = set()
+        self._read, self._seen = set(), {}
         self._planned = self._planned and Planned(self.session, frozenset())  # ``labels`` stay: the numbers still name the same
 
     def reads_left_out(self) -> None:
@@ -282,7 +295,7 @@ class IdLedger:
         A window number (``window=2``) is not refused. In one driver session it names the same window for good: the driver
         counts them up and never gives one again (its session/windows.py), so an old one names its window or none. After
         a reset the driver itself refuses input to a window that was not read since (``UNREAD``)."""
-        self._read = set()
+        self._read, self._seen = set(), {}
         self._planned = self._planned and Planned(self.session, frozenset())
 
     def only_old_numbers(self) -> bool:
@@ -324,12 +337,99 @@ class IdLedger:
         read = self._same(set(planned.read))
         return all(self._same({app}) & read or ("id", app[1]) in planned.read for app in apps)
 
-    def given(self, code: str, text: str, names: dict | None = None, blocks: list | None = None) -> None:
+    def paused(self) -> None:
+        """The run was paused, and the driver kept its numbers (code_loop.Worker.hold): what the model was given before may
+        not be so any more."""
+        self._paused = True
+
+    def unseen(self, apps: set | None, holds: int) -> str | None:
+        """For input to these apps (keys; None: not known): None when the model planned it on a read made since the run was last
+        held. Else the window's tree as the model planned on it, or "" when there is none to compare with."""
+        seen = self._planned_seen()
+        if not self._paused and all(one.holds == holds for one in seen.values()):
+            return None
+        if not apps or None in apps:
+            return None if any(one.holds == holds for one in seen.values()) else ""
+        found = [next((seen[key] for key in self._kept_as(app) if key in seen), None) for app in apps]
+        # One it was given nothing of can only have changed for it in a pause of this task (``next_task``).
+        if all(one.holds == holds if one is not None else not self._paused for one in found):
+            return None
+        return found[0].tree if len(found) == 1 and found[0] is not None else ""
+
+    def next_task(self, ended: int, now: int) -> None:
+        """A new task begins: the end of the last one is counted as a hold too, but it is no pause. What the model had been given
+        since the last pause, when the last task ended at ``ended`` holds, still counts as given since; what it was given before
+        that pause keeps its lower count, which is all that is left of the pause."""
+        self._paused = False
+        self._seen = {key: replace(one, holds=now if one.holds == ended else one.holds) for key, one in self._seen.items()}
+        if self._planned is not None:
+            self._planned = replace(self._planned, seen=dict(self._seen))
+
+    def never_given(self, apps: set) -> bool:
+        """Whether the model planned on nothing it was given of these apps in this session."""
+        return not {key for app in apps for key in self._kept_as(app)} & self._planned_seen().keys()
+
+    def name_of(self, app: str) -> str | None:
+        """The name of the app that the model names by this id, as a read's header gave both."""
+        return self._name_of_id.get(("id", app.strip().lower()))
+
+    def only_app(self) -> str | None:
+        """The name of the one app whose whole tree the model planned on, or None when there are more, or none."""
+        names = {app_of(one.tree) for one in self._planned_seen().values() if one.tree}
+        return names.pop() if len(names) == 1 else None
+
+    def _kept_as(self, app: tuple) -> list:
+        """The keys under which ``_seen`` may have this app. The model may name it by the id that a read's header gives, and that
+        id is of one app, where two may have one name: so it is asked first."""
+        return [("id", app[1]), *self._same({app})]
+
+    def still_so(self, apps: set, holds: int) -> None:
+        """A read made now says what the model was given of these apps."""
+        for seen in (self._planned_seen(), self._seen):
+            looked = [seen[key] for app in apps for key in self._kept_as(app) if key in seen]
+            for key, one in seen.items():  # the same read is kept under each name of its app
+                if one in looked:
+                    seen[key] = replace(one, holds=holds)
+
+    def _planned_seen(self) -> dict:
+        if self._planned is None:
+            return self._seen
+        return self._planned.seen if self._planned.session == self.session else {}
+
+    def _looked(self, apps: set | None, text: str, holds: int) -> None:
+        """A result without a whole tree to compare with later (part of one, only what changed, windows to choose from): the
+        model has looked at the app since, or an app that never gives its whole tree would take no input after a pause.
+        The tree it was given before stays when the driver says that nothing changed. A result that names no tree (windows to
+        choose from, a receipt) says nothing of what a window read before showed, in whole or in part, so that stays as old as
+        it is; it counts only for an app that never showed more."""
+        if not apps or not text.strip() or _ERROR_LINE.search(text) or _ONE_ELEMENT.search(text):
+            return
+        name = app_of(text)
+        keys = apps - {None} | ({("s", name.lower())} if name else set()) | self._ids_of(_HEADED.findall(text)[:1])
+        says_more, says_so = _TREE_OTHER.search(text) is not None, re.search(r"^Tree: ", text, re.M) is not None
+        for key in keys:
+            one = next((self._seen[same] for same in self._same({key}) if same in self._seen), Seen("", holds, shown=False))
+            if says_so or not one.shown:
+                self._saw({key}, "" if says_more else one.tree, holds, shown=says_so)
+
+    def _ids_of(self, headers: list) -> set:
+        """The ids that these header lines give their apps, as keys; the names beside them are kept."""
+        ids = set()
+        for line in headers:
+            if (by_id := _HEADER_ID.match(line)) and (name := app_of(line)):
+                ids.add(key := ("id", by_id[1].lower()))
+                self._name_of_id[key] = name if self._name_of_id.get(key, name) == name else None  # two names: neither
+        return ids
+
+    def _saw(self, keys: set, tree: str, holds: int, shown: bool = True) -> None:
+        self._seen.update(dict.fromkeys({key for key in self._same(keys) if key != ("s", "")}, Seen(tree, holds, shown)))
+
+    def given(self, code: str, text: str, names: dict | None = None, blocks: list | None = None, holds: int = 0) -> None:
         """A result given to the model: a whole tree in it makes the numbers of the app its header names this session's,
         whichever call gave it: ``app.reopen()`` ends with the tree of the window it opened (12-26). The driver does not
         mark which text of a result is its own and which the code printed, so a tree counts only for an app the code
         used (``apps_used``; ``names``: what earlier calls left). ``blocks``: the result's texts as the driver sent
-        them. An apps list names the session's app numbers."""
+        them. An apps list names the session's app numbers. ``holds``: how often the run had been held when the call began."""
         self._shown = self._shown or bool(text.strip())
         if text.lstrip()[:200].startswith(_FAILED):
             return
@@ -337,14 +437,18 @@ class IdLedger:
             for number, name in _LISTED.findall(text):
                 self._names[("n", int(number))] = ("s", name.strip().lower())
                 self.app_names.tell(int(number), name)
+        apps = apps_used(code, names)
         if not shows_window(text):
+            self._looked(apps, text, holds)
             return  # only a whole tree the model was given makes the numbers it shows the model's
-        apps, trees = apps_used(code, names), whole_trees(text, blocks)
+        self._ids_of(_HEADED.findall(text))
+        trees = whole_trees(text, blocks)
         if apps is None or not trees:
             return
         headers = {tree for tree in trees if tree[0] is not None}
         known = apps - {None}
         if not headers:  # an element's own read, or a driver that writes no header
+            self._looked(apps, text, holds)
             self._read |= known if len(known) == 1 else set() if known else {("s", "")}
             return
         used = headers if None in apps else {  # a handle of an app that is not known may be of any of them
@@ -354,12 +458,15 @@ class IdLedger:
             (name, _), = headers
             if by_id or not self._listed_apart(name, *known):  # the header may name the app in another language
                 used = headers
-        self._read |= {key for header in used for key in header if key} | by_id
+        given = {key for header in used for key in header if key} | by_id
+        self._read |= given
         if used and len(known) == 1 and None not in apps:
             app, = known
             if app[0] == "n":
                 self._names.setdefault(app, min(used, key=str)[0])
             self._read.add(app)
+            given.add(app)
+        self._saw(given, whole_window(text, blocks) if len(headers) == 1 else "", holds)
 
     def _listed(self, key: tuple) -> tuple:
         """The name an app is listed under, for its number or any of its names."""
@@ -371,12 +478,15 @@ class IdLedger:
         names = {self._listed(key) for key in keys}
         return len(names) > 1 and names <= {*self._alias.values(), *self._names.values()}
 
-    def given_plan(self, app: object, text: str) -> None:
-        """A run_plan's report given to the model: it ends with the app's whole tree, read after its last step."""
+    def given_plan(self, app: object, text: str, tree: str = "", holds: int = 0) -> None:
+        """A run_plan's report given to the model: it ends with the app's whole tree, read after its last step. ``tree``: that
+        tree alone; ``holds``: how often the run had been held when it was read."""
         self._shown = self._shown or bool(text.strip())
-        if not _TREE_WHOLE.search(text):
-            return
         keys = plan_app(app)
+        if not _TREE_WHOLE.search(text):
+            if tree:
+                self._saw(keys, "", holds)  # as ``_looked``
+            return
         header = app_of(text)
         if header:
             name = ("s", header.strip().lower())
@@ -385,6 +495,7 @@ class IdLedger:
                     self._names.setdefault(key, name)
             keys.add(name)
         self._read |= keys
+        self._saw(keys, whole_window(tree), holds)
 
     def notice(self) -> bool:
         """Whether this result is the first after a new session (``RENUMBERED_SAID``), once."""

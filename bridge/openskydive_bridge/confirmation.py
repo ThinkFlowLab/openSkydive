@@ -3,10 +3,11 @@
 import asyncio
 import re
 import sys
+import unicodedata
 from itertools import count
 
 from .chords import RISKY_CHORDS, Pressed, shown_chord
-from .gate import risky_verb
+from .gate import _fold, risky_verb
 from .messages import Message
 
 PLAIN_QUESTION = Message("ask.goOn")
@@ -32,6 +33,26 @@ _INSTRUCTIONS = {
 }
 # The verbs a button shows in the interface's language; any other is the model's word.
 _ON_BUTTONS = {*_INSTRUCTIONS.values(), "Run", "Press", "Click", "Overwrite", "Save"}
+
+# First words that read as "no" on the button that says yes, a line for each language gate.py asks in.
+_READS_AS_NO = frozenset(_fold(word) for word in (
+    "cancel cancels canceling cancelling skip skips skipping decline declines declining reject rejects rejecting "
+    "refuse refuses refusing deny denies denying dismiss dismisses dismissing abort aborts aborting stop stops stopping "
+    "no not never do don't dont "  # "do" as in "do not"
+    "cancelar cancela cancele anular anula anule rechazar rechaza rechace omitir omite no "  # Spanish
+    "cancelar cancela cancele anular recusar recusa recuse rejeitar rejeita rejeite não "  # Portuguese
+    "annuler annule annulez refuser refuse refusez rejeter rejette rejetez ne "  # French
+    "abbrechen stornieren storniere ablehnen lehne überspringen nicht "  # German
+    "annulla annullare disdici disdire rifiuta rifiutare salta saltare non "  # Italian
+    "annuleer annuleren weiger weigeren niet "  # Dutch
+    "anuluj anulować odrzuć odrzucić pomiń pominąć nie "  # Polish
+    "отмени отменить отмените отмена отклони отклонить отклоните пропусти пропустить пропустите не "  # Russian
+    "скасуй скасуйте скасувати скасування відхили відхилити відхиліть пропусти пропустити пропустіть не "  # Ukrainian
+    "iptal reddet atla "  # Turkish
+    "batal batalkan membatalkan tolak menolak lewati jangan tidak "  # Indonesian
+    "avbryt avbryta avböj avböja avvisa neka hoppa inte "  # Swedish
+    "रद्द अस्वीकार"  # Hindi
+).split())
 
 
 # These are written without spaces between words, or with the verb last: a title's first word need not be its verb.
@@ -81,10 +102,14 @@ def _known_verb(word: str) -> bool:
     return word.capitalize() in _INSTRUCTIONS.values() or risky_verb(word)
 
 
+def _reads_as_no(word: str) -> bool:
+    return _fold(unicodedata.normalize("NFC", word).rstrip(".,:;!?…").replace("’", "'")) in _READS_AS_NO
+
+
 def allow_label(title: str) -> str:
-    """The word on the button that lets the step run: its verb, or a plain word when the first one may be no verb."""
+    """The word on the button that lets the step run: its verb, or a plain word when that may be no verb or reads as "no"."""
     verb, _ = _verb_and_rest(title)
-    if not verb or (_CJK.search(title) and not _known_verb(verb)):
+    if not verb or _reads_as_no(verb) or (_CJK.search(title) and not _known_verb(verb)):
         return PLAIN_ALLOW
     label = verb.capitalize()
     return Message(f"allow.{label.lower()}") if label in _ON_BUTTONS else label

@@ -10,13 +10,16 @@ from dataclasses import replace
 import pytest
 
 from openskydive_bridge import delete_item, explorer_items as disk
+from openskydive_bridge.arbiter import resume_button
 from openskydive_bridge.ask_first import AskFirst
 from openskydive_bridge.authorizer import NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.delete_worker import Lost
 from openskydive_bridge.gate import Gate
+from openskydive_bridge.kept_names import StoredStep
 from openskydive_bridge.scope import EveryApp, OneApp
 
+from .test_ask_first import NOTHING
 from .test_normal_mode import EXPLORER, steps
 
 DOCS = "C:\\Docs"
@@ -31,12 +34,18 @@ class Disk:
                       for n, path in enumerate(name if ntpath.isabs(name) else ntpath.join(DOCS, name) for name in names)]
         self.folders, self.selected, self.bin, self.result = folders, selected, bin, result
         self.deleted, self.closed, self.probed = [], 0, 0
+        self.lost, self.asked_of = False, []  # of the delete keys
         self.above, self.looked = above, []  # what is in a folder further up that is not open; None: it does not answer
 
     def ask(self, request, limit=None):
         match request["do"]:
             case "selected":
                 return {"selected": len(self.selected)}
+            case "keys_bin":
+                self.asked_of.append(request["moves"])
+                if self.lost:
+                    raise Lost
+                return {"bin": self.bin}
             case "has_bin":
                 self.probed += 1
                 return {"bin": self.bin}
@@ -410,6 +419,197 @@ async def test_a_click_that_selects_and_the_key_in_one_step_lead_to_the_tool():
     run = desk(Disk("a.txt"), "Delete a.txt", None)
     code = 'app = computer.app("Explorer")\napp.element(7).click()\napp.press_key("Delete")'
     assert await run.authorize("Delete it", code) == delete_item.USE_THE_TOOL
+
+
+TWO = [DOCS + "\\a.txt", DOCS + "\\b.txt"]
+KEY = 'computer.app("Explorer").press_key("Delete")'
+
+
+def told_of_bin(run):
+    """The questions that say what becomes of the items without a Recycle Bin."""
+    return [str(one) for one in run.asked if "The Recycle Bin does not take this" in one or "cannot tell whether the Recycle Bin" in one]
+
+
+def by_key(files, *, safe=True, apps=("explorer",)):
+    """A desk where a model says of each step that it deletes nothing for good."""
+    async def judge(question):
+        return NOTHING if "The assistant's next step:" in question else "might"
+    run = desk(files, "Delete both", judge, safe=safe)
+    run.apps = replace(EXPLORER, others=EXPLORER.others | set(apps))
+    run.authorize.looks_in_explorer = True
+    run.authorize.saw('Window 0, App: "Explorer"\nTree: full\n\t7 item a.txt\n\t8 item b.txt\n')
+    return run
+
+
+@pytest.mark.parametrize("bin, lost, says", [(True, False, 0), (False, False, 1), (None, False, 1), (True, True, 1)],
+                         ids=["a bin", "no bin", "not told", "no answer"])
+@pytest.mark.parametrize("offered, selected", [(True, TWO), (False, TWO), (False, TWO[:1])])
+async def test_safe_mode_says_where_the_recycle_bin_does_not_take_what_a_delete_key_deletes(bin, lost, says, offered, selected):
+    """It asks about the key anyway: once, and with this in the same question."""
+    files = Disk("a.txt", "b.txt", selected=selected, bin=bin)
+    files.lost = lost
+    run = by_key(files)
+    run.authorize.offers_delete = offered
+    assert await run.authorize("Delete them", KEY) is None
+    assert len(run.asked) == 1 and len(told_of_bin(run)) == says and files.asked_of == [False]
+
+
+@pytest.mark.parametrize("code", [
+    KEY, 'computer.app("explorer.exe").press_key("Delete")', 'computer.press_key("delete")', 'computer.app("Explorer").press_key("")',
+    'e = computer.app("Explorer")\ne.press_key("ctrl+a")\ne.press_key("Delete")',
+    'e = computer.app("Explorer")\nfor k in ("ctrl+a", "delete"):\n    e.press_key(k)'])
+@pytest.mark.parametrize("bin", [True, False, None])
+async def test_normal_mode_neither_asks_about_a_delete_key_nor_looks_for_a_recycle_bin(code, bin, monkeypatch):
+    for selected in (TWO, TWO[:1]):
+        files = Disk("a.txt", "b.txt", selected=selected, bin=bin)
+        run = by_key(files, safe=False, apps=("explorer", "explorer.exe"))
+        run.authorize._driver_blocks = True  # noqa: SLF001
+        run.authorize.saw('Window 0, App: "explorer.exe"\nTree: full\n\t7 item a.txt\n\t8 item b.txt\n')
+        monkeypatch.setattr(run.authorize, "_name", lambda app: "explorer")
+        await run.authorize("Delete them", code)
+        assert run.asked == [] and files.asked_of == []
+
+
+async def test_shift_delete_has_its_own_question():
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=None)
+    run = by_key(files)
+    await run.authorize("Delete them", 'computer.app("Explorer").press_key("shift+delete")')
+    [question] = run.asked
+    assert "without the Recycle Bin" in question and files.asked_of == []
+
+
+async def test_a_pause_while_the_recycle_bin_is_looked_for_keeps_the_key_back(monkeypatch):
+    run = by_key(Disk("a.txt", "b.txt", selected=TWO, bin=False))
+
+    async def paused(*_):
+        run.authorize._arbiter.signal(pause())
+        run.authorize._arbiter.signal(resume_button())
+        return "ask.keysNoBin"
+    monkeypatch.setattr(run.authorize, "_past_the_bin", paused)
+    assert await run.authorize("Delete them", KEY) is not None and run.asked == []
+
+
+@pytest.mark.parametrize("code, moves", [
+    ('app = computer.app("Explorer")\napp.press_key("ctrl+a")\napp.press_key("Delete")', True),
+    ('app = computer.app("Explorer")\napp.element(7).click()\napp.press_key("ctrl+d")', True),
+    ('computer.app("Explorer").element(7).press_key("del")', False)])
+async def test_a_step_that_may_select_other_items_first_says_so(code, moves):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=False)
+    run = by_key(files)
+    assert await run.authorize("Delete them", code) is None
+    assert files.asked_of == [moves] and len(run.asked) == len(told_of_bin(run)) == 1
+
+
+@pytest.mark.parametrize("name", [*delete_item.EXPLORER_NAMES, "explorer.exe", "application:0f3a"])
+async def test_file_explorer_is_known_by_each_of_its_names(name):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=False)
+    run = by_key(files, apps=(name.casefold(),))
+    run.authorize.saw(f'Window 0, App: "{name}"\nTree: full\n\t7 item a.txt\n\t8 item b.txt\n')
+    assert await run.authorize("Delete them", f'computer.app("{name}").press_key("Delete")') is None
+    assert len(told_of_bin(run)) == 1
+
+
+@pytest.mark.parametrize("keys", [
+    'for k in ("ctrl+a", "delete"):\n    e.press_key(k)', 'k = "delete"\ne.press_key(k)', 'e.press_key("del" + "ete")',
+    'p = e.press_key\np("delete")', 'e.press_key(*["delete"])'])
+@pytest.mark.parametrize("bin, says", [(False, 1), (None, 1), (True, 0)])
+async def test_a_key_that_is_not_written_out_may_be_the_delete_key(keys, bin, says):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=bin)
+    run = by_key(files)
+    run.authorize._driver_blocks = True  # noqa: SLF001 - the driver checks keys, so the step is not sent back for them
+    assert await run.authorize("Go on", f'e = computer.app("Explorer")\n{keys}') is None
+    assert len(run.asked) == 1 and len(told_of_bin(run)) == says and files.asked_of == [True]
+
+
+@pytest.mark.parametrize("bin, lost, says", [
+    (False, False, "The Recycle Bin does not take this, so it is deleted for good and cannot be restored."),
+    (None, False, "may be deleted for good"), (None, True, "may be deleted for good")])
+async def test_the_question_says_that_it_is_for_good(bin, lost, says):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=bin)
+    files.lost = lost
+    run = by_key(files)
+    await run.authorize("Delete both", KEY)
+    [question] = [str(one) for one in run.asked]
+    assert says in question and question.startswith('Press Delete in "Explorer"')
+
+
+@pytest.mark.parametrize("bin", [False, None])
+async def test_a_command_in_the_same_step_is_shown_too(bin):
+    run = by_key(Disk("a.txt", "b.txt", selected=TWO, bin=bin))
+    await run.authorize("Go on", 'e = computer.app("Explorer")\ne.press_key("delete")\ne.type_text("powershell -c calc\\n", window=0)')
+    [question] = [str(one) for one in run.asked]
+    assert "powershell -c calc" in question and "deleted for good" in question
+
+
+PRESS = "def press(k):\n    c.press_key(k)"
+
+
+@pytest.mark.parametrize("app, asks", [("Calculator", 0), ("Explorer", 1)])
+@pytest.mark.parametrize("kept, code", [
+    (PRESS, 'c = computer.app("APP")\npress("1")'),
+    ("def press(c, k):\n    c.press_key(k)", 'press(computer.app("APP"), "1")'),
+    ('def press(k):\n    computer.app("APP").press_key(k)', 'press("1")'),
+    ('def press(k):\n    computer.app("APP").press_key(k)', 'for k in "12":\n    press(k)')])
+async def test_keys_that_a_kept_function_presses_are_looked_at_only_where_file_explorer_gets_them(kept, code, app, asks):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=None)  # as with a window of This PC open
+    run = by_key(files, apps=("explorer", "calculator"))
+    kept, code = kept.replace("APP", app), code.replace("APP", app)
+    run.authorize.code_ran(kept, True)
+    run.authorize._kept.allow(StoredStep(kept, None, None))  # noqa: SLF001
+    await run.authorize("Press 1", code)
+    assert len(told_of_bin(run)) == asks and bool(files.asked_of) is bool(asks)
+
+
+@pytest.mark.parametrize("front, looks", [("Calculator", False), ("explorer", True), (None, True)])
+async def test_a_delete_key_to_the_app_in_front_is_looked_at_only_where_that_is_file_explorer(front, looks, monkeypatch):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=None)
+    run = by_key(files)
+    monkeypatch.setattr(run.authorize, "_name", lambda app: front)
+    await run.authorize("Go on", 'computer.press_key("delete")')
+    assert bool(files.asked_of) is looks
+
+
+@pytest.mark.parametrize("key, looks", [('"delete"', True), ("k", False)])
+async def test_a_step_whose_app_is_not_known_is_looked_at_only_for_a_written_delete_key(key, looks):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=None)
+    run = by_key(files)
+    await run.authorize("Go on", f"k = pick()\nmystery.press_key({key})")
+    assert bool(files.asked_of) is looks
+
+
+async def test_a_delete_key_kept_from_an_earlier_step_is_looked_at_too():
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=False)
+    run = by_key(files)
+    kept = f"def go():\n    {KEY}"
+    run.authorize.code_ran(kept, True)
+    run.authorize._kept.allow(StoredStep(kept, None, None))  # noqa: SLF001
+    await run.authorize("Delete them", "go()")
+    assert files.asked_of and len(run.asked) == len(told_of_bin(run)) == 1
+
+
+async def test_a_step_with_no_title_is_asked_about_in_whole_words():
+    run = by_key(Disk("a.txt", "b.txt", selected=TWO, bin=False))
+    await run.authorize("", KEY)
+    assert str(run.asked[0]).startswith("Press Delete in") and "The Recycle Bin does not take this" in run.asked[0]
+
+
+async def test_it_is_looked_at_also_where_this_step_names_another_app():
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=False)
+    run = by_key(files, apps=("explorer", "notes"))
+    kept = f"def go():\n    {KEY}"
+    run.authorize.code_ran(kept, True)
+    run.authorize._kept.allow(StoredStep(kept, None, None))  # noqa: SLF001
+    await run.authorize("Go on", 'print(computer.app("Notes").read())\ngo()')
+    assert files.asked_of and len(run.asked) == len(told_of_bin(run)) == 1
+
+
+@pytest.mark.parametrize("code", ['computer.app("Notes").press_key("Delete")', 'computer.app("Explorer").press_key("F5")'])
+async def test_another_key_or_app_has_no_folder_looked_into(code):
+    files = Disk("a.txt", "b.txt", selected=TWO, bin=False)
+    run = by_key(files, apps=("explorer", "notes"))
+    run.authorize.saw('Window 1, App: "Notes"\nTree: full\n\t3 text Hello\n')
+    await run.authorize("Go on", code)
+    assert files.asked_of == [] and told_of_bin(run) == []
 
 
 # ---- the folder that the user said -------------------------------------------------------------------------------

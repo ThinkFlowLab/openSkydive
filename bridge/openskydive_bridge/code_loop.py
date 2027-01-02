@@ -31,7 +31,8 @@ Two things here, for every path that runs the model's computer_use code:
   call.
 
 What a call leaves running after it returns (a thread, another program) is code_check.py's to refuse before the
-call, and ``Worker``'s to end at the next pause or stop: a pause or a stop between calls resets the worker too.
+call, and ``Worker``'s to end at the next pause or stop: a stop between calls resets the worker too, and so does a pause
+unless the driver says that nothing was left running (``Worker.hold``).
 """
 
 import ast
@@ -482,7 +483,11 @@ CLEARED_SAID = ("Note: the computer_use worker was reset before this call (after
 # After a task that ended as usual, whose worker is kept for the next one.
 NAMES_GONE = ("Note: Python variables, functions and imports from before this request are gone; define again what the "
               "code uses.")
-NAMES_GONE_SAID = f"{NAMES_GONE} App, window and element numbers you were given are as they were."
+NUMBERS_KEPT = "App, window and element numbers you were given are as they were."
+NAMES_GONE_SAID = f"{NAMES_GONE} {NUMBERS_KEPT}"
+# After a pause between calls, whose worker is kept for the rest of the task.
+PAUSED_NAMES_GONE = ("Note: the user paused the task. Python variables, functions and imports from before that are gone; "
+                     "define again what the code uses.")
 # A reset the driver did not confirm (review 12-18: it was silent): the model is told with its next call, the user
 # with the task's summary, and the next call first tries the reset again.
 NOT_CLEARED_SAID = ("Note: the driver did not confirm that the computer_use worker was reset (after a pause, a stop "
@@ -690,16 +695,19 @@ class Worker:
 
     Between calls nothing of the bridge's runs in the worker, but code of an earlier call may: the driver's SDK
     refuses its commands once its call has ended, but a thread or another program it started is not the SDK's.
-    ``clear`` resets the worker when the run is paused or stopped while no call of the model's is under way
-    (``reset_when_held``), when a run fails or is stopped, and at a stop with no run going; a call of the model's under
-    way is cut and reset by ``limited``.
+    ``clear`` resets the worker when the run is stopped while no call of the model's is under way (``reset_when_held``),
+    when a run fails, and at a stop with no run going; a call of the model's under way at a pause or a stop is cut and
+    reset by ``limited``.
     A task that ended as usual keeps the worker (``end_task``): the driver forgets the names its code left and what the
     model was shown, and says so, and has checked at the end of each call, and again then, that no thread or program was
     left running (driver patch 0003). If it does not say so, the worker is reset.
+    A pause between calls keeps it in the same way (``hold``), but for what the model was shown, which it still has: a reset
+    took its element numbers, and its first step after the pause was refused. Before that step the agent looks whether the
+    window is as the model last saw it (after_pause.py). An agent that does not look has the worker reset at a pause too.
     The next call's result says the worker was cleared (``cleared_note``), so the model does not use a variable
-    that is gone. The bridge's own calls (a run_plan step, a read for a check) are not counted, so one under way
-    at a pause or a stop is cut by the reset, as a call of the model's is by ``limited``. The cost is the model's
-    Python variables, which a reset ends: only after a pause or a stop, never after a call that ended as usual.
+    that is gone. The bridge's own reads (for a check, or a look before a step) are not counted: one under way at a stop
+    is cut by the reset; at a pause that keeps the worker it ends first. The cost is the model's Python variables, which
+    are gone after a pause or a stop, never after a call that ended as usual.
     """
 
     def __init__(self, reset: Callable[[], Awaitable[Any]] | None = None):
@@ -718,7 +726,9 @@ class Worker:
         self._forget: Callable[[tuple[str, ...]], Awaitable[Any]] | None = None
         self._keeps = True  # False once Private mode was chosen: nothing read before stays (``let_go``)
         self._due = False  # to be reset when the call under way ends
-        self._names_gone = False  # after ``end_task``, not yet said to the model
+        self._names_gone = False  # after ``end_task`` or ``hold``, not yet said to the model
+        self._gone_in_pause = False  # and after which: ``hold``
+        self._holding = False  # what is under way is ``hold``, which a reset does not wait for
         self.windows_left_out = False  # the model of this task no longer has the windows of the ones before it
         self._newest: object | None = None  # the newest reset asked for: only it can confirm that the worker is a new one
         self._started = 0  # calls started in this worker, to tell whether one ran while a reset was under way
@@ -739,17 +749,44 @@ class Worker:
         if self.calls or self.fresh:
             return
         try:
-            forgot = self._keeps and not self.unconfirmed and await self._forgets(VARIABLES, SHOWN)
+            kept = await self._keeps_without_names(VARIABLES, SHOWN)
         except asyncio.CancelledError:
             self.clear_soon()  # stopped before the driver answered
             raise
-        if self.fresh:
-            return  # reset meanwhile
-        if not forgot or not self._keeps:
+        if not kept:
+            await self.clear()  # nothing when it was reset meanwhile
+
+    async def hold(self) -> bool:
+        """The run was paused with no call under way: the Python names go, and the driver stays with its numbers and with what it
+        showed the model. Without the driver's word for it the worker is reset, as at a stop. Whether it was kept. The next
+        call waits for this; a reset asked for meanwhile takes its place."""
+        await self.cleared()
+        if self.calls or self.fresh:
+            return False  # ``limited`` resets it, or nothing is in it
+        if self._forget is None or not self._keeps or self.unconfirmed:
             await self.clear()
-            return
+            return False
+        self._holding, holding = True, asyncio.ensure_future(self._hold_once())
+        self._clearing = holding
+        await self.cleared()
+        return not holding.cancelled() and holding.result()
+
+    async def _hold_once(self) -> bool:
+        kept = await self._keeps_without_names(VARIABLES)
+        self._holding = False
+        if kept:
+            self._gone_in_pause = True
+        else:
+            await self._clear_once()
+        return kept
+
+    async def _keeps_without_names(self, *kinds: str) -> bool:
+        """Have the driver forget the names and the rest of ``kinds``, and stay. False: it did not say so, or may not stay."""
+        if not self._keeps or self.unconfirmed or not await self._forgets(*kinds) or self.fresh or not self._keeps:
+            return False
         self._forget_names()
-        self._names_gone = True
+        self._names_gone, self._gone_in_pause = True, False
+        return True
 
     async def forget_shown(self) -> None:
         """The model no longer has the window text it was given: the next read gives a window whole, not what changed. A
@@ -786,7 +823,8 @@ class Worker:
     def names_note(self) -> str:
         """What it is told of them. Where the windows that its numbers came from were left out of the conversation
         (earlier_tasks.py), that note says what holds for the numbers, so this one does not."""
-        return NAMES_GONE if self.windows_left_out else NAMES_GONE_SAID
+        gone = PAUSED_NAMES_GONE if self._gone_in_pause else NAMES_GONE
+        return gone if self.windows_left_out else f"{gone} {NUMBERS_KEPT}"
 
     async def reset(self) -> Any:
         """The driver's reset, as ``limited`` asks for it: a worker it reset is fresh, and the imports earlier calls
@@ -832,9 +870,9 @@ class Worker:
         return self._clearing is not None and not self._clearing.done()
 
     async def cleared(self) -> None:
-        """Wait for a clear under way, without ending it if the caller is cancelled."""
-        if self.clearing:
-            await asyncio.shield(self._clearing)
+        """Wait for a clear under way, and for one that took its place, without ending it if the caller is cancelled."""
+        while self.clearing:
+            await asyncio.wait({self._clearing})
 
     @property
     def resets(self) -> Callable[[], Awaitable[Any]] | None:
@@ -868,9 +906,13 @@ class Worker:
         ``idle``: only the bridge's own connection was in it (driver_warm.py), so no result says it was cleared."""
         if self.calls or (self.fresh and not again) or self._reset is None:
             return
-        if not self.clearing:
+        if self.clearing and self._holding:
+            self._clearing.cancel()
+            self._holding = False
             self._clearing = asyncio.ensure_future(self._clear_once(idle))
-        await asyncio.shield(self._clearing)
+        elif not self.clearing:
+            self._clearing = asyncio.ensure_future(self._clear_once(idle))
+        await self.cleared()
 
     async def _clear_once(self, idle: bool = False) -> None:
         self.idle = idle
@@ -919,9 +961,10 @@ def begin_run(authorize: Any, worker: Worker) -> None:
         keep(worker.kept)
 
 
-async def reset_when_held(authorize: Any, worker: Worker) -> None:
+async def reset_when_held(authorize: Any, worker: Worker, kept: Callable[[], None] | None = None) -> None:
     """Clear the worker each time the run is paused or stopped (``Authorizer.held``), until it is stopped; run beside
-    a run and cancelled with it. An authorize that cannot say (a stand-in) clears nothing."""
+    a run and cancelled with it. An authorize that cannot say (a stand-in) clears nothing. ``kept``: for an agent that looks
+    at the app before its first step after a pause, which then keeps the worker (``Worker.hold``); told when it did."""
     held = getattr(authorize, "held", None)
     admitted = getattr(authorize, "admitted", None)
     if held is None:
@@ -930,7 +973,10 @@ async def reset_when_held(authorize: Any, worker: Worker) -> None:
         if await held() == "stop":
             worker.clear_soon()
             return
-        await worker.clear()
+        if kept is None:
+            await worker.clear()
+        elif await worker.hold():
+            kept()
         if admitted is None:
             return
         await admitted()

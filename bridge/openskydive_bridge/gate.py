@@ -33,8 +33,8 @@ _RISKY = re.compile(
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
 # task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Ukrainian, Dutch,
-# Polish, Turkish, Indonesian, Vietnamese, and Hindi below (its own patterns: Devanagari needs different word
-# boundaries). Read in
+# Polish, Turkish, Indonesian, Swedish, Vietnamese, and Hindi below (its own patterns: Devanagari needs different
+# word boundaries). Read in
 # the title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
 # also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. "leeren" before a noun is "empty" ("einen leeren
 # Ordner öffnen") and does not count in a title. Polish "prześlij" is not here: it also means "upload".
@@ -52,6 +52,10 @@ _RISKY = re.compile(
 # Indonesian "bagikan" (share), "bersihkan" (clean, clear a search), "unggah" (upload), "pesan" alone
 # (a message, as well as "order"), "pengiriman" (a parcel's shipping status) and "langganan" alone (the
 # subscription, a status) are not here; "pesan sekarang", "buat pesanan" and "batalkan langganan" ask below.
+# Swedish "dela" (share), "rensa" (clean, clear a search), "inlägg" (a post) and "avbryt" alone (cancel)
+# are not here, nor is "överför" alone (also moving data); "ta bort", "avbryt prenumeration" and
+# "överför pengar" ask as phrases below. Swedish "köp" is also the noun "purchases", so a harmless
+# label like "Visa köp" (show purchases) asks too; keeping the word is the safer side.
 # Vietnamese "chia sẻ" (share), "tải lên" (upload), "hủy"/"huỷ" alone (cancel), "đăng" alone (also "đăng nhập",
 # log in; "đăng xuất", log out), "đăng ký" alone (also register / sign up), "chuyển" alone (also convert / switch),
 # "đặt" alone (also "cài đặt", settings; "đặt tên", rename), "bỏ" alone (also "bỏ qua", skip), "xuất" alone (also
@@ -101,6 +105,7 @@ _RISKY_ELSEWHERE = re.compile(
     r"|kirim|mengirim|kirimkan|hapus|menghapus|penghapusan|buang|membuang|bayar|membayar"
     r"|beli|membeli|pembelian|terbitkan|menerbitkan|mentransfer|berlangganan|uninstal"
     r"|kosongkan|mengosongkan"
+    r"|skicka|radera|betala|betalning|köp(?:a)?|köpet|beställ(?:a|ning)?|publicera|avinstallera|töm(?:ma)?|(?:av)?prenumerera"
     r"|(?<!đã\s)(?<!người\s)(?:g[ửở]i|x(?:óa|oá)|nộp|mua))\b",
     re.IGNORECASE,
 )
@@ -136,6 +141,8 @@ _CHECKOUT = re.compile(
     r"|(?:buat|membuat)\s+(?:pesanan|publikasi)|pesan\s+sekarang|batalkan\s+langganan"
     r"|berhenti\s+berlangganan|ajukan\s+(?:permohonan|aplikasi|klaim)|copot\s+pemasangan"
     r"|(?:lakukan|selesaikan)\s+pembayaran|mulai\s+publikasi"
+    r"|ta\s+bort|överför\s+pengar|(?:avsluta|avbryta?|säga?\s+upp)\s+(?:(?:min|mitt|din|ditt|denna|detta)\s+)?"
+    r"(?:prenumeration(?:en)?|abonnemang(?:et)?|medlemskap(?:et)?)"
     r"|(?<!đã\s)(?<!lịch sử\s)(?<!phương thức\s)thanh\s+toán"
     r"|(?:tiến\s+hành|tiếp\s+tục|hoàn\s+tất)\s+thanh\s+toán|hoàn\s+tất\s+đơn\s+hàng"
     r"|trả\s+tiền|(?<!đơn\s)đặt\s+(?:hàng|mua)"
@@ -165,12 +172,13 @@ _CHECKOUT_STARTS = frozenset((
     "anulować", "zrezygnuj", "zrezygnować", "отменить", "отмени", "отмените",
     "satın", "sipariş", "aboneliği", "abone", "abonelikten", "para", "parayı",
     "buat", "membuat", "pesan", "batalkan", "berhenti", "ajukan", "copot", "lakukan", "selesaikan", "mulai",
+    "ta", "avsluta", "avbryt", "avbryta", "säg", "säga", "överför",
     "thanh", "tiến", "tiếp", "hoàn", "trả", "đặt", "chuyển", "xuất", "đăng", "công", "gỡ", "dọn", "làm",
     "loại", "vứt", "hủy", "huỷ", "xác",
 ))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
-    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|şifre|kata\s+sandi|mật\s+khẩu)\b"
+    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|şifre|kata\s+sandi|lösenord(?:et)?|mật\s+khẩu)\b"
     "|密码|密碼|パスワード|비밀번호",
     re.IGNORECASE,
 )
@@ -211,7 +219,7 @@ _COVERS_A_FILE = re.compile(
 # these are read only in an element's label.
 _CONFIRM = re.compile(
     r"\b(?:confirm(?:s|ing|ation)?|confirm(?:ar|a|e|er|ez)|valid(?:er|ez)|bestätig(?:en|e)|conferm(?:are|a)"
-    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord|onay(?:la(?:mak)?)?|konfirmasi)\b",
+    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord|onay(?:la(?:mak)?)?|konfirmasi|bekräfta|bekräftelse)\b",
     re.IGNORECASE,
 )
 _CONFIRM_PHRASE = re.compile(r"\bxác\s+nhận\b", re.IGNORECASE)

@@ -55,8 +55,8 @@ export interface Settings {
   voicePictures: OverlayState["voicePictures"];
   /** Sent with each request and with cloud voice turned on; local speech recognition listens for it. */
   language: Language;
-  /** UI copy only. Older profiles default to English. */
-  uiLanguage?: UiLocale;
+  /** What the windows and questions are in; "system" while none is picked. */
+  uiLanguage?: UiLocale | "system";
   /** Windows only. Send input directly to supported app controls. */
   backgroundInput: boolean;
   /** The agent sees and acts only in `privateApp`, and nothing is written to History. */

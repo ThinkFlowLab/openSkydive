@@ -25,6 +25,7 @@ import base64
 import json
 import logging
 import os
+import re
 import socket
 import time
 from collections import Counter, deque
@@ -67,6 +68,7 @@ WORDS_WAIT_S = 1.5
 # An answer, a resume or a stop goes once the reply ended and no piece of the transcript came for this long: Gemini
 # gives no last-piece marker, and its pieces may come after turnComplete (delta review S-C, 2026-12-22). Measured
 # live the same day (9 of 9): the transcript came in one piece 0.3-0.5 s before the call, so this rarely waits.
+# A reply with no call at all ends by the same rule: what its words ask for may be done all the same (``lost_words``).
 WORDS_SETTLE_S = 0.3
 CONTINUATION_WAIT_S = 4.0  # the question after ``respond`` came about 0.7 s after the tool result (measured)
 KEEP_ALIVE_S = 60.0
@@ -209,6 +211,15 @@ def _decisive(call: LiveEvent) -> bool:
     return kind in ("answer", "resume", "stop", "cancel_queued")
 
 
+def _end_code(content: Mapping[str, Any]) -> str:
+    """The server's code for why it ended a reply ("MALFORMED_FUNCTION_CALL"), for the log: "none" when it gave none.
+    Anything not shaped like a code is "other", so no words get into the log."""
+    code = content.get("turnCompleteReason")
+    if not code:
+        return "none"
+    return code if isinstance(code, str) and re.fullmatch("[A-Z_]{1,64}", code) else "other"
+
+
 @dataclass
 class Sentence(HeldCalls):
     """One sentence sent to the model, until its reply ends (``turnComplete``)."""
@@ -228,6 +239,7 @@ class Sentence(HeldCalls):
     call_ids: set[str] = field(default_factory=set)
     voiced: bool = False  # the server found speech in it (``ACTIVITY_START``)
     sent_bytes: int = 0  # its audio
+    end_code: str = ""  # why the server says the reply ended (``_end_code``)
     unheard: bool = False  # it never did: nothing of it will come, and it ends with no reply
     aloud: bool = False  # only said, and no task waits for it: the brain's next turn may cut it
     asked_again: bool = False  # the model was asked about it a second time (``one_session``)
@@ -364,11 +376,15 @@ class GeminiLive(TaskRules):
             await self._emit(LiveEvent("usage", usd=cost_usd(usage, self.model), tokens={
                 k: usage.get(k) for k in ("promptTokenCount", "responseTokenCount", "thoughtsTokenCount")}))
         if content.get("turnComplete") and turn is not None:
+            turn.end_code = turn.end_code or _end_code(content)  # the first end is its own
             if turn.held is not None and not turn.heard and not turn.interrupted:
                 turn.ended = True  # the call waits a little longer for the words that decide it
                 self._waiting = asyncio.create_task(self._give_up_on_words(turn))
             elif turn.held is not None and _decisive(turn.held) and not turn.interrupted and self._unsettled(turn):
                 turn.ended = True  # more of its words may still come: it goes once they stop
+                self._settle(turn)
+            elif not turn.call_ids and not turn.interrupted and not turn.continuation and self._unsettled(turn):
+                turn.ended = True  # no call: LiveVoice may act on the words alone, so on all of them
                 self._settle(turn)
             else:
                 await self._end(turn)
@@ -470,8 +486,11 @@ class GeminiLive(TaskRules):
     async def _after_settling(self, turn: Sentence) -> None:
         while (left := self._unsettled(turn)) > 0:
             await asyncio.sleep(left)
-        if self.pending and self.pending[0] is turn and turn.held is not None:
-            await self._pass_on(turn)
+        if self.pending and self.pending[0] is turn:
+            if turn.held is not None:
+                await self._pass_on(turn)
+            elif turn.ended:
+                await self._end(turn)
 
     async def _give_up_on_words(self, turn: Sentence) -> None:
         await asyncio.sleep(WORDS_WAIT_S)
@@ -487,7 +506,7 @@ class GeminiLive(TaskRules):
         if turn.unheard:  # the ear is sure no one spoke in it (a cough, a click): LiveVoice need not hold for it
             await self._emit(LiveEvent("progress", text="no_speech"))
             await self._emit(LiveEvent("usage", usd=turn.sent_bytes * AUDIO_USD_PER_BYTE))  # no reply: its audio alone
-        await self._emit(LiveEvent("turn_done", reason=reason))
+        await self._emit(LiveEvent("turn_done", reason=reason, end_code=turn.end_code))
         if self.pending and self.pending[0].unheard:  # next in line, and nothing of it will come: it ends now
             await self._end(self.pending[0])
             return

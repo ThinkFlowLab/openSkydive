@@ -382,7 +382,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           xargs -a scripts/linux-packages.txt sudo apt-get install -y -qq
-          sudo apt-get install -y -qq xvfb openbox xterm xdotool libxtst6 dbus-x11
+          sudo apt-get install -y -qq xvfb openbox xcompmgr xterm xdotool libxtst6 dbus-x11
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -410,7 +410,7 @@ jobs:
         run: |
           bridge/.venv/bin/python qa/linux-smoke/selftest_smoke.py
           bridge/.venv/bin/python qa/linux-smoke/selftest_second_start.py
-          PYTHONPATH=qa bridge/.venv/bin/python -m pytest -q qa/linux-smoke/test_alarm.py
+          PYTHONPATH=qa bridge/.venv/bin/python -m pytest -q qa/linux-smoke/test_alarm.py qa/linux-smoke/test_window_sizes.py
       - name: Smoke test
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
@@ -421,6 +421,11 @@ jobs:
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
             'openbox & PYTHONPATH=qa bridge/.venv/bin/python qa/linux-smoke/alarm.py \
               --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-smoke/alarm"'
+      - name: The mascot and a reminder fit what they draw at a larger text size
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
+            'openbox & xcompmgr & sleep 1; PYTHONPATH=qa bridge/.venv/bin/python qa/linux-smoke/window_sizes.py \
+              --app src-tauri/target/debug/openskydive --out "$RUNNER_TEMP/linux-smoke/window-sizes"'
       - name: The app started again opens the first copy's bar
         run: |
           xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- sh -c \
@@ -592,7 +597,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false # Cache the installing user's files in the next step.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: demo-ubuntu24-${{ runner.arch }}-rust1.85.1-${{ hashFiles('scripts/computer-use.ref', 'scripts/computer-use-patches/**', 'scripts/setup-agent.sh', 'bridge/pyproject.toml', '.github/workflows/tests.yml') }}
           path: |
