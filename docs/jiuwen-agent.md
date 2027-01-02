@@ -50,7 +50,7 @@ It has two tools:
 With the local model installed it has two more, `locate` and `watch_and_click` (below).
 
 A new instruction while a task runs (a follow-up typed or said in the bar) is read at the agent's next model call,
-in the same run: the step in progress ends first (at most 15 s for a step that sends input), the steps the model
+in the same run: the step in progress ends first (at most 15 s for a step that sends input, or 30 s with a live model on Linux), the steps the model
 had planned after it do not run, and a plan stops at its next step.
 
 The agent trims earlier screenshots and text before the first model call of each instruction. This usually

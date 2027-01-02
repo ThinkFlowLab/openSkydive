@@ -57,6 +57,7 @@ INPUT_CALL_LIMIT = 15.0
 # The same runs, 777 calls that only read: p99 20 s; 4 took longer than this (63, 63, 65 and 126 s, all waits for
 # an export, which can wait in shorter calls). The ceiling for code whose input this module cannot see.
 READ_CALL_LIMIT = 60.0
+LIVE_INPUT_CALL_LIMIT = 30.0
 # What the driver may take for the bridge's own work before the model's first call: listing the apps and the first look,
 # the opening of an app included. Not counted: a pause or a question to the user. At the limit the look is cut and the
 # model is called, after the driver's reset (at most RESET_WAIT more). 12 Windows runs of 12-23: 2.5 to 2.6 s with the
@@ -623,7 +624,7 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
                   *, offers_watch: bool = False, reset: Callable[[], Awaitable[Any]] | None = None,
                   plan_step: bool = False, worker: "Worker | None" = None,
                   before_dispatch: Callable[..., str | None] | WhenReady | None = None,
-                  prepare: float | None = None, after_pause: bool = False) -> Any:
+                  prepare: float | None = None, after_pause: bool = False, live: bool = False) -> Any:
     """The call's own result, or a ``Cut`` when it ran past its limit or ``held()`` came first.
 
     ``held`` waits for the run's next pause or stop (``Authorizer.held``, which says which: "pause" or "stop");
@@ -634,7 +635,8 @@ async def limited(start: Callable[[], Awaitable[Any]], code: str, held: Callable
     ``after_pause``: who reads the note of a paused call reads it only after that pause, so the note says it is over.
     """
     kept = _names_in(worker)
-    limit = INPUT_CALL_LIMIT if kept_may_send(code, kept) else READ_CALL_LIMIT
+    input_limit = LIVE_INPUT_CALL_LIMIT if live else INPUT_CALL_LIMIT
+    limit = input_limit if kept_may_send(code, kept) else READ_CALL_LIMIT
     preparing = prepare is not None and prepare < limit
     if preparing:
         limit = max(prepare, 0.0)
