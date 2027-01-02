@@ -111,7 +111,7 @@ keyboard or the mouse, and checks that it is gone.
 - **Deleting for good is asked about once every time**, in both modes, also when you asked for it: with the item's name on
   disk, its folder and that it cannot be restored. After your yes it is deleted without another question. After a no it
   stays, until you say something new, such as that the Recycle Bin is fine.
-- **Several items at once** go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
+- **Several items that you do not name**, as in "delete what I selected", go by the Delete key, and the usual rules for a step hold. In Normal mode openSkydive does not ask
   because a drive has no Recycle Bin, as a USB stick or a network drive may not: what it deletes there by key is gone for good.
 - In **Safe mode** it asks Windows first whether the Recycle Bin takes what is selected. Where it does not, or where that cannot be
   told, the question before the key says that it is, or may be, deleted for good. With nothing selected it goes by the drive of the
@@ -129,7 +129,9 @@ keyboard or the mouse, and checks that it is gone.
   what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
   deleted for good stays deleted.
 
-It takes one item at a time, on Windows only.
+It can delete up to 10 items of one folder in one go, when your words name each of them. If one of them is not certain, none is
+deleted. A question about several items shows every name. When Windows does not let go of one, such as a file in use, the others
+are deleted, and the agent tells you which are and which are not. All this is on Windows only.
 
 **Passwords.** In both modes, openSkydive types a password only into a field that it recognizes as one to sign in with.
 Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a

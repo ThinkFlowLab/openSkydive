@@ -678,6 +678,7 @@ class AskFirst:
         self.judge = judge
         self.private = False  # Private mode: what a window shows is not sent to ask about a password
         self._asking: asyncio.Future | None = None
+        self._at_once: set[asyncio.Future] = set()  # what is asked about several items at the same time
         self._answered: dict[tuple[str, ...], list[str]] = {}  # a step tried again is not judged anew
         self._said = [said] if said else []
         self._whole = bool(said)  # what is said to a task whose own words are not known does not tell what it may do
@@ -710,7 +711,7 @@ class AskFirst:
     def without_model(self) -> None:
         """From here on nothing of the task is sent to the model, and what it is being asked is taken back."""
         self.judge = None
-        for asked in (self._task, self._asking):
+        for asked in (self._task, self._asking, *self._at_once):
             if asked is not None:
                 asked.cancel()
 
@@ -786,15 +787,19 @@ class AskFirst:
             return None
         if questions in self._answered:
             return self._answered[questions]
+        asking = None
         try:
             async with asyncio.timeout(STEP_S):
-                self._asking = asyncio.gather(*(self.judge(self._scrub(question)) for question in questions))
-                answers = await self._asking
+                asking = asyncio.gather(*(self.judge(self._scrub(question)) for question in questions))
+                self._at_once.add(asking)
+                answers = await asking
         except (Exception, asyncio.CancelledError) as error:  # noqa: BLE001 - not told: it is left to the user
             if isinstance(error, asyncio.CancelledError) and (task := asyncio.current_task()) is not None and task.cancelling():
                 raise  # this check itself was let go, not the question taken back (``without_model``)
             log.warning("%s was not judged: %s", what, type(error).__name__)
             return None
+        finally:
+            self._at_once.discard(asking)
         self._answered[questions] = answers
         return None if self.private else answers
 

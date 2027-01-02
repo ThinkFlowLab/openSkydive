@@ -90,6 +90,10 @@ def number(path) -> list[int]:
         return disk._identity(handle)
 
 
+def about(path) -> dict:
+    return {"path": str(path), "id": number(path)}
+
+
 def for_good(path, ready=go, identity=None):
     return disk._for_good(str(path), identity or number(path), ready)
 
@@ -227,6 +231,83 @@ def test_a_stop_leaves_the_rest_and_says_how_much_is_gone(folder):
             raise disk.Blocked(disk.STOPPED)
     result = for_good(many, ready)
     assert result["why"] == disk.STOPPED and 0 < result["part"] == 6 - len(list(many.iterdir())) < 6
+
+
+@pytest.fixture
+def binned(monkeypatch):
+    """Where the Recycle Bin has what a test put there. It is taken out again at the end: nothing stays in the user's own."""
+    sinks, recycle = [], disk._recycle
+    monkeypatch.setattr(disk, "_recycle", lambda *args, **options: sinks.append(recycle(*args, **options)) or sinks[-1])
+    yield lambda: [Path(sink.now_at) for sink in sinks if sink.now_at]
+    for kept in (Path(sink.now_at) for sink in sinks if sink.now_at):
+        kept.unlink()
+        kept.with_name("$I" + kept.name[2:]).unlink()
+
+
+DONE, LEFT = [{"done": disk.BIN}, {"done": disk.FOR_GOOD}], {"done": disk.NOT_DONE, "why": disk.LEFT, "at": ""}
+
+
+@windows
+@pytest.mark.parametrize("for_good", [False, True])
+def test_several_items_are_deleted_and_no_other(folder, binned, for_good):
+    paths = [make(folder / name, name) for name in ("a.txt", "b.txt", "c.txt", "a2.txt")]
+    assert disk.all_have_bin([about(path) for path in paths[:3]]) is True and len(list(folder.iterdir())) == 4
+    assert disk.delete([about(path) for path in paths[:3]], for_good, go) == [DONE[for_good]] * 3
+    assert list(folder.iterdir()) == [folder / "a2.txt"]
+    assert [path.read_text(encoding="utf-8") for path in binned()] == ([] if for_good else ["a.txt", "b.txt", "c.txt"])
+
+
+@windows
+@pytest.mark.parametrize("for_good", [False, True])
+@pytest.mark.parametrize("change", ["written", "replaced", "renamed", "gone"])
+def test_one_item_that_changed_keeps_all_of_them(folder, change, for_good):
+    a, b, c = (make(folder / f"{name}.txt", name) for name in "abc")
+    items = [about(path) for path in (a, b, c)]
+    match change:
+        case "written":
+            make(c, "longer than before")
+        case "replaced":
+            make(folder / "new.txt", "another").replace(c)
+        case "renamed":
+            c.rename(folder / "d.txt")
+        case "gone":
+            c.unlink()
+    there = sorted(folder.iterdir())
+    missing = "" if c.exists() else "c.txt"
+    assert disk.delete(items, for_good, go) == [LEFT, LEFT, {"done": disk.NOT_DONE, "why": disk.CHANGED, "at": missing}]
+    assert sorted(folder.iterdir()) == there
+
+
+@windows
+@pytest.mark.parametrize("for_good", [False, True])
+def test_an_item_in_use_stays_and_the_others_go(folder, binned, for_good):
+    paths = [make(folder / f"{name}.txt") for name in "abc"]
+    with in_use(paths[1]):
+        first, second, third = disk.delete([about(path) for path in paths], for_good, go)
+    assert first == third == DONE[for_good] and (second["done"], second["why"]) == (disk.NOT_DONE, disk.IN_USE)
+    assert list(folder.iterdir()) == [paths[1]]
+
+
+@windows
+@pytest.mark.parametrize("for_good", [False, True])
+def test_a_stop_between_two_items_leaves_the_rest(folder, binned, for_good):
+    paths = [make(folder / f"{name}.txt") for name in "abcd"]
+
+    def ready():
+        if not paths[1].exists():
+            raise disk.Blocked(disk.STOPPED)
+    result = disk.delete([about(path) for path in paths], for_good, ready)
+    assert result[:2] == [DONE[for_good]] * 2 and result[2]["why"] == disk.STOPPED and result[3] == LEFT
+    assert sorted(folder.iterdir()) == paths[2:]
+
+
+@windows
+def test_items_that_the_bin_has_room_for_only_one_by_one_stay(folder, monkeypatch):
+    items = [about(make(folder / f"{name}.txt", "x" * 60)) for name in "ab"]
+    monkeypatch.setattr(disk, "_room", lambda path: 100)
+    assert disk.all_have_bin(items[:1]) is True and disk.all_have_bin(items) is False
+    assert disk.delete(items, False, go) == [LEFT, {"done": disk.NOT_DONE, "why": disk.NO_BIN, "at": ""}]
+    assert len(list(folder.iterdir())) == 2
 
 
 class Views:
@@ -392,7 +473,7 @@ def test_the_process_deletes_and_ends_when_it_is_closed(folder):
     path = make(folder / "a.txt")
     worker = DeleteWorker()
     try:
-        assert worker.ask({"do": "delete", "path": str(path), "id": number(path), "for_good": True}) == {"done": disk.FOR_GOOD}
+        assert worker.ask({"do": "delete", "items": [about(path)], "for_good": True}) == {"each": [{"done": disk.FOR_GOOD}]}
     finally:
         worker.close()
     assert worker._process.returncode == 0 and not path.exists()
@@ -406,7 +487,7 @@ def test_nothing_is_deleted_after_a_stop(folder):
     worker = DeleteWorker()
     try:
         worker.tell("stop")
-        result = worker.ask({"do": "delete", "path": str(path), "id": number(path), "for_good": True})
+        [result] = worker.ask({"do": "delete", "items": [about(path)], "for_good": True})["each"]
     finally:
         worker.close()
     assert result["why"] == disk.STOPPED and path.exists()

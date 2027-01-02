@@ -16,6 +16,7 @@ from openskydive_bridge.authorizer import NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
 from openskydive_bridge.delete_worker import Lost
 from openskydive_bridge.gate import Gate
+from openskydive_bridge.jiuwen_tools import DeleteItemTool
 from openskydive_bridge.kept_names import StoredStep
 from openskydive_bridge.scope import EveryApp, OneApp
 
@@ -55,12 +56,15 @@ class Disk:
                 self.looked.append(request["folder"])
                 items = [item for item in Disk(*self.above or ()).items if item["folder"] == request["folder"]]
                 return {"rivals": None if self.above is None else disk.same_named(self.items[0], items, request["words"])}
+        return {"each": [self._delete(each["path"], request["for_good"]) for each in request["items"]]}
+
+    def _delete(self, path, for_good):
         if self.result is not None:
             return self.result
-        if not self.bin and not request["for_good"]:
+        if not self.bin and not for_good:
             return {"done": disk.NOT_DONE, "why": disk.NO_BIN, "at": ""}
-        self.deleted.append((ntpath.basename(request["path"]), request["for_good"]))
-        return {"done": disk.FOR_GOOD if request["for_good"] else disk.BIN}
+        self.deleted.append((ntpath.basename(path), for_good))
+        return {"done": disk.FOR_GOOD if for_good else disk.BIN}
 
     def _find(self, do, name, words, missed=()):
         fit = [item for item in self.items if item["path"] == name] if ntpath.isabs(name) else disk.called(self.items, name)
@@ -112,7 +116,7 @@ def desk(files, said, judge, *, safe=False, yes=True, scope=None, mode="act"):
 
 async def deletes(files, said, judge, name="a.txt", for_good=False, **options):
     run = desk(files, said, judge, **options)
-    done, text = await run.authorize.delete_item(name, for_good)
+    done, text = await run.authorize.delete_item([name], for_good)
     assert done == bool(files.deleted) == text.startswith("Done")
     return files.deleted, [question.code for question in run.asked], text
 
@@ -130,21 +134,21 @@ async def test_a_plain_delete_goes_to_the_bin_without_a_question():
 @pytest.mark.parametrize("said", ["Permanently delete a.txt", "Delete a.txt completely", "Delete a.txt"])
 async def test_deleting_for_good_is_asked_about_once_every_time(said, judge, safe):
     run = desk(files := Disk("a.txt"), said, judge, safe=safe)
-    assert (await run.authorize.delete_item("a.txt", True))[0] and files.deleted == [("a.txt", True)]
+    assert (await run.authorize.delete_item(["a.txt"], True))[0] and files.deleted == [("a.txt", True)]
     [question] = run.asked
     assert question.code == "ask.deletesForGood" and "“a.txt”" in question and DOCS in question and "cannot be restored" in question
 
 
 async def test_a_no_to_deleting_for_good_deletes_nothing_until_the_user_says_something_new():
     run = desk(files := Disk("a.txt"), "Permanently delete a.txt", says(), yes=False)
-    done, text = await run.authorize.delete_item("a.txt", True)
+    done, text = await run.authorize.delete_item(["a.txt"], True)
     assert not done and not files.deleted and text == delete_item.DECLINED and "in another way" in text
     for for_good in (True, False):  # without new words it stays, and no question comes again
-        assert await run.authorize.delete_item("a.txt", for_good) == (False, delete_item.DECLINED)
+        assert await run.authorize.delete_item(["a.txt"], for_good) == (False, delete_item.DECLINED)
     assert not files.deleted and len(run.asked) == 1
     run.authorize.given.append("The Recycle Bin is fine")
     run.authorize.new_app_request("The Recycle Bin is fine")  # as the session tells both
-    assert (await run.authorize.delete_item("a.txt", False))[0]
+    assert (await run.authorize.delete_item(["a.txt"], False))[0]
     assert files.deleted == [("a.txt", False)] and len(run.asked) == 1
 
 
@@ -170,7 +174,7 @@ async def test_an_item_that_a_step_of_the_task_may_have_selected_is_asked_about(
     run = desk(Disk("a.txt", selected=[DOCS + "\\a.txt"]), "Delete it", says())
     assert await run.authorize("Select it", 'computer.app("Explorer").element(7).click()') is None
     run.asked.clear()
-    assert (await run.authorize.delete_item("a.txt", False))[0]
+    assert (await run.authorize.delete_item(["a.txt"], False))[0]
     assert [question.code for question in run.asked] == ["ask.deletesToBin"]
 
 
@@ -201,7 +205,7 @@ async def test_shift_and_delete_do_not_make_it_for_good():
     files = Disk("a.txt", selected=[DOCS + "\\a.txt"])
     run = desk(files, "Delete a.txt", says())
     assert await run.authorize("Delete it", 'computer.app("Explorer").press_key("Shift+Delete")') == delete_item.USE_THE_TOOL
-    assert (await run.authorize.delete_item("a.txt", False))[0] and files.deleted == [("a.txt", False)] and not run.asked
+    assert (await run.authorize.delete_item(["a.txt"], False))[0] and files.deleted == [("a.txt", False)] and not run.asked
 
 
 # ---- the item is the one the user named ---------------------------------------------------------------------------
@@ -222,17 +226,17 @@ async def test_an_item_whose_name_is_part_of_the_one_named_is_not_deleted():
 async def test_the_shorter_name_is_not_the_one_named_once_the_longer_was_not_found(missed, for_good):
     files = Disk("a.txt")
     run = desk(files, "Permanently delete old a.txt", says(names="calls"))
-    assert not (await run.authorize.delete_item(missed, for_good))[0]
-    done, text = await run.authorize.delete_item("a.txt", for_good)
+    assert not (await run.authorize.delete_item([missed], for_good))[0]
+    done, text = await run.authorize.delete_item(["a.txt"], for_good)
     assert not done and not files.deleted and not run.asked and "do not have the name" in text
 
 
 async def test_a_name_not_found_before_its_folder_was_open_is_still_the_one_named():
     files = Disk()
     run = desk(files, "Delete a.txt", says())
-    assert not (await run.authorize.delete_item("a.txt", False))[0]
+    assert not (await run.authorize.delete_item(["a.txt"], False))[0]
     files.items = Disk("a.txt").items
-    assert (await run.authorize.delete_item("a.txt", False))[0] and not run.asked
+    assert (await run.authorize.delete_item(["a.txt"], False))[0] and not run.asked
 
 
 async def test_with_two_items_of_the_name_the_user_is_asked_which_one():
@@ -266,7 +270,7 @@ async def test_an_item_that_is_not_there_is_not_deleted(files, note):
     ("Delete a.txt", False, "ask.deletesToBin"), ("Permanently delete a.txt", True, "ask.deletesForGood")])
 async def test_safe_mode_asks_once_with_the_name_on_disk(said, for_good, asks):
     run = desk(Disk("a.txt"), said, says(), safe=True)
-    assert (await run.authorize.delete_item("A", for_good))[0]
+    assert (await run.authorize.delete_item(["A"], for_good))[0]
     [question] = run.asked
     assert question.code == asks and "“a.txt”" in question and DOCS in question
 
@@ -298,7 +302,7 @@ async def test_a_new_instruction_at_the_question_deletes_nothing():
         run.authorize._confirmations.withdraw()
         return False
     run.authorize._answer = steered
-    assert await run.authorize.delete_item("a.txt", False) == (False, STEERED_NOTE) and not files.deleted
+    assert await run.authorize.delete_item(["a.txt"], False) == (False, STEERED_NOTE) and not files.deleted
 
 
 async def test_a_pause_while_the_folders_are_looked_into_deletes_nothing():
@@ -308,7 +312,7 @@ async def test_a_pause_while_the_folders_are_looked_into_deletes_nothing():
         run.authorize._arbiter.signal(pause())
         await asyncio.sleep(5)
     run = desk(files, "Delete a.txt", judge)
-    done, text = await asyncio.wait_for(run.authorize.delete_item("a.txt", False), 3)
+    done, text = await asyncio.wait_for(run.authorize.delete_item(["a.txt"], False), 3)
     assert not done and "interrupted" in text and not files.deleted
     await asyncio.sleep(0.1)
     assert files.closed == 1
@@ -672,7 +676,7 @@ async def test_the_folder_said_or_one_that_it_is_in_leaves_no_question(path, sai
 @pytest.mark.parametrize("answer", ["", "no idea", "测试文件夹", "Desktop", "yes"])
 async def test_a_place_that_is_not_told_for_certain_is_asked_about_once(answer):
     run = desk(Disk(TESTS), "把测试文件夹里的旧资料删掉", places(answer))
-    assert (await run.authorize.delete_item("旧资料", False))[0]
+    assert (await run.authorize.delete_item(["旧资料"], False))[0]
     [question] = run.asked
     assert question.code == "ask.deletesToBin" and "测试文件夹" in question
 
@@ -1079,10 +1083,10 @@ async def test_the_one_that_the_agent_names_by_its_path_is_asked_about_when_the_
 async def test_after_another_folder_only_new_words_lead_to_a_question():
     run = desk(files := Disk(TESTS), "把发票里的旧资料删掉", places("other"))
     for _ in range(2):
-        assert not (await run.authorize.delete_item("旧资料", False))[0]
+        assert not (await run.authorize.delete_item(["旧资料"], False))[0]
     assert not run.asked
     run.authorize.given.append("就是现在打开的这个")
-    assert (await run.authorize.delete_item("旧资料", False))[0]
+    assert (await run.authorize.delete_item(["旧资料"], False))[0]
     assert files.deleted == [("旧资料", False)] and [question.code for question in run.asked] == ["ask.deletesToBin"]
 
 
@@ -1095,3 +1099,211 @@ async def test_the_folder_it_is_in_is_not_sent(said):
         return place_answer(question, "none") or "delete"
     await where("D:\\Secret plans\\a.txt", said, judge)
     assert len(heard) == 2 and "secret" not in "".join(heard).casefold() and "D:" not in "".join(heard)
+
+
+# ---- several items in one call -----------------------------------------------------------------------------------
+
+THREE = ["a.txt", "b.txt", "notes.md"]
+ALL_THREE = "Delete a.txt, b.txt and notes.md"
+
+
+def about(answers, other="yes"):
+    """A model that answers by the item it is asked about: whether they ask to delete it. They say no folder."""
+    async def judge(question):
+        if place_answer(question, "none") is not None:
+            return place_answer(question, "none")
+        return next((answer for name, answer in answers.items() if f'become of "{name}"' in question), other)
+    return judge
+
+
+async def several(files, said, judge, names=THREE, for_good=False, **options):
+    run = desk(files, said, judge, **options)
+    done, text = await run.authorize.delete_item(list(names), for_good)
+    assert done == text.startswith("Done")
+    return files.deleted, run.asked, text
+
+
+async def test_all_items_that_the_user_named_are_deleted_at_once():
+    files = Disk(*THREE, "keep.txt")
+    requests, ask = [], files.ask
+    files.ask = lambda request, limit=None: requests.append(request["do"]) or ask(request, limit)
+    deleted, asked, text = await several(files, ALL_THREE, says())
+    assert deleted == [(name, False) for name in THREE] and not asked and files.closed == 1
+    assert all(f'"{name}"' in text for name in THREE) and "all 3 items" in text and "keep.txt" not in text
+    assert requests.count("delete") == 1  # a pause or a stop holds for all that is left
+
+
+async def test_what_the_user_wants_is_asked_about_all_items_at_the_same_time():
+    under_way, most = 0, 0
+
+    async def judge(question):
+        nonlocal under_way, most
+        under_way += 1
+        most = max(most, under_way)
+        await asyncio.sleep(0.01)
+        under_way -= 1
+        return place_answer(question, "none") or "yes"
+    assert len((await several(Disk(*THREE), ALL_THREE, judge))[0]) == 3
+    assert most >= 3
+
+
+@pytest.mark.parametrize("for_good", [False, True])
+@pytest.mark.parametrize("files, said, names, why", [
+    (Disk("a.txt", "b.txt"), "Delete a.txt and c.txt", ["a.txt", "c.txt"], 'has an item named "c.txt"'),
+    (Disk("report 1.txt", "report 11.txt"), "Delete report 1.txt and report 2.txt", ["report 1.txt", "report 11.txt"], "do not have the name"),
+    (Disk("a.txt", "old a.txt", "b.txt"), "Delete old a.txt and b.txt", ["a.txt", "b.txt"], "do not have the name"),
+    (Disk("a.txt", "b.txt", "D:\\More\\b.txt"), "Delete a.txt and b.txt", ["a.txt", "b.txt"], "D:\\More\\b.txt"),
+    (Disk("a.txt", "b.txt", "b.pdf"), "Delete a.txt and b", ["a.txt", "b"], "b.pdf"),
+    (Disk("a.txt", "b.txt", selected=[DOCS + "\\b.txt"]), "Delete a.txt and this one", ["a.txt", "b.txt"], "do not have the name"),
+    (Disk("a.txt", "b.txt"), "Delete both", ["a.txt", "b.txt"], "do not have the name"),
+    (Disk("a.txt", "D:\\More\\b.txt"), "Delete a.txt and b.txt", ["a.txt", "b.txt"], "different folders"),
+    (Disk("a.txt", "b.txt"), "Delete a.txt and b.txt", ["a.txt", "A"], "there twice"),
+], ids=["not there", "a close name", "part of a name", "the name twice", "two endings", "one only selected", "no names", "two folders", "one item twice"])
+async def test_one_item_that_is_not_certain_keeps_all(files, said, names, why, for_good):
+    deleted, asked, text = await several(files, said, says(), names, for_good)
+    assert not deleted and not asked and why in text
+
+
+async def test_one_item_that_the_user_wants_to_keep_keeps_all_and_the_others_can_go_without_it():
+    run = desk(files := Disk(*THREE), "Delete a.txt and b.txt but not notes.md", about({"notes.md": "no"}))
+    done, text = await run.authorize.delete_item(THREE, False)
+    assert not done and not files.deleted and "do not ask to delete it" in text and "notes.md" in text and "None of the 3 items" in text
+    assert (await run.authorize.delete_item(THREE[:2], False))[0] and files.deleted == [("a.txt", False), ("b.txt", False)] and not run.asked
+
+
+@pytest.mark.parametrize("slow", ["a.txt", "notes.md"])
+async def test_an_answer_that_does_not_come_loses_none_about_another_item(slow, monkeypatch):
+    """With no answer in time an item goes by its name alone, as it does when it is deleted by itself."""
+    monkeypatch.setattr("openskydive_bridge.ask_first.STEP_S", 0.05)
+    answers = about({"b.txt": "no"})
+
+    async def judge(question):
+        if f'become of "{slow}"' in question:
+            await asyncio.sleep(5)
+        return await answers(question)
+    deleted, asked, text = await several(Disk(*THREE), "Delete a.txt and notes.md, and b.txt stays", judge)
+    assert not deleted and not asked and "do not ask to delete it" in text and "b.txt" in text
+
+
+async def test_in_private_mode_every_question_about_the_items_is_taken_back():
+    heard, taken_back = [], []
+
+    async def judge(question):
+        heard.append(question)
+        if len(heard) == 6:
+            run.authorize.ask_first.without_model()
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            taken_back.append(question)
+            raise
+    run = desk(Disk(*THREE), ALL_THREE, judge)
+    await run.authorize.delete_item(THREE, False)
+    assert len(heard) == 6 and sorted(taken_back) == sorted(heard)
+
+
+async def test_an_item_whose_folder_the_user_said_otherwise_keeps_all():
+    deleted, asked, text = await several(Disk("a.txt", "b.txt"), "Delete a.txt and b.txt in my downloads", places("Downloads"), THREE[:2])
+    assert not deleted and not asked and "another folder" in text
+
+
+async def test_an_item_that_cannot_be_looked_at_keeps_all():
+    files = Disk("a.txt", "b.txt")
+    find = files._find
+    files._find = lambda **request: {**find(**request), **({"items": []} if request["name"] == "b.txt" else {})}
+    deleted, asked, text = await several(files, "Delete a.txt and b.txt", says(), THREE[:2])
+    assert not deleted and not asked and "may need an administrator" in text and "None of the 2 items" in text
+
+
+async def test_what_is_selected_does_not_count_for_items_that_are_named():
+    """Nor does a selection that changes meanwhile, or a list that is sorted anew."""
+    files = Disk("a.txt", "b.txt", "keep.txt", selected=[DOCS + "\\keep.txt"])
+
+    async def judge(question):
+        files.items.reverse()
+        for item in files.items:
+            item["selected"] = item["name"] == "keep.txt"
+        return place_answer(question, "none") or "yes"
+    assert (await several(files, "Delete a.txt and b.txt", judge, THREE[:2]))[:2] == ([("a.txt", False), ("b.txt", False)], [])
+
+
+@pytest.mark.parametrize("for_good, code", [(False, "ask.deletesSeveralToBin"), (True, "ask.deletesSeveralForGood")])
+async def test_safe_mode_asks_once_and_shows_every_name(for_good, code):
+    files = Disk(*(f"{n}.txt" for n in range(delete_item.MOST)))
+    names = [item["name"] for item in files.items]
+    deleted, asked, _ = await several(files, "Delete " + ", ".join(names), says(), names, for_good, safe=True)
+    [question] = asked
+    assert question.code == code and all(f"“{name}”" in question for name in names) and DOCS in question
+    assert ("cannot be restored" in question) is for_good and deleted == [(name, for_good) for name in names]
+
+
+@pytest.mark.parametrize("safe", [False, True])
+async def test_several_items_are_asked_about_once_before_they_go_for_good(safe):
+    _, asked, _ = await several(Disk(*THREE), ALL_THREE, says(), for_good=True, safe=safe)
+    assert [question.code for question in asked] == ["ask.deletesSeveralForGood"]
+    deleted, asked, _ = await several(Disk(*THREE, bin=False), ALL_THREE, says(), safe=safe)
+    assert [question.code for question in asked] == ["ask.deletesSeveralNoBin"] and deleted == [(name, True) for name in THREE]
+
+
+async def test_one_item_that_is_to_be_asked_about_has_all_asked_about():
+    _, asked, _ = await several(Disk(*THREE), ALL_THREE, about({"b.txt": "maybe"}))
+    assert [question.code for question in asked] == ["ask.deletesSeveralToBin"]
+
+
+async def test_a_no_to_several_holds_for_each_of_them():
+    run = desk(files := Disk(*THREE), ALL_THREE, says(), safe=True, yes=False)
+    assert await run.authorize.delete_item(THREE, False) == (False, delete_item.DECLINED)
+    for names in (*([name] for name in THREE), THREE[:2], THREE[::-1]):
+        assert await run.authorize.delete_item(names, False) == (False, delete_item.DECLINED)
+    assert not files.deleted and len(run.asked) == 1
+
+
+async def test_a_no_to_one_holds_for_it_among_others():
+    run = desk(files := Disk(*THREE), ALL_THREE, says(), safe=True, yes=False)
+    assert await run.authorize.delete_item(["b.txt"], False) == (False, delete_item.DECLINED)
+    assert await run.authorize.delete_item(THREE, False) == (False, delete_item.DECLINED)
+    assert not files.deleted and len(run.asked) == 1
+
+
+@pytest.mark.parametrize("middle, told", [
+    ({"done": disk.NOT_DONE, "why": disk.IN_USE, "at": "b.txt"}, 'Not deleted, "b.txt": "b.txt" is open in an app'),
+    ({"done": disk.UNSURE}, 'could not check what became of it: "b.txt"')])
+async def test_what_was_deleted_and_what_was_not_is_told(middle, told):
+    files, one = Disk(*THREE), Disk._delete
+    files._delete = lambda path, for_good: middle if path.endswith("b.txt") else one(files, path, for_good)
+    deleted, _, text = await several(files, ALL_THREE, says())
+    assert [name for name, _ in deleted] == ["a.txt", "notes.md"] and told in text
+    assert text.startswith("Not finished: 2 of the 3 items are deleted") and 'In the Recycle Bin now, checked: "a.txt", "notes.md".' in text
+
+
+async def test_what_was_not_begun_is_told():
+    files = Disk(*THREE)
+    each = [{"done": disk.BIN}, {"done": disk.NOT_DONE, "why": disk.CHANGED, "at": ""}, {"done": disk.NOT_DONE, "why": disk.LEFT, "at": ""}]
+    files._delete = lambda path, for_good: each.pop(0)
+    done, text = await desk(files, ALL_THREE, says()).authorize.delete_item(THREE, False)
+    assert not done and "1 of the 3 items is deleted" in text and "after it was checked" in text and 'Not begun, still there: "notes.md".' in text
+
+
+async def test_several_items_wait_out_a_pause():
+    files = Disk(*THREE)
+
+    async def judge(question):
+        run.authorize._arbiter.signal(pause())
+        await asyncio.sleep(5)
+    run = desk(files, ALL_THREE, judge)
+    done, text = await asyncio.wait_for(run.authorize.delete_item(THREE, False), 3)
+    assert not done and "interrupted" in text and not files.deleted
+
+
+@pytest.mark.parametrize("names, given", [
+    (["a.txt", "b.txt"], ["a.txt", "b.txt"]), ("a.txt", ["a.txt"]),
+    ([], None), (None, None), ([""], None), (["a.txt", 3], None), ([f"{n}.txt" for n in range(delete_item.MOST + 1)], None)])
+async def test_the_tool_takes_a_list_of_names(names, given):
+    got = []
+
+    async def delete(names, for_good):
+        got.append((names, for_good))
+        return True, "Done"
+    output = await DeleteItemTool(delete).invoke({"names": names, "for_good": False})
+    assert output.success is (given is not None) and got == ([(given, False)] if given else [])
+    assert given or output.data["content"].startswith("Not run")

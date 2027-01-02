@@ -116,6 +116,17 @@ def test_on_windows_the_model_is_told_to_type_a_whole_entry_and_not_to_click_its
 
 @pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
 @pytest.mark.parametrize("background", ("0", "1"))
+def test_on_windows_the_model_is_told_to_delete_with_the_tool_and_not_in_the_right_click_menu(monkeypatch, platform, told, background):
+    """(Windows 2027-01-02) Asked to use the right-click menu, it opened the menu in 2 of 4 tasks; one then stopped at a question."""
+    monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
+    monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", background)
+    assert ("never right-click a file or folder in File Explorer to delete it" in mode_preamble("act")) is told
+    for mode in ("dry", "guide"):
+        assert "right-click" not in mode_preamble(mode)
+
+
+@pytest.mark.parametrize("platform, told", (("darwin", False), ("linux", False), ("win32", True)))
+@pytest.mark.parametrize("background", ("0", "1"))
 def test_on_windows_the_model_is_told_to_save_a_new_text_file_from_notepad(monkeypatch, platform, told, background):
     """(Windows 12-26) Made in File Explorer, a file took 122 to 199 s: its hidden ending gave deme.txt.txt."""
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
