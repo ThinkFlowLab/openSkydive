@@ -68,6 +68,7 @@ STOP_WAIT = 4.0
 CLOSE_WAIT = 4.0  # the bridge ends itself after 3, and a test may give its assistant 5
 FRONT_TRIES, FRONT_WAIT = 4, 1.5  # seconds between: two clicks on a title bar within half a second would maximize the window
 ABOVE_ALL, NOT_ABOVE_ALL, STAY_AS_IT_IS = -1, -2, 0x13  # for SetWindowPos: no move, no new size, no focus
+EXTENDED_STYLE, ALWAYS_ON_TOP = -20, 0x8
 ANSWER_TIME = 1.5  # kept for ending the process and telling the test
 FAILED, MISSING_KEY, SAME_FAULT = 1, 2, 3
 WM_NCHITTEST, HTCAPTION, ROOT, LEFT_DOWN, LEFT_UP = 0x84, 2, 2, 2, 4  # Windows' own numbers
@@ -451,11 +452,15 @@ def click_title_bar(window: int) -> bool:
     user32, handle = ctypes.windll.user32, wintypes.HWND(window)
     user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
     user32.GetAncestor.restype = wintypes.HWND
+    if user32.IsHungAppWindow(handle):
+        return False  # raising it would wait for it
+    raised = not user32.GetWindowLongW(handle, EXTENDED_STYLE) & ALWAYS_ON_TOP
     user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
     user32.GetWindowDpiAwarenessContext.restype = ctypes.c_void_p
     # On a scaled screen a window answers in its own pixels, which are not always the screen's.
     before = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(user32.GetWindowDpiAwarenessContext(handle)))
-    user32.SetWindowPos(handle, wintypes.HWND(ABOVE_ALL), 0, 0, 0, 0, STAY_AS_IT_IS)  # Windows allows this where it refuses the focus
+    if raised:  # Windows allows this where it refuses the focus
+        user32.SetWindowPos(handle, wintypes.HWND(ABOVE_ALL), 0, 0, 0, 0, STAY_AS_IT_IS)
     try:
         edge, hit = wintypes.RECT(), ctypes.c_size_t()
         user32.GetWindowRect(handle, ctypes.byref(edge))
@@ -469,10 +474,15 @@ def click_title_bar(window: int) -> bool:
                 user32.SetCursorPos(x, y)
                 user32.mouse_event(LEFT_DOWN, 0, 0, 0, 0)
                 user32.mouse_event(LEFT_UP, 0, 0, 0, 0)
+                for _ in range(30):  # let down before it has the click, it could leave the click to the window above it
+                    if user32.GetForegroundWindow() == window:
+                        break
+                    time.sleep(0.01)
                 return True
         return False
     finally:
-        user32.SetWindowPos(handle, wintypes.HWND(NOT_ABOVE_ALL), 0, 0, 0, 0, STAY_AS_IT_IS)
+        if raised:
+            user32.SetWindowPos(handle, wintypes.HWND(NOT_ABOVE_ALL), 0, 0, 0, 0, STAY_AS_IT_IS)
         user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(before))
 
 

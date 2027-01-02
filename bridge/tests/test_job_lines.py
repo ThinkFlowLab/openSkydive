@@ -639,10 +639,16 @@ class Screen:
         return 0
 
     def SetWindowPos(self, window, after, x: int, y: int, wide: int, high: int, flags: int) -> int:
-        self.raised.append((window.value, after.value))
+        self.raised.append((window.value, after.value, self.front))
         assert flags == 0x13  # it does not move, size or activate the window
         self.on_top = window.value if self.can_rise else self.on_top
         return 1
+
+    def IsHungAppWindow(self, window) -> bool:
+        return self.hung
+
+    def GetWindowLongW(self, window, which: int) -> int:
+        return self.style
 
     def GetClassNameW(self, window, name, size: int) -> int:
         name.value = "LockScreen"
@@ -660,7 +666,7 @@ def screen(monkeypatch):
     monkeypatch.setattr(job_lines.ctypes, "windll", SimpleNamespace(user32=made), raising=False)
     monkeypatch.setattr(job_lines, "WindowsShow", lambda: WindowsShow(made, SimpleNamespace(), list, lambda *args: made.new_process(*args)))
     monkeypatch.setattr(job_lines.sys, "platform", "win32")
-    made.waits, made.raised, made.can_rise = [], [], False
+    made.waits, made.raised, made.can_rise, made.hung, made.style = [], [], False, False, 0
     monkeypatch.setattr(job_lines.time, "sleep", made.waits.append)
     return made
 
@@ -702,7 +708,21 @@ def test_a_window_under_others_is_raised_first_and_not_kept_above_them(screen, m
     assert job_lines.window_to_front(7, 42) is True
     assert len(screen.clicks) == 2
     below, above = ctypes.c_void_p(-2).value, ctypes.c_void_p(-1).value
-    assert screen.raised == [(7, above), (7, below)]
+    assert screen.raised == [(7, above, 5), (7, below, 7)]  # lowered once the click has brought it forward
+
+
+def test_a_window_that_does_not_answer_is_left_alone_and_one_kept_on_top_stays_so(screen):
+    screen.hung = True
+    assert job_lines.click_title_bar(7) is False and (screen.raised, screen.clicks) == ([], [])
+    screen.hung, screen.style, screen.on_top = False, 8, 7
+    assert job_lines.click_title_bar(7) is True and screen.raised == []
+
+
+def test_a_click_that_does_not_bring_the_window_forward_still_lets_it_down(screen, monkeypatch):
+    screen.on_top, screen.can_rise = 5, True
+    monkeypatch.setattr(screen, "mouse_event", lambda *args: None)
+    job_lines.click_title_bar(7)
+    assert len(screen.raised) == 2 and 0.2 <= sum(screen.waits) <= 1
 
 
 def test_a_window_that_stays_behind_or_changes_its_owner_is_not_confirmed(screen, monkeypatch):
