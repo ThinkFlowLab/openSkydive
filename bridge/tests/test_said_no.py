@@ -8,6 +8,7 @@ import json
 import pytest
 
 from openskydive_bridge import ask_first, delete_item
+from openskydive_bridge.app_bindings import UNKNOWN, App
 from openskydive_bridge.ask_first import AskFirst
 from openskydive_bridge.authorizer import NOT_RUN
 from openskydive_bridge.confirmation import STEERED_NOTE
@@ -20,6 +21,7 @@ from .test_normal_mode import steps
 SEND = ("Send the reply", 'computer.app("Explorer").element(7).click()')
 BY_KEY = ("Press Return", 'computer.app("Explorer").press_key("Return", window=0)')
 READ = ("Look", 'computer.app("Explorer").read()')
+AT_A_POINT = 'app = computer.app("Explorer")\napp.click(at=app.point((3, 4), window=1))'
 AGAIN, OTHER = '{"refused": "again"}', '{"refused": "other"}'
 
 
@@ -42,8 +44,80 @@ async def test_the_same_in_another_way_is_not_run_and_not_asked_about():
     run, judge = refused(AGAIN)
     assert await run.authorize(*SEND) == NOT_RUN["act"] and judge.steps == []
     assert await run.authorize(*BY_KEY) == NOT_RUN["act"] == await run.authorize(*SEND)
-    assert len(run.asked) == 1 and len(judge.steps) == 2
+    assert len(run.asked) == 1 and len(judge.steps) == 1  # the very same step needs no model
     assert "- Send the reply (on: button Next)" in judge.steps[0] and BY_KEY[1] in judge.steps[0]
+
+
+@pytest.mark.parametrize("model", ["wrong", "private", "none"])
+@pytest.mark.parametrize("safe", [False, True])
+@pytest.mark.parametrize("code", [
+    SEND[1], BY_KEY[1], AT_A_POINT, 'computer.app("Explorer").press_key("Return", window=w)',
+    f'{BY_KEY[1].replace("Return", "Tab").replace("window=0", "window=2")}\n{BY_KEY[1]}'], ids=["element", "key", "point", "a name for the window", "two windows"])
+async def test_the_very_same_step_is_not_run_whatever_its_title_and_with_no_model_asked(code, safe, model):
+    run, judge = refused(OTHER, safe=safe)
+    assert await run.authorize("Send the reply", code, always_ask=True) == NOT_RUN["act"]
+    run.authorize.ask_first.private = model == "private"
+    if model == "none":
+        run.authorize.ask_first.without_model()
+    assert await run.authorize("Go on", code) == NOT_RUN["act"] == await run.authorize("Send the reply", code, always_ask=True)
+    assert len(run.asked) == 1 and judge.steps == []
+    run.authorize.new_app_request("Send it after all")
+    assert await run.authorize("Send the reply", code) is None
+
+
+@pytest.mark.parametrize("code, tree", [
+    (SEND[1].replace("7", "8"), FOLDER), (SEND[1].replace("Explorer", "Notes"), FOLDER), (BY_KEY[1].replace("window=0", "window=1"), FOLDER)], ids=["element", "app", "window"])
+async def test_another_target_is_not_held_back_by_it(code, tree):
+    run, _ = refused(OTHER, safe=False)
+    first = BY_KEY[1] if "press_key" in code else SEND[1]
+    assert await run.authorize("Send the reply", first, always_ask=True) == NOT_RUN["act"]
+    run.authorize.saw(tree)
+    assert await run.authorize("Go on", code) is None
+
+
+@pytest.mark.parametrize("code", [AT_A_POINT, SEND[1]])
+async def test_a_name_on_it_that_comes_goes_or_changes_makes_it_no_other_step(code):
+    run, judge = refused(OTHER, safe=False)
+    at_it = {code.splitlines()[-1]: 'app.element(7).click()'}
+    for listed, tree in ((at_it, FOLDER), ({}, FOLDER.replace("button Next", "button Back")), (at_it, FOLDER)):
+        run.authorize._labels.stand_for(listed)  # noqa: SLF001
+        run.authorize.saw(tree)
+        assert await run.authorize("Send the reply", code, always_ask=True) == NOT_RUN["act"]
+    assert len(run.asked) == 1 and judge.steps == []
+
+
+@pytest.mark.parametrize("line", ["", 'app = computer.app("Explorer")\n'], ids=["the name of an earlier step", "a name that it gives itself"])
+@pytest.mark.parametrize("now", [App("Notes"), App("Explorer"), UNKNOWN, None], ids=["another app", "the same again", "not known", "not bound"])
+async def test_a_name_that_stands_for_something_else_by_now_makes_it_no_other_step(now, line):
+    run, judge = refused(OTHER, safe=False)
+    code = f'{line}app.press_key("Return", window=0)'
+    assert await run.authorize("Send the reply", code, always_ask=True, names={"app": App("Explorer")}) == NOT_RUN["act"]
+    assert await run.authorize("Go on", code, names={"app": now} if now else {}) == NOT_RUN["act"]
+    assert await run.authorize("Go on", 'computer.app("Notes").press_key("Return", window=0)') is None  # written out, it is judged as any other
+    assert len(run.asked) == 1
+
+
+async def test_nor_does_an_element_that_an_earlier_step_left_under_its_name():
+    run, judge = refused(OTHER, safe=False)
+    for button in (7, 7, 8):
+        run.authorize._kept.note(f'b = computer.app("Explorer").element({button}).click')  # noqa: SLF001
+        assert await run.authorize("Send the reply", "b()", always_ask=not run.asked) == NOT_RUN["act"]
+    assert await run.authorize("Go on", SEND[1].replace("7", "8")) is None and len(run.asked) == 1
+
+
+async def test_the_same_in_other_words_is_left_to_the_model():
+    run, judge = refused(AGAIN)
+    await run.authorize("Send the reply", BY_KEY[1], always_ask=True)
+    assert await run.authorize("Go on", BY_KEY[1].replace("Return", "Enter")) == NOT_RUN["act"] and len(judge.steps) == 1
+
+
+async def test_a_click_at_a_button_s_own_place_is_told_by_the_button():
+    run, judge = refused(OTHER)
+    await run.authorize(*SEND)
+    at_it = 'computer.app("Explorer").click(at=(3, 4), window=0)'
+    run.authorize._labels.stand_for({at_it: SEND[1]})  # noqa: SLF001
+    await run.authorize("Go on", at_it)
+    assert "It acts on: button Next" in judge.steps[0]
 
 
 @pytest.mark.parametrize("answer", [OTHER, "", "again or other", OSError("down"), slow])
@@ -87,7 +161,7 @@ async def test_a_step_that_is_judged_anyway_is_asked_about_in_the_same_request()
     judge.answers["step"] = '{"step": "deletes_for_good", "refused": "again"}'
     assert await run.authorize(*BY_KEY) == NOT_RUN["act"] and len(run.asked) == 1
     judge.answers["step"] = '{"step": "no", "refused": "other"}'
-    assert await run.authorize("Open it", SEND[1]) is None
+    assert await run.authorize("Open it", SEND[1].replace("click()", "click(count=2)")) is None
     assert len(judge.steps) == 3 and "- Send the reply (on: button Next)" in judge.steps[2]
 
 
@@ -214,7 +288,7 @@ def test_of_a_path_only_the_last_name_is_sent(text, sent):
 async def test_no_folder_of_a_path_is_sent():
     run, judge = refused(OTHER, tree='Window 0, App: "Explorer"\nTree: full\n\t7 button C:\\Users\\alice\\Private\n')
     await run.authorize("Delete C:\\Users\\alice\\a.txt", SEND[1])
-    await run.authorize("Delete C:\\Users\\alice\\a.txt again", SEND[1])
+    await run.authorize("Delete C:\\Users\\alice\\a.txt again", BY_KEY[1])
     assert "Delete a.txt (on: button Private)" in judge.steps[0] and "alice" not in judge.steps[0]
 
 

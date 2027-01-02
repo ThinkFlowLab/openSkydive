@@ -84,7 +84,8 @@ from .typed_password import NOT_CONFIRMED, TypedPassword
 from .run import Run
 from .app_bindings import bound_apps
 from .app_names import AppNames, Listed
-from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _only_reads, _shown, _straight, plain
+from .runs_commands import TYPES, Apps, CommandInput, Found, Reader, _only_reads, _shown, _straight, chord, plain
+from .runs_commands_fixed import WINDOWS_GLOBAL_KEYS
 
 YOU_MOVED = Message("paused.byHands")
 
@@ -259,6 +260,7 @@ MENU_CLOSES = ("Not run: this is an item of a context menu, and a context menu c
 MENU_MAY_CLOSE = MENU_CLOSES + (" If the menu is closed already, press Escape first. If that would close a window "
                                 "that has opened since, click there by element number, or first click something there that asks nothing.")
 _RIGHT_CLICK = re.compile(r"ClickOption\([^()\n]*[\"']right[\"']")
+_LETS_GO = re.compile(r"^\w+\.release\(\)[ \t]*$", re.M)  # of a drag
 _ESCAPE = re.compile(r"['\"]esc(?:ape)?['\"]", re.I)
 _A_MENU = re.compile(r"^(?:Menu|Popup) (?:for window\b|source \d+:)(?![^\n]*\(main\b)", re.M)
 _A_CHILD = re.compile(r'^Window \d+: "(?:[^"\\\n]|\\.)*" \((?![^()\n]*\bmodal\b)[^()\n]*\bparent=\d', re.M)
@@ -950,11 +952,13 @@ class Authorizer:
         # A shortcut that closes a window is a close like any other: Normal mode does not ask about it.
         asks_keys = shortcut is not None and (close is NO_CLOSE or self._gate.safe_mode)
         if asks_keys and command is None and untold is None and not named:
-            named = True  # asked about in both modes: the question says what the key would run, too
+            named = True  # looked up in both modes: a question says what the key would run, too
             reading, command = await self._runs_command(code, named)
             if isinstance(command, str):
                 untold, command = command, None
-        if asks_about or asks_keys:
+        # Normal mode asks about any other only when it is known to be hard to take back, an app would run it as a command,
+        # or another program may take it.
+        if asks_about or asks_keys and (self._gate.safe_mode or pressed.known or command is not None or chord(shortcut.chord) in WINDOWS_GLOBAL_KEYS):
             decision = Decision.CONFIRM
         if untold is not None:
             return self._not_run(title, reading, untold)
@@ -1008,6 +1012,11 @@ class Authorizer:
                 title, code, taking_over, label=self._labels.asked_about(apps),
                 kept=self._kept.used_by(code)) is Decision.CONFIRM:
             return WRITE_THE_NUMBER  # it may be one of those buttons, and a question could not say which
+        # In Safe mode the user said yes to the repeated clicking since. Held back, a release would leave the mouse pressed.
+        exempt = bridge_owned or as_said or agreed and self._gate.safe_mode or (
+            _LETS_GO.search(code) is not None and not self.counts_as_input(_LETS_GO.sub("", code)))
+        if not exempt and self.refused.step(code):
+            return NOT_RUN[self._gate.mode]
         past_bin = None
         if self._gate.safe_mode and not agreed and not continuing and not _for_good(pressed, reading) and self.counts_as_input(code):
             past_bin = await self._past_the_bin(code, kept, apps, names)
@@ -1079,7 +1088,7 @@ class Authorizer:
         if asked and not await self._ask(about, command, close, closing, shown, taking_over, keys and not aimed_here, pressed, shortcut, past_bin):
             if self._confirmations.withdrawals != withdrawn:  # new words took the question back: that is no no
                 return STEERED_NOTE
-            self.refused.add(*(() if private else (title, self._pressed_names(code, *kept))), over=over)
+            self.refused.add(*(() if private else (title, self._pressed_names(code, *kept))), over=over, step=hash(code))
             return NOT_RUN[self._gate.mode]
         if field is not None and asked_at == self.holds:
             try:
@@ -1879,7 +1888,7 @@ class Authorizer:
 
     def _pressed_names(self, *codes: str) -> str:
         """What the elements that this code, with the earlier code it uses, names are called, one line each, without what a field holds."""
-        listed = dict.fromkeys(line for code in codes for line in self._labels.newest(code).splitlines())
+        listed = dict.fromkeys(line for code in codes for line in self._labels.newest(self._labels.as_listed(code)).splitlines())
         return "\n".join(filter(None, (" ".join(filter(None, _role_and_name(line))) for line in listed)))
 
     async def _no_again(self, step: Step, names: str = "") -> bool:

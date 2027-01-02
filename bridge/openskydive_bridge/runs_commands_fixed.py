@@ -128,3 +128,5 @@ WINDOWS_HOSTS = names(
 # The usual shortcut of a launcher, counted while that launcher runs.
 WINDOWS_LAUNCHER_KEYS = {"powertoys.powerlauncher": chord("alt+space"),
                          "microsoft.cmdpal.ui": chord("win+alt+space")}
+# Another program than the one in front may take these: openSkydive's own (src-tauri/src/shortcuts.rs) and the launchers'.
+WINDOWS_GLOBAL_KEYS = frozenset(map(chord, ("alt+space", "alt+spacebar", "ctrl+shift+space", "ctrl+shift+spacebar"))) | {*WINDOWS_LAUNCHER_KEYS.values()}

@@ -93,7 +93,9 @@ async def test_a_skipped_action_is_not_asked_about_again():
 
 
 async def test_overwriting_for_a_requested_save_is_asked_about_each_time():
-    assert len((await click("修改备注并保存", "overwrite overwrite", allow=False))[1]) == 2
+    assert len((await click("修改备注并保存", "overwrite overwrite", allow=True))[1]) == 2
+    notes, cards, _ = await click("修改备注并保存", "overwrite overwrite", allow=False)  # the very same step, and nothing new was said
+    assert len(cards) == 1 and all("said no" in note for note in notes)
 
 
 async def test_an_allowed_action_is_asked_about_each_time():
