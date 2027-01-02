@@ -1,13 +1,15 @@
-"""Deleting one item of a folder that is open in File Explorer, as one action (Windows).
+"""Deleting one item of a folder that is open in File Explorer, or several that the user named, as one action (Windows).
 
-The agent's model says which item and whether for good. openSkydive does the rest: it finds the item in the folders open
+The agent's model says which items and whether for good. openSkydive does the rest: it finds the item in the folders open
 now, compares it with what the user said, asks where a question is due, deletes it and checks that it is gone
 (``Authorizer.delete_item``; the process that touches the disk is explorer_items.py).
 
 Which item it is, the program tells by itself: the name on disk must be in the user's words, and it must be in the folder they
 say, when they say one. The configured model answers whether they ask to delete it and whether that is where they say it is. It
 is told only those names of the folders that their words have. A drive and a path the program compares by itself. Whether for
-good is the agent's word, so that is always asked about, with the item's name on disk. There is no list of words."""
+good is the agent's word, so that is always asked about, with the item's name on disk. There is no list of words.
+
+Several items are each held against the words like one alone. While one of them is not certain, none is deleted."""
 
 import ast
 import itertools
@@ -31,25 +33,28 @@ from .messages import Message
 
 TOOL = "delete_item"
 TOOL_DESCRIPTION = (
-    "Delete one file or folder on Windows, start to finish: the only way to delete in File Explorer. The folder it is in must "
-    "be open in a File Explorer window; nothing needs to be selected or in front. It goes to the Recycle Bin, or is deleted "
-    "for good when the user asked for that. openSkydive asks the user if a question is due, answers every dialog and checks that the item is "
-    "gone, so do not press Delete, open a menu or ask the user yourself. One item per call. Not for text, mail, or items inside other apps.")
+    "Delete files or folders on Windows, start to finish: the only way to delete in File Explorer. The folder they are in must "
+    "be open in a File Explorer window; nothing needs to be selected or in front. They go to the Recycle Bin, or are deleted "
+    "for good when the user asked for that. openSkydive asks the user if a question is due, answers every dialog and checks that each item is "
+    "gone, so do not press Delete, open a menu or ask the user yourself, also when the user says to use the right-click menu: the "
+    "result is the same. One call for all items of one folder. Not for text, mail, or items inside other apps.")
+MOST = 10  # items of one call: a model is asked about each of them at once
 TOOL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "name": {"type": "string", "description": (
-            "The item's name as the user said it or as the folder shows it, such as report.docx. When this tool answered that several "
-            "items fit and the user has said which one, the path it gave for that one.")},
+        "names": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MOST, "description": (
+            "Every item to delete, each by its name as the user said it or as the folder shows it, such as [\"report.docx\", \"old list.txt\"]. "
+            "Only items that the user named. When this tool answered that several items fit and the user has said which one, the path it "
+            "gave for that one.")},
         "for_good": {"type": "boolean", "description": (
-            "true only when the user asked to delete it permanently, for good or past the Recycle Bin. Otherwise false.")},
+            "true only when the user asked to delete them permanently, for good or past the Recycle Bin. Otherwise false.")},
     },
-    "required": ["name", "for_good"],
+    "required": ["names", "for_good"],
 }
 EXPLORER = _EXPLORER | {"explorer"}
 EXPLORER_NAMES = ("File Explorer", "explorer", "Windows Explorer", "文件资源管理器", "Windows 资源管理器", "资源管理器")
 
-USE_THE_TOOL = (f"Not run: File Explorer's delete keys are not used for one item. Call the `{TOOL}` tool with the item's name, and for_good only if the user asked for that: it deletes the "
+USE_THE_TOOL = (f"Not run: File Explorer's delete keys are not used for one item. Call the `{TOOL}` tool with its name, and for_good only if the user asked for that: it deletes the "
                 "item, answers what Windows asks and checks the result. To delete text in a field, type over it with replace instead.")
 NOT_FOUND = ("Not deleted: no folder open in File Explorer has an item named {name}. Open the folder that has it, then call "
              f"{TOOL} again. If it is not there either, tell the user; do not delete another item instead.")
@@ -69,6 +74,13 @@ NOT_LOOKED = ("Not deleted: openSkydive could not look into the folders open in 
 DECLINED = f"Not deleted: the user said no, and the item is still there. {AFTER_NO} To delete it then, call {TOOL}."
 NO_ANSWER = ("Not certain: openSkydive lost the process that looks into the folders. Look at the folder to see whether the item is still there, "
              "and tell the user what you see. Do not try again.")
+# Several items in one call.
+NOT_NAMED = ("Not deleted: the user's words do not have the name {name}, and several items are deleted together only when they named each of them. "
+             f"Call {TOOL} for that one alone.")
+TWICE = "Not deleted: {name} is there twice, by two names that fit the same item. Look at the folder, then name each item once."
+FOLDERS = f"Not deleted: these items are in different folders. Call {TOOL} once for each folder, with the items of that one."
+NONE_OF = ("{why}\nNone of the {count} items of this call is deleted, since this one is not certain. The others can go in a call without it, if the "
+           "user's words ask for them.")
 _WHY = {
     explorer_items.CHANGED: "it changed, or was moved or renamed, after it was checked",
     explorer_items.IN_USE: "{at} is open in an app. The user can close it there first",
@@ -77,6 +89,7 @@ _WHY = {
     explorer_items.NO_BIN: "there is no Recycle Bin for it after all",
     explorer_items.STOPPED: "the deletion was stopped",
     explorer_items.FAILED: "Windows could not delete it",
+    explorer_items.LEFT: "it was not begun",
 }
 
 
@@ -110,7 +123,7 @@ def target(found: dict, wanted: str, words: Iterable[str]) -> Target | str:
     if len(fit) > 1:
         return which(fit)
     if not items:
-        return told({"done": NOT_DONE, "why": explorer_items.DENIED}, {"name": ntpath.basename(fit[0])})
+        return told([{"done": NOT_DONE, "why": explorer_items.DENIED}], [{"name": ntpath.basename(fit[0])}])
     rivals = found["rivals"]
     if rivals and not ntpath.isabs(wanted):
         return which({*fit, *rivals})
@@ -513,6 +526,15 @@ def plan(target: Target, answers: list[str] | None, for_good: bool, safe: bool, 
     return Plan(target.item, for_good, for_good or safe or not clear or there is None)
 
 
+def against(target: Target, answers: list[str | None], asks: int, words: Iterable[str]) -> tuple[str | None, bool]:
+    """What the answers that came say against deleting it, when others (None) did not come: why it is kept, and whether it is not where the
+    user says. What they say for it does not count: it would be surer than with no answer at all. ``asks``: how many of them are to
+    ``questions``; the others are to ``place_questions``."""
+    came = [answer or "" for answer in answers]  # "" tells nothing
+    why = plan(target, came[:asks], for_good=False, safe=True)
+    return why if isinstance(why, str) else None, answers[asks] is not None and said_folder(target, came[asks:], words)[0] is False
+
+
 def _quoted(name: str) -> str:
     return json.dumps(shown(name), ensure_ascii=False)
 
@@ -530,38 +552,107 @@ def which(paths: Iterable[str]) -> str:
     return WHICH.format(items="\n".join(f"- {short(path)}" for path in sorted(paths)))
 
 
-def ask(item: dict, for_good: bool, no_bin: bool) -> Message:
-    code = "ask.deletesNoBin" if no_bin else "ask.deletesForGood" if for_good else "ask.deletesToBin"
-    kind = "ask.deletedLink" if item["link"] else "ask.deletedFolder" if item["dir"] else "ask.deletedFile"
-    return Message(code, item=Message(kind, name=shown(item["name"])), folder=shown(short(item["folder"])))
+def not_named(name: str) -> str:
+    return NOT_NAMED.format(name=_quoted(ntpath.basename(name)))
 
 
-def step(name: str, for_good: bool) -> Message:
-    return Message("step.deletesForGood" if for_good else "step.deletesToBin", name=shown(name))
+def together(plans: list[Plan]) -> str | None:
+    """Why several items are not deleted in one call, for the agent, when they are not each another item of one folder."""
+    paths = [ntpath.normcase(plan.item["path"]) for plan in plans]
+    for path, plan in zip(paths, plans, strict=True):
+        if paths.count(path) > 1:
+            return TWICE.format(name=_quoted(plan.item["name"]))
+    return FOLDERS if len({ntpath.dirname(path) for path in paths}) > 1 else None
 
 
-def told(result: dict, item: dict) -> str:
+def none_of(count: int, why: str) -> str:
+    """Why an item is not deleted, for the agent; with several in the call, also that the others are not."""
+    return NONE_OF.format(why=why, count=count) if count > 1 else why
+
+
+def ask(items: list[dict], for_good: bool, no_bin: bool) -> Message:
+    """The question about them. It shows the name of every one."""
+    code = "NoBin" if no_bin else "ForGood" if for_good else "ToBin"
+    folder, named = shown(short(items[0]["folder"])), [_kind(item) for item in items]
+    if len(items) == 1:
+        return Message(f"ask.deletes{code}", item=named[0], folder=folder)
+    joined = named[-1]
+    for one in reversed(named[:-1]):
+        joined = Message("ask.deletedAnd", item=one, more=joined)
+    return Message(f"ask.deletesSeveral{code}", count=len(items), items=joined, folder=folder)
+
+
+def _kind(item: dict) -> Message:
+    return Message("ask.deletedLink" if item["link"] else "ask.deletedFolder" if item["dir"] else "ask.deletedFile", name=shown(item["name"]))
+
+
+def step(names: list[str], for_good: bool) -> Message:
+    code = "ForGood" if for_good else "ToBin"
+    if len(names) == 1:
+        return Message(f"step.deletes{code}", name=shown(names[0]))
+    return Message(f"step.deletesSeveral{code}", names=", ".join(f"\u201c{shown(name)}\u201d" for name in names))
+
+
+# After what became of each item: what was done stays done.
+STEERED = "Not run for what is left: the user gave a new instruction, which comes next. Read it before acting again."
+
+
+def told(results: list[dict], items: list[dict]) -> str:
     """What the model is told came of it."""
-    name = json.dumps(shown(item["name"]), ensure_ascii=False)
+    if len(items) == 1:
+        return _told_one(results[0], items[0])
+    names = {"bin": [], "good": [], "unsure": [], "left": [], "not": []}
+    for result, item in zip(results, items, strict=True):
+        name, done, why = _quoted(item["name"]), result.get("done"), result.get("why")
+        if done in (BIN, FOR_GOOD):
+            names["bin" if done == BIN else "good"].append(name)
+        elif done != NOT_DONE:
+            names["unsure"].append(name)
+        elif why == explorer_items.LEFT:
+            names["left"].append(name)
+        else:
+            part = f" {result['part']} items in it are deleted for good, and the rest is still there." if result.get("part") else ""
+            names["not"].append(f"{name}: {_why(result, item)}.{part}")
+    lines = [f"{start}{', '.join(names[key])}." for key, start in (
+        ("bin", "In the Recycle Bin now, checked: "), ("good", "Deleted for good, checked: "),
+        ("unsure", "Not certain, openSkydive could not check what became of it: "), ("left", "Not begun: ")) if names[key]]
+    done, each = len(names["bin"] + names["good"]), "\n".join([*lines, *(f"Not deleted, {line}" for line in names["not"])])
+    if done == len(items):
+        return f"Done: all {done} items are deleted.\n{each}\nNothing more is needed to delete them."
+    if names["unsure"]:  # it may be gone: how many are deleted is not known
+        return (f"Not certain: {done} of the {len(items)} items {'is' if done == 1 else 'are'} checked as deleted, and {len(names['unsure'])} could not be "
+                f"checked.\n{each}\nLook at the folder. Tell the user which are deleted and which are not, and why, and do not say that one is deleted or "
+                "still there unless it was checked or you see it. Do not try another way.")
+    return (f"Not finished: {done or 'none'} of the {len(items)} items {'is' if done < 2 else 'are'} deleted.\n{each}\nTell the user which are deleted and which are "
+            "not, and why; do not try another way.")
+
+
+def _why(result: dict, item: dict) -> str:
+    return _WHY.get(result.get("why", ""), _WHY[explorer_items.FAILED]).format(at=_quoted(result.get("at") or item["name"]))
+
+
+def _told_one(result: dict, item: dict) -> str:
+    name = _quoted(item["name"])
     match result.get("done"):
         case explorer_items.BIN:
             return f"Done: {name} is in the Recycle Bin now, checked. It can be restored from there. Nothing more is needed to delete it."
         case explorer_items.FOR_GOOD:
             return f"Done: {name} is deleted for good, checked. Nothing more is needed to delete it."
         case explorer_items.NOT_DONE:
-            why = _WHY.get(result.get("why", ""), _WHY[explorer_items.FAILED]).format(at=json.dumps(shown(result.get("at") or item["name"]), ensure_ascii=False))
+            why = _why(result, item)
             if result.get("part"):
                 return f"Not finished: {result['part']} items in {name} are deleted for good and the rest is still there: {why}. Tell the user so."
             return f"Not deleted: {why}. {name} is still there. Tell the user why; do not try another way."
     return f"Not certain: openSkydive could not check what became of {name}. Look at the folder, and do not say that it is deleted unless you see it."
 
 
-def had_no_bin(result: dict) -> bool:
-    return result.get("done") == NOT_DONE and result.get("why") == explorer_items.NO_BIN
+def had_no_bin(results: list[dict]) -> bool:
+    """Whether the Recycle Bin is why nothing was deleted."""
+    return all(result.get("done") == NOT_DONE for result in results) and any(result.get("why") == explorer_items.NO_BIN for result in results)
 
 
-def is_done(result: dict) -> bool:
-    return result.get("done") in (BIN, FOR_GOOD)
+def is_done(results: list[dict]) -> bool:
+    return all(result.get("done") in (BIN, FOR_GOOD) for result in results)
 
 
 def shown(name: str) -> str:

@@ -1,6 +1,6 @@
-"""Finds the items of the folders open in File Explorer and deletes one of them, in a process of its own (delete_worker.py).
+"""Finds the items of the folders open in File Explorer and deletes one or several of them, in a process of its own (delete_worker.py).
 
-Each line on standard input is a request in JSON, and each gets one line back. While an item is deleted a line may also be
+Each line on standard input is a request in JSON, and each gets one line back. While items are deleted a line may also be
 "hold", "go" or "stop". Nothing here presses a key, needs a window in front or answers a window of Windows'.
 
 What is deleted is the item that was found, not whatever has its path by then: each step compares the file's own number,
@@ -52,6 +52,7 @@ CLOSE = 5  # names told that are close to one that fits none
 
 BIN, FOR_GOOD, NOT_DONE, UNSURE = "bin", "for_good", "none", "unsure"
 CHANGED, IN_USE, DENIED, READ_ONLY, NO_BIN, STOPPED, FAILED = "changed", "in_use", "denied", "read_only", "no_bin", "stopped", "failed"
+LEFT = "left"  # not begun: because of another of the items, or the task did not go on
 
 
 class Blocked(Exception):
@@ -502,6 +503,14 @@ def has_bin(path: str, identity: list[int]) -> bool | None:
     return _recycle(path, lambda: _unchanged(path, identity), probe=True).to_bin
 
 
+def all_have_bin(items: list[dict]) -> bool | None:
+    """``has_bin`` of each item, and room for them together."""
+    if (stopped := _in_the_way(items, False, lambda: None)) is not None:
+        return False if stopped[1].why == NO_BIN else None
+    takes = {has_bin(item["path"], item["id"]) for item in items}
+    return False if False in takes else None if None in takes else True
+
+
 def _unchanged(path: str, identity: list[int]) -> None:
     with _opened(path, _READ_ATTRIBUTES, _SHARE_ALL) as handle:
         if _identity(handle) != identity:
@@ -531,6 +540,51 @@ def _to_bin(path: str, identity: list[int], ready: Callable[[], None]) -> dict:
     if sink.now_at is None or not _is_there(sink.now_at, identity) or not _gone(path, identity):
         return {"done": UNSURE}
     return {"done": BIN}
+
+
+def delete(item: dict, for_good: bool, ready: Callable[[], None]) -> dict:
+    """Deletes this one, and tells what came of it. The bridge asks for each of several by itself (``delete_worker.each_deleted``)."""
+    return (_for_good if for_good else _to_bin)(item["path"], item["id"], ready)
+
+
+def not_begun() -> dict:
+    return {"done": NOT_DONE, "why": LEFT, "at": ""}
+
+
+def goes_on(result: dict) -> bool:
+    """Whether the next of several items is begun after this: one that Windows does not let go stays, and the others go."""
+    return result["done"] in (BIN, FOR_GOOD) or result.get("why") in (IN_USE, DENIED, READ_ONLY, FAILED)
+
+
+def kept(items: list[dict], for_good: bool, ready: Callable[[], None]) -> list[dict] | None:
+    """What came of each when one of them keeps all from being deleted (``_in_the_way``); None when they can go."""
+    if (stopped := _in_the_way(items, for_good, ready)) is None:
+        return None
+    n, blocked = stopped
+    return [{"done": NOT_DONE, "why": blocked.why, "at": blocked.name} if at == n else not_begun() for at in range(len(items))]
+
+
+def _in_the_way(items: list[dict], for_good: bool, ready: Callable[[], None]) -> tuple[int, Blocked] | None:
+    """Which of several items keeps all of them from being deleted, and why: it is not the one that was found any more, it cannot be
+    read, or the Recycle Bin has no room for it after those before it. Without that room the last would push out the first. One
+    item alone is checked as it is deleted."""
+    size = 0
+    for n, item in enumerate(items if len(items) > 1 else ()):
+        try:
+            ready()
+            _unchanged(item["path"], item["id"])
+            if for_good:
+                continue
+            if (room := _room(item["path"])) is None:
+                raise Blocked(NO_BIN)
+            size += _size(item["path"], room - size)
+            if size > room:
+                raise Blocked(NO_BIN)
+        except Blocked as blocked:
+            return n, blocked
+        except OSError:  # its size could not be read
+            return n, Blocked(FAILED)
+    return None
 
 
 def _why(path: str) -> str:
@@ -574,13 +628,15 @@ def answer(app, request: dict, ready: Callable[[], None]) -> dict:
             return {"selected": selected_most(app)}
         case {"do": "keys_bin", "moves": bool(moves)}:
             return {"bin": keys_bin(app, moves)}
-        case {"do": "has_bin", "path": str(path), "id": list(identity)}:
+        case {"do": "has_bin", "items": [{"path": str(), "id": list()}, *_] as items}:
             try:
-                return {"bin": has_bin(path, identity)}
+                return {"bin": all_have_bin(items)}
             except (Blocked, OSError):
                 return {"bin": None}
-        case {"do": "delete", "path": str(path), "id": list(identity), "for_good": bool(for_good)}:
-            return (_for_good if for_good else _to_bin)(path, identity, ready)
+        case {"do": "kept", "items": [{"path": str(), "id": list()}, *_] as items, "for_good": bool(for_good)}:
+            return {"each": kept(items, for_good, ready)}
+        case {"do": "delete", "item": {"path": str(), "id": list()} as item, "for_good": bool(for_good)}:
+            return delete(item, for_good, ready)
     raise ValueError("unknown request")
 
 

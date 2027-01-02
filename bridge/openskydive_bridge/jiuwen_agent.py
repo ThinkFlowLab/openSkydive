@@ -453,7 +453,7 @@ class JiuwenAgent(RealAgent):
             self._mark("close_not_run", outcome="declined" if _no_or_none(note) else "sent_back", **told)
         return self._superseded(note)
 
-    async def _delete_item(self, name: str, for_good: bool) -> tuple[bool, str]:
+    async def _delete_item(self, names: list[str], for_good: bool) -> tuple[bool, str]:
         """delete_item's way to the run's Authorizer, which looks, asks and deletes."""
         if (blocked := self._plans.blocked()) is not None:
             return False, blocked
@@ -462,8 +462,8 @@ class JiuwenAgent(RealAgent):
         delete = self._part("delete_item", None)
         if delete is None:
             return False, "Not run: no task is going."
-        done, text = await delete(name, for_good)
-        self._mark("delete_item", done=done)
+        done, text = await delete(names, for_good)
+        self._mark("delete_item", done=done, items=len(names))
         return done, text
 
     def _superseded(self, note: str | None) -> str | None:

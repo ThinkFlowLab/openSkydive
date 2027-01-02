@@ -147,6 +147,13 @@ _WAIT = (
 _NO_LIST_WINDOWS = " computer.list_windows does not work on this system: use computer.list_apps()."
 TEXT_INSIDE = ("A line such as `58 button Equals, Visual label: 59` is one button: act on 58. 59 is only the text inside it, "
                "and a click on 59 may do nothing.")
+# Asked to delete with the right-click menu, the model forgot delete_item and opened the menu in 6 of 8 replayed choices, and
+# in none of 20 with this (qwen4-35b-a3b, 2027-01-02). The same words in the tool's own description alone were not enough.
+_DELETE = (
+    ' When delete_item is available, never right-click a file or folder in File Explorer to delete it. "Delete it with the '
+    'right-click menu" asks for the same result: call delete_item once, with the names of all items to delete. Put '
+    'several in one call only when the user named each of them and they are in the same folder, at most 10.'
+)
 _PREAMBLES = {"act": _TITLES + _INPUT + _RESTART + _LANGUAGE, "dry": _DRY + _RESTART + _LANGUAGE,
               "guide": _GUIDE + _RESTART + _LANGUAGE}
 assert set(_PREAMBLES) == set(MODES)
@@ -205,7 +212,7 @@ def mode_preamble(mode: str, language: str | None = None, *, user_language: str 
         text = text.removesuffix(_LANGUAGE) + _APP_QUESTION + _LANGUAGE
     code = _CODE + _WAIT if sys.platform == "darwin" else _CODE + _WAIT + _NO_LIST_WINDOWS
     if sys.platform == "win32":
-        code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}"
+        code += f" {WINDOW_FOR_KEYS} {TEXT_INSIDE}" + (_DELETE if mode == "act" else "")
     text = text.removesuffix(_LANGUAGE) + code + _LANGUAGE
     if user_language is not None:
         return text.removesuffix(_LANGUAGE) + _USER_LANGUAGE.format(language=user_language)

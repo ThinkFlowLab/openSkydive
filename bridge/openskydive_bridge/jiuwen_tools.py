@@ -61,20 +61,23 @@ class RunPlanTool(Tool):
 
 
 class DeleteItemTool(Tool):
-    """One item deleted in File Explorer, start to finish (delete_item.py)."""
+    """Items deleted in File Explorer, start to finish (delete_item.py)."""
 
-    def __init__(self, delete: Callable[[str, bool], Awaitable[tuple[bool, str]]]):
+    def __init__(self, delete: Callable[[list[str], bool], Awaitable[tuple[bool, str]]]):
         super().__init__(ToolCard(
             id=f"openskydive.{delete_item.TOOL}", name=delete_item.TOOL, description=delete_item.TOOL_DESCRIPTION, idempotent=False,
             input_params=delete_item.TOOL_SCHEMA, properties={"resilience": {"timeout_s": None}}))  # it waits for the user's answer
         self._delete = delete
 
     async def invoke(self, inputs, **kwargs):
-        name, for_good = inputs.get("name"), inputs.get("for_good", False)
-        if not isinstance(name, str) or not name.strip() or not isinstance(for_good, bool):
-            done, text = False, "Not run: name takes the item's name, and for_good true or false."
+        names, for_good = inputs.get("names"), inputs.get("for_good", False)
+        names = [names] if isinstance(names, str) else names
+        if not isinstance(names, list) or not all(isinstance(name, str) and name.strip() for name in names) or not isinstance(for_good, bool):
+            done, text = False, "Not run: names takes a list of the items' names, and for_good true or false."
+        elif not 1 <= len(names) <= delete_item.MOST:
+            done, text = False, f"Not run: names takes 1 to {delete_item.MOST} items. Delete more of them in further calls."
         else:
-            done, text = await self._delete(name, for_good)
+            done, text = await self._delete(names, for_good)
         return ToolOutput(success=done, data={"content": text}, error=None if done else text)
 
     async def stream(self, inputs, **kwargs):
