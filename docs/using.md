@@ -126,14 +126,14 @@ keyboard or the mouse, and checks that it is gone.
   a full path in your words, such as `drive D` or `D:\Work\report.docx`, is still compared then: when it is not that of the item or
   its folder, or when you name two folders apart, openSkydive asks once. A link is deleted itself, not what it points to.
 - It never deletes past a file in use, a missing permission or, for good, a file or folder marked read-only: the agent tells you
-  what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
-  deleted for good stays deleted.
+  what is in the way. Inside one folder that is deleted for good, it stops at the first such file. A pause or a stop keeps the
+  files of that folder that are not deleted yet; what is already deleted for good stays deleted.
 
 It can delete up to 10 items of one folder in one go, when your words name each of them. A question about several items
 shows every name. All this is on Windows only.
 
-- **Before the first one** openSkydive checks all of them. If one is not certain, is one you want to keep, or has
-  changed, none is deleted.
+- **Before the first one** openSkydive checks all of them. If one is not certain, has changed, or is one that the
+  configured model recognizes from your words as one to keep, none is deleted. Without its answer, the rule above holds.
 - **After that** it deletes one after the other, and nothing already deleted is put back. When Windows does not let go
   of one, such as a file in use, that one stays and the others are deleted. When openSkydive cannot check what became of
   one, or one has changed meanwhile, it begins no other. A pause holds the ones not begun until you resume; a stop or a

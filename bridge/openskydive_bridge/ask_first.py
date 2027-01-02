@@ -679,7 +679,7 @@ class AskFirst:
         self.private = False  # Private mode: what a window shows is not sent to ask about a password
         self._asking: asyncio.Future | None = None
         self._at_once: set[asyncio.Future] = set()  # what is asked about several items at the same time
-        self._answered: dict[tuple[tuple[str, ...], str], str] = {}  # of the questions asked together, one: a step tried again is not judged anew
+        self._answered: dict[tuple[str, ...], list[str]] = {}  # a step tried again is not judged anew
         self._said = [said] if said else []
         self._whole = bool(said)  # what is said to a task whose own words are not known does not tell what it may do
         self._earlier = [words for words in earlier if words][-EARLIER:]
@@ -771,52 +771,55 @@ class AskFirst:
 
     async def about_password(self, *questions: str) -> list[dict] | None:
         """The answers to what is asked before a password is typed (given_password.py), asked at once. None: not all were answered."""
-        answers = await self._all_answers(questions, "Whether a password is meant for a field")
+        answers = await self._answers(questions, "Whether a password is meant for a field")
         return None if answers is None else [_json(answer) for answer in answers]
 
     async def about_delete(self, questions: tuple[str, ...]) -> list[str | None]:
         """The answers to what the user asked to delete (delete_item.py), None for each that did not come: one that says to keep the
         item counts also when another about it failed."""
-        return await self._answers(questions, "What the user asked to delete")
+        return await self._came(questions, "What the user asked to delete", asyncio.ALL_COMPLETED)
 
     async def about_replace(self, questions: tuple[str, ...]) -> list[str] | None:
         """The answers to whether the user asked for a file to be replaced (replace_question.py). None: there are none."""
-        return await self._all_answers(questions, "Whether the user asked to replace a file")
+        return await self._answers(questions, "Whether the user asked to replace a file")
 
-    async def _all_answers(self, questions: tuple[str, ...], what: str) -> list[str] | None:
+    async def _answers(self, questions: tuple[str, ...], what: str) -> list[str] | None:
         """None unless every one came."""
-        answers = await self._answers(questions, what, asyncio.FIRST_EXCEPTION)
-        return None if self.private or None in answers else answers
+        answers = await self._came(questions, what, asyncio.FIRST_EXCEPTION)
+        return None if None in answers else answers
 
-    async def _answers(self, questions: tuple[str, ...], what: str, until: str = asyncio.ALL_COMPLETED) -> list[str | None]:
-        """What the model says to each, asked at the same time; None where no answer came: that is left to the user."""
+    async def _came(self, questions: tuple[str, ...], what: str, until: str) -> list[str | None]:
+        """What the model says to each, asked at the same time; None where no answer came. Only when all came are they kept for the next time."""
+        none = [None] * len(questions)
         if self.judge is None or self.private:
-            return [None] * len(questions)
+            return none
+        if questions in self._answered:
+            return self._answered[questions]
 
         async def ask(question: str) -> str:
             return await self.judge(self._scrub(question))
-        asking = {question: asyncio.ensure_future(ask(question)) for question in questions if (questions, question) not in self._answered}
-        for asked in asking.values():
+        asking = [asyncio.ensure_future(ask(question)) for question in questions]
+        for asked in asking:
             asked.add_done_callback(lambda done: done.cancelled() or done.exception())  # also of one that nobody waits for any more
-        self._at_once.update(asking.values())
+        self._at_once.update(asking)
         try:
-            if asking:
-                await asyncio.wait(asking.values(), timeout=STEP_S, return_when=until)
+            await asyncio.wait(asking, timeout=STEP_S, return_when=until)
         finally:
-            self._at_once.difference_update(asking.values())
-            for asked in asking.values():
+            self._at_once.difference_update(asking)
+            for asked in asking:
                 asked.cancel()
-        failed = set()
-        for question, asked in asking.items():
-            if not asked.done() or asked.cancelled():
-                failed.add("not in time, or taken back")
-            elif (error := asked.exception()) is not None:
-                failed.add(type(error).__name__)
-            else:
-                self._answered[questions, question] = asked.result()
+        answers, failed = [], set()
+        for asked in asking:
+            ended = asked.done() and not asked.cancelled()
+            error = asked.exception() if ended else None
+            answers.append(asked.result() if ended and error is None else None)
+            if answers[-1] is None:
+                failed.add(type(error).__name__ if error else "not in time, or taken back")
         if failed:
             log.warning("%s was not judged: %s", what, ", ".join(sorted(failed)))
-        return [self._answered.get((questions, question)) for question in questions]
+        else:
+            self._answered[questions] = answers
+        return none if self.private else answers
 
     async def again(self, step: Step, names: str, said_no: tuple[SaidNo, ...]) -> bool:
         """Whether this step does what the user said no to, in the same or another way. ``names``: of what it acts on.

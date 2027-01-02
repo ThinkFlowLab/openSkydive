@@ -251,20 +251,19 @@ def asked(words: list[str]) -> str:
             "that is not what they want themselves.\n")
 
 
-def said_folder(target: Target, answers: list[str | None], words: Iterable[str]) -> tuple[bool | None, list[str]]:
+def said_folder(target: Target, answers: list[str] | None, words: Iterable[str]) -> tuple[bool | None, list[str]]:
     """Whether the item is where the user says, by the answers to ``place_questions``: also when they say no place, and when they
     say a folder further up. Each folder further up that they say is given too. None when that is not certain. A drive and a path in
     the words are compared here: against them no answer makes it certain. So are two folders that they say apart, of which no
-    answer tells the one that has the item. Without an answer nothing else counts. An answer that did not come is None."""
+    answer tells the one that has the item. Without an answer nothing else counts."""
     folder, words = target.item["folder"], list(words)
     paths = _paths_said(target, words)
     drive, joined, inside = _drive_said(target, words), _joined(target, words), _inside_each_other(target, words)
     apart = inside == "no" or inside == "maybe" and not target.named  # without a name there is nothing to look for further up
     levels, ups = _levels(target), _said_levels(target, words) if inside == "maybe" else {}
-    first, *more = answers or (None,)
-    if first is None or _one_word(first) == "marked" and None in more and drive is not False:
+    if not answers:
         return True if drive and joined and all(paths) and not apart else None, _above(folder, levels, ups)
-    said, *more = (_one_word(answer or "") for answer in answers)
+    said, *more = (re.sub(r"\W", "", answer).casefold() for answer in answers)
     at: int | None = -1
     if said == "none":
         at = None
@@ -287,10 +286,6 @@ def said_folder(target: Target, answers: list[str | None], words: Iterable[str])
     if paths:  # where a path of a folder ends in the words, the model tells
         return True if None not in paths and (all(paths) or at is not None and not up) else None, []
     return True, _above(folder, levels, ups or {at})
-
-
-def _one_word(answer: str) -> str:
-    return re.sub(r"\W", "", answer).casefold()
 
 
 def _above(folder: str, levels: list[list[str]], said: Iterable[int | None]) -> list[str]:
@@ -509,20 +504,19 @@ def _yes(answer: str) -> bool | None:
 
 # ---- what is done ------------------------------------------------------------------------------------------------
 
-def plan(target: Target, answers: list[str | None], for_good: bool, safe: bool, touched: bool = False, there: bool | None = True) -> Plan | str:
-    """How to delete it, and whether to ask first; or why it is not deleted, for the agent. ``answers``: to ``questions``, none
-    without a model, and None for one that did not come: one that came and keeps the item counts all the same. ``touched``: a step of this
-    task may have changed what is selected. ``there``: by ``said_folder``."""
-    first, second = (*answers, None, None)[:2]
+def plan(target: Target, answers: list[str] | None, for_good: bool, safe: bool, touched: bool = False, there: bool | None = True) -> Plan | str:
+    """How to delete it, and whether to ask first; or why it is not deleted, for the agent. ``answers``: to ``questions``,
+    None without a model. ``touched``: a step of this task may have changed what is selected. ``there``: by ``said_folder``."""
+    said = [_yes(answer) for answer in answers or ()]
     name = _quoted(target.item["name"])
     if target.named:
-        wants = True if first is None else _yes(first)
+        wants = said[0] if said else True
         if wants is False:
             return NOT_ASKED.format(name=name)
         clear = wants is True and target.sure
     else:
-        wants, names = _yes(first or ""), _yes(second or "")
-        if names or second is None and target.others:
+        wants, names = said or (None, None)
+        if names or not said and target.others:
             return OTHER_NAME.format(name=name, others=f" They name {', '.join(map(_quoted, target.others))}." if target.others else "")
         # "Delete it": the only item selected, when it is the user who selected it.
         clear = wants is True and names is False and not target.others and target.item["selected"] and not touched
@@ -530,6 +524,15 @@ def plan(target: Target, answers: list[str | None], for_good: bool, safe: bool, 
         return ELSEWHERE.format(name=name)
     # Deleting for good cannot be taken back: the user always sees what it is about to be.
     return Plan(target.item, for_good, for_good or safe or not clear or there is None)
+
+
+def against(target: Target, answers: list[str | None], asks: int, words: Iterable[str]) -> tuple[str | None, bool]:
+    """What the answers that came say against deleting it, when others (None) did not come: why it is kept, and whether it is not where the
+    user says. What they say for it does not count: it would be surer than with no answer at all. ``asks``: how many of them are to
+    ``questions``; the others are to ``place_questions``."""
+    came = [answer or "" for answer in answers]  # "" tells nothing
+    why = plan(target, came[:asks], for_good=False, safe=True)
+    return why if isinstance(why, str) else None, answers[asks] is not None and said_folder(target, came[asks:], words)[0] is False
 
 
 def _quoted(name: str) -> str:
@@ -588,6 +591,10 @@ def step(names: list[str], for_good: bool) -> Message:
     if len(names) == 1:
         return Message(f"step.deletes{code}", name=shown(names[0]))
     return Message(f"step.deletesSeveral{code}", names=", ".join(f"\u201c{shown(name)}\u201d" for name in names))
+
+
+# After what became of each item: what was done stays done.
+STEERED = "Not run for what is left: the user gave a new instruction, which comes next. Read it before acting again."
 
 
 def told(results: list[dict], items: list[dict]) -> str:

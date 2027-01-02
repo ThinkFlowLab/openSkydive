@@ -786,6 +786,7 @@ class Authorizer:
         self._sent_input = False  # whether a step of this task went that clicks or types: what is selected may be its doing
         self.refused = Refused()
         self._not_where_said: dict[str, list[str]] = {}  # items in another folder than the user said, by path, with the words said until then
+        self._against: dict[tuple[str, ...], list[str | None]] = {}  # answers that keep an item where another about it did not come, by what was asked
         self._not_there: list[str] = []  # names it was asked to delete that no open folder has
         self.offers_delete = False  # whether the agent has the tool that deletes in File Explorer (``delete_item``)
         self.looks_in_explorer = sys.platform == "win32"  # whether a delete key there has its items looked at (``_past_the_bin``)
@@ -2495,19 +2496,22 @@ class Authorizer:
             sent = delete_item.to_send(target, self.given) if self.given and self.ask_first is not None else None
             asks = delete_item.questions(target, sent) if sent else ()
             sought.append((target, several if told_apart else None, sent, (*asks, *delete_item.place_questions(target, sent)) if sent else (), len(asks)))
-        # About all of them at once: the answers for five items take no longer than for one. One that does not come is missing by itself.
-        answered = await self._unless_held(asyncio.gather(*(self._about_delete(questions) for _, _, _, questions, _ in sought)))
+        # About all of them at once: the answers for five items take no longer than for one. One that does not come is missing for its item only.
+        answered = await self._unless_held(asyncio.gather(*(
+            self._about_delete(target, sent, questions, asks) for target, _, sent, questions, asks in sought)))
         plans, further_up = [], []
-        for (target, several, sent, _, asks), answers in zip(sought, answered, strict=True):
-            there, above = delete_item.said_folder(target, answers[asks:], sent or words)
-            path, all_came = target.item["path"], bool(answers) and None not in answers
-            if several and (not all_came or there is not True):
+        for (target, several, sent, _, asks), (answers, against, elsewhere) in zip(sought, answered, strict=True):
+            if against:
+                return delete_item.none_of(len(names), against)
+            there, above = delete_item.said_folder(target, answers and answers[asks:], sent or words)
+            there, path = False if elsewhere else there, target.item["path"]
+            if several and (not answers or there is not True):
                 return delete_item.none_of(len(names), delete_item.which(several))
-            if all_came and target.by_folder:
+            if answers and target.by_folder:
                 target = replace(target, sure=target.alone)
             if there is False and self._not_where_said.setdefault(path, list(words)) != words:
                 there = None  # they were told, and have said something new since: it may be this one after all
-            plan = delete_item.plan(target, answers[:asks], for_good, self._gate.safe_mode or not self.given, self._sent_input, there)
+            plan = delete_item.plan(target, answers and answers[:asks], for_good, self._gate.safe_mode or not self.given, self._sent_input, there)
             if isinstance(plan, str):
                 return delete_item.none_of(len(names), plan)
             plans.append(plan)
@@ -2528,8 +2532,18 @@ class Authorizer:
                     plans[at] = replace(plans[at], asks=True)
         return plans
 
-    async def _about_delete(self, questions: tuple[str, ...]) -> list[str | None]:
-        return await self.ask_first.about_delete(questions) if questions else []
+    async def _about_delete(self, target: "delete_item.Target", sent: list[str] | None, questions: tuple[str, ...],
+                            asks: int) -> tuple[list[str] | None, str | None, bool]:
+        """The model's answers, when every one came. When not: None, as with no model, and what those that came say against it
+        (``delete_item.against``). That is kept: the next time it may be the one that does not come."""
+        if not questions:
+            return None, None, False
+        answers = self._against.get(questions) or await self.ask_first.about_delete(questions)
+        if None not in answers:
+            return answers, None, False
+        if any(against := delete_item.against(target, answers, asks, sent)):
+            self._against[questions] = answers
+        return None, *against
 
     async def _deleted(self, worker: delete_worker.DeleteWorker, names: list[str], for_good: bool, withdrawn: int) -> tuple[bool, str]:
         plans = await self._plans_to_delete(worker, names, for_good, withdrawn)
@@ -2582,7 +2596,7 @@ class Authorizer:
         if self.ask_first is not None:
             self.ask_first.went((), None)  # what the windows showed before is old now
         done, text = delete_item.is_done(results), delete_item.told(results, items)
-        return done, text if done or self._confirmations.withdrawals == withdrawn else f"{text}\n{STEERED_NOTE}"
+        return done, text if done or self._confirmations.withdrawals == withdrawn else f"{text}\n{delete_item.STEERED}"
 
     async def _hands_off_first(self) -> None:
         """If you are using the mouse or keyboard, wait for Resume before the agent takes them."""

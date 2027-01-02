@@ -3,6 +3,7 @@
 
 import asyncio
 import gc
+import itertools
 import ntpath
 import random
 import re
@@ -1381,7 +1382,8 @@ async def test_no_item_is_begun_once_a_pause_a_new_instruction_or_a_stop_is_take
             assert files.begun == THREE and told[0][0] and told[0][1].startswith("Done: all 3")
         elif kind == "steer":
             [(done, text)] = told
-            assert not done and "1 of the 3 items is deleted" in text and 'Not begun: "b.txt", "notes.md".' in text and text.endswith(STEERED_NOTE)
+            assert not done and "1 of the 3 items is deleted" in text and 'Not begun: "b.txt", "notes.md".' in text and text.endswith(delete_item.STEERED)
+            assert STEERED_NOTE not in text  # some of it was run
     finally:
         taken.set()
         await session.close()
@@ -1418,7 +1420,7 @@ async def test_an_answer_that_keeps_an_item_counts_when_another_about_it_does_no
     assert not done and not files.deleted and not run.asked and why in text and "c.txt" in text
     first, broken = len(heard), True  # the next time none comes: what is known stays known
     done, text = await run.authorize.delete_item(names, False)
-    assert not done and not files.deleted and not run.asked and why in text and len(heard) == first + 1
+    assert not done and not files.deleted and not run.asked and why in text and len(heard) == first
 
 
 async def test_a_model_that_takes_no_more_questions_at_a_time_loses_no_item_that_is_to_stay():
@@ -1445,7 +1447,7 @@ async def test_a_model_that_takes_no_more_questions_at_a_time_loses_no_item_that
 
 
 @pytest.mark.parametrize("missing", ["intent", "place"])
-async def test_only_the_answer_that_did_not_come_goes_by_the_rule_without_a_model(missing):
+async def test_with_an_answer_missing_the_rule_without_a_model_holds(missing):
     async def judge(question):
         if (place_answer(question, "none") is not None) is (missing == "place"):
             raise OSError("busy")
@@ -1453,6 +1455,75 @@ async def test_only_the_answer_that_did_not_come_goes_by_the_rule_without_a_mode
     assert (await several(Disk(*THREE), ALL_THREE, judge))[:2] == ([(name, False) for name in THREE], [])
     deleted, asked, _ = await deletes(Disk("a.txt"), "Delete the letter", judge)
     assert asked == ["ask.deletesToBin"] and deleted
+
+
+def partly(asks=None, names=None, place=None, longer=None):
+    """A model of which these answers come, and no others."""
+    async def judge(question):
+        where = place_answer(question, "place", "longer")
+        answer = {"place": place, "longer": longer}[where] if where else names if "refer to" in question else asks
+        if answer is None:
+            raise OSError("busy")
+        return answer
+    return judge
+
+
+@pytest.mark.parametrize("files, said, names, judge", [
+    (Disk("a.txt", selected=[DOCS + "\\a.txt"]), "Delete it, in Invoices", ["a.txt"], partly(asks="yes", names="points")),
+    (Disk("a.txt", "b.txt"), "把 C:\\Docs 里的 a.txt 和 b.txt 删掉", ["a.txt", "b.txt"], partly(place="marked", longer="whole")),
+    (Disk("a.txt"), "Keep a.txt in C:\\Docs please", ["a.txt"], partly(place="marked", longer="whole")),
+], ids=["where it is", "whether to delete them", "whether to delete it"])
+async def test_answers_for_it_do_not_count_when_another_does_not_come(files, said, names, judge):
+    deleted, asked, _ = await several(files, said, judge, names, yes=False)
+    assert not deleted and len(asked) == 1
+
+
+SELECTED = dict(selected=[DOCS + "\\a.txt"])
+
+
+@pytest.mark.parametrize("names, options, said", [
+    (["a.txt"], SELECTED, "Delete it"),
+    (["a.txt"], SELECTED, "Delete it, in Invoices"),
+    (["a.txt"], SELECTED, "Delete the one in Docs"),
+    (["a.txt"], {}, "Delete a.txt"),
+    (["a.txt"], {}, "Delete a.txt in Invoices"),
+    (["a.txt"], {}, "Delete a.txt in Docs"),
+    (["a.txt"], {}, "Delete a.txt on drive E"),
+    (["a.txt"], {}, "Keep a.txt in C:\\Docs please"),
+    (["a.txt", "D:\\Work\\a.txt"], {"folders": (DOCS, "D:\\Work")}, "Delete the a.txt in Docs"),
+    (["C:\\Docs\\Old\\a.txt"], {"folders": ("C:\\Docs\\Old",)}, "Delete a.txt in Docs"),
+])
+async def test_answers_that_came_never_allow_more_than_none(names, options, said):
+    """Each answer missing or any of these, and the next time the others come and say all for it."""
+    async def outcomes(*judges):
+        run, seen = desk(files := Disk(*names, **options), said, None), []
+
+        async def let_go(question, allow, shown=None):  # neither a yes nor a no: a no would hold the next time
+            run.asked.append(question)
+            raise asyncio.CancelledError
+        run.authorize._answer, run.authorize.ask_first = let_go, AskFirst(judges[0], said)
+        for judge in judges:
+            run.authorize.ask_first.judge = judge
+            run.asked.clear()
+            try:
+                await run.authorize.delete_item(["a.txt"], False)
+            except asyncio.CancelledError:
+                pass
+            seen.append(2 if files.deleted else len(run.asked))  # without a question, after one, or not at all
+            files.deleted.clear()
+        return seen
+    for_it = {"asks": "yes", "names": "no", "place": "marked", "longer": "whole"}
+    [without] = await outcomes(partly())
+    for answers in itertools.product((None, "yes", "no"), (None, "yes", "no"), (None, "none", "marked", "other", "documents"), (None, "whole", "part")):
+        came, heard = dict(zip(for_it, answers, strict=True)), set()
+
+        async def first(question, judge=partly(**came), heard=heard):
+            heard.add(came[place_answer(question, "place", "longer") or ("names" if "refer to" in question else "asks")])
+            return await judge(question)
+        rest = partly(**{which: None if came[which] else answer for which, answer in for_it.items()})
+        seen = await outcomes(first, rest)
+        if None in heard and heard != {None}:
+            assert max(seen) <= without, came
 
 
 @pytest.mark.parametrize("let_go", [False, True])
