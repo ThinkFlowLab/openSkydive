@@ -628,7 +628,9 @@ fn saved_spot(file: &SpotFile) -> Option<Spot> {
 fn show_bar(app: AppHandle) {
     tell_room(&app); // the screens may have changed while it was hidden
     if let Some(bar) = window(&app, BAR) {
-        let _ = overlay_window::show(&bar.as_ref().window());
+        if let Err(error) = overlay_window::show(&bar.as_ref().window()) {
+            eprintln!("openSkydive: could not show the bar: {error}");
+        }
     }
 }
 
@@ -655,7 +657,9 @@ fn bar_listening(app: AppHandle, core: tauri::State<'_, Core>) {
         let _ = app.emit_to(BAR, "remote", held.request);
     }
     if inbox.open_was_asked() {
-        let _ = app.emit_to(BAR, "open-bar", ());
+        if let Err(error) = app.emit_to(BAR, "open-bar", ()) {
+            eprintln!("openSkydive: could not emit open-bar: {error}");
+        }
     }
 }
 
@@ -692,16 +696,30 @@ fn turn_down(core: &Core, starts: Vec<String>) {
     }
 }
 
-/// Opens the bar for the person who started the app again, as its shortcut does. An open bar stays open.
-fn open_bar(app: &AppHandle) {
-    let core = app.state::<Core>();
-    // Sent while the lock is held, so the page cannot begin to listen in between.
-    let mut inbox = core.bar_inbox.lock().unwrap();
-    if inbox.open() {
-        let _ = app.emit_to(BAR, "open-bar", ());
-    } else {
+/// Routes an open or toggle request through `core.bar_inbox`: emits while locked if the page listens,
+/// otherwise marks it held and wakes the bar only after releasing the lock.
+fn emit_or_wake_bar<T: serde::Serialize + Clone>(app: &AppHandle, event: &str, payload: T) {
+    let wake = {
+        let core = app.state::<Core>();
+        // Sent while the lock is held, so the page cannot begin to listen in between.
+        let mut inbox = core.bar_inbox.lock().unwrap();
+        if inbox.open() {
+            if let Err(error) = app.emit_to(BAR, event, payload) {
+                eprintln!("openSkydive: could not emit {event}: {error}");
+            }
+            false
+        } else {
+            true
+        }
+    };
+    if wake {
         show_bar_for_held_request(app);
     }
+}
+
+/// Opens the bar for the person who started the app again, as its shortcut does. An open bar stays open.
+fn open_bar(app: &AppHandle) {
+    emit_or_wake_bar(app, "open-bar", ());
 }
 
 /// A request is held because the bar's page has not run yet. On Linux it runs only once the window is first
@@ -734,7 +752,9 @@ fn take_focus(app: AppHandle, core: tauri::State<'_, Core>) {
     catch_up(&app, &core);
     core.focus.lock().unwrap().remember();
     if let Some(bar) = window(&app, BAR) {
-        let _ = overlay_window::show_with_keyboard(&bar.as_ref().window());
+        if let Err(error) = overlay_window::show_with_keyboard(&bar.as_ref().window()) {
+            eprintln!("openSkydive: could not focus the bar: {error}");
+        }
     }
 }
 
@@ -2799,6 +2819,7 @@ fn shortcut_fired(app: &AppHandle, action: &str) {
                 }
             });
         }
+        "toggle" => emit_or_wake_bar(app, "shortcut", "toggle"),
         other => {
             let _ = app.emit_to(BAR, "shortcut", other);
         }
