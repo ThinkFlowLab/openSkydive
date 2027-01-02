@@ -33,7 +33,7 @@ _RISKY = re.compile(
 # The same in the languages a request or an app's own labels are most often in, since the model may write
 # a title in the request's language and a button's label is in the app's (desktop 12-16: a Spanish form
 # task's "Envía el formulario" ran unasked). Spanish, French, German, Portuguese, Italian, Russian, Ukrainian, Dutch,
-# Polish, Turkish, Indonesian, Swedish, and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
+# Polish, Czech, Turkish, Indonesian, Swedish, and Hindi below (its own patterns: Devanagari needs different word boundaries). Read in
 # the title, the code and an element's label (see risky_element). German "zahlen" alone is not here: it is
 # also the noun "numbers" ("Zahlen eingeben"); "bezahlen" is. "leeren" before a noun is "empty" ("einen leeren
 # Ordner öffnen") and does not count in a title. Polish "prześlij" is not here: it also means "upload".
@@ -55,6 +55,11 @@ _RISKY = re.compile(
 # are not here, nor is "överför" alone (also moving data); "ta bort", "avbryt prenumeration" and
 # "överför pengar" ask as phrases below. Swedish "köp" is also the noun "purchases", so a harmless
 # label like "Visa köp" (show purchases) asks too; keeping the word is the safer side.
+# Czech "sdílet" (share), "vyčistit" (clean, clear a search), "nahrát" (upload), "příspěvek" (a post),
+# "publikace" (also an academic publication), "zrušit" alone (cancel), "platit"/"platí" (also "is valid":
+# "Platí do pátku"), "převést" alone (also "convert": "Převést soubor na PDF") and "podat" alone (also
+# "hand/pass": "Podat ruku") are not here; "zrušit předplatné", "převést peníze", "podat žádost" and
+# "dokončit objednávku" ask as phrases below.
 _RISKY_ELSEWHERE = re.compile(
     r"\b(?:env[ií](?:ar|a|e|o|as|ad|en)|mand(?:ar|a|e)|pag(?:ar|a|ue|o)|elimin(?:ar|a|e)|borr(?:ar|a|e)"
     r"|compr(?:ar|a|e)|transferir|transfiere|public(?:ar|a|ue)"
@@ -93,6 +98,12 @@ _RISKY_ELSEWHERE = re.compile(
     r"|підписат(?:ися|ись)|підпиш(?:ись|ися|іться)|відписат(?:ися|ись)|відпиш(?:ись|ися|іться)|списати|спишіть"
     r"|wyślij|wysłać|usuń|usunąć|opróżni(?:j|ć)|odinstal(?:uj|ować)|zapła(?:ć|cić)|płacę|kup(?:ić|uję)?"
     r"|zamów(?:ić)?|zamawiam|opublik(?:uj|ować)"
+    r"|odeslat|odešl(?:i|ete)|odesílám(?:e)?|odeslání|poslat|pošl(?:i|ete)"
+    r"|smazat|smaž(?:te)?|smazání|odstranit|odstraň(?:te)?|odstranění|vymazat|vymaž(?:te)?|vymazání"
+    r"|vysyp(?:at|te)?|vyprázdn(?:it|i|ěte)|odinstal(?:ovat|uj|ujte)|zahodit|zahoď(?:te)?"
+    r"|zaplatit|zaplať(?:te)?|platím(?:e)?|platb[au]|uhradit|uhraď(?:te)?|úhrad[au]"
+    r"|koupit|kup(?:te|uji|ujeme)?|zakoupit|zakup(?:te)?|objednat|objednej(?:te)?|objednávám"
+    r"|publik(?:ovat|uj|ujte)|zveřejn(?:it|i|ěte|ění)|předplatit|předplať(?:te)?"
     r"|gönder(?:mek)?|sil(?:mek|insin)?|kaldır(?:mak)?|öde(?:mek)?|ödeme|yayınla(?:mak)?|yayımla(?:mak)?"
     r"|havale|boşalt(?:mak)?"
     r"|kirim|mengirim|kirimkan|hapus|menghapus|penghapusan|buang|membuang|bayar|membayar"
@@ -134,7 +145,12 @@ _CHECKOUT = re.compile(
     r"|berhenti\s+berlangganan|ajukan\s+(?:permohonan|aplikasi|klaim)|copot\s+pemasangan"
     r"|(?:lakukan|selesaikan)\s+pembayaran|mulai\s+publikasi"
     r"|ta\s+bort|överför\s+pengar|(?:avsluta|avbryta?|säga?\s+upp)\s+(?:(?:min|mitt|din|ditt|denna|detta)\s+)?"
-    r"(?:prenumeration(?:en)?|abonnemang(?:et)?|medlemskap(?:et)?))\b",
+    r"(?:prenumeration(?:en)?|abonnemang(?:et)?|medlemskap(?:et)?)"
+    r"|(?:dokonč(?:it|i|ete))\s+(?:objednávku|nákup|platbu)"
+    r"|(?:zruš(?:it|te)?|ukonč(?:it|i|ete))\s+(?:(?:moje|své|toto)\s+)?(?:předplatné|odběr|členství)"
+    r"|(?:odhlásit|odhlas(?:te)?)\s+(?:(?:se\s+z\s+)?odběru|odběr)"
+    r"|(?:převést|převeď(?:te)?)\s+(?:peníze|prostředky|částku)"
+    r"|(?:podat|podej(?:te)?)\s+(?:žádost|přihlášku|stížnost|daňové\s+přiznání))\b",
     re.IGNORECASE,
 )
 # The same in Turkish, where the verb comes last ("Şimdi satın al", buy now), so a short label counts wherever its phrase is.
@@ -159,10 +175,12 @@ _CHECKOUT_STARTS = frozenset((
     "satın", "sipariş", "aboneliği", "abone", "abonelikten", "para", "parayı",
     "buat", "membuat", "pesan", "batalkan", "berhenti", "ajukan", "copot", "lakukan", "selesaikan", "mulai",
     "ta", "avsluta", "avbryt", "avbryta", "säg", "säga", "överför",
+    "dokončit", "dokonči", "dokončete", "zrušit", "zruš", "zrušte", "ukončit", "ukonči", "ukončete",
+    "odhlásit", "odhlas", "odhlaste", "převést", "převeď", "převeďte", "podat", "podej", "podejte",
 ))
 # A password in other languages, read in the title and the code only, like the English word.
 _PASSWORD_ELSEWHERE = re.compile(
-    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|şifre|kata\s+sandi|lösenord(?:et)?)\b"
+    r"\b(?:passwort|kennwort|contraseña|mot\s+de\s+passe|senha|пароль|wachtwoord|hasło|heslo|şifre|kata\s+sandi|lösenord(?:et)?)\b"
     "|密码|密碼|パスワード|비밀번호",
     re.IGNORECASE,
 )
@@ -203,7 +221,7 @@ _COVERS_A_FILE = re.compile(
 # these are read only in an element's label.
 _CONFIRM = re.compile(
     r"\b(?:confirm(?:s|ing|ation)?|confirm(?:ar|a|e|er|ez)|valid(?:er|ez)|bestätig(?:en|e)|conferm(?:are|a)"
-    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|bevestig(?:en|knop)?|bevestiging|akkoord|onay(?:la(?:mak)?)?|konfirmasi|bekräfta|bekräftelse)\b",
+    r"|подтверд(?:ить|и|ите)|підтверд(?:ити|и|іть)|potvrd(?:it|íte)|potvrď(?:te)?|potvrzení|bevestig(?:en|knop)?|bevestiging|akkoord|onay(?:la(?:mak)?)?|konfirmasi|bekräfta|bekräftelse)\b",
     re.IGNORECASE,
 )
 _CONFIRM_CJK = re.compile("确认|確認|确定|確定|확인")

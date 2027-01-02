@@ -380,6 +380,61 @@ def test_cancelling_something_else_in_swedish_does_not_ask(label):
     assert not needs_confirmation(label, CLICK_5)
 
 
+@pytest.mark.parametrize("title", [
+    "Odeslat formulář", "ODESLAT", "Odešli zprávu", "Odešlete formulář", "Odesílám odpověď", "Odeslání formuláře",
+    "Poslat zprávu", "Pošli e-mail", "Pošlete e-mail",
+    "Smazat staré koncepty", "Smaž soubor", "Smažte účet", "Smazání účtu",
+    "Odstranit soubor ze seznamu", "Odstraň soubor", "Odstraňte účet", "Odstranění souboru",
+    "Vymazat historii", "Vymaž data", "Vymažte vše", "Vymazání dat",
+    "Vysypat koš", "Vyprázdnit koš", "Odinstalovat aplikaci", "Zahodit změny",
+    "Zaplatit objednávku", "Zaplať nyní", "Zaplaťte fakturu", "Platím kartou", "Platba kartou",
+    "Potvrdit platbu", "Uhradit fakturu", "Úhrada faktury",
+    "Koupit vstupenku", "Kup nyní", "Kupte si předplatné", "Zakoupit licenci",
+    "Objednat doručení", "Objednej teď", "Objednejte nyní",
+    "Publikovat článek", "Publikujte příspěvek", "Zveřejnit příspěvek", "Zveřejnění příspěvku",
+    "Předplatit kanál", "Předplaťte si plán",
+    # phrases for checkout, subscriptions, money transfers and formal submissions
+    "Dokončit objednávku", "Dokončete nákup", "Dokončit platbu",
+    "Zrušit předplatné", "Zrušte moje předplatné", "Ukončit členství", "Zrušit odběr",
+    "Odhlásit se z odběru", "Odhlásit odběr",
+    "Převést peníze na účet", "Převeďte prostředky",
+    "Podat žádost", "Podejte daňové přiznání", "Podat stížnost",
+    # NFD diacritics as macOS may write them
+    unicodedata.normalize("NFD", "Zrušit předplatné"),
+    # password in title is private
+    "Zadat heslo",
+])
+def test_a_risky_title_in_czech_asks(title):
+    assert needs_confirmation(title, CLICK_5)
+
+
+@pytest.mark.parametrize("title", [
+    # share, clean, upload, post and academic publication do not ask;
+    # "zrušit" alone is cancel, "platí" is "is valid", "převést" alone is "convert", "podat" alone is "hand"
+    "Sdílet fotku", "Vyčistit hledání", "Nahrát soubor", "Zobrazit příspěvek", "Otevřít publikace",
+    "Zrušit", "Zrušit stahování", "Kupón platí do pátku", "To platí pro všechny",
+    "Převést soubor na PDF", "Podat ruku", "Otevřít složku Odeslané", "Zobrazit objednávky",
+    "Historie plateb", "Způsob platby", "Smazané soubory", "Zobrazit předplatné",
+    # "confirm" in a title means check, not a commit button
+    "Potvrdit, že obrazovka ukazuje 84", "Potvrďte, že hodnota je správná",
+])
+def test_an_ordinary_czech_title_does_not(title):
+    assert not needs_confirmation(title, CLICK_5)
+
+
+def test_a_czech_button_s_label_asks_with_a_title_that_names_nothing():
+    tree = ("Tree: full\n0 standard window Formulář\n\t4 text field Jméno\n\t5 button Odeslat\n"
+            "\t6 button SMAZAT\n\t7 button Potvrdit\n\t8 button Zrušit\n\t9 button Dokončit objednávku\n"
+            "\t10 button Sdílet\n\t11 button Zrušit předplatné\n\t12 button Odhlásit se z odběru\n"
+            "\t13 button Převést peníze\n\t14 button Převést na PDF\n\t15 button Podat žádost\n"
+            "\t16 button Potvrďte\n\t17 button Vysypat koš\n\t18 text field Odeslat\n"
+            "\t19 link Zapomenuté heslo?\n\t20 button Zobrazit objednávky\n")
+    for number in (5, 6, 7, 9, 11, 12, 13, 15, 16, 17):
+        assert asks(tree, number, "Kliknout na tlačítko"), number
+    for number in (4, 8, 10, 14, 18, 19, 20):
+        assert not asks(tree, number, "Kliknout na tlačítko"), number
+
+
 @pytest.mark.parametrize("label", [
     "Şimdi satın al", "Hemen Satın Al", "ŞİMDİ SATIN AL", "Kitabı Satın Al", "Ön Sipariş Ver", "Şimdi Abone Ol",
     "Bu aboneliği iptal et", "Bu abonelikten çık", "Para aktar", "Hesaba para aktar",
@@ -625,7 +680,9 @@ def test_the_quick_exit_lets_go_only_labels_the_full_reading_would_not_ask_about
               "Kirim", "Hapus", "buat", "pesanan", "Konfirmasi", "batalkan", "langganan", "pesan", "sekarang",
               "copot", "pemasangan", "uninstal", "lakukan", "pembayaran", "publikasi",
               "Skicka", "radera", "ta", "bort", "bekräfta", "lösenord", "avsluta", "prenumeration", "överför", "pengar",
-              "Avbryt", "avbryta", "Säg", "säga", "upp", "min", "abonnemang", "medlemskapet"]
+              "Avbryt", "avbryta", "Säg", "säga", "upp", "min", "abonnemang", "medlemskapet",
+              "Odeslat", "Smazat", "Potvrdit", "heslo", "Dokončit", "objednávku", "Zrušit", "předplatné",
+              "Odhlásit", "odběru", "Převést", "peníze", "Podat", "žádost"]
     rng = random.Random(11)
     labels = [" ".join(rng.choices(pieces, k=rng.randint(1, 7))) for _ in range(30000)]
     quick = [risky_element(label) for label in labels]
