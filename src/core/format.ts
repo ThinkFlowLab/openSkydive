@@ -52,8 +52,8 @@ const dayStart = (ms: number): number => Date.parse(new Date(ms).toDateString())
 
 /** Whether this computer writes the day before the month. */
 function dayFirst(at: Date): boolean {
-  const parts = new Intl.DateTimeFormat([], { month: "numeric", day: "numeric" }).formatToParts(at).map(({ type }) => type);
-  return parts.indexOf("day") < parts.indexOf("month");
+  const parts = new Intl.DateTimeFormat([], { month: "numeric", day: "numeric" }).formatToParts(at);
+  return /day.*month/.test(parts.map(({ type }) => type).join());
 }
 
 const has24Hours = (): boolean => new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hourCycle === "h23";
