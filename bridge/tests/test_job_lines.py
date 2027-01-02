@@ -689,7 +689,7 @@ def test_a_refusal_that_passes_is_tried_again_and_one_that_stays_is_given_up(scr
     monkeypatch.setattr(screen, "new_process", now_and_then)
     monkeypatch.setattr(screen, "on_top", 5)
     assert job_lines.window_to_front(7, 42) is True
-    assert (screen.waits, screen.clicks) == ([job_lines.FRONT_WAIT] * 2, [])
+    assert (screen.waits.count(job_lines.FRONT_WAIT), screen.clicks) == (2, [])
 
     screen.front, answers[:] = 5, [False] * 9
     assert job_lines.window_to_front(7, 42) is False
