@@ -38,6 +38,9 @@ def test_a_choice_that_puts_other_fields_back_is_told():
     ([6], dict(nights="5", total="500")),  # a field that the program fills in itself
     ([2], dict(hotel="Lido", nights="1", pets="off")),  # another record was opened
     ([12], dict(hotel="", nights="", pets="off")),  # a button
+    ([2, 3], dict(hotel="Lido", nights="1", pets="off")),  # another record was opened, then its own dropdown
+    ([12, 6], dict(nights="1", pets="off")),  # a button, then a field
+    ([99, 6], dict(nights="1", pets="off")),  # something not seen before
     ([10], dict(pets="off", open="collapsed")),
 ])
 def test_other_changes_are_not(pressed, after):

@@ -46,6 +46,11 @@ def _field(words: str) -> tuple[str, str, str] | None:
     return (found["role"], name, state) if name and state else None
 
 
+def _row(words: str) -> str:
+    row = _ROW.match(words)
+    return row["name"].strip('"') if row else ""
+
+
 def note(after: Mapping[int, list[str]], before: Callable[[int], str], pressed: Iterable[int]) -> str:
     """``after``: the elements in the changes that the step returned. ``before``: an element's words until then. ``pressed``:
     the elements that the step acted on."""
@@ -55,10 +60,11 @@ def note(after: Mapping[int, list[str]], before: Callable[[int], str], pressed: 
         old, new = _field(before(number)), _field(words[-1]) if words else None
         if old and new and old[:2] == new[:2] and old[2] != new[2]:
             changed[number] = (*new, old[2])
-    rows = {row["name"].strip('"') for row in map(_ROW.match, map(before, pressed)) if row}
+    rows = {row for number in pressed if (row := _row(before(number)))}
     filled = {number for number, (role, _, state, _) in changed.items()
               if number in pressed or role == "combo box" and state in rows}
-    if not filled:
+    chosen = {changed[number][2] for number in filled if changed[number][0] == "combo box"}
+    if not filled or not all(_field(before(number)) or _row(before(number)) in chosen for number in pressed):
         return ""  # a button, or a record of a list, may fill in every field
     a_radio = any(changed[number][0] == "radio button" for number in filled)
     others = [f'"{_short(name)}" is now {_short(state)}' + ("" if role == "radio button" else f" (it was {_short(old)})")

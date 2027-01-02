@@ -6351,3 +6351,39 @@ def test_a_click_refused_after_an_entry_of_two_steps_is_not_waited_for(on_linux)
     history[-2]["content"] = "\n".join(f"Action [dispatched]: #{n} Window 0 / Element {at}. Sent." for n, at in enumerate(("6 / key", "6 / paste", "4 / click"), 1)) \
         + "\nComputerUseError: click [Window 0 / Element 5]: element is disabled\nEffect: none"
     assert ask(b, history).calls[0]["id"] == "c3"
+
+
+THREE_APPS = ("[app=0 'explorer' (running) · 3 windows 'Program Manager',\n app=1 'notepad' (running) · 1 window 'draft - Notepad',\n"
+              " app=2 'editor' (running) · 2 windows 'Letter', 'Contacts']")
+
+
+@pytest.mark.parametrize("front, app", [("Contacts", 2), ("draft - Notepad", 1)])
+def test_the_start_looks_at_the_app_in_front_and_says_which_it_is(front, app):
+    b = brain([[act(1, "click", app=app, title="Press 1", element=3)]], start=True)
+    b.front_title = lambda: front
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    history += result(ask(b, history).calls[0]["id"], THREE_APPS)
+    look = ask(b, history).calls[0]
+    assert f"computer.app({app})" in look["args"]["code"]
+    ask(b, history + result(look["id"], "Window 0\n3 button 1", png(100, 50)))
+    said = next(item[1] for item in sent() if item[0] == "text" and "'editor'" in item[1])
+    assert live_brain.IN_FRONT.format(app=app, title=front) in said and b.calls == 1
+
+
+@pytest.mark.parametrize("front", [None, "Some dialog", "Same"])
+def test_a_front_window_that_is_not_known_or_not_the_only_one_of_its_name_is_not_said(front):
+    listing = THREE_APPS.replace("'Letter'", "'Same'").replace("'draft - Notepad'", "'Same'")
+    b = brain([[act(1, "look", app=2)]], start=True)
+    b.front_title = lambda: front
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    reply = ask(b, history + result(ask(b, history).calls[0]["id"], listing))
+    assert reply.calls[0]["id"] == "c1" and "In front now" not in str(sent())
+
+
+def test_a_list_the_model_asked_for_says_what_is_in_front_too():
+    b = brain([[act(1, "apps")], [act(2, "look", app=2)]])
+    b.front_title = lambda: "Letter"
+    history = [SYSTEM, {"role": "user", "content": "Save this"}]
+    ask(b, history)
+    ask(b, history + result("c1", THREE_APPS))
+    assert live_brain.IN_FRONT.format(app=2, title="Letter") in next(item[2] for item in sent() if item[0] == "output")

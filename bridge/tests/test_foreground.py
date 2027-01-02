@@ -398,3 +398,45 @@ def test_shortcut_reads_nothing_without_both_windows_libraries(monkeypatch, libr
     monkeypatch.setattr(foreground, "_kernel32", object)
     monkeypatch.setattr(foreground, library, lambda: None)
     assert foreground.shortcut_window() is None
+
+
+class Desk:
+    """user32 for ``title_in_front``: windows front-most first, as (handle, title, program, extended style, minimized)."""
+
+    def __init__(self, front, windows):
+        self.front, self.windows = front, {one[0]: one for one in windows}
+
+    def GetForegroundWindow(self):
+        return self.front
+
+    def GetWindowLongW(self, window, which):
+        return self.windows[window][3]
+
+    def GetWindowTextLengthW(self, window):
+        return len(self.windows[window][1])
+
+    def GetWindowTextW(self, window, text, length):
+        text.value = self.windows[window][1]
+        return len(text.value)
+
+    def IsIconic(self, window):
+        return self.windows[window][4]
+
+
+BAR, TOPMOST = (9, "openSkydive", foreground.OWN_PROGRAM, 8, False), (5, "Clock", "clock", 8, False)
+LETTER, NOTES, SMALL = (1, "Letter", "editor", 0, False), (2, "Notes", "notepad", 0, False), (3, "Mail", "mail", 0, True)
+
+
+@pytest.mark.parametrize("front, order, title", [
+    (1, [LETTER, NOTES], "Letter"),
+    (2, [TOPMOST, NOTES, LETTER], "Notes"),
+    (9, [BAR, TOPMOST, LETTER, NOTES], "Letter"),  # typing in openSkydive's bar: the window behind it
+    (9, [BAR, SMALL, NOTES], "Notes"),
+    (5, [TOPMOST, LETTER], "Clock"),
+    (9, [BAR, SMALL], None),
+    (77, [LETTER], None),  # a window that is no app's, such as a warning of Windows
+])
+def test_the_title_of_the_window_the_person_used_last(monkeypatch, front, order, title):
+    monkeypatch.setattr(foreground, "is_cloaked", lambda window: False)
+    show = foreground.WindowsShow(Desk(front, order), object(), lambda: [(one[0], one[1], one[2]) for one in order])
+    assert show.title_in_front() == title

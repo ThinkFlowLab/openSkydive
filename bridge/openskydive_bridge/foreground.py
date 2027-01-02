@@ -510,6 +510,25 @@ class WindowsShow:
         except (OSError, ValueError):
             return None
 
+    def title_in_front(self) -> str | None:
+        """The title of the app window that the person used last: the one in front, or the one behind openSkydive's own bar."""
+        user = self._user32
+        try:
+            listed = self._apps()
+            order = [window for window, _, program in listed if self._in_alt_tab(window, program) and not user.IsIconic(window)]
+            front = user.GetForegroundWindow()
+            if front not in order:
+                if not any(window == front and program.casefold() == OWN_PROGRAM for window, _, program in listed):
+                    return None
+                front = next((window for window in order if not user.GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST), None)
+            if front is None:
+                return None
+            text = ctypes.create_unicode_buffer(user.GetWindowTextLengthW(front) + 1)
+            user.GetWindowTextW(front, text, len(text))
+            return text.value or None
+        except (OSError, ValueError):
+            return None
+
     def _owned(self, window: int) -> tuple[int, int] | None:
         pid = ctypes.c_ulong(0)
         self._user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
@@ -742,3 +761,10 @@ def _declare_show(user32, kernel32) -> None:
     kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
                                                     ctypes.POINTER(wintypes.DWORD)]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+
+def title_in_front() -> str | None:
+    """As ``WindowsShow.title_in_front``; None on the other systems, where it is not read."""
+    if sys.platform != "win32" or (user32 := _user32()) is None or (kernel32 := _kernel32()) is None:
+        return None
+    return WindowsShow(user32, kernel32).title_in_front()
