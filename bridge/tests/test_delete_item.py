@@ -2,9 +2,12 @@
 (delete_item.py, ``Authorizer.delete_item``). The disk is a fake here: test_explorer_items.py has the real one."""
 
 import asyncio
+import gc
 import ntpath
 import random
 import re
+import threading
+import time
 from dataclasses import replace
 
 import pytest
@@ -19,9 +22,11 @@ from openskydive_bridge.gate import Gate
 from openskydive_bridge.jiuwen_tools import DeleteItemTool
 from openskydive_bridge.kept_names import StoredStep
 from openskydive_bridge.scope import EveryApp, OneApp
+from openskydive_bridge.session import Session
 
 from .test_ask_first import NOTHING
 from .test_normal_mode import EXPLORER, steps
+from .test_session import command
 
 DOCS = "C:\\Docs"
 
@@ -56,7 +61,9 @@ class Disk:
                 self.looked.append(request["folder"])
                 items = [item for item in Disk(*self.above or ()).items if item["folder"] == request["folder"]]
                 return {"rivals": None if self.above is None else disk.same_named(self.items[0], items, request["words"])}
-        return {"each": [self._delete(each["path"], request["for_good"]) for each in request["items"]]}
+            case "kept":
+                return {"each": None}
+        return self._delete(request["item"]["path"], request["for_good"])
 
     def _delete(self, path, for_good):
         if self.result is not None:
@@ -1130,7 +1137,7 @@ async def test_all_items_that_the_user_named_are_deleted_at_once():
     deleted, asked, text = await several(files, ALL_THREE, says())
     assert deleted == [(name, False) for name in THREE] and not asked and files.closed == 1
     assert all(f'"{name}"' in text for name in THREE) and "all 3 items" in text and "keep.txt" not in text
-    assert requests.count("delete") == 1  # a pause or a stop holds for all that is left
+    assert requests[-4:] == ["kept", "delete", "delete", "delete"]  # all are looked at before the first goes
 
 
 async def test_what_the_user_wants_is_asked_about_all_items_at_the_same_time():
@@ -1265,23 +1272,215 @@ async def test_a_no_to_one_holds_for_it_among_others():
     assert not files.deleted and len(run.asked) == 1
 
 
-@pytest.mark.parametrize("middle, told", [
-    ({"done": disk.NOT_DONE, "why": disk.IN_USE, "at": "b.txt"}, 'Not deleted, "b.txt": "b.txt" is open in an app'),
-    ({"done": disk.UNSURE}, 'could not check what became of it: "b.txt"')])
-async def test_what_was_deleted_and_what_was_not_is_told(middle, told):
-    files, one = Disk(*THREE), Disk._delete
-    files._delete = lambda path, for_good: middle if path.endswith("b.txt") else one(files, path, for_good)
-    deleted, _, text = await several(files, ALL_THREE, says())
-    assert [name for name, _ in deleted] == ["a.txt", "notes.md"] and told in text
-    assert text.startswith("Not finished: 2 of the 3 items are deleted") and 'In the Recycle Bin now, checked: "a.txt", "notes.md".' in text
+class Process(Disk):
+    """With the process's own code for all that it is asked from the first deletion on. Only what it asks Windows is a fake:
+    ``goes`` tells what becomes of an item."""
+
+    def __init__(self, monkeypatch, goes, *names):
+        super().__init__(*names)
+        self.word, self.begun = disk.Word(), []
+
+        def gone(path, identity, ready):
+            try:
+                ready()
+            except disk.Blocked as blocked:
+                return {"done": disk.NOT_DONE, "why": blocked.why, "at": blocked.name}
+            self.begun.append(name := ntpath.basename(path))
+            return goes(name)
+        for name, fake in {"_unchanged": lambda *_: None, "_room": lambda _: 100, "_size": lambda *_: 1, "_to_bin": gone, "_for_good": gone}.items():
+            monkeypatch.setattr(disk, name, fake)
+
+    def ask(self, request, limit=None):
+        return super().ask(request, limit) if request["do"] in ("find", "above") else disk.answer(None, request, self.word.ready)
+
+    def tell(self, line):
+        self.word.said(line)
+
+    def close(self):
+        self.word.said("stop")
 
 
-async def test_what_was_not_begun_is_told():
-    files = Disk(*THREE)
-    each = [{"done": disk.BIN}, {"done": disk.NOT_DONE, "why": disk.CHANGED, "at": ""}, {"done": disk.NOT_DONE, "why": disk.LEFT, "at": ""}]
-    files._delete = lambda path, for_good: each.pop(0)
+IN_BIN, UNSURE, IN_USE, MOVED = ({"done": disk.BIN}, {"done": disk.UNSURE}, {"done": disk.NOT_DONE, "why": disk.IN_USE, "at": "x"},
+                                 {"done": disk.NOT_DONE, "why": disk.CHANGED, "at": ""})
+
+
+@pytest.mark.parametrize("came, start, lines", [
+    ([IN_BIN, IN_USE, IN_BIN], "Not finished: 2 of the 3 items are deleted.",
+     ['In the Recycle Bin now, checked: "a.txt", "notes.md".', 'Not deleted, "b.txt": "x" is open in an app']),
+    ([IN_BIN, MOVED], "Not finished: 1 of the 3 items is deleted.",
+     ['In the Recycle Bin now, checked: "a.txt".', 'Not begun: "notes.md".', 'Not deleted, "b.txt": it changed']),
+    ([MOVED], "Not finished: none of the 3 items is deleted.", ['Not begun: "b.txt", "notes.md".', 'Not deleted, "a.txt": it changed']),
+    ([UNSURE], "Not certain: 0 of the 3 items are checked as deleted, and 1 could not be checked.",
+     ['could not check what became of it: "a.txt".', 'Not begun: "b.txt", "notes.md".']),
+    ([IN_BIN, UNSURE], "Not certain: 1 of the 3 items is checked as deleted, and 1 could not be checked.",
+     ['In the Recycle Bin now, checked: "a.txt".', 'could not check what became of it: "b.txt".', 'Not begun: "notes.md".']),
+    ([IN_USE, UNSURE], "Not certain: 0 of the 3 items are checked as deleted, and 1 could not be checked.",
+     ['could not check what became of it: "b.txt".', 'Not begun: "notes.md".', 'Not deleted, "a.txt"']),
+    ([IN_BIN, None], "Not certain: 1 of the 3 items is checked as deleted, and 1 could not be checked.",
+     ['In the Recycle Bin now, checked: "a.txt".', 'could not check what became of it: "b.txt".', 'Not begun: "notes.md".']),
+], ids=["in use", "changed", "first changed", "first unsure", "second unsure", "in use, then unsure", "process lost"])
+async def test_deleted_not_certain_not_deleted_and_not_begun_are_told_apart(monkeypatch, came, start, lines):
+    def goes(name):
+        if (result := came[len(files.begun) - 1]) is None:
+            raise Lost
+        return result
+    files = Process(monkeypatch, goes, *THREE)
     done, text = await desk(files, ALL_THREE, says()).authorize.delete_item(THREE, False)
-    assert not done and "1 of the 3 items is deleted" in text and "after it was checked" in text and 'Not begun, still there: "notes.md".' in text
+    assert not done and files.begun == THREE[:len(came)]
+    assert text.startswith(start) and all(line in text for line in lines) and "still there:" not in text
+    assert ("none of" in text) is (came == [MOVED])
+
+
+@pytest.mark.parametrize("for_good", [False, True])
+@pytest.mark.parametrize("later", [0.005, 0.15], ids=["at once", "once the process was told"])
+@pytest.mark.parametrize("kind", ["pause", "steer", "stop"])
+async def test_no_item_is_begun_once_a_pause_a_new_instruction_or_a_stop_is_taken(monkeypatch, kind, later, for_good):
+    """The first item ends right after the session took it, sooner than the process hears of it."""
+    loop, under_way, taken, told = asyncio.get_running_loop(), asyncio.Event(), threading.Event(), []
+
+    def goes(name):
+        if name == "a.txt":
+            loop.call_soon_threadsafe(under_way.set)
+            assert taken.wait(5)
+            time.sleep(later)
+        return {"done": disk.FOR_GOOD if for_good else disk.BIN}
+    files = Process(monkeypatch, goes, *THREE)
+
+    async def yes(*_, **__):
+        return True
+
+    class Agent:
+        def steer(self, text):
+            return True
+
+        async def run(self, query, conversation_id, emit, authorize):
+            authorize.delete_worker, authorize._answer = lambda: files, yes
+            told.append(await authorize.delete_item(THREE, for_good))
+            return "Finished"
+
+        async def close(self):
+            pass
+    session = Session(Agent(), lambda event: None, scope=EveryApp(), confirm=False)
+
+    async def send(what, **fields):
+        session.arrived(said := command(what, task="t1", **fields))
+        await session.handle(said)
+    try:
+        await send("start", text=ALL_THREE, mode="act", by_user=True)
+        await asyncio.wait_for(under_way.wait(), 5)
+        await (send("follow_up", text="Keep b.txt and notes.md", steer=True, by_user=True) if kind == "steer" else send(kind))
+        taken.set()
+        await asyncio.sleep(later + 0.15)
+        assert files.begun == ["a.txt"]
+        if kind == "pause":
+            assert not told
+            await send("resume")
+            async with asyncio.timeout(5):
+                while not told:
+                    await asyncio.sleep(0.01)
+            assert files.begun == THREE and told[0][0] and told[0][1].startswith("Done: all 3")
+        elif kind == "steer":
+            [(done, text)] = told
+            assert not done and "1 of the 3 items is deleted" in text and 'Not begun: "b.txt", "notes.md".' in text and text.endswith(STEERED_NOTE)
+    finally:
+        taken.set()
+        await session.close()
+
+
+def failing(how):
+    async def fail():
+        if how == "late":
+            await asyncio.sleep(5)
+        raise asyncio.CancelledError if how == "taken back" else OSError("busy")
+    return fail
+
+
+@pytest.mark.parametrize("how", ["fails", "late", "taken back"])
+@pytest.mark.parametrize("names", [["c.txt"], ["a.txt", "b.txt", "c.txt"]], ids=["one item", "three items"])
+@pytest.mark.parametrize("came, why", [("intent", "do not ask to delete it"), ("place", "another folder")])
+async def test_an_answer_that_keeps_an_item_counts_when_another_about_it_does_not_come(monkeypatch, came, why, names, how):
+    monkeypatch.setattr("openskydive_bridge.ask_first.STEP_S", 0.05)
+    heard, answered, fail, broken = [], asyncio.Event(), failing(how), False
+
+    async def judge(question):
+        heard.append(question)
+        if broken:
+            raise OSError("busy")
+        if '"c.txt"' not in question:
+            return place_answer(question, "none") or "delete"
+        if (place_answer(question, "none") is not None) is (came == "place"):
+            answered.set()
+            return "other" if came == "place" else "keep"
+        await answered.wait()
+        return await fail()
+    run = desk(files := Disk("a.txt", "b.txt", "c.txt"), "Delete a.txt and b.txt but keep c.txt", judge)
+    done, text = await run.authorize.delete_item(names, False)
+    assert not done and not files.deleted and not run.asked and why in text and "c.txt" in text
+    first, broken = len(heard), True  # the next time none comes: what is known stays known
+    done, text = await run.authorize.delete_item(names, False)
+    assert not done and not files.deleted and not run.asked and why in text and len(heard) == first + 1
+
+
+async def test_a_model_that_takes_no_more_questions_at_a_time_loses_no_item_that_is_to_stay():
+    """It refuses the sixth, as one with a limit does: where c.txt is. That c.txt stays is known by then."""
+    under_way, kept = 0, asyncio.Event()
+
+    async def judge(question):
+        nonlocal under_way
+        if under_way == 5:
+            await kept.wait()
+            raise OSError("busy")
+        under_way += 1
+        await asyncio.sleep(0.01)
+        under_way -= 1
+        if (place := place_answer(question, "none")) is not None:
+            return place
+        if '"c.txt"' in question:
+            kept.set()
+            return "keep"
+        return "delete"
+    names = ["a.txt", "b.txt", "c.txt"]
+    deleted, asked, text = await several(Disk(*names), "Delete a.txt and b.txt but keep c.txt", judge, names)
+    assert not deleted and not asked and "do not ask to delete it" in text
+
+
+@pytest.mark.parametrize("missing", ["intent", "place"])
+async def test_only_the_answer_that_did_not_come_goes_by_the_rule_without_a_model(missing):
+    async def judge(question):
+        if (place_answer(question, "none") is not None) is (missing == "place"):
+            raise OSError("busy")
+        return place_answer(question, "none") or ("no" if "refer to" in question else "delete")
+    assert (await several(Disk(*THREE), ALL_THREE, judge))[:2] == ([(name, False) for name in THREE], [])
+    deleted, asked, _ = await deletes(Disk("a.txt"), "Delete the letter", judge)
+    assert asked == ["ask.deletesToBin"] and deleted
+
+
+@pytest.mark.parametrize("let_go", [False, True])
+async def test_no_question_goes_on_or_fails_unheard_after_the_check_ended(let_go):
+    ended, unheard = [], []
+    asyncio.get_running_loop().set_exception_handler(lambda loop, context: unheard.append(context["message"]))
+
+    async def judge(question):
+        if question == "first":
+            raise OSError("busy")
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            ended.append(question)
+            raise
+    ask_first = AskFirst(judge, "Delete a.txt")
+    questions = ("first", "second", "third")
+    if let_go:
+        checking = asyncio.ensure_future(ask_first.about_delete(questions))
+        await asyncio.sleep(0.02)
+        checking.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await checking
+    else:
+        assert await ask_first.about_replace(questions) is None
+    await asyncio.sleep(0.02)
+    gc.collect()
+    assert ended == ["second", "third"] and not unheard
 
 
 async def test_several_items_wait_out_a_pause():

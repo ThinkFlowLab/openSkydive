@@ -151,7 +151,8 @@ TEXT_INSIDE = ("A line such as `58 button Equals, Visual label: 59` is one butto
 # in none of 20 with this (qwen4-35b-a3b, 2027-01-02). The same words in the tool's own description alone were not enough.
 _DELETE = (
     ' When delete_item is available, never right-click a file or folder in File Explorer to delete it. "Delete it with the '
-    'right-click menu" asks for the same result: call delete_item once, with the names of all items to delete.'
+    'right-click menu" asks for the same result: call delete_item once, with the names of all items to delete. Put '
+    'several in one call only when the user named each of them and they are in the same folder, at most 10.'
 )
 _PREAMBLES = {"act": _TITLES + _INPUT + _RESTART + _LANGUAGE, "dry": _DRY + _RESTART + _LANGUAGE,
               "guide": _GUIDE + _RESTART + _LANGUAGE}

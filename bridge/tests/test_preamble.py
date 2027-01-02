@@ -1,6 +1,7 @@
 import pytest
 
 from openskydive_bridge.id_ledger import WINDOW_FOR_KEYS
+from openskydive_bridge.delete_item import MOST
 from openskydive_bridge.preamble import TEXT_INSIDE, mode_preamble, split_request, with_preamble
 
 
@@ -121,6 +122,7 @@ def test_on_windows_the_model_is_told_to_delete_with_the_tool_and_not_in_the_rig
     monkeypatch.setattr("openskydive_bridge.preamble.sys.platform", platform)
     monkeypatch.setenv("OPENSKYDIVE_BACKGROUND_INPUT", background)
     assert ("never right-click a file or folder in File Explorer to delete it" in mode_preamble("act")) is told
+    assert (f"named each of them and they are in the same folder, at most {MOST}" in mode_preamble("act")) is told
     for mode in ("dry", "guide"):
         assert "right-click" not in mode_preamble(mode)
 

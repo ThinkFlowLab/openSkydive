@@ -52,7 +52,7 @@ CLOSE = 5  # names told that are close to one that fits none
 
 BIN, FOR_GOOD, NOT_DONE, UNSURE = "bin", "for_good", "none", "unsure"
 CHANGED, IN_USE, DENIED, READ_ONLY, NO_BIN, STOPPED, FAILED = "changed", "in_use", "denied", "read_only", "no_bin", "stopped", "failed"
-LEFT = "left"  # not begun, because of another of the items
+LEFT = "left"  # not begun: because of another of the items, or the task did not go on
 
 
 class Blocked(Exception):
@@ -542,19 +542,26 @@ def _to_bin(path: str, identity: list[int], ready: Callable[[], None]) -> dict:
     return {"done": BIN}
 
 
-def delete(items: list[dict], for_good: bool, ready: Callable[[], None]) -> list[dict]:
-    """Deletes these one after the other, and tells of each what came of it. None is touched unless each of them is still the item
-    that was found. One that Windows does not let go stays, and the others go on; after anything else no further one is begun."""
-    left = {"done": NOT_DONE, "why": LEFT, "at": ""}
-    if (stopped := _in_the_way(items, for_good, ready)) is not None:
-        n, blocked = stopped
-        return [{"done": NOT_DONE, "why": blocked.why, "at": blocked.name} if at == n else left for at in range(len(items))]
-    each: list[dict] = []
-    for item in items:
-        each.append(result := (_for_good if for_good else _to_bin)(item["path"], item["id"], ready))
-        if result["done"] not in (BIN, FOR_GOOD) and result.get("why") not in (IN_USE, DENIED, READ_ONLY, FAILED):
-            break
-    return each + [left] * (len(items) - len(each))
+def delete(item: dict, for_good: bool, ready: Callable[[], None]) -> dict:
+    """Deletes this one, and tells what came of it. The bridge asks for each of several by itself (``delete_worker.each_deleted``)."""
+    return (_for_good if for_good else _to_bin)(item["path"], item["id"], ready)
+
+
+def not_begun() -> dict:
+    return {"done": NOT_DONE, "why": LEFT, "at": ""}
+
+
+def goes_on(result: dict) -> bool:
+    """Whether the next of several items is begun after this: one that Windows does not let go stays, and the others go."""
+    return result["done"] in (BIN, FOR_GOOD) or result.get("why") in (IN_USE, DENIED, READ_ONLY, FAILED)
+
+
+def kept(items: list[dict], for_good: bool, ready: Callable[[], None]) -> list[dict] | None:
+    """What came of each when one of them keeps all from being deleted (``_in_the_way``); None when they can go."""
+    if (stopped := _in_the_way(items, for_good, ready)) is None:
+        return None
+    n, blocked = stopped
+    return [{"done": NOT_DONE, "why": blocked.why, "at": blocked.name} if at == n else not_begun() for at in range(len(items))]
 
 
 def _in_the_way(items: list[dict], for_good: bool, ready: Callable[[], None]) -> tuple[int, Blocked] | None:
@@ -626,8 +633,10 @@ def answer(app, request: dict, ready: Callable[[], None]) -> dict:
                 return {"bin": all_have_bin(items)}
             except (Blocked, OSError):
                 return {"bin": None}
-        case {"do": "delete", "items": [{"path": str(), "id": list()}, *_] as items, "for_good": bool(for_good)}:
-            return {"each": delete(items, for_good, ready)}
+        case {"do": "kept", "items": [{"path": str(), "id": list()}, *_] as items, "for_good": bool(for_good)}:
+            return {"each": kept(items, for_good, ready)}
+        case {"do": "delete", "item": {"path": str(), "id": list()} as item, "for_good": bool(for_good)}:
+            return delete(item, for_good, ready)
     raise ValueError("unknown request")
 
 

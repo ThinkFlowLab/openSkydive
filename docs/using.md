@@ -129,9 +129,16 @@ keyboard or the mouse, and checks that it is gone.
   what is in the way. A pause or a stop keeps the files of a folder that are not deleted yet; what is already
   deleted for good stays deleted.
 
-It can delete up to 10 items of one folder in one go, when your words name each of them. If one of them is not certain, none is
-deleted. A question about several items shows every name. When Windows does not let go of one, such as a file in use, the others
-are deleted, and the agent tells you which are and which are not. All this is on Windows only.
+It can delete up to 10 items of one folder in one go, when your words name each of them. A question about several items
+shows every name. All this is on Windows only.
+
+- **Before the first one** openSkydive checks all of them. If one is not certain, is one you want to keep, or has
+  changed, none is deleted.
+- **After that** it deletes one after the other, and nothing already deleted is put back. When Windows does not let go
+  of one, such as a file in use, that one stays and the others are deleted. When openSkydive cannot check what became of
+  one, or one has changed meanwhile, it begins no other. A pause holds the ones not begun until you resume; a stop or a
+  new instruction leaves them. Unless you stopped the task, the agent is told which are deleted, which are not, which
+  were not begun, and which openSkydive could not check.
 
 **Passwords.** In both modes, openSkydive types a password only into a field that it recognizes as one to sign in with.
 Every other field for a password or a code is yours to type, also when you gave the text in your request: a code, a PIN, a

@@ -1,5 +1,6 @@
 """What finds and deletes an item on disk (explorer_items.py). The Windows part runs on real files in a folder of the test's own."""
 
+import asyncio
 import json
 import ntpath
 import os
@@ -14,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from openskydive_bridge import explorer_items as disk
-from openskydive_bridge.delete_worker import DeleteWorker, Lost, carried_out
+from openskydive_bridge.delete_worker import DeleteWorker, Lost, carried_out, each_deleted
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="Deletes with Windows' own calls")
 
@@ -244,6 +245,14 @@ def binned(monkeypatch):
         kept.with_name("$I" + kept.name[2:]).unlink()
 
 
+def deleted(items, for_good, ready=go):
+    """What the bridge has the process do with these items, with the real requests."""
+    async def may_begin():
+        return True
+    worker = SimpleNamespace(ask=lambda request, limit: disk.answer(None, request, ready), tell=lambda line: None)
+    return asyncio.run(each_deleted(worker, items, for_good, lambda: "go", may_begin))
+
+
 DONE, LEFT = [{"done": disk.BIN}, {"done": disk.FOR_GOOD}], {"done": disk.NOT_DONE, "why": disk.LEFT, "at": ""}
 
 
@@ -252,7 +261,7 @@ DONE, LEFT = [{"done": disk.BIN}, {"done": disk.FOR_GOOD}], {"done": disk.NOT_DO
 def test_several_items_are_deleted_and_no_other(folder, binned, for_good):
     paths = [make(folder / name, name) for name in ("a.txt", "b.txt", "c.txt", "a2.txt")]
     assert disk.all_have_bin([about(path) for path in paths[:3]]) is True and len(list(folder.iterdir())) == 4
-    assert disk.delete([about(path) for path in paths[:3]], for_good, go) == [DONE[for_good]] * 3
+    assert deleted([about(path) for path in paths[:3]], for_good) == [DONE[for_good]] * 3
     assert list(folder.iterdir()) == [folder / "a2.txt"]
     assert [path.read_text(encoding="utf-8") for path in binned()] == ([] if for_good else ["a.txt", "b.txt", "c.txt"])
 
@@ -274,7 +283,7 @@ def test_one_item_that_changed_keeps_all_of_them(folder, change, for_good):
             c.unlink()
     there = sorted(folder.iterdir())
     missing = "" if c.exists() else "c.txt"
-    assert disk.delete(items, for_good, go) == [LEFT, LEFT, {"done": disk.NOT_DONE, "why": disk.CHANGED, "at": missing}]
+    assert deleted(items, for_good) == [LEFT, LEFT, {"done": disk.NOT_DONE, "why": disk.CHANGED, "at": missing}]
     assert sorted(folder.iterdir()) == there
 
 
@@ -283,7 +292,7 @@ def test_one_item_that_changed_keeps_all_of_them(folder, change, for_good):
 def test_an_item_in_use_stays_and_the_others_go(folder, binned, for_good):
     paths = [make(folder / f"{name}.txt") for name in "abc"]
     with in_use(paths[1]):
-        first, second, third = disk.delete([about(path) for path in paths], for_good, go)
+        first, second, third = deleted([about(path) for path in paths], for_good)
     assert first == third == DONE[for_good] and (second["done"], second["why"]) == (disk.NOT_DONE, disk.IN_USE)
     assert list(folder.iterdir()) == [paths[1]]
 
@@ -296,7 +305,7 @@ def test_a_stop_between_two_items_leaves_the_rest(folder, binned, for_good):
     def ready():
         if not paths[1].exists():
             raise disk.Blocked(disk.STOPPED)
-    result = disk.delete([about(path) for path in paths], for_good, ready)
+    result = deleted([about(path) for path in paths], for_good, ready)
     assert result[:2] == [DONE[for_good]] * 2 and result[2]["why"] == disk.STOPPED and result[3] == LEFT
     assert sorted(folder.iterdir()) == paths[2:]
 
@@ -306,7 +315,7 @@ def test_items_that_the_bin_has_room_for_only_one_by_one_stay(folder, monkeypatc
     items = [about(make(folder / f"{name}.txt", "x" * 60)) for name in "ab"]
     monkeypatch.setattr(disk, "_room", lambda path: 100)
     assert disk.all_have_bin(items[:1]) is True and disk.all_have_bin(items) is False
-    assert disk.delete(items, False, go) == [LEFT, {"done": disk.NOT_DONE, "why": disk.NO_BIN, "at": ""}]
+    assert deleted(items, False) == [LEFT, {"done": disk.NOT_DONE, "why": disk.NO_BIN, "at": ""}]
     assert len(list(folder.iterdir())) == 2
 
 
@@ -473,7 +482,7 @@ def test_the_process_deletes_and_ends_when_it_is_closed(folder):
     path = make(folder / "a.txt")
     worker = DeleteWorker()
     try:
-        assert worker.ask({"do": "delete", "items": [about(path)], "for_good": True}) == {"each": [{"done": disk.FOR_GOOD}]}
+        assert worker.ask({"do": "delete", "item": about(path), "for_good": True}) == {"done": disk.FOR_GOOD}
     finally:
         worker.close()
     assert worker._process.returncode == 0 and not path.exists()
@@ -487,7 +496,7 @@ def test_nothing_is_deleted_after_a_stop(folder):
     worker = DeleteWorker()
     try:
         worker.tell("stop")
-        [result] = worker.ask({"do": "delete", "items": [about(path)], "for_good": True})["each"]
+        result = worker.ask({"do": "delete", "item": about(path), "for_good": True})
     finally:
         worker.close()
     assert result["why"] == disk.STOPPED and path.exists()
@@ -503,7 +512,7 @@ async def test_a_pause_and_a_stop_reach_the_process_while_it_deletes():
     worker = SimpleNamespace(ask=lambda request, limit: ended.wait(5) and {"done": "none"}, tell=tell)
     words = iter(["go", "hold", "hold", "go", "stop"])
     assert await carried_out(worker, {}, lambda: next(words, "stop")) == {"done": "none"}
-    assert said == ["hold", "go", "stop"]
+    assert said == ["go", "hold", "go", "stop"]  # the first ends a hold of the request before
 
 
 def test_a_pause_holds_and_a_stop_ends_it():

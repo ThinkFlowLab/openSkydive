@@ -2439,8 +2439,8 @@ class Authorizer:
         Whether it was done, and what the model is told.
 
         It sends no input, so it needs no window in front and does not wait for the user's hands. Everything else holds as
-        for a step: the mode, Private mode's app, a pause, a stop and a new instruction. Those also hold back the items, and the files
-        of a folder, that are not deleted yet."""
+        for a step: the mode, Private mode's app, a pause, a stop and a new instruction. Those are checked again before each of
+        several items, and hold back the files of a folder that are not deleted yet."""
         if reason := self.desktop_blocker():
             return False, reason
         self.under_way = False
@@ -2495,19 +2495,19 @@ class Authorizer:
             sent = delete_item.to_send(target, self.given) if self.given and self.ask_first is not None else None
             asks = delete_item.questions(target, sent) if sent else ()
             sought.append((target, several if told_apart else None, sent, (*asks, *delete_item.place_questions(target, sent)) if sent else (), len(asks)))
-        # About all of them at once: the answers for five items take no longer than for one. One that does not come is missing for its item only.
+        # About all of them at once: the answers for five items take no longer than for one. One that does not come is missing by itself.
         answered = await self._unless_held(asyncio.gather(*(self._about_delete(questions) for _, _, _, questions, _ in sought)))
         plans, further_up = [], []
         for (target, several, sent, _, asks), answers in zip(sought, answered, strict=True):
-            there, above = delete_item.said_folder(target, answers and answers[asks:], sent or words)
-            path = target.item["path"]
-            if several and (not answers or there is not True):
+            there, above = delete_item.said_folder(target, answers[asks:], sent or words)
+            path, all_came = target.item["path"], bool(answers) and None not in answers
+            if several and (not all_came or there is not True):
                 return delete_item.none_of(len(names), delete_item.which(several))
-            if answers and target.by_folder:
+            if all_came and target.by_folder:
                 target = replace(target, sure=target.alone)
             if there is False and self._not_where_said.setdefault(path, list(words)) != words:
                 there = None  # they were told, and have said something new since: it may be this one after all
-            plan = delete_item.plan(target, answers and answers[:asks], for_good, self._gate.safe_mode or not self.given, self._sent_input, there)
+            plan = delete_item.plan(target, answers[:asks], for_good, self._gate.safe_mode or not self.given, self._sent_input, there)
             if isinstance(plan, str):
                 return delete_item.none_of(len(names), plan)
             plans.append(plan)
@@ -2528,15 +2528,15 @@ class Authorizer:
                     plans[at] = replace(plans[at], asks=True)
         return plans
 
-    async def _about_delete(self, questions: tuple[str, ...]) -> list[str] | None:
-        return await self.ask_first.about_delete(questions) if questions else None
+    async def _about_delete(self, questions: tuple[str, ...]) -> list[str | None]:
+        return await self.ask_first.about_delete(questions) if questions else []
 
     async def _deleted(self, worker: delete_worker.DeleteWorker, names: list[str], for_good: bool, withdrawn: int) -> tuple[bool, str]:
         plans = await self._plans_to_delete(worker, names, for_good, withdrawn)
         if isinstance(plans, str):
             return False, plans
         items, asks = [plan.item for plan in plans], any(plan.asks for plan in plans)
-        about = {"items": [{"path": item["path"], "id": item["id"]} for item in items]}
+        about = [{"path": item["path"], "id": item["id"]} for item in items]
 
         async def allowed(for_good: bool, no_bin: bool) -> str | None:
             if not await self._answer(delete_item.ask(items, for_good, no_bin), PLAIN_ALLOW):
@@ -2551,18 +2551,24 @@ class Authorizer:
         def word() -> str:
             return "stop" if self._confirmations.withdrawals != withdrawn else "go" if self._arbiter.free else "hold"
 
+        async def may_begin() -> bool:
+            """A pause is waited out; after it, as after any other wait, the rest is checked anew."""
+            await self._arbiter.admit()
+            self._admission = self.holds, withdrawn
+            return self.before_dispatch() is None
+
         async def deleted(for_good: bool) -> list[dict] | str:
             if note := self.before_dispatch():
                 return note  # paused, stopped or steered since it was looked up
             self._run.waits(delete_item.step([item["name"] for item in items], for_good))
             self._run.heard("acted", {})
             try:
-                return (await delete_worker.carried_out(worker, {"do": "delete", **about, "for_good": for_good}, word))["each"]
-            except delete_worker.Lost:
-                return delete_item.NO_ANSWER
+                return await delete_worker.each_deleted(worker, about, for_good, word, may_begin)
+            except delete_worker.Lost:  # of several, none was begun
+                return delete_item.NO_ANSWER if len(about) == 1 else delete_item.NOT_LOOKED
 
         if asks:  # the question says whether it can be restored
-            no_bin = not for_good and (await self._unless_held(asyncio.to_thread(worker.ask, {"do": "has_bin", **about})))["bin"] is False
+            no_bin = not for_good and (await self._unless_held(asyncio.to_thread(worker.ask, {"do": "has_bin", "items": about})))["bin"] is False
             if note := await allowed(for_good, no_bin):
                 return False, note
             for_good = for_good or no_bin
@@ -2575,7 +2581,8 @@ class Authorizer:
             return False, results
         if self.ask_first is not None:
             self.ask_first.went((), None)  # what the windows showed before is old now
-        return delete_item.is_done(results), delete_item.told(results, items)
+        done, text = delete_item.is_done(results), delete_item.told(results, items)
+        return done, text if done or self._confirmations.withdrawals == withdrawn else f"{text}\n{STEERED_NOTE}"
 
     async def _hands_off_first(self) -> None:
         """If you are using the mouse or keyboard, wait for Resume before the agent takes them."""
