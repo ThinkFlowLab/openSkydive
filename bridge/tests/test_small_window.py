@@ -19,6 +19,8 @@ from openskydive_bridge.protocol import Command
 from openskydive_bridge.scope import EveryApp
 
 from .test_instant import FailIfCalledPlanner, FakeDesktop, RecordingPlanner, _chrome_session, _said
+from .test_show_app import DIALOG as ASKING
+from .test_show_app import MAIN, SECOND, Dialogs, shows
 
 BROWSER, SMALL, OTHER = 10, 20, 30
 CHROME, EDGE, DIALOG = "Chrome_WidgetWin_1", "Chrome_WidgetWin_2", "#32770"
@@ -163,6 +165,17 @@ async def test_a_window_already_in_front_is_left_alone():
     session = _session(FailIfCalledPlanner(), desktop, events, show, COVERED, TARGET)
     await _said(session, events, "start", "tab 3")
     assert show.asked == [] and desktop.real_keys == ["ctrl+3"]
+    await session.close()
+
+
+async def test_a_dialog_that_came_after_the_last_look_gets_no_shortcut_of_the_browser_s():
+    user32 = Dialogs()  # MAIN is the browser's window, disabled, with its dialog in front
+    user32.front = ASKING
+    planner, desktop, events = RecordingPlanner(), FakeDesktop(), []
+    session = _session(planner, desktop, events, shows(user32, refused=True)[0],
+                       replace(TARGET, window=MAIN, small_window=SECOND))
+    await _said(session, events, "start", "tab 3")
+    assert desktop.real_keys == [] and planner.queries
     await session.close()
 
 
